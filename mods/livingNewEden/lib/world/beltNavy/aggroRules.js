@@ -1,5 +1,10 @@
 "use strict";
 
+const CLS_PLAYER = "player";
+const CLS_NPC = "npc";
+const CLS_NONE = "none";
+const PRIORITY_LAST = "last";
+
 function distanceBetween(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
@@ -25,24 +30,40 @@ function planGroup(group, scene, standingOf, p, at) {
   const inRange = center === null ? [] : players
     .map((player) => ({ player, distance: distanceBetween(center, player.position) }))
     .filter((row) => row.distance <= p.aggroRangeMeters);
-  const isHostile = ({ player }) => isTargetable(player) && (group.provoked.has(player.characterId)
-    || attacks.includes(player.characterId) || standingOf(player.characterId) < p.hostileBelowStanding);
-  const hostile = inRange.filter(isHostile)
-    .sort((a, b) => a.distance - b.distance || a.player.characterId - b.player.characterId)
-    .map((row) => row.player.entityId);
+  const byDistance = (a, b) => a.distance - b.distance || a.player.characterId - b.player.characterId;
+  const isAggressor = ({ player }) => group.provoked.has(player.characterId) || attacks.includes(player.characterId);
+  const isBadStanding = ({ player }) => standingOf(player.characterId) < p.hostileBelowStanding;
+  const targetable = inRange.filter(({ player }) => isTargetable(player));
+  const idsOf = (rows) => rows.sort(byDistance).map((row) => row.player.entityId);
+  const merged = { cls: CLS_PLAYER, ids: idsOf(targetable.filter((row) => isAggressor(row) || isBadStanding(row))) };
+  const npcIds = (Array.isArray(scene.npcs) ? scene.npcs : []).map((npc) => npc.entityId);
+  const npcLayer = { cls: CLS_NPC, ids: npcIds };
+  let layers;
+  if (npcIds.length === 0 || p.npcPriority === PRIORITY_LAST) {
+    layers = [merged, npcLayer];
+  } else {
+    const aggressors = { cls: CLS_PLAYER, ids: idsOf(targetable.filter(isAggressor)) };
+    const others = targetable.filter((row) => !isAggressor(row) && isBadStanding(row));
+    const badStanding = { cls: CLS_PLAYER, ids: idsOf(others) };
+    layers = [aggressors, npcLayer, badStanding];
+  }
+  const layer = layers.find((l) => l.ids.length > 0) || null;
 
   const orders = [];
+  const assign = [];
   ships.forEach((ship, i) => {
-    if (hostile.length > 0) {
-      if (!hostile.includes(ship.manualTargetId)) {
-        orders.push({ entityId: ship.entityId, targetId: hostile[i % hostile.length] });
-      }
-    } else if (ship.manualTargetId > 0) {
-      orders.push({ entityId: ship.entityId, targetId: 0 });
+    if (layer !== null) {
+      const keep = layer.ids.includes(ship.manualTargetId);
+      const targetId = keep ? ship.manualTargetId : layer.ids[i % layer.ids.length];
+      if (!keep) orders.push({ entityId: ship.entityId, targetId });
+      assign.push({ entityId: ship.entityId, targetId, cls: layer.cls });
+      return;
     }
+    if (ship.manualTargetId > 0) orders.push({ entityId: ship.entityId, targetId: 0 });
+    assign.push({ entityId: ship.entityId, targetId: 0, cls: CLS_NONE });
   });
 
-  return { attacks, orders, expire: at - group.spawnedAt >= p.groupTtlMs && inRange.length === 0, seen };
+  return { attacks, orders, assign, expire: at - group.spawnedAt >= p.groupTtlMs && inRange.length === 0, seen };
 }
 
 function relationOfPlan(ships, orders) {
@@ -52,4 +73,4 @@ function relationOfPlan(ships, orders) {
   return engaged ? "hostile" : "neutral";
 }
 
-module.exports = { planGroup, relationOfPlan };
+module.exports = { planGroup, relationOfPlan, CLS_NPC };

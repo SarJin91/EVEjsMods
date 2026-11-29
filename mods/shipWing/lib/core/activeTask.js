@@ -415,7 +415,12 @@ function createActiveSidecar(deps) {
       ...(fromProp && fromProp.counters ? fromProp.counters : {}) } };
   }
 
-  return { name: "active", step, dispose, view, stats, propNow };
+  function warpBlocker(rt) {
+    const a = rt && rt.active ? rt.active : null;
+    return a && a.prop && a.prop.on === true ? "PROP" : null;
+  }
+
+  return { name: "active", step, dispose, view, stats, propNow, warpBlocker };
 }
 
 module.exports = { STOP_REASON, SIDECAR_COUNTER_NAMES, LOGI_COUNTER_NAMES, PROP_COUNTER_NAMES, PROP_MOVE_MODES,

@@ -25,6 +25,9 @@ const { createLive } = require("../../lib/heavyEvents/live");
 const { createReward } = require("../../lib/heavyEvents/reward");
 const { pumpPlanned } = require("../../lib/heavyEvents/planner");
 const { findCompose, readCompose } = require("../config/composeKeys.test");
+const { unavailableSites } = require("../../lib/events/sites");
+
+const SITES_FACADE_KEYS = new Set(Object.keys(unavailableSites("SITES_DISABLED")));
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const NOW = Date.UTC(2026, 10, 16, 12, 0, 0);
@@ -103,6 +106,9 @@ function harness(store) {
     countLive() {
       return { ok: true, count: this.live };
     } };
+  for (const key of Object.keys(sites)) {
+    if (typeof sites[key] === "function") assert.ok(SITES_FACADE_KEYS.has(key), `sites facade lacks ${key}`);
+  }
   const occupation = { calls: [],
     dropInfluenceInTx(tx, spec, key) {
       assert.strictEqual(tx.inTransaction, true);

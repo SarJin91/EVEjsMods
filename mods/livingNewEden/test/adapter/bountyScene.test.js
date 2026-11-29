@@ -267,6 +267,135 @@ module.exports = ({ test }) => {
     for (let id = 8100001; id <= next; id += 1) dormancyGuard.release(id);
   });
 
+  test("BTA9: readAggression threat fields from pilot ships with a session (lock, pending lock, nearest pilot); "
+    + "alignToGate orders align without a warp, atGate in range; vendor facts", () => {
+    const bountyScene = require("../../lib/adapter/bountyScene");
+    const TO = 30002511;
+    const PILOT = 140000001;
+    const OTHER = 140000002;
+    const NPC_SHIP = 9100000009;
+    const gate = { kind: "stargate", itemID: 50000010, destinationSolarSystemID: TO, radius: 5000,
+      position: { x: 1e7, y: 0, z: 0 } };
+    const boss = { itemID: BOSS, kind: "ship", mode: "STOP", position: { x: 0, y: 0, z: 0 } };
+    const pilot = { itemID: PILOT, kind: "ship", position: { x: 40000, y: 0, z: 0 } };
+    const other = { itemID: OTHER, kind: "ship", position: { x: 0, y: 25000, z: 0 } };
+    const entities = new Map([[BOSS, boss], [PILOT, pilot], [OTHER, other]]);
+    const targeters = new Map();
+    const pending = new Map();
+    const calls = [];
+    const scene = { staticEntities: [gate],
+      sessions: new Map([[1, { characterID: 90000001, _space: { shipID: PILOT } }],
+        [2, { characterID: 90000002, _space: { shipID: OTHER } }],
+        [3, { characterID: 90000003, stationid: 60000001 }], [4, { characterID: 0 }]]),
+      getShipEntityForSession: (s) => entities.get(s._space && s._space.shipID) || null,
+      getEntityByID: (id) => entities.get(id) || null,
+      getTargetersForEntity: (e) => targeters.get(e.itemID) || [],
+      getSortedPendingTargetLocks: (e) => pending.get(e.itemID) || [],
+      warpDynamicEntityToPoint(...args) {
+        calls.push(["warp", ...args]);
+        return { success: true };
+      } };
+    const npc = { getControllerByEntityID: (id) => (id === BOSS ? { lastAggressorID: 0 } : null),
+      issueManualOrder(id, order) { calls.push(["order", id, order]); return { success: true }; },
+      wakeNpcController(id, at) { calls.push(["wake", id, at]); return { success: true }; } };
+    const modules = { "space/runtime": { isSolarSystemSceneLoaded: (id) => id === SYSTEM,
+      scenes: new Map([[SYSTEM, scene]]) }, "space/npc/npcService": npc };
+    const seam = bountyScene.createBountyScene({ requireGame: (rel) => (modules[rel] ? { ok: true,
+      exports: modules[rel] } : { ok: false }) });
+    const threat = () => {
+      const s = seam.readAggression(SYSTEM, [BOSS]).ships[0];
+      return [s.targetedByPlayer, s.nearestPlayerMeters];
+    };
+    assert.deepStrictEqual(threat(), [false, 25000], "nearest pilot ship with a session");
+    targeters.set(BOSS, [NPC_SHIP]);
+    assert.deepStrictEqual(threat(), [false, 25000], "an NPC lock is no threat");
+    targeters.set(BOSS, [NPC_SHIP, PILOT]);
+    assert.deepStrictEqual(threat(), [true, 25000], "a pilot lock");
+    targeters.clear();
+    pending.set(OTHER, [{ targetID: BOSS, completeAtMs: 1 }]);
+    assert.deepStrictEqual(threat(), [true, 25000], "a pending pilot lock");
+    pending.clear();
+    scene.sessions = new Map();
+    assert.deepStrictEqual(threat(), [false, null], "no pilot in the scene");
+    assert.deepStrictEqual(seam.readAggression(SYSTEM, [BOSS + 1]).ships[0],
+      { entityId: BOSS + 1, alive: false, aggressorId: null, npcAggressorId: null, aggressedAtMs: null, inWarp: false,
+        position: null, targetedByPlayer: false,
+        nearestPlayerMeters: null, combatTargetId: null, combatTargetMeters: null, hpPermille: null, scrambled: null,
+        nearestPlayerId: null });
+
+    assert.ok(bountyScene.SEAM_METHODS.includes("alignToGate"));
+    const o = { landingMeters: 2000, jumpRangeMeters: 2500 };
+    assert.deepStrictEqual(seam.alignToGate(SYSTEM, BOSS, TO, o), { ok: true, gateId: 50000010, mode: "aligned" });
+    assert.deepStrictEqual(calls, [["order", BOSS, { type: "align", direction: { x: 1e7 - 7000, y: 0, z: 0 } }],
+      ["wake", BOSS, 0]], "align only, no warp");
+    assert.deepStrictEqual(seam.alignToGate(SYSTEM, BOSS, 30002600, o), { ok: false, reason: "NO_GATE" });
+    assert.strictEqual(seam.alignToGate(SYSTEM, BOSS, TO, { landingMeters: 1 }).reason, "INVALID_INPUT");
+    calls.length = 0;
+    boss.position = { x: 1e7 - 6000, y: 0, z: 0 };
+    assert.deepStrictEqual(seam.alignToGate(SYSTEM, BOSS, TO, o), { ok: true, gateId: 50000010, mode: "atGate" });
+    assert.deepStrictEqual(calls, []);
+
+    const loop = readSource("space/npc/npcBehaviorLoop.js");
+    const fn = loop.slice(loop.indexOf("function isNpcTargetedByPlayer("));
+    const body = fn.slice(0, fn.indexOf("\n}\n"));
+    assert.ok(body.includes("scene.getTargetersForEntity(entity)") && body.includes("getSortedPendingTargetLocks"),
+      "vendor lock check");
+    assert.ok(readSource("space/runtime/scene/targeting.js").includes("getSortedPendingTargetLocks(entity) {"));
+  });
+
+  test("BTA10: a cloaked pilot ship (module cloak or stargate jump cloak) is no distance threat, its lock still "
+    + "counts; vendor cloak fields", () => {
+    const bountyScene = require("../../lib/adapter/bountyScene");
+    const PILOT = 140000001;
+    const OTHER = 140000002;
+    const boss = { itemID: BOSS, kind: "ship", mode: "STOP", position: { x: 0, y: 0, z: 0 } };
+    const pilot = { itemID: PILOT, kind: "ship", position: { x: 40000, y: 0, z: 0 } };
+    const other = { itemID: OTHER, kind: "ship", position: { x: 0, y: 25000, z: 0 } };
+    const entities = new Map([[BOSS, boss], [PILOT, pilot], [OTHER, other]]);
+    const pending = new Map();
+    const scene = { staticEntities: [],
+      sessions: new Map([[1, { characterID: 90000001, _space: { shipID: PILOT } }],
+        [2, { characterID: 90000002, _space: { shipID: OTHER } }]]),
+      getShipEntityForSession: (s) => entities.get(s._space && s._space.shipID) || null,
+      getEntityByID: (id) => entities.get(id) || null,
+      getTargetersForEntity: () => [],
+      getSortedPendingTargetLocks: (e) => pending.get(e.itemID) || [] };
+    const npc = { getControllerByEntityID: (id) => (id === BOSS ? { lastAggressorID: 0 } : null),
+      issueManualOrder: () => ({ success: true }), wakeNpcController: () => ({ success: true }) };
+    const modules = { "space/runtime": { isSolarSystemSceneLoaded: (id) => id === SYSTEM,
+      scenes: new Map([[SYSTEM, scene]]) }, "space/npc/npcService": npc };
+    const seam = bountyScene.createBountyScene({ requireGame: (rel) => (modules[rel] ? { ok: true,
+      exports: modules[rel] } : { ok: false }) });
+    const threat = () => {
+      const s = seam.readAggression(SYSTEM, [BOSS]).ships[0];
+      return [s.targetedByPlayer, s.nearestPlayerMeters];
+    };
+    Object.assign(other, { isCloaked: 1, cloakMode: 1, cloaked: true });
+    assert.deepStrictEqual(threat(), [false, 40000], "a module cloak hides the nearer pilot");
+    Object.assign(pilot, { isCloaked: 2, cloakMode: 2, cloaked: true, stargateJumpCloak: true });
+    assert.deepStrictEqual(threat(), [false, null], "a stargate jump cloak hides the pilot");
+    pending.set(OTHER, [{ targetID: BOSS, completeAtMs: 1 }]);
+    assert.deepStrictEqual(threat(), [true, null], "a pending lock from a cloaked pilot still counts");
+    pending.clear();
+    Object.assign(pilot, { isCloaked: 0, cloakMode: 0, cloaked: false, stargateJumpCloak: false });
+    assert.deepStrictEqual(threat(), [false, 40000], "uncloaked again");
+    delete other.isCloaked;
+    delete other.cloakMode;
+    assert.deepStrictEqual(threat(), [false, 40000], "a bare cloaked flag counts");
+    delete other.cloaked;
+    assert.deepStrictEqual(threat(), [false, 25000], "no cloak fields: a visible pilot");
+
+    const cloak = readSource("space/runtime/shipCloak.js").replace(/\s+/g, " ");
+    assert.ok(cloak.includes("entity.isCloaked ?? entity.cloakMode ?? entity.cloaked"), "vendor cloak mode read");
+    const jump = cloak.slice(cloak.indexOf("function applyStargateJumpCloakState("));
+    assert.ok(jump.includes("entity.isCloaked = DESTINY_CLOAK_MODE_RESTORE;")
+      && jump.includes("entity.cloaked = true;"), "stargate jump cloak sets the cloak fields");
+    assert.ok(cloak.includes("const DESTINY_CLOAK_MODE_RESTORE = 2;"), "restore cloak mode");
+    const scloak = readSource("space/runtime/scene/cloaking.js").replace(/\s+/g, " ");
+    assert.ok(scloak.includes("entity.isCloaked = cloakMode;") && scloak.includes("entity.isCloaked = 0;"),
+      "module cloak sets and clears the cloak fields");
+  });
+
   test("BTA5 vendor facts: align order, syncNpcAlign, effects.JumpOut, destinationSolarSystemID "
     + "WARP_DISTANCE_TOO_CLOSE", () => {
     const loop = readSource("space/npc/npcBehaviorLoop.js");
@@ -275,5 +404,180 @@ module.exports = ({ test }) => {
     assert.ok(readSource("space/runtime/spaceRuntime/stargateJump.js").includes("\"effects.JumpOut\""), "JumpOut");
     assert.ok(readSource("space/runtime/staticSceneEntity.js").includes("destinationSolarSystemID"), "gate field");
     assert.ok(readSource("space/destiny/commands/warpCommands.js").includes("WARP_DISTANCE_TOO_CLOSE"), "too close");
+  });
+
+  test("BTA15: readCoverTargets orders the aggressor, then lockers and pending lockers by distance, deduplicated, "
+    + "capped, cloaked lockers counted; readAggression combat target fields; vendor facts", () => {
+    const bountyScene = require("../../lib/adapter/bountyScene");
+    const ESCORT = 9100000002;
+    const AGG = 140000009;
+    const NEAR = 140000001;
+    const FAR = 140000002;
+    const PEND = 140000003;
+    const ship = (itemID, x) => ({ itemID, kind: "ship", mode: "STOP", position: { x, y: 0, z: 0 } });
+    const boss = ship(BOSS, 0);
+    const escort = ship(ESCORT, 3000);
+    const entities = new Map([[BOSS, boss], [ESCORT, escort], [AGG, ship(AGG, 90000)], [NEAR, ship(NEAR, 8000)],
+      [FAR, ship(FAR, 40000)], [PEND, ship(PEND, 2000)]]);
+    const pilots = [AGG, NEAR, FAR, PEND];
+    const targeters = [FAR, NEAR, AGG, 9100000077];
+    const pending = new Map([[PEND, [{ targetID: BOSS, completeAtMs: 1 }]], [NEAR, [{ targetID: BOSS }]]]);
+    const controllers = new Map([[BOSS, { lastAggressorID: AGG }], [ESCORT, { currentTargetID: NEAR }]]);
+    const scene = { staticEntities: [],
+      sessions: new Map(pilots.map((id, i) => [i + 1, { characterID: 90000001 + i, _space: { shipID: id } }])),
+      getShipEntityForSession: (s) => entities.get(s._space && s._space.shipID) || null,
+      getEntityByID: (id) => entities.get(id) || null,
+      getTargetersForEntity: (e) => (e.itemID === BOSS ? targeters : []),
+      getSortedPendingTargetLocks: (e) => pending.get(e.itemID) || [] };
+    const npc = { getControllerByEntityID: (id) => controllers.get(id) || null,
+      issueManualOrder: () => ({ success: true }), wakeNpcController: () => ({ success: true }) };
+    const modules = { "space/runtime": { isSolarSystemSceneLoaded: (id) => id === SYSTEM,
+      scenes: new Map([[SYSTEM, scene]]) }, "space/npc/npcService": npc };
+    const seam = bountyScene.createBountyScene({ requireGame: (rel) => (modules[rel] ? { ok: true,
+      exports: modules[rel] } : { ok: false }) });
+    assert.ok(bountyScene.SEAM_METHODS.includes("readCoverTargets"));
+
+    assert.deepStrictEqual(seam.readCoverTargets(SYSTEM, BOSS, 16), { ok: true, targetIds: [AGG, NEAR, FAR, PEND] });
+    assert.deepStrictEqual(seam.readCoverTargets(SYSTEM, BOSS, 2), { ok: true, targetIds: [AGG, NEAR] });
+    Object.assign(entities.get(FAR), { isCloaked: 1, cloaked: true });
+    assert.deepStrictEqual(seam.readCoverTargets(SYSTEM, BOSS, 16).targetIds, [AGG, NEAR, FAR, PEND],
+      "a cloaked locker counts");
+    entities.delete(AGG);
+    assert.deepStrictEqual(seam.readCoverTargets(SYSTEM, BOSS, 16).targetIds, [NEAR, FAR, PEND],
+      "an aggressor outside the scene is skipped");
+    assert.deepStrictEqual(seam.readCoverTargets(SYSTEM, BOSS + 5, 3), { ok: false, reason: "GONE" });
+    for (const bad of [[0, BOSS, 3], [SYSTEM, 0, 3], [SYSTEM, BOSS, 0], [SYSTEM, BOSS, 17], [SYSTEM, BOSS, 1.5]]) {
+      assert.strictEqual(seam.readCoverTargets(...bad).reason, "INVALID_INPUT", JSON.stringify(bad));
+    }
+    assert.strictEqual(seam.readCoverTargets(SYSTEM + 1, BOSS, 3).reason, "SCENE_NOT_LOADED");
+
+    const combat = () => {
+      const s = seam.readAggression(SYSTEM, [ESCORT]).ships[0];
+      return [s.combatTargetId, s.combatTargetMeters];
+    };
+    assert.deepStrictEqual(combat(), [NEAR, 5000]);
+    controllers.get(ESCORT).currentTargetID = AGG;
+    assert.deepStrictEqual(combat(), [null, null], "a target outside the scene");
+    controllers.get(ESCORT).currentTargetID = 0;
+    assert.deepStrictEqual(combat(), [null, null], "no target");
+
+    const NAVY = 9100000050;
+    entities.set(AGG, ship(AGG, 90000));
+    entities.set(NAVY, ship(NAVY, 1000));
+    controllers.set(NAVY, { lastAggressorID: 0 });
+    const aggression = () => {
+      const s = seam.readAggression(SYSTEM, [BOSS]).ships[0];
+      return [s.aggressorId, s.npcAggressorId];
+    };
+    assert.deepStrictEqual(aggression(), [AGG, null], "a pilot aggressor as before");
+    controllers.get(BOSS).lastAggressorID = NAVY;
+    assert.deepStrictEqual(aggression(), [null, NAVY], "an NPC aggressor is never the bounty aggressor");
+    assert.ok(!seam.readCoverTargets(SYSTEM, BOSS, 16).targetIds.includes(NAVY), "no cover order on an NPC");
+    controllers.get(BOSS).lastAggressedAtMs = 4242;
+    assert.strictEqual(seam.readAggression(SYSTEM, [BOSS]).ships[0].aggressedAtMs, 4242);
+    controllers.delete(NAVY);
+    entities.delete(NAVY);
+    assert.deepStrictEqual(aggression(), [null, null], "a dead NPC aggressor is no pilot aggressor");
+    controllers.get(BOSS).lastAggressorID = AGG;
+    entities.delete(AGG);
+    assert.deepStrictEqual(aggression(), [null, null], "an aggressor ship gone from the scene");
+
+    const loop = readSource("space/npc/npcBehaviorLoop.js");
+    assert.ok(loop.includes("controller.currentTargetID = manualTargetID"), "manual target");
+    assert.ok(loop.includes("manualOrder.type === \"attack\""), "attack order");
+  });
+
+  test("BTA21: readAggression hpPermille from the damage module, scrambled from the scene, nearestPlayerId "
+    + "without cloaked pilots, a dead ship null x3; spawnGroup anchorGateTo; vendor facts", () => {
+    const bountyScene = require("../../lib/adapter/bountyScene");
+    const TO = 30002511;
+    const NEAR = 140000001;
+    const FAR = 140000002;
+    const belt = { kind: "asteroidBelt", itemID: 40000001, position: { x: 0, y: 0, z: 0 } };
+    const gate = { kind: "stargate", itemID: 50000010, destinationSolarSystemID: TO, radius: 5000,
+      position: { x: 1e7, y: 0, z: 0 } };
+    const boss = { itemID: BOSS, kind: "ship", mode: "STOP", position: { x: 0, y: 0, z: 0 },
+      max: { shield: 1000, armor: 1000, structure: 2000 }, cur: { shield: 0, armor: 500, structure: 2000 } };
+    const near = { itemID: NEAR, kind: "ship", position: { x: 9000, y: 0, z: 0 } };
+    const far = { itemID: FAR, kind: "ship", position: { x: 0, y: 30000, z: 0 } };
+    const entities = new Map([[BOSS, boss], [NEAR, near], [FAR, far]]);
+    const scrams = new Set();
+    let scramThrows = false;
+    const scene = { staticEntities: [belt, gate],
+      sessions: new Map([[1, { characterID: 90000001, _space: { shipID: NEAR } }],
+        [2, { characterID: 90000002, _space: { shipID: FAR } }]]),
+      getShipEntityForSession: (s) => entities.get(s._space && s._space.shipID) || null,
+      getEntityByID: (id) => entities.get(id) || null,
+      getTargetersForEntity: () => [],
+      getSortedPendingTargetLocks: () => [],
+      isShipWarpScrambled(entity) {
+        if (scramThrows) throw new Error("scram");
+        return scrams.has(entity.itemID);
+      } };
+    const damage = { getEntityMaxHealthLayers: (e) => e.max,
+      getEntityCurrentHealthLayers: (e, max) => (max === e.max ? e.cur : null) };
+    const npc = { getControllerByEntityID: () => ({ lastAggressorID: 0 }),
+      issueManualOrder: () => ({ success: true }), wakeNpcController: () => ({ success: true }) };
+    const modules = { "space/runtime": { isSolarSystemSceneLoaded: (id) => id === SYSTEM,
+      scenes: new Map([[SYSTEM, scene]]) }, "space/npc/npcService": npc, "space/combat/damage": damage };
+    let next = 8200000;
+    const spawn = { resolveProfiles: () => ({ ok: true, profiles: ["parity_guristas_frigate_1"] }),
+      spawnShip: () => ({ ok: true, entityId: (next += 1) }), publish: () => ({ ok: true }),
+      despawn: () => ({ ok: true }) };
+    const seam = bountyScene.createBountyScene({ requireGame: (rel) => (modules[rel] ? { ok: true,
+      exports: modules[rel] } : { ok: false }), getSpawn: () => spawn, getSpawnTools: () => ({ ok: false }) });
+    const read = () => {
+      const s = seam.readAggression(SYSTEM, [BOSS]).ships[0];
+      return [s.hpPermille, s.scrambled, s.nearestPlayerId];
+    };
+
+    assert.strictEqual(bountyScene.PATHS.damage, "space/combat/damage");
+    assert.strictEqual(bountyScene.FUNCTIONS.damage, undefined, "the damage module is optional");
+    assert.deepStrictEqual(read(), [625, false, NEAR], "(0 + 500 + 2000) / 4000");
+    scrams.add(BOSS);
+    assert.deepStrictEqual(read(), [625, true, NEAR]);
+    Object.assign(near, { isCloaked: 1, cloaked: true });
+    assert.deepStrictEqual(read(), [625, true, FAR], "a cloaked pilot is skipped");
+    far.position = { x: 9000, y: 0, z: 0 };
+    Object.assign(near, { isCloaked: 0, cloaked: false });
+    assert.deepStrictEqual(read()[2], NEAR, "a tie goes to the lower id");
+    boss.max = { shield: 0, armor: 0, structure: 0 };
+    assert.strictEqual(read()[0], null, "no max hit points");
+    boss.max = { shield: 1000, armor: 1000, structure: 2000 };
+    boss.cur = { shield: 1000, armor: 1000, structure: 2000 };
+    assert.strictEqual(read()[0], 1000);
+    damage.getEntityMaxHealthLayers = () => {
+      throw new Error("hp");
+    };
+    assert.strictEqual(read()[0], null, "a throwing module");
+    delete modules["space/combat/damage"];
+    assert.strictEqual(read()[0], null, "no damage module");
+    scramThrows = true;
+    assert.strictEqual(read()[1], null, "a throwing scram check");
+    delete scene.isShipWarpScrambled;
+    assert.strictEqual(read()[1], null, "no scram method");
+    const dead = seam.readAggression(SYSTEM, [BOSS + 1]).ships[0];
+    assert.deepStrictEqual([dead.alive, dead.hpPermille, dead.scrambled, dead.nearestPlayerId],
+      [false, null, null, null]);
+    scene.sessions = new Map();
+    assert.strictEqual(read()[2], null, "no pilot");
+
+    const spec = (anchor) => ({ systemId: SYSTEM, anchor, factionId: 500010, boss: { kind: "hull",
+      hullClass: "frigate" }, escorts: [], slimName: null, archetype: "RUNNER", seedKey: "bnt:1:1" });
+    const atGate = seam.spawnGroup(spec({ kind: "gateTo", systemId: TO, index: 0, gateFallback: true }));
+    assert.deepStrictEqual([atGate.ok, atGate.anchorGateTo], [true, TO]);
+    const indexed = seam.spawnGroup(spec({ kind: "gate", index: 0 }));
+    assert.deepStrictEqual([indexed.ok, indexed.anchorGateTo], [true, TO]);
+    const atBelt = seam.spawnGroup(spec({ kind: "belt", index: 0 }));
+    assert.deepStrictEqual([atBelt.ok, atBelt.anchorGateTo], [true, null]);
+    for (let id = 8200001; id <= next; id += 1) dormancyGuard.release(id);
+
+    const dmg = readSource("space/combat/damage.js");
+    const exported = dmg.slice(dmg.indexOf("module.exports = {"));
+    assert.ok(exported.includes("getEntityMaxHealthLayers,") && exported.includes("getEntityCurrentHealthLayers,"),
+      "damage exports");
+    assert.ok(dmg.includes("conditionState.shieldCharge"), "shield charge read");
+    assert.ok(readSource("space/runtime/scene/pilotCommands.js").includes("isShipWarpScrambled(entity) {"),
+      "scene scram check");
   });
 };

@@ -114,7 +114,157 @@ function stowRig(stacks) {
   return w;
 }
 
+function cacheRig(extra = {}, versions = true) {
+  const w = world();
+  w.clock = 1000;
+  w.itemVer = 1;
+  w.skillVer = 1;
+  w.calls = { rs: 0, list: 0 };
+  const rs = w.deps.buildShipResourceState;
+  const list = w.deps.listContainerItems;
+  w.deps.buildShipResourceState = (...args) => {
+    w.calls.rs += 1;
+    return rs(...args);
+  };
+  w.deps.listContainerItems = (...args) => {
+    w.calls.list += 1;
+    return list(...args);
+  };
+  if (versions) {
+    w.deps.getItemMutationVersion = () => w.itemVer;
+    w.deps.getSkillMutationVersion = () => w.skillVer;
+  }
+  w.access = createCargoAccess({ deps: w.deps, config: config(extra), now: () => w.clock });
+  w.list = (host = HOST, first) => w.access.listBayCargo(OWNER, host, first);
+  w.counters = () => w.access.stats().counters;
+  return w;
+}
+
+const DEPLOYED = 505;
+const HI_SLOT = 27;
+function collectRig(extra = {}) {
+  const w = world();
+  w.clock = 1000;
+  w.rs.set(HOST, { oreHold: 1000, cargoCapacity: 100, fleet: 2000 });
+  w.items.set(601, stack(601, BARGE, ORE_HOLD, ORE, 100));
+  w.items.set(DEPLOYED, { ...w.items.get(HAULER), itemID: DEPLOYED, itemName: "Hulk D" });
+  for (const s of [stack(610, BARGE, CARGO, MODULE, 2), stack(611, BARGE, CARGO, MODULE, 1, { ownerID: STRANGER }),
+    stack(612, BARGE, DRONE_BAY, MODULE, 5), stack(613, BARGE, HI_SLOT, MODULE, 1, { singleton: 1 }),
+    stack(620, HAULER, CARGO, MODULE, 30), stack(630, FOREIGN, CARGO, MODULE, 4, { ownerID: STRANGER }),
+    stack(650, DEPLOYED, CARGO, MODULE, 3)]) {
+    w.items.set(s.itemID, s);
+  }
+  w.access = createCargoAccess({ deps: w.deps, config: config(extra), now: () => w.clock });
+  w.collect = (opts) => w.access.collectToHost({ ownerCharacterId: OWNER, hostShipId: HOST, maxMoves: 50,
+    budgetMs: 1000, skipShip: (id) => (id === DEPLOYED ? "ALREADY_DEPLOYED" : null), ...opts });
+  return w;
+}
+
+function deepFreeze(value) {
+  if (value && typeof value === "object") {
+    for (const v of Object.values(value)) deepFreeze(v);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 module.exports = ({ test }) => {
+  test("CC1 cargo list cache: a second list with the same versions makes no vendor call and returns the same "
+    + "view; the window channel only reads it; the counters reach the telemetry line", () => {
+    const w = cacheRig({ cargoListCacheMaxAgeMs: 5000 });
+    const first = w.list();
+    const calls = { ...w.calls };
+    assert.ok(calls.rs > 0 && calls.list > 0);
+    const again = w.list();
+    assert.deepStrictEqual(w.calls, calls, "no buildShipResourceState or listContainerItems on a hit");
+    assert.deepStrictEqual(again, first);
+    assert.strictEqual(again, first);
+    assert.deepStrictEqual(w.counters(), { "cargo.cache.miss.empty": 1, "cargo.cache.hit": 1 });
+    const { formatTelemetry } = require("../../lib/core/telemetry");
+    assert.ok(formatTelemetry({ cargo: w.access.stats() }).includes(" cargo.cache.hit=1"));
+
+    const { createClientWindowChannel } = require("../../lib/channels/clientWindow");
+    deepFreeze(first);
+    const core = { cargoOn: true, cargoOf: () => first, moveCargo: () => ({ ok: false, reason: "X", results: [] }),
+      listWing: () => ({ ships: [] }), onWingChanged: () => () => {}, SUPPORTED_VERBS: [] };
+    const channel = createClientWindowChannel({ core, config: config(), clock: { now: () => 1 },
+      timers: { setTimeout: () => ({ unref() {} }), clearTimeout() {} }, notify: () => ({ ok: true }),
+      log: { log() {}, debug() {} } });
+    const out = channel.getCargo(OWNER);
+    assert.deepStrictEqual([out.ok, out.result.ok, out.result.ships.length], [true, true, 3]);
+  });
+
+  test("CC2 cargo list cache misses: item version, host, age; the move list with a first ship never "
+    + "reads or writes the cache; moveCargo and unloadForStow drop the owner's entry, a refusal too", () => {
+    const w = cacheRig({ cargoListCacheMaxAgeMs: 5000 });
+    w.list();
+    w.itemVer += 1;
+    w.list();
+    w.skillVer += 1;
+    w.list();
+    assert.strictEqual(w.list(HAULER).hostShipId, HAULER);
+    w.list();
+    w.clock += 5000;
+    w.list();
+    assert.deepStrictEqual(w.counters(), { "cargo.cache.miss.empty": 1, "cargo.cache.miss.version": 2,
+      "cargo.cache.miss.host": 2, "cargo.cache.miss.age": 1 });
+    const calls = w.calls.rs;
+    assert.strictEqual(w.list(HOST, BARGE).ships[0].shipItemId, HOST);
+    assert.ok(w.calls.rs > calls, "a first ship = a fresh list");
+    w.list();
+    assert.strictEqual(w.counters()["cargo.cache.hit"], 1, "the first-ship list left the entry as it was");
+
+    assert.strictEqual(move(w, { itemId: 603, toLocationId: BARGE }).reason, "NOT_OWNER");
+    w.list();
+    assert.strictEqual(w.counters()["cargo.cache.miss.empty"], 2);
+    assert.strictEqual(w.access.unloadForStow({ ownerCharacterId: OWNER, hostShipId: HOST, shipItemId: 999 }).reason,
+      "UNAVAILABLE");
+    w.list();
+    assert.strictEqual(w.counters()["cargo.cache.miss.empty"], 3);
+  });
+
+  test("CC3 caches off by default and without the vendor version readers: the vendor calls per list as "
+    + "before and no cache counter", () => {
+    const off = cacheRig();
+    off.list();
+    const once = { ...off.calls };
+    off.list();
+    assert.deepStrictEqual(off.calls, { rs: once.rs * 2, list: once.list * 2 });
+    assert.strictEqual(once.rs, 3);
+    assert.deepStrictEqual(off.counters(), {});
+
+    const bare = cacheRig({ cargoListCacheMaxAgeMs: 5000 }, false);
+    bare.list();
+    bare.list();
+    assert.deepStrictEqual(bare.calls, { rs: once.rs * 2, list: once.list * 2 });
+    assert.deepStrictEqual(bare.counters(), {});
+
+    const capOnly = cacheRig({ cargoListCacheMaxAgeMs: 5000, cargoCapacityCacheMs: 60000 }, false);
+    capOnly.list();
+    capOnly.list();
+    assert.deepStrictEqual(capOnly.calls, { rs: once.rs, list: once.list * 2 }, "capacities by TTL only");
+    assert.deepStrictEqual(capOnly.counters(), { "cargo.cap.miss": 3, "cargo.cap.hit": 3 });
+  });
+
+  test("CC4 capacity cache: the second list skips buildShipResourceState but still lists the holds; "
+    + "another type, a skill change or the TTL recompute", () => {
+    const w = cacheRig({ cargoCapacityCacheMs: 60000 });
+    const first = w.list();
+    const once = { ...w.calls };
+    assert.deepStrictEqual(w.list(), first);
+    assert.deepStrictEqual(w.calls, { rs: once.rs, list: once.list * 2 });
+    w.items.set(BARGE, { ...w.items.get(BARGE), typeID: 22546 });
+    w.list();
+    assert.strictEqual(w.calls.rs, once.rs + 1, "only the ship with another type");
+    w.skillVer += 1;
+    w.list();
+    assert.strictEqual(w.calls.rs, once.rs * 2 + 1);
+    w.clock += 60000;
+    w.list();
+    assert.strictEqual(w.calls.rs, once.rs * 3 + 1);
+    assert.deepStrictEqual(w.counters(), { "cargo.cap.miss": 10, "cargo.cap.hit": 5 });
+  });
+
   test("CG1 list: the host (mining, cargo, Fleet Hangar) and the owner's ships in its "
     + "SMB (never a stranger's ship or a stranger's stack); move: ore of a barge -> the host's ore hold, what fits, "
     + "the rest stays (a part = a new stack), one emit; back by toFlag; nothing doubled or lost; refusals; a failed "
@@ -270,5 +420,62 @@ module.exports = ({ test }) => {
     const clean = stowRig([stack(803, SPACE_SHIP, CARGO, MODULE, 10)]);
     assert.deepStrictEqual([clean.unload({ isLocked: () => true }).ok, clean.moves.length], [true, 0],
       "no blocking cargo = the stow as before, the lock not asked");
+  });
+
+  test("CA-C1 collectToHost: ore to the host ore hold, modules to cargo, the overflow to the Fleet Hangar; "
+    + "a stranger's ship and a skipped ship listed, a stranger's stack counted, drones and fitting untouched, "
+    + "one emit, the list cache dropped", () => {
+    const w = collectRig({ cargoListCacheMaxAgeMs: 60000 });
+    w.deps.getItemMutationVersion = () => 1;
+    w.deps.getSkillMutationVersion = () => 1;
+    w.access.listBayCargo(OWNER, HOST);
+    const out = w.collect();
+    assert.deepStrictEqual(w.moves, [[601, HOST, ORE_HOLD, null], [610, HOST, CARGO, null],
+      [620, HOST, CARGO, 16], [620, HOST, FLEET, null]]);
+    assert.deepStrictEqual([out.ok, out.movedStacks, out.movedQty, out.movedM3, out.stop, out.pendingStacks],
+      [true, 3, 132, 1160, null, 0]);
+    assert.deepStrictEqual(out.left, { NO_ROOM: { stacks: 0, m3: 0 }, TYPE_NOT_ALLOWED: { stacks: 0, m3: 0 },
+      NOT_OWNER: { stacks: 1 }, MOVE_FAILED: { stacks: 0 } });
+    assert.deepStrictEqual(out.ships.map((s) => [s.shipItemId, s.movedStacks, s.movedM3, s.skipped]),
+      [[BARGE, 2, 1010, null], [HAULER, 1, 150, null], [FOREIGN, 0, 0, "NOT_OWNER"],
+        [DEPLOYED, 0, 0, "ALREADY_DEPLOYED"]]);
+    assert.deepStrictEqual([w.at(HOST, ORE_HOLD), w.at(HOST, FLEET), w.at(DEPLOYED, CARGO), w.at(BARGE, DRONE_BAY),
+      w.at(BARGE, HI_SLOT), w.items.get(611).locationID, w.items.get(630).locationID], [100, 14, 3, 5, 1, BARGE,
+      FOREIGN]);
+    assert.deepStrictEqual(w.emits, [[OWNER, 4]]);
+    w.access.listBayCargo(OWNER, HOST);
+    assert.strictEqual(w.access.stats().counters["cargo.cache.miss.empty"], 2, "collect drops the list cache");
+  });
+
+  test("CA-C2 collectToHost limits: LIMIT with the pending stacks and a second run takes the rest once; BUDGET "
+    + "after the first move; HOST_FULL with NO_ROOM m3; a locked host -> LOST_UNSETTLED", () => {
+    const w = collectRig();
+    const first = w.collect({ maxMoves: 2 });
+    assert.deepStrictEqual([first.movedStacks, first.stop, first.pendingStacks], [2, "LIMIT", 1]);
+    const second = w.collect({ maxMoves: 2 });
+    assert.deepStrictEqual([second.movedStacks, second.stop, second.pendingStacks], [1, null, 0]);
+    assert.deepStrictEqual(w.moves.map((m) => m[0]), [601, 610, 620, 620], "each stack moved once");
+    assert.deepStrictEqual([w.at(HOST, CARGO), w.at(HOST, FLEET), w.at(HAULER, CARGO)], [2 + 2 + 16, 14, 0]);
+    assert.strictEqual(w.collect({ maxMoves: 2 }).movedStacks, 0, "nothing left");
+
+    const slow = collectRig();
+    const real = slow.deps.moveItemToLocation;
+    slow.deps.moveItemToLocation = (...args) => {
+      slow.clock += 50;
+      return real(...args);
+    };
+    const budget = slow.collect({ budgetMs: 20 });
+    assert.deepStrictEqual([budget.movedStacks, budget.stop, budget.pendingStacks, slow.moves.length],
+      [1, "BUDGET", 2, 1]);
+
+    const full = collectRig();
+    full.rs.set(HOST, { oreHold: 0, cargoCapacity: 10, fleet: 0 });
+    const stuck = full.collect();
+    assert.deepStrictEqual([stuck.movedStacks, stuck.stop, stuck.pendingStacks, stuck.left.NO_ROOM, full.moves.length],
+      [0, "HOST_FULL", 2, { stacks: 1, m3: 1000 }, 0]);
+
+    const locked = collectRig();
+    assert.deepStrictEqual(locked.collect({ isLocked: (id) => id === HOST }), { ok: false, reason: "LOST_UNSETTLED" });
+    assert.strictEqual(locked.moves.length, 0);
   });
 };

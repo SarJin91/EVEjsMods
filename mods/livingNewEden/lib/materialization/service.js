@@ -1284,6 +1284,7 @@ function createMaterializationService(deps) {
     if (presenceStep) presenceStep.stop();
     if (patrol) patrol.stop();
     if (sentryStep) sentryStep.stop();
+    if (hunt && typeof hunt.releaseHostility === "function") hunt.releaseHostility();
   }
 
   function liveLossesByFleet() {

@@ -6,11 +6,13 @@ const { performance } = require("node:perf_hooks");
 const { createRateLimiter, WINDOW_MS } = require("../../frontChat/rateLimit");
 const S = require("./schema");
 const W = require("./wire");
-const { LAYER_IDS } = require("./marks");
+const { LAYER_IDS, LAYER_BIT } = require("./marks");
 const { factionRgb } = require("./colors");
 const { indexStatic, buildRegionScope, buildGalaxyScope, buildState } = require("./builder");
 const { createSources, STATE_ID } = require("./sources");
 const { createCorpMarks, mergeCorpMarks } = require("./corpMarks");
+const { createBountySightings, bountyCountsOf, mergeBountyMarks } = require("./bountyMarks");
+const { jumpsFrom, wantedAnswer } = require("./wanted");
 
 const CLIENT_SOURCE = path.join(__dirname, "..", "..", "..", "client", "mapProbe.py");
 const MAP_SOURCE = path.join(__dirname, "..", "..", "..", "client", "map.py");
@@ -47,8 +49,13 @@ function createGetMap(deps) {
   const corpMarks = createCorpMarks({ getListeningPosts: () => ctx.listeningPosts || null, clock, bump,
     refreshMs: settings.windowCorpMarksRefreshMs, maxTracked: settings.windowMaxTrackedCharacters });
   const lpMaxMarkers = deps.lpMaxMarkers;
+  const bountyOn = settings.windowBountyEnabled === true;
   const ui = Object.freeze({ pollMs: settings.windowPollMs, cacheRegions: settings.windowClientCacheRegions,
-    maxLabels: settings.windowMaxLabels });
+    maxLabels: settings.windowMaxLabels, ...(bountyOn ? { bounty: 1 } : {}) });
+  const wantedUi = Object.freeze({ pollMs: settings.windowPollMs });
+  let wantedLimiter = mapLimiter(settings);
+  const sightings = createBountySightings({ getBounty: () => ctx.bounty || null, clock, bump,
+    refreshMs: settings.windowBountyRefreshMs, areaMax: settings.windowBountyAreaMaxSystems });
 
   function refuse(reason, retryMs) {
     if (reason === "RATE_LIMIT") bump("mapRateLimited");
@@ -97,6 +104,19 @@ function createGetMap(deps) {
     return { view, st: W.keyOf([st, "lp", JSON.stringify(merged.added)]) };
   }
 
+  function withBountyMarks(scope, id, entry, out) {
+    const read = sightings.read();
+    if (!read.ok) return out;
+    const got = bountyCountsOf(read.rows, { scope, id, ids: entry.static.ids, nodeOf: entry.nodeOf });
+    const merged = mergeBountyMarks(out.view, got, { maxMarkers: settings.windowMaxMarkers,
+      bountyMaxMarkers: settings.windowBountyMaxMarkers });
+    if (merged.added.length === 0 && merged.bz === 0) return out;
+    bump("mapBountyMerged");
+    const view = { static: out.view.static, state: merged.state,
+      trunc: { sys: out.view.trunc.sys, mk: merged.truncMk } };
+    return { view, st: W.keyOf([out.st, "bh", JSON.stringify(merged.added), merged.bz]) };
+  }
+
   function getMap(req) {
     try {
       if (settings.windowEnabled !== true || deps.isStopped()) return refuse("DISABLED");
@@ -105,6 +125,8 @@ function createGetMap(deps) {
         || typeof args[3] !== "string" || typeof args[4] !== "string") {
         return refuse("BAD_ARGS");
       }
+      const mask = args.length > 5 ? args[5] : 0;
+      if (!Number.isSafeInteger(mask) || mask < 0) return refuse("BAD_ARGS");
       const characterId = req.characterId;
       if (!Number.isSafeInteger(characterId) || characterId <= 0) return refuse("NO_CHARACTER");
       const taken = limiter.take(characterId, clock.now());
@@ -170,7 +192,8 @@ function createGetMap(deps) {
         if (entry.trunc.mk > 0) bump("mapTruncMk");
         remember(cacheKey, entry);
       }
-      const out = withCorpMarks(req, scope, id, entry, st);
+      const lp = withCorpMarks(req, scope, id, entry, st);
+      const out = bountyOn && (mask & LAYER_BIT.bounty) ? withBountyMarks(scope, id, entry, lp) : lp;
       const at = Math.floor(clock.now() / MS_PER_S);
       const answer = W.toAnswer({ scope, id, at, sk, st: out.st, ui, ...out.view },
         { knownStatic: args[3], knownState: args[4] });
@@ -186,15 +209,57 @@ function createGetMap(deps) {
     }
   }
 
+  function refuseWanted(reason, retryMs) {
+    bump("wantedRefused");
+    return W.refusal(reason, retryMs);
+  }
+
+  function distancesOf(systemId) {
+    const staticRead = sources.read(STATIC_ID);
+    if (!staticRead.ok) return null;
+    const index = indexOf(staticRead);
+    const gi = index.idIndex.get(systemId);
+    return gi === undefined ? null : jumpsFrom(index, gi, settings.windowBountyNearJumps);
+  }
+
+  function getWanted(req) {
+    try {
+      if (settings.windowEnabled !== true || !bountyOn || deps.isStopped()) return refuseWanted("DISABLED");
+      const args = req && req.badArgs !== true && Array.isArray(req.args) ? req.args : null;
+      if (!args || args[0] !== S.PROTO || typeof args[1] !== "string") return refuseWanted("BAD_ARGS");
+      const characterId = req.characterId;
+      if (!Number.isSafeInteger(characterId) || characterId <= 0) return refuseWanted("NO_CHARACTER");
+      const taken = wantedLimiter.take(characterId, clock.now());
+      if (!taken.ok) return refuseWanted("RATE_LIMIT", Number.isSafeInteger(taken.waitMs) ? taken.waitMs : 0);
+      if (!admitted()) return refuseWanted("BUSY", settings.windowMinIntervalMs);
+      const bounty = ctx.bounty;
+      if (!bounty || typeof bounty.listWantedTab !== "function") return refuseWanted("DISABLED");
+      const res = bounty.listWantedTab({ now: clock.now(), distances: distancesOf(req.systemId),
+        topRows: settings.windowBountyTopRows });
+      if (!res || res.ok !== true) return refuseWanted(String((res && res.reason) || "NO_RESULT"));
+      const answer = wantedAnswer(res, args[1], Math.floor(clock.now() / MS_PER_S), wantedUi);
+      bump("wantedReads");
+      if (!("s" in answer)) bump("wantedUnchanged");
+      return answer;
+    } catch (err) {
+      bump("errors");
+      deps.log(`map GetWanted failed - ${messageOf(err)}`);
+      return W.refusal(UNAVAILABLE);
+    }
+  }
+
   function clear() {
     sources.clear();
     cache.clear();
     corpMarks.clear();
+    sightings.clear();
     indexMemo = null;
     limiter = mapLimiter(settings);
+    wantedLimiter = mapLimiter(settings);
   }
 
-  return { getMap, clear, status: () => ({ enabled: settings.windowEnabled === true, cached: cache.size }) };
+  return { getMap, getWanted, clear,
+    status: () => ({ enabled: settings.windowEnabled === true, cached: cache.size }) };
 }
 
 function createMapWindow(deps) {
@@ -349,7 +414,7 @@ function createMapWindow(deps) {
   let svcStatus = "off";
   try {
     const registered = adapter.registerMapClientService(deps.world || null, { name: S.SERVICE_NAME,
-      handlers: { Report: report, GetMap: mapReader.getMap }, log: (line) => log(line), detachedReason: UNAVAILABLE });
+      handlers: { Report: report, GetMap: mapReader.getMap, GetWanted: mapReader.getWanted }, log: (line) => log(line), detachedReason: UNAVAILABLE });
     if (registered && registered.ok === true) {
       service = registered;
       svcStatus = "ok";

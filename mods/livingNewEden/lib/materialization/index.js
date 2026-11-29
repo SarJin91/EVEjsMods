@@ -163,6 +163,7 @@ function startMaterialization(deps) {
       getOccupation: deps.getOccupation,
       getNotices: deps.getNotices,
       getOfficerSpawns: deps.getOfficerSpawns,
+      getNpcHostility: deps.getNpcHostility,
       isFactionEnemy: typeof deps.isFactionEnemy === "function" ? deps.isFactionEnemy : null,
       readStanding: typeof adapter.readCharacterStanding === "function"
         ? (characterId, factionId) => adapter.readCharacterStanding(characterId, factionId) : null,

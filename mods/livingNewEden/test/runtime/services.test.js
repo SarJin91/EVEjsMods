@@ -443,6 +443,10 @@ module.exports = ({ test, skip }) => {
           "disabled",
           "disabled",
           "disabled",
+          "disabled",
+          "disabled",
+          "disabled",
+          "disabled",
           "running"], reason);
       const refusals = logger.lines.filter((l) => l.startsWith("services not started - "));
       assert.strictEqual(refusals.length, 1, logger.lines.join("\n"));
@@ -647,6 +651,32 @@ module.exports = ({ test, skip }) => {
     const leftover = { beltNavy: {} };
     def.onUnavailable(leftover, "dependency_disabled:world");
     assert.strictEqual(leftover.beltNavy, null);
+  });
+
+  test("PW7 the corpMemory definition wires the registry readers only with corpMemory.registryEnabled", () => {
+    const seen = [];
+    const def = buildDefaultServiceDefs({ startCorpMemory: (deps) => {
+      seen.push(deps.readers);
+      return { ok: false, reason: "TEST_STOP" };
+    } }).find((d) => d.name === "corpMemory");
+    const calls = { chainOf: [], presented: [] };
+    const ctxOf = (registryEnabled) => ({ config: { corpMemory: { registryEnabled } }, clock: { now: () => 0 },
+      affiliation: { chainOf: (ref) => {
+        calls.chainOf.push(ref);
+        return { ok: true, found: false };
+      } },
+      highsecLife: { trafficPresentedOf: (id) => {
+        calls.presented.push(id);
+        return { ok: true, name: "Shown" };
+      } } });
+    def.start(ctxOf(true), { logger: { log() {} } });
+    const readers = seen[0];
+    assert.ok(readers, "readers handed over");
+    assert.deepStrictEqual(readers.chainOfCorp(98000123), { ok: true, found: false });
+    assert.deepStrictEqual(readers.presentedOf(555), { ok: true, name: "Shown" });
+    assert.deepStrictEqual(calls, { chainOf: [{ evejsCorporationId: 98000123 }], presented: [555] });
+    def.start(ctxOf(false), { logger: { log() {} } });
+    assert.strictEqual(seen[1], null);
   });
 
   test("SV2 the siege, invasions and sovProjection definitions hand ctx.views to their starters", () => {

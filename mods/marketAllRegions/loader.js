@@ -6,7 +6,7 @@ const path = require("node:path");
 const { AsyncLocalStorage } = require("node:async_hooks");
 const { isMainThread } = require("node:worker_threads");
 
-const MOD_VERSION = "1.0.0";
+const MOD_VERSION = "1.0.1";
 const MOD_DIR = __dirname;
 const RUNTIME_ROOT = path.resolve(MOD_DIR, "../..");
 const LOG_PREFIX = "[marketAllRegions]";
@@ -124,6 +124,24 @@ function applyToExports({ proxyExports, daemonExports, worldData, config, now, l
   return { applied: daemon.ok && proxy.ok, reason: daemon.ok && proxy.ok ? undefined : (daemon.reason || proxy.reason), runtime };
 }
 
+function createRequestMemo() {
+  const byParent = new WeakMap();
+  return {
+    get(parent, request) {
+      const byRequest = byParent.get(parent);
+      return byRequest === undefined ? undefined : byRequest.get(request);
+    },
+    set(parent, request, value) {
+      let byRequest = byParent.get(parent);
+      if (byRequest === undefined) {
+        byRequest = new Map();
+        byParent.set(parent, byRequest);
+      }
+      byRequest.set(request, value);
+    },
+  };
+}
+
 function installModuleHook(runtime, runtimeRoot) {
   const targets = new Map(
     Object.entries(TARGETS).map(([kind, relative]) => [
@@ -133,6 +151,7 @@ function installModuleHook(runtime, runtimeRoot) {
   );
   const pending = new Set(Object.keys(TARGETS));
   const identities = new Map();
+  const memo = createRequestMemo();
 
   function apply(kind, exports) {
     const result = kind === "proxy" ? runtime.applyProxy(exports) : runtime.applyDaemon(exports);
@@ -154,10 +173,20 @@ function installModuleHook(runtime, runtimeRoot) {
     const exports = previousLoad.apply(this, arguments);
     if (pending.size === 0 || runtime.state.inert) return exports;
     try {
-      if (typeof request !== "string" || Module.isBuiltin(request)) return exports;
+      if (typeof request !== "string") return exports;
+      const memoOk = parent !== null && typeof parent === "object" && !isMain;
+      if (memoOk && memo.get(parent, request) === null) return exports;
+      if (Module.isBuiltin(request)) {
+        if (memoOk) memo.set(parent, request, null);
+        return exports;
+      }
       const filename = Module._resolveFilename(request, parent, isMain);
       const kind = kindOf(filename);
-      if (kind && pending.has(kind)) apply(kind, exports);
+      if (!kind) {
+        if (memoOk) memo.set(parent, request, null);
+        return exports;
+      }
+      if (pending.has(kind)) apply(kind, exports);
     } catch (error) {
       logError(`hook error on ${String(request)} - ignored`, error);
     }

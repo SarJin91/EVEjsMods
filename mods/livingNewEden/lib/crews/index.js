@@ -6,7 +6,7 @@ const { PRESENT_STATES } = require("../localPilots/schema");
 const { FLEET_STATES, DESTROYED_STATE } = require("../fleets/schema");
 const { stableJson } = require("../util/fingerprint");
 const { seatKey, crewTargets } = require("./plan");
-const { buildCrewPool, emptyCrewPool } = require("./pool");
+const { buildCrewPool, buildRegistryCrewPool, emptyCrewPool } = require("./pool");
 const { createCrewRepository } = require("./repository");
 const { createReconciler } = require("./reconcile");
 const { createCrewsConsequence } = require("./consequence");
@@ -122,8 +122,24 @@ function startCrews(deps) {
       if (pool.version !== 0) pool = emptyCrewPool();
       return;
     }
-    if (cand.version === pool.version) return;
-    pool = buildCrewPool(cand.candidates, maxPool, cand.version);
+    const aff = S.registryPool === true ? registryOf() : null;
+    const want = aff ? "registry" : "legacy";
+    const rv = aff && typeof aff.revision === "function" ? (aff.revision() || {}).characters || 0 : 0;
+    if (cand.version === pool.version && pool.source === want && (!aff || pool.registryRevision === rv)) return;
+    pool = aff
+      ? buildRegistryCrewPool(cand.candidates, maxPool, cand.version, (id) => aff.chainOf({ characterId: id }), rv)
+      : buildCrewPool(cand.candidates, maxPool, cand.version);
+  }
+
+  function registryOf() {
+    try {
+      const aff = ctx.affiliation;
+      if (!aff || typeof aff.importReady !== "function" || typeof aff.chainOf !== "function") return null;
+      const ready = aff.importReady();
+      return ready && ready.virtualCorps === true ? aff : null;
+    } catch (_err) {
+      return null;
+    }
   }
 
   const repo = createCrewRepository();
@@ -516,6 +532,7 @@ function startCrews(deps) {
 
   function getStatus() {
     return { state, lastPass, poolVersion: pool.version, poolReady: pool.ready, poolCharacters: pool.info.size,
+      poolSource: pool.source, poolRegistryHits: pool.hits || 0, poolRegistryMisses: pool.misses || 0,
       requested: requested.size, ...counters };
   }
 

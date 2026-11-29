@@ -390,17 +390,39 @@ const PATCHERS = new Map([
   ...(settings.salvageCopyFix ? [[path.normalize(TARGETS.salvageCustody), patchSalvageCustody]] : []),
 ]);
 
+function createRequestMemo() {
+  const byParent = new WeakMap();
+  return {
+    get(parent, request) {
+      const byRequest = byParent.get(parent);
+      return byRequest === undefined ? undefined : byRequest.get(request);
+    },
+    set(parent, request, value) {
+      let byRequest = byParent.get(parent);
+      if (byRequest === undefined) {
+        byRequest = new Map();
+        byParent.set(parent, byRequest);
+      }
+      byRequest.set(request, value);
+    },
+  };
+}
+
 function install() {
   if (global.__blueprintDropsInstalled) return;
   global.__blueprintDropsInstalled = true;
   const patched = new Set();
+  const memo = createRequestMemo();
   const origLoad = Module._load;
   Module._load = function blueprintDropsLoad(request, parent, isMain) {
     const exp = origLoad.apply(this, arguments);
     if (patched.size < PATCHERS.size) {
+      const memoOk = typeof request === "string" && parent !== null && typeof parent === "object" && !isMain;
+      if (memoOk && memo.get(parent, request) === null) return exp;
       let filename = null;
       try { filename = path.normalize(Module._resolveFilename(request, parent, isMain)); } catch (_error) {}
       const patcher = filename && PATCHERS.get(filename);
+      if (filename && !patcher && memoOk) memo.set(parent, request, null);
       if (patcher && !patched.has(filename)) {
         patched.add(filename);
         try {

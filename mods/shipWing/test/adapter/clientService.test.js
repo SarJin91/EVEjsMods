@@ -182,6 +182,53 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual([plain(service.callMethod("GetCargo", [], session)).reason], ["INTERNAL"]);
   });
 
+  test("CS-CC Handle_CollectCargo only with core.collectOn; GetCargo carries collect/collectConfirmMs; "
+    + "CollectCargo(None) -> core.collectCargo, the counts on the wire; typeText not a string -> BAD_ARGS", () => {
+    const session = { characterID: CHAR };
+    const cargoCore = (collectOn) => {
+      const core = fakeCore();
+      core.cargoOn = true;
+      core.cargoOf = () => ({ ok: true, hostShipId: 1000000400, truncated: 0, ships: [] });
+      core.moveCargo = () => ({ ok: false, reason: "NO_ROOM", skipped: 0, results: [] });
+      if (collectOn) core.collectOn = true;
+      return core;
+    };
+    const channelWith = (core) => createClientWindowChannel({ core, notify: () => ({ ok: true }),
+      timers: { setTimeout() {}, clearTimeout() {} }, config: { clientWindowStateMinIntervalMs: 1000,
+        clientWindowMaxCommandsPerSecond: 50, clientWindowMaxShipsPerCommand: 20,
+        clientWindowReportMinIntervalMs: 60000, cargoCollectConfirmMs: 4000 } });
+    const handlers = (core) => Object.getOwnPropertyNames(createShipWingServiceClass(FakeBaseService,
+      channelWith(core)).prototype).filter((n) => n.includes("Cargo")).sort();
+    const off = cargoCore(false);
+    off.collectCargo = () => ({ ok: true });
+    assert.deepStrictEqual(handlers(off), ["Handle_GetCargo", "Handle_MoveCargo"]);
+    const offList = plain(new (createShipWingServiceClass(FakeBaseService, channelWith(off)))()
+      .callMethod("GetCargo", [], session));
+    assert.ok(!("collect" in offList) && !("collectConfirmMs" in offList), "flag off: the list as before");
+
+    const core = cargoCore(true);
+    const calls = [];
+    core.collectCargo = (charId, input) => {
+      calls.push([charId, input]);
+      return { ok: true, reason: null, movedStacks: 3, movedQty: 30, movedM3: 1160.4, stop: "LIMIT", pendingStacks: 2,
+        left: { NO_ROOM: { stacks: 1, m3: 5 }, TYPE_NOT_ALLOWED: { stacks: 0, m3: 0 }, NOT_OWNER: { stacks: 4 },
+          MOVE_FAILED: { stacks: 0 } },
+        ships: [{ shipItemId: 501, skipped: null }, { shipItemId: 502, skipped: "ALREADY_DEPLOYED" }] };
+    };
+    assert.deepStrictEqual(handlers(core), ["Handle_CollectCargo", "Handle_GetCargo", "Handle_MoveCargo"]);
+    const service = new (createShipWingServiceClass(FakeBaseService, channelWith(core)))();
+    const list = plain(service.callMethod("GetCargo", [], session));
+    assert.deepStrictEqual([list.collect, list.collectConfirmMs], [true, 4000]);
+    const out = plain(service.callMethod("CollectCargo", [null], session));
+    assert.deepStrictEqual(out, { v: 2, ok: true, reason: null, movedStacks: 3, movedQty: 30, movedM3: 1160,
+      stop: "LIMIT", pendingStacks: 2, skippedShips: 1, noRoom: 1, notOwner: 4, typeNotAllowed: 0, moveFailed: 0 });
+    assert.deepStrictEqual(calls, [[CHAR, { typeText: null }]]);
+    const bad = plain(service.callMethod("CollectCargo", [5], session));
+    assert.deepStrictEqual([bad.ok, bad.reason, calls.length], [false, "BAD_ARGS", 1]);
+    core.collectCargo = () => { throw new Error("x"); };
+    assert.strictEqual(plain(service.callMethod("CollectCargo", [], session)).reason, "INTERNAL");
+  });
+
   test("CS2 registration on world.serviceManager: ok, then SERVICE_NAME_TAKEN without overwrite "
     + "no probe / no manager -> refusal", () => {
     const manager = fakeManager();

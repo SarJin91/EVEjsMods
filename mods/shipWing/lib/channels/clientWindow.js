@@ -185,12 +185,14 @@ function createClientWindowChannel(deps) {
   const clock = deps.clock && typeof deps.clock.now === "function" ? deps.clock : { now: () => Date.now() };
   const timers = deps.timers || { setTimeout, clearTimeout };
   const log = deps.log || null;
+  const perf = deps.perf && typeof deps.perf.time === "function" ? deps.perf : null;
   const verbs = Array.isArray(core.SUPPORTED_VERBS) ? [...core.SUPPORTED_VERBS] : [];
   const formationOptions = core.formationOn === true && Array.isArray(core.FORMATIONS) ? [...core.FORMATIONS] : null;
   const serverBoard = typeof deps.board === "function" ? deps.board : null;
   const boardRow = serverBoard && Number.isFinite(config.boardRangeMeters) ? { rangeM: config.boardRangeMeters }
     : null;
   const cargoOn = core.cargoOn === true && typeof core.cargoOf === "function" && typeof core.moveCargo === "function";
+  const collectOn = cargoOn && core.collectOn === true && typeof core.collectCargo === "function";
   const uiPrefs = deps.uiPrefs && typeof deps.uiPrefs.get === "function" ? deps.uiPrefs : null;
   const loginOpenOn = uiPrefs !== null && config.clientWindowOpenAtLoginEnabled === true;
   const loginOpenDelayMs = Math.max(0, Number(config.clientWindowLoginOpenDelayMs) || 0);
@@ -299,7 +301,9 @@ function createClientWindowChannel(deps) {
     }
     let result;
     try {
-      result = notify(charId, token, notifyType, snapshotOf(charId));
+      result = perf
+        ? perf.time(`notify.${notifyType}`, () => notify(charId, token, notifyType, snapshotOf(charId)))
+        : notify(charId, token, notifyType, snapshotOf(charId));
     } catch (err) {
       debug(`client window: notify failed - ${(err && err.message) || err}`);
       result = { ok: false, reason: "SEND_FAILED" };
@@ -621,8 +625,42 @@ function createClientWindowChannel(deps) {
           m3: intOrNull(i.m3) || 0 })),
       })),
     }));
-    return { ok: true, result: { v: WIRE_VERSION, ok: true, reason: null, hostShipID: intOrNull(view.hostShipId),
-      truncated: intOrNull(view.truncated) || 0, ships } };
+    const result = { v: WIRE_VERSION, ok: true, reason: null, hostShipID: intOrNull(view.hostShipId),
+      truncated: intOrNull(view.truncated) || 0, ships };
+    if (collectOn) {
+      result.collect = true;
+      result.collectConfirmMs = intOrNull(config.cargoCollectConfirmMs) || 0;
+    }
+    return { ok: true, result };
+  }
+
+  function collectCargo(charId, input) {
+    const refused = gate("CollectCargo", charId);
+    if (refused) return refused;
+    const args = input && typeof input === "object" ? input : {};
+    const typeText = args.typeText;
+    if (!(typeText === null || typeText === undefined || (typeof typeText === "string" && typeText.length <= 64))) {
+      return refuse("BAD_ARGS");
+    }
+    let out;
+    try {
+      out = core.collectCargo(charId, { typeText: typeof typeText === "string" && typeText !== "" ? typeText : null });
+    } catch (err) {
+      debug(`client window: collectCargo failed - ${(err && err.message) || err}`);
+      out = null;
+    }
+    const ok = Boolean(out && out.ok === true);
+    const reason = ok ? null : (out && typeof out.reason === "string" && out.reason !== "" ? out.reason : "INTERNAL");
+    bump(ok ? "cargo.collect.ok" : `cargo.collect.refused.${reason}`);
+    const left = out && out.left && typeof out.left === "object" ? out.left : {};
+    const stacks = (code) => intOrNull(left[code] && left[code].stacks) || 0;
+    const ships = out && Array.isArray(out.ships) ? out.ships : [];
+    return { ok: true, result: { v: WIRE_VERSION, ok, reason, movedStacks: intOrNull(out && out.movedStacks) || 0,
+      movedQty: intOrNull(out && out.movedQty) || 0, movedM3: intOrNull(out && out.movedM3) || 0,
+      stop: textOrNull(out && out.stop), pendingStacks: intOrNull(out && out.pendingStacks) || 0,
+      skippedShips: ships.filter((s) => s && typeof s.skipped === "string" && s.skipped !== "").length,
+      noRoom: stacks("NO_ROOM"), notOwner: stacks("NOT_OWNER"), typeNotAllowed: stacks("TYPE_NOT_ALLOWED"),
+      moveFailed: stacks("MOVE_FAILED") } };
   }
 
   function moveCargo(charId, input) {
@@ -741,7 +779,7 @@ function createClientWindowChannel(deps) {
 
   return Object.freeze({ getState, command, setDrones, setEngage, setFormation, report, open, onWingChanged, stats,
     stop, commandCount: () => seq, isListening: () => typeof unsubscribe === "function",
-    ...(cargoOn ? { getCargo, moveCargo } : {}) });
+    ...(cargoOn ? { getCargo, moveCargo } : {}), ...(collectOn ? { collectCargo } : {}) });
 }
 
 module.exports = {

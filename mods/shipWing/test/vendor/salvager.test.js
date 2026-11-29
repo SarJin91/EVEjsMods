@@ -178,4 +178,43 @@ module.exports = ({ test, skip }) => {
     }
     assert.deepStrictEqual(users, []);
   });
+
+  test("SV-VF1 recordSalvage returns before recordContribution without a positive characterID, credits "
+    + "METHOD_IDS.SALVAGING with the salvage_wreck receipt and the location values, and passes no deferSave", () => {
+    const block = fnBlock(src("services/achievement/achievementRuntime.js"), "function recordSalvage(", "SV-VF1");
+    const guard = block.indexOf("!positiveInteger(characterID) || !eventKey");
+    assert.ok(guard > 0 && guard < block.indexOf("recordContribution("), "SV-VF1 guard before the record");
+    for (const needle of ["METHOD_IDS.SALVAGING", "uniqueValueType: \"salvage_wreck\"", "`wreck:${eventKey}`",
+      "buildLocationValues(solarSystemID)"]) has(block, needle, "SV-VF1");
+    assert.ok(!block.includes("deferSave"), "SV-VF1 the vendor added deferSave: review the twin salvage credit");
+  });
+
+  test("SV-VF2 recordContribution honours deferSave and writeCharacterCheckpoint returns before the "
+    + "synchronous flush when it is set", () => {
+    const text = src("services/achievement/achievementState.js");
+    has(text, "const deferSave = contribution.deferSave === true;", "SV-VF2");
+    has(text, "writeCharacterCheckpoint(previous, next, { deferSave })", "SV-VF2");
+    const block = fnBlock(text, "function writeCharacterCheckpoint(", "SV-VF2");
+    const early = block.indexOf("if (deferSave) return { success: true };");
+    assert.ok(early > 0 && early < block.indexOf("flushCheckpoint()"), "SV-VF2 early return before the flush");
+  });
+
+  test("SV-VF3 the salvager onWreckSalvaged reads characterID only for recordSalvage; the cycle calls it after "
+    + "the wreck is removed; the salvageCredit rows wrap nothing", () => {
+    const callbacks = src("space/runtime/moduleRuntimeCallbacks.js");
+    const at = callbacks.indexOf("    onWreckSalvaged(event = {}) {");
+    assert.ok(at >= 0, "SV-VF3 onWreckSalvaged");
+    const block = callbacks.slice(at, callbacks.indexOf("\n    },\n", at));
+    assert.strictEqual(block.split("event.characterID").length - 1, 1, "SV-VF3 one characterID read");
+    assert.ok(block.indexOf("event.characterID") > block.indexOf(".recordSalvage("), "SV-VF3 inside recordSalvage");
+    const text = runtime();
+    const removed = text.indexOf("removeSalvageSceneEntity(scene, targetID)");
+    assert.ok(removed > 0 && removed < text.indexOf("callbacks.onWreckSalvaged({"), "SV-VF3 callback after the wreck");
+    const rows = GAME_MODULES.flatMap((m) => m.symbols.filter((s) => s.consumer === "salvageCredit")
+      .map((s) => [m.path, s.name, s.wrap === true, s.firstLoad === true]));
+    assert.deepStrictEqual(rows, [
+      ["services/achievement/achievementState", "recordContribution", false, false],
+      ["services/achievement/achievementRuntime", "METHOD_IDS", false, false],
+      ["services/achievement/achievementRuntime", "buildLocationValues", false, false]]);
+  });
 };

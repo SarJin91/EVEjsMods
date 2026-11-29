@@ -274,11 +274,24 @@ function createWingTasks(deps = {}) {
     return rt ? rt.mirrorEngage === true : null;
   }
 
+  function warpBlocker(shipItemId) {
+    const rt = tasks.get(shipItemId);
+    if (!rt) return null;
+    if (rt.task !== "FOLLOW" && rt.task !== "HOLD") return "TASK";
+    for (const sidecar of sidecars) {
+      if (typeof sidecar.warpBlocker !== "function") continue;
+      const code = guarded(sidecar, "warpBlocker", [rt], "TASK");
+      if (code !== null && code !== undefined) return String(code);
+    }
+    return null;
+  }
+
   return {
     supports,
     start,
     setMirrorEngage,
     mirrorEngageOf,
+    warpBlocker,
     order,
     step,
     suspend,

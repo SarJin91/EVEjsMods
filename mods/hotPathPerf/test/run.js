@@ -1269,6 +1269,8 @@ require("./hotpathDungeonRead").register({ test, src, listJs, capture, config, l
 
 require("./hotpathCareerReprocessing").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
 
+require("./hotpathRequireMemo").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
+
 let failed = 0;
 for (const [status, name, detail] of results) {
   console.log(`${status} ${name}`);

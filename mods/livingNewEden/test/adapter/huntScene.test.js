@@ -460,7 +460,7 @@ module.exports = ({ test }) => {
     const sym = GAME_MODULES.find((e) => e.path === "space/npc/npcService").symbols
       .find((s) => s.name === "getControllerByEntityID");
     assert.deepStrictEqual([...sym.consumers], ["playerHunt", "beltNavyAggro", "ambientRats", "miningEncounters",
-      "bounty", "populationStandingAggro"]);
+      "bounty", "populationStandingAggro", "corpGrudgeAggro", "npcHostility"]);
   });
 
   test("HS7 explainShips: entity in the scene / not, controller / none; no scene -> inScene false "

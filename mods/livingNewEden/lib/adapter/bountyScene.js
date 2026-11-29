@@ -21,12 +21,14 @@ const HULL_LADDER = Object.freeze(["frigate", "destroyer", "cruiser", "battlecru
 const CAPITAL_ORDER = Object.freeze(["dreadnought", "carrier", "force_auxiliary"]);
 const WARP_OFF_ORDER = "warpOff";
 const MAX_ESCORTS = 16;
+const MAX_COVER_TARGETS = 16;
 const MAX_PROFILE_ID = 128;
 
 const PATHS = Object.freeze({
   runtime: "space/runtime",
   npc: "space/npc/npcService",
   belt: "space/npc/beltRatRuntime",
+  damage: "space/combat/damage",
 });
 const FUNCTIONS = Object.freeze({
   runtime: Object.freeze(["isSolarSystemSceneLoaded"]),
@@ -34,7 +36,8 @@ const FUNCTIONS = Object.freeze({
 });
 
 const SEAM_METHODS = Object.freeze(["isSceneLoaded", "spawnGroup", "readAggression", "warpOff", "orderAttack",
-  "despawn", "listAlive", "markShips", "forgetShips", "fleeToGate", "jumpAtGate", "presentGateDeparture"]);
+  "despawn", "listAlive", "markShips", "forgetShips", "fleeToGate", "jumpAtGate", "presentGateDeparture",
+  "alignToGate", "readCoverTargets"]);
 const ALIGN_ORDER = "align";
 const JUMP_OUT_FX = "effects.JumpOut";
 const JUMP_IN_FX = "effects.JumpIn";
@@ -60,6 +63,11 @@ function pointOf(value) {
   const y = Number(value.y);
   const z = Number(value.z);
   return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? { x, y, z } : null;
+}
+
+function isCloaked(entity) {
+  const mode = entity ? (entity.isCloaked ?? entity.cloakMode ?? entity.cloaked) : undefined;
+  return mode === true || Number(mode) > 0;
 }
 
 const isIdList = (list) => Array.isArray(list) && list.every(isPositiveInt);
@@ -387,6 +395,8 @@ function createBountyScene(deps) {
         return { ok: false, reason: "SPAWN_FAILED", detail: "PUBLISH_FAILED" };
       }
       const wake = wakeAggressive(s, bossId, escortIds);
+      const anchorGateTo = String(anchorEntity.kind || "").trim() === "stargate"
+        ? toPositiveInt(anchorEntity.destinationSolarSystemID) || null : null;
       const arrivalGate = s.anchor.kind === "gateTo" && anchorEntity === gateToOf(sc.scene, s.anchor.systemId);
       if (arrivalGate && typeof sc.scene.broadcastSpecialFx === "function") {
         for (const id of made) {
@@ -397,7 +407,8 @@ function createBountyScene(deps) {
         }
       }
       if (!(arrivalGate && s.gateEvents)) {
-        return { ok: true, bossId, escortIds, anchorPoint: pointOf(anchorEntity.position), cargo, wake, arrivalGate };
+        return { ok: true, bossId, escortIds, anchorPoint: pointOf(anchorEntity.position), cargo, wake, arrivalGate,
+          anchorGateTo };
       }
       const gateId = toPositiveInt(anchorEntity.itemID);
       let arrivals = 0;
@@ -406,7 +417,7 @@ function createBountyScene(deps) {
         if (ev.ok === true && ev.sent === true) arrivals += 1;
       }
       return { ok: true, bossId, escortIds, anchorPoint: pointOf(anchorEntity.position), cargo, wake, arrivalGate,
-        arrivals };
+        arrivals, anchorGateTo };
     } catch (err) {
       if (spawn && made.length > 0) {
         try {
@@ -418,6 +429,101 @@ function createBountyScene(deps) {
     }
   };
 
+  const playerShipsOf = (scene) => {
+    const out = [];
+    if (!(scene.sessions instanceof Map) || typeof scene.getShipEntityForSession !== "function") return out;
+    for (const session of scene.sessions.values()) {
+      if (!session || toPositiveInt(session.characterID || session.charid) === 0) continue;
+      if (toPositiveInt(session.stationid || session.stationID) > 0
+        || toPositiveInt(session.structureid || session.structureID) > 0) continue;
+      const entity = scene.getShipEntityForSession(session);
+      const id = toPositiveInt(entity && entity.itemID);
+      const position = pointOf(entity && entity.position);
+      if (id > 0 && position !== null) out.push({ id, entity, position, cloaked: isCloaked(entity) });
+    }
+    return out;
+  };
+
+  const threatOf = (scene, players, entity, entityId) => {
+    const none = { targetedByPlayer: false, nearestPlayerMeters: null, nearestPlayerId: null };
+    if (players.length === 0) return none;
+    try {
+      const at = pointOf(entity.position);
+      let nearest = null;
+      let nearestId = null;
+      if (at !== null) {
+        for (const p of players) {
+          if (p.cloaked) continue;
+          const d = distanceOf(at, p.position);
+          if (nearest === null || d < nearest || (d === nearest && p.id < nearestId)) {
+            nearest = d;
+            nearestId = p.id;
+          }
+        }
+      }
+      const ids = new Set(players.map((p) => p.id));
+      let targeted = typeof scene.getTargetersForEntity === "function"
+        && (scene.getTargetersForEntity(entity) || []).some((id) => ids.has(toPositiveInt(id)));
+      if (!targeted && typeof scene.getSortedPendingTargetLocks === "function") {
+        targeted = players.some((p) => (scene.getSortedPendingTargetLocks(p.entity) || [])
+          .some((lock) => toPositiveInt(lock && lock.targetID) === entityId));
+      }
+      return { targetedByPlayer: targeted === true, nearestPlayerMeters: nearest, nearestPlayerId: nearestId };
+    } catch (_err) {
+      return none;
+    }
+  };
+
+  const damageOf = () => {
+    try {
+      const mod = moduleOf("damage");
+      return mod && typeof mod.getEntityMaxHealthLayers === "function"
+        && typeof mod.getEntityCurrentHealthLayers === "function" ? mod : null;
+    } catch (_err) {
+      return null;
+    }
+  };
+
+  const layerSumOf = (l) => (l && typeof l === "object" ? Number(l.shield) + Number(l.armor) + Number(l.structure)
+    : Number.NaN);
+
+  const hpPermilleOf = (damage, entity) => {
+    if (!damage) return null;
+    try {
+      const max = damage.getEntityMaxHealthLayers(entity);
+      const full = layerSumOf(max);
+      if (!Number.isFinite(full) || !(full > 0)) return null;
+      const cur = layerSumOf(damage.getEntityCurrentHealthLayers(entity, max));
+      if (!Number.isFinite(cur)) return null;
+      return Math.min(1000, Math.max(0, Math.floor((1000 * cur) / full)));
+    } catch (_err) {
+      return null;
+    }
+  };
+
+  const scrambledOf = (scene, entity) => {
+    if (typeof scene.isShipWarpScrambled !== "function") return null;
+    try {
+      return scene.isShipWarpScrambled(entity) === true;
+    } catch (_err) {
+      return null;
+    }
+  };
+
+  const combatOf = (scene, controller, entity) => {
+    const none = { combatTargetId: null, combatTargetMeters: null };
+    try {
+      const targetId = toPositiveInt(controller && controller.currentTargetID);
+      const target = targetId > 0 ? scene.getEntityByID(targetId) : null;
+      if (!target) return none;
+      const a = pointOf(entity.position);
+      const b = pointOf(target.position);
+      return { combatTargetId: targetId, combatTargetMeters: a !== null && b !== null ? distanceOf(a, b) : null };
+    } catch (_err) {
+      return none;
+    }
+  };
+
   const readAggression = (systemId, entityIds) => {
     if (!isPositiveInt(systemId) || !isIdList(entityIds)) return { ok: false, reason: "INVALID_INPUT" };
     try {
@@ -425,15 +531,73 @@ function createBountyScene(deps) {
       if (!npc) return { ok: false, reason: "SEAM_UNAVAILABLE" };
       const sc = sceneOf(systemId);
       if (!sc.ok) return sc;
+      let players = [];
+      try {
+        players = playerShipsOf(sc.scene);
+      } catch (_err) {
+        players = [];
+      }
+      const damage = damageOf();
       const ships = entityIds.map((entityId) => {
         const entity = sc.scene.getEntityByID(entityId);
-        if (!entity) return { entityId, alive: false, aggressorId: null, inWarp: false, position: null };
+        if (!entity) {
+          return { entityId, alive: false, aggressorId: null, npcAggressorId: null, aggressedAtMs: null, inWarp: false,
+            position: null,
+            targetedByPlayer: false, nearestPlayerMeters: null, combatTargetId: null, combatTargetMeters: null,
+            hpPermille: null, scrambled: null, nearestPlayerId: null };
+        }
         const controller = npc.getControllerByEntityID(entityId);
-        const aggressorId = toPositiveInt(controller && controller.lastAggressorID) || null;
-        return { entityId, alive: true, aggressorId, inWarp: String(entity.mode || "").toUpperCase() === "WARP",
-          position: pointOf(entity.position) };
+        const last = toPositiveInt(controller && controller.lastAggressorID);
+        const npcAggressorId = last > 0 && npc.getControllerByEntityID(last) ? last : null;
+        const aggressorId = npcAggressorId === null && last > 0 && sc.scene.getEntityByID(last) ? last : null;
+        const hitAt = Number(controller && controller.lastAggressedAtMs);
+        return { entityId, alive: true, aggressorId, npcAggressorId,
+          aggressedAtMs: Number.isFinite(hitAt) && hitAt > 0 ? hitAt : null,
+          inWarp: String(entity.mode || "").toUpperCase() === "WARP",
+          position: pointOf(entity.position), ...threatOf(sc.scene, players, entity, entityId),
+          ...combatOf(sc.scene, controller, entity), hpPermille: hpPermilleOf(damage, entity),
+          scrambled: scrambledOf(sc.scene, entity) };
       });
       return { ok: true, ships };
+    } catch (err) {
+      return { ok: false, reason: "READ_FAILED", detail: messageOf(err) };
+    }
+  };
+
+  const readCoverTargets = (systemId, bossId, max) => {
+    if (!isPositiveInt(systemId) || !isPositiveInt(bossId) || !Number.isSafeInteger(max) || max < 1
+      || max > MAX_COVER_TARGETS) {
+      return { ok: false, reason: "INVALID_INPUT" };
+    }
+    try {
+      const npc = moduleOf("npc");
+      if (!npc) return { ok: false, reason: "SEAM_UNAVAILABLE" };
+      const sc = sceneOf(systemId);
+      if (!sc.ok) return sc;
+      const boss = sc.scene.getEntityByID(bossId);
+      if (!boss) return { ok: false, reason: "GONE" };
+      const at = pointOf(boss.position);
+      const out = [];
+      const add = (id) => {
+        if (out.length < max && id > 0 && id !== bossId && !out.includes(id)) out.push(id);
+      };
+      const controller = npc.getControllerByEntityID(bossId);
+      const aggressorId = toPositiveInt(controller && controller.lastAggressorID);
+      if (aggressorId > 0 && !npc.getControllerByEntityID(aggressorId) && sc.scene.getEntityByID(aggressorId)) {
+        add(aggressorId);
+      }
+      const players = playerShipsOf(sc.scene);
+      const byDistance = (list) => list.map((p) => ({ id: p.id, d: at !== null ? distanceOf(at, p.position) : 0 }))
+        .sort((a, b) => a.d - b.d || a.id - b.id);
+      const lockers = new Set(typeof sc.scene.getTargetersForEntity === "function"
+        ? (sc.scene.getTargetersForEntity(boss) || []).map(toPositiveInt) : []);
+      for (const p of byDistance(players.filter((q) => lockers.has(q.id)))) add(p.id);
+      if (typeof sc.scene.getSortedPendingTargetLocks === "function") {
+        const pending = players.filter((q) => (sc.scene.getSortedPendingTargetLocks(q.entity) || [])
+          .some((lock) => toPositiveInt(lock && lock.targetID) === bossId));
+        for (const p of byDistance(pending)) add(p.id);
+      }
+      return { ok: true, targetIds: out };
     } catch (err) {
       return { ok: false, reason: "READ_FAILED", detail: messageOf(err) };
     }
@@ -487,39 +651,57 @@ function createBountyScene(deps) {
     }
   };
 
-  const fleeToGate = (systemId, entityId, toSystemId, o) => {
+  const alignCourse = (systemId, entityId, toSystemId, o, needWarp) => {
     const opts = fleeOptsOf(o);
     if (!isPositiveInt(systemId) || !isPositiveInt(entityId) || !isPositiveInt(toSystemId) || !opts) {
       return { ok: false, reason: "INVALID_INPUT" };
     }
+    const npc = moduleOf("npc");
+    if (!npc) return { ok: false, reason: "SEAM_UNAVAILABLE" };
+    const sc = sceneOf(systemId);
+    if (!sc.ok) return sc;
+    if (needWarp && typeof sc.scene.warpDynamicEntityToPoint !== "function") {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: "warpDynamicEntityToPoint" };
+    }
+    const entity = sc.scene.getEntityByID(entityId);
+    const ship = entity ? pointOf(entity.position) : null;
+    if (!ship || !npc.getControllerByEntityID(entityId)) return { ok: false, reason: "GONE" };
+    const gate = gateToOf(sc.scene, toSystemId);
+    if (!gate) return { ok: false, reason: "NO_GATE" };
+    const gateId = toPositiveInt(gate.itemID);
+    const at = pointOf(gate.position);
+    const radius = radiusOf(gate);
+    const d = distanceOf(ship, at);
+    if (d <= radius + opts.jumpRangeMeters) return { ok: true, gateId, atGate: true };
+    const k = (radius + opts.landingMeters) / d;
+    const landing = { x: at.x + (ship.x - at.x) * k, y: at.y + (ship.y - at.y) * k, z: at.z + (ship.z - at.z) * k };
+    const direction = { x: landing.x - ship.x, y: landing.y - ship.y, z: landing.z - ship.z };
+    const issued = npc.issueManualOrder(entityId, { type: ALIGN_ORDER, direction });
+    const woke = issued && issued.success === true ? npc.wakeNpcController(entityId, 0) : issued;
+    if (!woke || woke.success !== true) {
+      return { ok: false, reason: "ORDER_FAILED", detail: String((woke && woke.errorMsg) || "ALIGN_FAILED")
+        .slice(0, MAX_DETAIL) };
+    }
+    return { ok: true, gateId, atGate: false, scene: sc.scene, entity, landing };
+  };
+
+  const alignToGate = (systemId, entityId, toSystemId, o) => {
     try {
-      const npc = moduleOf("npc");
-      if (!npc) return { ok: false, reason: "SEAM_UNAVAILABLE" };
-      const sc = sceneOf(systemId);
-      if (!sc.ok) return sc;
-      if (typeof sc.scene.warpDynamicEntityToPoint !== "function") {
-        return { ok: false, reason: "SEAM_UNAVAILABLE", detail: "warpDynamicEntityToPoint" };
-      }
-      const entity = sc.scene.getEntityByID(entityId);
-      const ship = entity ? pointOf(entity.position) : null;
-      if (!ship || !npc.getControllerByEntityID(entityId)) return { ok: false, reason: "GONE" };
-      const gate = gateToOf(sc.scene, toSystemId);
-      if (!gate) return { ok: false, reason: "NO_GATE" };
-      const gateId = toPositiveInt(gate.itemID);
-      const at = pointOf(gate.position);
-      const radius = radiusOf(gate);
-      const d = distanceOf(ship, at);
-      if (d <= radius + opts.jumpRangeMeters) return { ok: true, gateId, mode: "atGate" };
-      const k = (radius + opts.landingMeters) / d;
-      const landing = { x: at.x + (ship.x - at.x) * k, y: at.y + (ship.y - at.y) * k, z: at.z + (ship.z - at.z) * k };
-      const direction = { x: landing.x - ship.x, y: landing.y - ship.y, z: landing.z - ship.z };
-      const issued = npc.issueManualOrder(entityId, { type: ALIGN_ORDER, direction });
-      const woke = issued && issued.success === true ? npc.wakeNpcController(entityId, 0) : issued;
-      if (!woke || woke.success !== true) {
-        return { ok: false, reason: "ORDER_FAILED", detail: String((woke && woke.errorMsg) || "ALIGN_FAILED")
-          .slice(0, MAX_DETAIL) };
-      }
-      const warp = sc.scene.warpDynamicEntityToPoint(entity, landing);
+      const c = alignCourse(systemId, entityId, toSystemId, o, false);
+      if (!c.ok) return c;
+      return { ok: true, gateId: c.gateId, mode: c.atGate ? "atGate" : "aligned" };
+    } catch (err) {
+      return { ok: false, reason: "ORDER_FAILED", detail: messageOf(err) };
+    }
+  };
+
+  const fleeToGate = (systemId, entityId, toSystemId, o) => {
+    try {
+      const c = alignCourse(systemId, entityId, toSystemId, o, true);
+      if (!c.ok) return c;
+      const { gateId, landing, entity } = c;
+      if (c.atGate) return { ok: true, gateId, mode: "atGate" };
+      const warp = c.scene.warpDynamicEntityToPoint(entity, landing);
       if (warp && warp.success === true) return { ok: true, gateId, mode: "warp" };
       const why = String((warp && warp.errorMsg) || "WARP_FAILED").slice(0, MAX_DETAIL);
       if (why === WARP_TOO_CLOSE) return { ok: true, gateId, mode: "approach" };
@@ -599,7 +781,7 @@ function createBountyScene(deps) {
   const forgetShips = (entityIds) => bountyVictims.forgetBountyShips(entityIds);
 
   return Object.freeze({ isSceneLoaded, spawnGroup, readAggression, warpOff, orderAttack, despawn, listAlive,
-    markShips, forgetShips, fleeToGate, jumpAtGate, presentGateDeparture });
+    markShips, forgetShips, fleeToGate, jumpAtGate, presentGateDeparture, alignToGate, readCoverTargets });
 }
 
 module.exports = { PATHS, FUNCTIONS, SEAM_METHODS, HULL_LADDER, CAPITAL_ORDER, createBountyScene,

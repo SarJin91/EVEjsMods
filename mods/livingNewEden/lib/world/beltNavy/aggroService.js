@@ -2,7 +2,7 @@
 
 const { performance } = require("node:perf_hooks");
 const { defaultSetTimer } = require("../../presence/poller");
-const { planGroup, relationOfPlan } = require("./aggroRules");
+const { planGroup, relationOfPlan, CLS_NPC } = require("./aggroRules");
 
 const METRIC_GROUPS = "world.beltNavy.groups";
 const METRIC_ORDERS = "world.beltNavy.orders";
@@ -10,6 +10,8 @@ const METRIC_ATTACKS = "world.beltNavy.attacks";
 const METRIC_EXPIRED = "world.beltNavy.expired";
 const METRIC_FAILED = "world.beltNavy.failed";
 const METRIC_PASS_MS = "world.beltNavy.passMs";
+const METRIC_NPC_ORDERS = "world.beltNavy.npcOrders";
+const HOSTILITY_READY = "ready";
 
 const SCENE_NOT_LOADED = "SCENE_NOT_LOADED";
 const ATTACK = "ATTACK";
@@ -31,6 +33,7 @@ function createAggroService(deps) {
   const logger = deps.logger && typeof deps.logger.log === "function" ? deps.logger : { log() {} };
   const setTimer = typeof deps.setTimer === "function" ? deps.setTimer : defaultSetTimer;
   const nowMs = typeof deps.nowMs === "function" ? deps.nowMs : () => performance.now();
+  const getNpcHostility = typeof deps.getNpcHostility === "function" ? deps.getNpcHostility : () => null;
   const groups = new Map();
   let timer = null;
   let cursor = 0;
@@ -104,7 +107,52 @@ function createAggroService(deps) {
     noteFailure("relation", (done && done.reason) || "NO_RESULT");
   }
 
+  function readyHostility() {
+    let hostility = null;
+    try {
+      hostility = getNpcHostility();
+      if (!hostility || typeof hostility.getStatus !== "function") return null;
+      const status = hostility.getStatus();
+      return status && status.state === HOSTILITY_READY ? hostility : null;
+    } catch (err) {
+      noteFailure("npcHostility", messageOf(err));
+      return null;
+    }
+  }
+
+  function releaseHostility(group) {
+    const hostility = readyHostility();
+    if (hostility === null) return;
+    try {
+      const done = hostility.releaseOwner(group.spawnSiteId);
+      if (!done || done.ok !== true) noteFailure("npcRelease", (done && done.reason) || "NO_RESULT");
+    } catch (err) {
+      noteFailure("npcRelease", messageOf(err));
+    }
+  }
+
+  function scanNpcs(hostility, group, ships, players) {
+    if (hostility === null || players.length === 0 || ships.length === 0) return [];
+    const read = hostility.scan({ systemId: group.systemId, selfFactionId: group.factionId, center: ships[0].position,
+      rangeMeters: settings.aggroRangeMeters, probeEntityId: ships[0].entityId, excludeIds: group.entityIds });
+    if (read && read.ok === true) return read.hostiles;
+    if (!read || read.reason !== SCENE_NOT_LOADED) noteFailure("npcScan", (read && read.reason) || "NO_RESULT");
+    return [];
+  }
+
+  function syncNpcs(hostility, group, assign) {
+    if (hostility === null) return;
+    const done = hostility.sync({ ownerKey: group.spawnSiteId, systemId: group.systemId,
+      attackers: assign.map((a) => ({ entityId: a.entityId, targetId: a.cls === CLS_NPC ? a.targetId : 0 })) });
+    if (!done || done.ok !== true) {
+      noteFailure("npcSync", (done && done.reason) || "NO_RESULT");
+      return;
+    }
+    bump(METRIC_NPC_ORDERS, done.engaged.length);
+  }
+
   function retire(group) {
+    releaseHostility(group);
     if (group.kind === KIND_SITE) {
       groups.delete(group.spawnSiteId);
       bump(METRIC_EXPIRED, 1);
@@ -124,18 +172,24 @@ function createAggroService(deps) {
       const players = readPlayers(group.systemId);
       const read = scene.readGroup(group.systemId, group.entityIds);
       if (!read || read.ok !== true) throw new Error(`GROUP_${(read && read.reason) || "NO_RESULT"}`);
-      const plan = planGroup(group, { ships: read.ships, players }, standingReader(group.factionId, cache), settings, at);
+      const hostility = readyHostility();
+      const npcs = scanNpcs(hostility, group, read.ships, players);
+      const plan = planGroup(group, { ships: read.ships, players, npcs }, standingReader(group.factionId, cache),
+        settings, at);
       for (const [entityId, stamp] of plan.seen) group.seenAggressedAt.set(entityId, stamp);
       for (const characterId of plan.attacks) group.provoked.add(characterId);
       bump(METRIC_ATTACKS, plan.attacks.length);
       for (const characterId of plan.attacks) charge(group, characterId, at);
       if (plan.expire) retire(group);
       else {
-        give(group, plan.orders);
+        syncNpcs(hostility, group, plan.assign);
+        const npcIds = new Set(npcs.map((npc) => npc.entityId));
+        give(group, npcIds.size === 0 ? plan.orders : plan.orders.filter((o) => !npcIds.has(o.targetId)));
         paint(group, read.ships, plan.orders);
       }
     } catch (err) {
       noteFailure("group", messageOf(err));
+      releaseHostility(group);
     }
   }
 
@@ -219,6 +273,7 @@ function createAggroService(deps) {
     getStatus,
     stop() {
       if (stopped) return;
+      for (const group of groups.values()) releaseHostility(group);
       stopped = true;
       groups.clear();
       if (timer === null) return;

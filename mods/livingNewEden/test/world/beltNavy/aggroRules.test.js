@@ -92,4 +92,43 @@ module.exports = ({ test }) => {
     const neutral = planGroup(group(), { ships: [ship(1)], players: [player(HOSTILE, 1000)] }, () => 0, P, AT);
     assert.deepStrictEqual(neutral.orders, [], "strictly below the threshold");
   });
+
+  test("NH2 target layers: no NPC keeps the orders, aggressor first, NPC before a bad standing, full assign", () => {
+    const players = [player(FRIEND, 1000), player(HOSTILE, 2000), player(FAR, 200000)];
+    for (const npcPriority of ["afterAggressors", "last"]) {
+      const plain = planGroup(group(), { ships: [ship(1), ship(2)], players, npcs: [] }, standingOf,
+        { ...P, npcPriority }, AT);
+      assert.deepStrictEqual(plain.orders, [{ entityId: 1, targetId: HOSTILE * 100 },
+        { entityId: 2, targetId: HOSTILE * 100 }], `${npcPriority}: the same orders as without NPCs`);
+    }
+    const aggressorFar = planGroup(group({ provoked: new Set([FRIEND]) }), { ships: [ship(1)],
+      players: [player(FRIEND, 5000), player(HOSTILE, 1000)], npcs: [] }, standingOf, P, AT);
+    assert.deepStrictEqual(aggressorFar.orders, [{ entityId: 1, targetId: HOSTILE * 100 }],
+      "without NPCs aggressors and bad standings stay one list by distance");
+
+    const npcs = [{ entityId: 901, distanceMeters: 500, factionId: 500010 },
+      { entityId: 902, distanceMeters: 700, factionId: 500010 }];
+    const hit = { aggressorEntityId: FRIEND * 100, aggressedAtMs: 777 };
+    const aggressor = planGroup(group(), { ships: [ship(1, hit), ship(2), ship(3, { manualTargetId: 901 })],
+      players: [player(FRIEND, 1000)], npcs }, standingOf, { ...P, npcPriority: "afterAggressors" }, AT);
+    assert.deepStrictEqual(aggressor.assign.map((a) => [a.targetId, a.cls]),
+      [[FRIEND * 100, "player"], [FRIEND * 100, "player"], [FRIEND * 100, "player"]], "the aggressor first");
+
+    const mixed = { ships: [ship(1), ship(2, { manualTargetId: 902 }), ship(3)],
+      players: [player(HOSTILE, 1000), player(FRIEND, 1500)], npcs };
+    const navyFirst = planGroup(group(), mixed, standingOf, { ...P, npcPriority: "afterAggressors" }, AT);
+    assert.deepStrictEqual(navyFirst.assign, [{ entityId: 1, targetId: 901, cls: "npc" },
+      { entityId: 2, targetId: 902, cls: "npc" }, { entityId: 3, targetId: 901, cls: "npc" }]);
+    assert.deepStrictEqual(navyFirst.orders, [{ entityId: 1, targetId: 901 }, { entityId: 3, targetId: 901 }],
+      "ship 2 keeps its NPC target");
+    const pilotsFirst = planGroup(group(), mixed, standingOf, { ...P, npcPriority: "last" }, AT);
+    assert.deepStrictEqual(pilotsFirst.assign.map((a) => [a.targetId, a.cls]),
+      [[HOSTILE * 100, "player"], [HOSTILE * 100, "player"], [HOSTILE * 100, "player"]]);
+
+    const idle = planGroup(group(), { ships: [ship(1, { manualTargetId: 901 }), ship(2)],
+      players: [player(FRIEND, 1000)], npcs: [] }, standingOf, P, AT);
+    assert.deepStrictEqual(idle.assign, [{ entityId: 1, targetId: 0, cls: "none" },
+      { entityId: 2, targetId: 0, cls: "none" }], "every ship has an assign row");
+    assert.deepStrictEqual(idle.orders, [{ entityId: 1, targetId: 0 }]);
+  });
 };

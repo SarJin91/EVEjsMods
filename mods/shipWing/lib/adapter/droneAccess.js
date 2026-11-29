@@ -236,6 +236,8 @@ function createDroneAccess(input) {
       if (!isObj(host)) return { ok: false, reason: "NO_HOST" };
       const owner = toInt(ownerCharId, 0);
       const cb = deps.buildSalvagerRuntimeCallbacks(scene) || {};
+      const credit = isObj(deps.salvageCredit) && typeof deps.salvageCredit.wrap === "function"
+        ? deps.salvageCredit : null;
       const call = (name) => (typeof cb[name] === "function" ? cb[name](host) : null);
       const chance = deps.buildSalvageChanceSnapshot(wreck, snapshot.accessBonusPercent) || {};
       const out = deps.executeSalvagerCycle({
@@ -251,7 +253,7 @@ function createDroneAccess(input) {
         },
         nowMs: simMs,
         callbacks: {
-          ...cb,
+          ...(credit ? credit.wrap(cb) : cb),
           isEntityLockedTarget: () => true,
           resolveCharacterID: () => owner,
           getEntityRuntimeShipItem: () => call("getEntityRuntimeShipItem"),
@@ -727,8 +729,9 @@ function createDroneAccessFromGame(gameAdapter, input = {}) {
   const mining = Boolean(input.config && input.config.droneMiningEnabled === true)
     && gameAdapter.isConsumerAvailable("droneMining") === true;
   const salvage = salvageModulesOf(gameAdapter, input.config);
-  return { ok: true, access: createDroneAccess({ deps: depsFromGame(game, { mining, salvage }),
-    config: input.config }) };
+  const deps = depsFromGame(game, { mining, salvage });
+  if (salvage && isObj(input.salvageCredit)) deps.salvageCredit = input.salvageCredit;
+  return { ok: true, access: createDroneAccess({ deps, config: input.config }) };
 }
 
 function salvageModulesOf(gameAdapter, config) {

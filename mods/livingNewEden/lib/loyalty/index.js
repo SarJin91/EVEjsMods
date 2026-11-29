@@ -4,7 +4,10 @@ const { planDock } = require("./dockRules");
 
 const STATE = Object.freeze({ OFF: "off", RUNNING: "running", DEGRADED: "degraded", STOPPED: "stopped" });
 const COUNTER_NAMES = Object.freeze(["dockChecked", "dockDenied", "dockCapsuleExempt", "dockFailOpen",
-  "dockNoController", "fameDockDenied", "fameDockFailOpen"]);
+  "dockNoController", "fameDockDenied", "fameDockFailOpen", "corpDockDenied", "corpDockFailOpen",
+  "corpDockPirateExempt"]);
+const TIER_RANK = Object.freeze({ NONE: 0, WARY: 1, HOSTILE: 2, VENDETTA: 3 });
+const CORP_FALLBACK_NAME = "This corporation";
 const FALLBACK_NAME = "The faction controlling this system";
 const STANDING_DECIMALS = 2;
 const ALLOW = Object.freeze({ deny: false });
@@ -34,9 +37,16 @@ function startLoyalty(deps) {
   const counters = Object.fromEntries(COUNTER_NAMES.map((name) => [name, 0]));
   const loyaltyOn = settings.dockDenyEnabled === true;
   const fameDockOn = Boolean(config.fame && config.fame.enabled === true && config.fame.dockDenyEnabled === true);
+  const cm = config.corpMemory || {};
+  const corpDockOn = cm.enabled === true && cm.dockDenyEnabled === true;
+  const corpDenyRank = Object.prototype.hasOwnProperty.call(TIER_RANK, cm.dockDenyMinTier)
+    ? Math.max(1, TIER_RANK[cm.dockDenyMinTier]) : TIER_RANK.VENDETTA;
+  const pirateCorpsDeny = cm.dockDenyPirateCorps === true;
+  const corpFactions = new Map();
   let state = STATE.OFF;
   let reason = null;
   let factionNames = null;
+  let pirateFactions = null;
 
   function log(line) {
     if (!logger) return;
@@ -83,10 +93,64 @@ function startLoyalty(deps) {
     try {
       counters.dockChecked += 1;
       const v = loyaltyOn ? decideLoyalty(q) : ALLOW;
-      if ((v && v.deny === true) || !fameDockOn) return v;
-      return decideFame(q);
+      if (v && v.deny === true) return v;
+      const f = fameDockOn ? decideFame(q) : v;
+      if ((f && f.deny === true) || !corpDockOn) return f;
+      return decideCorp(q);
     } catch (_err) {
       return failOpen();
+    }
+  }
+
+  function failOpenCorp() {
+    counters.corpDockFailOpen += 1;
+    count("corpDockFailOpen");
+    return ALLOW;
+  }
+
+  function isPirateCorp(corpId) {
+    if (pirateFactions === null) {
+      const r = adapter && typeof adapter.readPirateFactionIds === "function" ? adapter.readPirateFactionIds() : null;
+      if (!r || r.ok !== true || !(r.ids instanceof Set)) return null;
+      pirateFactions = r.ids;
+    }
+    if (!corpFactions.has(corpId)) {
+      const facts = adapter && typeof adapter.readOwnerFacts === "function" ? adapter.readOwnerFacts(corpId) : null;
+      if (!facts || facts.ok !== true) return null;
+      corpFactions.set(corpId, Number.isSafeInteger(facts.factionId) ? facts.factionId : null);
+    }
+    const factionId = corpFactions.get(corpId);
+    return factionId !== null && pirateFactions.has(factionId);
+  }
+
+  function decideCorp(q) {
+    try {
+      if (!q) return failOpenCorp();
+      if (q.isCapsule === true) return ALLOW;
+      const corpId = q.stationCorporationId;
+      if (!Number.isSafeInteger(corpId) || corpId <= 0) return failOpenCorp();
+      const memory = ctx.corpMemory;
+      if (!memory || typeof memory.heatOf !== "function") return failOpenCorp();
+      const r = memory.heatOf(q.characterId, corpId);
+      const rank = r && Object.prototype.hasOwnProperty.call(TIER_RANK, r.tier) ? TIER_RANK[r.tier] : null;
+      if (rank === null) return failOpenCorp();
+      if (rank < corpDenyRank) return ALLOW;
+      if (!pirateCorpsDeny) {
+        const pirate = isPirateCorp(corpId);
+        if (pirate === null) return failOpenCorp();
+        if (pirate) {
+          counters.corpDockPirateExempt += 1;
+          count("corpDockPirateExempt");
+          return ALLOW;
+        }
+      }
+      counters.corpDockDenied += 1;
+      count("corpDockDenied");
+      log(`dock denied (corporation) char=${q.characterId} station=${q.stationId} corp=${corpId} tier=${r.tier}`);
+      return { deny: true, message: `${CORP_FALLBACK_NAME} remembers the ships you destroyed and refuses you `
+        + "docking at its station." };
+    } catch (_err) {
+      return failOpenCorp();
     }
   }
 
@@ -145,12 +209,13 @@ function startLoyalty(deps) {
     }
   }
 
-  if (loyaltyOn || fameDockOn) {
+  if (loyaltyOn || fameDockOn || corpDockOn) {
     let installed;
     try {
       const seams = adapter && typeof adapter.dockGateSeams === "function"
         ? adapter.dockGateSeams() : { ok: false, reason: "SEAM_UNAVAILABLE", detail: "adapter" };
-      installed = seams && seams.ok === true ? adapter.installDockGate({ decide, stationFaction: fameDockOn }) : seams;
+      installed = seams && seams.ok === true ? adapter.installDockGate({ decide, stationFaction: fameDockOn,
+        ...(corpDockOn ? { stationCorporation: true } : {}) }) : seams;
     } catch (err) {
       installed = { ok: false, reason: "SEAM_UNAVAILABLE", detail: messageOf(err) };
     }

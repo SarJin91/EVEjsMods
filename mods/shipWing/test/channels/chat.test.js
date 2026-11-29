@@ -1,9 +1,10 @@
 "use strict";
 
 const assert = require("node:assert");
-const { REFUSAL } = require("../../lib/core/reasons");
+const { REFUSAL, CARGO_COLLECT_STOP } = require("../../lib/core/reasons");
 const {
   parse, refusalText, formatStatus, createChatChannel, MISSING_TEXT, WINDOW_TEXT, MISSING_CARGO_TEXT,
+  MISSING_COLLECT_STOP_TEXT, COLLECT_STOP_TEXT, cargoText,
 } = require("../../lib/channels/chat");
 const { createClientWindowChannel } = require("../../lib/channels/clientWindow");
 
@@ -343,6 +344,69 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual([lists, moves], [[undefined, 501], [[601, 602]]], "the list again with Hulk A first");
     hidden = 3;
     assert.ok(chat.handle(session, "!wing move hulk to host").endsWith("; 3 stacks not listed, move again for them."));
+  });
+
+  test("CH-CC!wing move all to host [type]: core.collectCargo with the type, only to your ship, the report "
+    + "(moved, not moved, skipped, stop), flag off = a ship named all, every stop code has a text", () => {
+    const session = { characterID: CHAR };
+    const core = fakeCore([]);
+    const collects = [];
+    const lists = [];
+    core.cargoOn = true;
+    core.cargoOf = () => {
+      lists.push(1);
+      return { ok: true, hostShipId: 400, truncated: 0, ships: [{ shipItemId: 400, typeId: 1, name: "Orca", host: true,
+        holds: [] }] };
+    };
+    core.moveCargo = () => ({ ok: false, reason: "COOLDOWN", skipped: 0, results: [] });
+    core.collectOn = true;
+    let answer = { ok: true, reason: null, movedStacks: 3, movedQty: 30, movedM3: 1160.4, stop: "LIMIT",
+      pendingStacks: 4, left: { NO_ROOM: { stacks: 1, m3: 99.6 }, TYPE_NOT_ALLOWED: { stacks: 0, m3: 0 },
+        NOT_OWNER: { stacks: 2 }, MOVE_FAILED: { stacks: 0 } },
+      ships: [{ shipItemId: 501, name: "Hulk A", movedStacks: 2, movedM3: 1010, skipped: null },
+        { shipItemId: 502, name: "Miasmos", movedStacks: 1, movedM3: 150, skipped: null },
+        { shipItemId: 503, name: "Hulk B", movedStacks: 0, movedM3: 0, skipped: "ALREADY_DEPLOYED" }] };
+    core.collectCargo = (charId, input) => {
+      collects.push([charId, input.typeText]);
+      return answer;
+    };
+    const chat = createChatChannel({ core, trigger: "!wing", characterIdOf: (s) => s.characterID });
+    assert.ok(chat.handle(session, "!wing x").endsWith(" | !wing move all to host [type]"));
+    assert.strictEqual(chat.handle(session, "!wing move all to host ore"), "Ship Wing: collected 3 stacks (1160 m3) "
+      + "from 2 ships; not moved: no room there (1 stacks, 100 m3), not your ship (2 stacks); skipped: Hulk B "
+      + "(already out); 4 stacks left - run it again.");
+    assert.strictEqual(chat.handle(session, "!wing move ALL to host"), "Ship Wing: collected 3 stacks (1160 m3) "
+      + "from 2 ships; not moved: no room there (1 stacks, 100 m3), not your ship (2 stacks); skipped: Hulk B "
+      + "(already out); 4 stacks left - run it again.");
+    assert.deepStrictEqual(collects, [[CHAR, "ore"], [CHAR, null]]);
+    assert.strictEqual(chat.handle(session, "!wing move all to Hulk"),
+      "Ship Wing: !wing move all to host [type] - all goes only to your ship.");
+    answer = { ...answer, movedStacks: 0, movedM3: 0, stop: "HOST_FULL", pendingStacks: 2, ships: [],
+      left: { ...answer.left, NOT_OWNER: { stacks: 0 } } };
+    assert.strictEqual(chat.handle(session, "!wing move all to host"),
+      "Ship Wing: nothing collected; not moved: no room there (1 stacks, 100 m3); your ship is full.");
+    answer = { ok: false, reason: "NOTHING_TO_COLLECT", movedStacks: 0, stop: null, pendingStacks: 0, ships: [],
+      left: { NO_ROOM: { stacks: 0 }, TYPE_NOT_ALLOWED: { stacks: 0 }, NOT_OWNER: { stacks: 0 },
+        MOVE_FAILED: { stacks: 1 } } };
+    assert.strictEqual(chat.handle(session, "!wing move all to host"),
+      "Ship Wing: nothing collected; not moved: the server refused the move (1 stacks).");
+    answer = { ...answer, stop: "MOVE_FAILED" };
+    assert.strictEqual(chat.handle(session, "!wing move all to host"),
+      "Ship Wing: nothing collected; the server refused a move.");
+    answer = { ...answer, stop: null, left: {} };
+    assert.strictEqual(chat.handle(session, "!wing move all to host"),
+      "Ship Wing: nothing collected (nothing to collect in your bay ships).");
+    assert.deepStrictEqual(lists, [], "collect needs no cargo list");
+    assert.deepStrictEqual(MISSING_COLLECT_STOP_TEXT, []);
+    for (const code of CARGO_COLLECT_STOP) assert.ok(COLLECT_STOP_TEXT[code], code);
+    assert.notStrictEqual(cargoText("NOTHING_TO_COLLECT"), "NOTHING_TO_COLLECT");
+
+    core.collectOn = false;
+    const off = createChatChannel({ core, trigger: "!wing", characterIdOf: (s) => s.characterID });
+    assert.ok(!off.handle(session, "!wing x").includes("move all"));
+    assert.strictEqual(off.handle(session, "!wing move all to host"),
+      "Ship Wing: no ship matching \"all\" (your ship or its bay).", "flag off: all is a ship name as before");
+    assert.strictEqual(collects.length, 6);
   });
 
   test("ES1 status of an ACTIVE copy with EWAR: `, EWAR 2 (on: web, scram)`; a kind "

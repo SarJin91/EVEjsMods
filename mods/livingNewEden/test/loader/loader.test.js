@@ -325,7 +325,7 @@ module.exports = ({ test }) => {
         && missing[0].endsWith("(affects: standings, projection)"), missing[0]);
       assert.ok(missing[1].startsWith("probe MISSING services/character/factionKillStandingRuntime - require_failed:")
         && missing[1].endsWith("(affects: liberation, standings, playerActivity, frontJobs, shipAiKills, bounty, "
-          + "playerHunt, populationStandingAggro)"),
+          + "corpMemory, playerHunt, populationStandingAggro, npcHostility)"),
       missing[1]);
     });
 

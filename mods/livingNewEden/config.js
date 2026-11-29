@@ -73,7 +73,11 @@ const { LEVELS: BOUNTY_LEVELS } = require("./lib/bounty/data/levels");
 const DEV_INDEX_SOURCE_COUNT = require("./lib/world/devIndices/schema").SOURCES.length;
 const { BANDS: HIGHSEC_LIFE_BANDS, parseBands: parseHighsecLifeBands, parseNearHubPilots: parseHighsecNearHubPilots,
   parseHourCurve: parseHighsecHourCurve, parseHubSystemIds: parseHighsecHubSystemIds,
-  parseGankSystemIds: parseHighsecGankSystemIds, parseExplorerFamilies: parseHighsecExplorerFamilies }
+  parseGankSystemIds: parseHighsecGankSystemIds, parseExplorerFamilies: parseHighsecExplorerFamilies,
+  parseFleetHullKeys: parseHighsecFleetHullKeys, miningFleetSettingsOf: highsecMiningFleetSettingsOf,
+  parseFleetAnomalyFamilies: parseHighsecFleetAnomalyFamilies,
+  parseFleetRatKinds: parseHighsecFleetRatKinds, FLEET_RAT_KINDS: HIGHSEC_FLEET_RAT_KINDS,
+  parseFleetOwnerOrigins: parseHighsecFleetOwnerOrigins, FLEET_OWNER_ORIGINS: HIGHSEC_FLEET_OWNER_ORIGINS }
   = require("./lib/highsecLife/schema");
 const { checkBaseUrl: checkChatterAiBaseUrl, checkModel: checkChatterAiModel, LANGUAGE_CODES: CHATTER_AI_LANGUAGES,
   PROFANITY_LEVELS: CHATTER_AI_PROFANITY_LEVELS } = require("./lib/chatterAi/schema");
@@ -99,6 +103,11 @@ const { tiersFromConfig } = require("./lib/economy/trade/standingTiers");
 const { validateBuyOrderConfig, validateSellOrderConfig } = require("./lib/economy/trade/marketRules");
 const { OPERATION_KINDS_V1 } = require("./lib/strategy/data/operationKinds");
 const { CAMP_ROLES: LOWSEC_CAMP_ROLES } = require("./lib/strategy/lowsec/data/lowsecRules");
+const { TRAFFIC_OPERATOR_KIND, SITUATION_OPERATOR_KIND, BOUNTY_OPERATOR_KIND, HEAVY_OPERATOR_KIND,
+  LIVE_DUEL_OPERATOR_KIND } = require("./lib/adapter/data/liveProfiles");
+const { WAVE_OPERATOR_KIND } = require("./lib/adapter/miningEncounters");
+const CORP_MEMORY_AGGRO_EXCLUDED_KINDS = [TRAFFIC_OPERATOR_KIND, SITUATION_OPERATOR_KIND, BOUNTY_OPERATOR_KIND,
+  HEAVY_OPERATOR_KIND, WAVE_OPERATOR_KIND, LIVE_DUEL_OPERATOR_KIND].join(",");
 const BLOCKADE_GATE_ROLES = Object.freeze([...new Set([...OPERATION_KINDS_V1
   .filter((k) => k.operationType === "blockade").flatMap((k) => k.fleetRoles), ...LOWSEC_CAMP_ROLES])]);
 const STATION_WIPE_ROWS = 2;
@@ -692,6 +701,10 @@ function highsecTrafficRow(name, envSuffix, type, def, min, max, origin, check) 
     origin };
 }
 
+function highsecMiningFleetRow(name, envSuffix, type, def, min, max, origin, check) {
+  return highsecTrafficRow(`miningFleet.${name}`, `MINING_FLEET_${envSuffix}`, type, def, min, max, origin, check);
+}
+
 function highsecGankRow(name, envSuffix, type, def, min, max, origin, check) {
   return { ...highsecLifeRow(`gank.${name}`, `GANK_${envSuffix}`, type, def, min, max, origin, check),
     origin };
@@ -830,6 +843,30 @@ function gameMasterRow(name, envSuffix, type, def, min, max, origin, check) {
 
 function seasonsRow(name, envSuffix, type, def, min, max, origin, check) {
   const row = { key: `seasons.${name}`, type, default: def, env: `${ENV_PREFIX}SEASONS_${envSuffix}`,
+    origin };
+  if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
+  if (check) row.check = check;
+  return row;
+}
+
+function corpMemoryRow(name, envSuffix, type, def, min, max, origin, check) {
+  const row = { key: `corpMemory.${name}`, type, default: def, env: `${ENV_PREFIX}CORP_MEMORY_${envSuffix}`,
+    origin };
+  if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
+  if (check) row.check = check;
+  return row;
+}
+
+function affiliationRow(name, envSuffix, type, def, min, max, origin, check) {
+  const row = { key: `affiliation.${name}`, type, default: def, env: `${ENV_PREFIX}AFFILIATION_${envSuffix}`,
+    origin };
+  if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
+  if (check) row.check = check;
+  return row;
+}
+
+function npcHostilityRow(name, envSuffix, type, def, min, max, origin, check) {
+  const row = { key: `npcHostility.${name}`, type, default: def, env: `${ENV_PREFIX}NPC_HOSTILITY_${envSuffix}`,
     origin };
   if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
   if (check) row.check = check;
@@ -2675,6 +2712,12 @@ const SCHEMA = deepFreeze([
     key: "world.beltNavy.groupTtlMs", type: "integer", default: 1800000, min: 60000, max: 86400000, outOfRange: "clamp",
     env: `${ENV_PREFIX}WORLD_BELT_NAVY_GROUP_TTL_MS`,
     origin: "a group this old with nobody in range is removed, so it never blocks a belt",
+  },
+  {
+    key: "world.beltNavy.npcPriority", type: "string", default: "afterAggressors", check: "beltNavyNpcPriority",
+    env: `${ENV_PREFIX}WORLD_BELT_NAVY_NPC_PRIORITY`,
+    origin: "order of the navy target layers with npcHostility on: afterAggressors = aggressor pilots, hostile NPCs,"
+      + " pilots with a bad standing; last = pilots first, hostile NPCs only without a hostile pilot",
   },
   {
     key: "world.beltNavy.patrolFactionsEnabled", type: "boolean", default: false,
@@ -7158,6 +7201,14 @@ const SCHEMA = deepFreeze([
     "After a pursuit hop the first scan cycle hits a visible quarry (the hunters follow the trail)"),
   playerHuntRow("npcAggressorsEnabled", "NPC_AGGRESSORS_ENABLED", "boolean", false, undefined, undefined,
     "An NPC aggressor of another faction on the grid of a hunter is a target"),
+  playerHuntRow("npcHostilityEnabled", "NPC_HOSTILITY_ENABLED", "boolean", false, undefined, undefined,
+    "The hunters are an owner in npcHostility: they fight hostile faction NPCs next to a player (needs "
+    + "npcHostility.enabled)"),
+  playerHuntRow("npcHostilityMode", "NPC_HOSTILITY_MODE", "string", "engage", undefined, undefined,
+    "engage = without player targets the hunters attack the nearest hostile NPC, defend = they only fire back",
+    "playerHuntNpcHostilityMode"),
+  playerHuntRow("npcQuarryKeepShare", "NPC_QUARRY_KEEP_SHARE", "number", 0.5, 0, 1,
+    "Share of the hunters that stays on the player targets while NPCs shoot at them"),
   playerHuntRow("lneRetaliationEnabled", "LNE_RETALIATION_ENABLED", "boolean", true, undefined, undefined,
     "A hunter fires back at an LNE aggressor of an enemy faction"),
   playerHuntRow("lneArmMaxPerPass", "LNE_ARM_MAX_PER_PASS", "integer", 20, 0, 200,
@@ -8267,6 +8318,10 @@ const SCHEMA = deepFreeze([
     + "idempotent available reassert, 0 = off" },
   { ...localPilotsRow("xmppMaxReassertStanzasPerPass", "XMPP_MAX_REASSERT_STANZAS_PER_PASS", 512, 16, 8192,
     "stanzas of one reassert"), origin: "Stanzas of one reassert" },
+  { key: "localPilots.population.registryLease", type: "boolean", default: false,
+    env: `${ENV_PREFIX}LOCAL_PILOTS_POPULATION_REGISTRY_LEASE`,
+    origin: "Population pilots on Local take their character from the affiliation registry (needs "
+      + "affiliation.enabled and affiliation.importEnabled); off = the old lease bit for bit" },
   { key: "localContacts.enabled", type: "boolean", default: false, env: `${ENV_PREFIX}LOCAL_CONTACTS_ENABLED`,
     origin: "Feature flag, off = no contact written; live LNE contacts removed" },
   { key: "localContacts.contactLevel", type: "string", default: "alliance", check: "localContactLevel",
@@ -8684,6 +8739,162 @@ const SCHEMA = deepFreeze([
     "Follow range of the approach (kept below miningBeamStartMeters)"),
   highsecTrafficRow("miningBeamRetryMs", "MINING_BEAM_RETRY_MS", "integer", 5000, 1000, 60000,
     "Gap between two approach checks of a miner without a beam"),
+  highsecMiningFleetRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "Mining fleets (one Orca and barges) on a belt near a player, beams and moves only (needs civilianHullsEnabled; "
+    + "restart needed for the Orca profile)"),
+  highsecMiningFleetRow("checkIntervalMs", "CHECK_INTERVAL_MS", "integer", 300000, 10000, 3600000,
+    "Gap between two mining fleet tries of a system"),
+  highsecMiningFleetRow("spawnPermille", "SPAWN_PERMILLE", "integer", 500, 0, 1000,
+    "Chance of a mining fleet per try"),
+  highsecMiningFleetRow("maxPerSystem", "MAX_PER_SYSTEM", "integer", 1, 0, 4, "Mining fleets per system"),
+  highsecMiningFleetRow("maxGlobal", "MAX_GLOBAL", "integer", 2, 0, 16, "Mining fleets over all systems"),
+  highsecMiningFleetRow("maxSpawnsPerPass", "MAX_SPAWNS_PER_PASS", "integer", 1, 0, 4,
+    "New mining fleets per traffic pass"),
+  highsecMiningFleetRow("bargesMin", "BARGES_MIN", "integer", 2, 1, 8, "Fewest barges of a mining fleet"),
+  highsecMiningFleetRow("bargesMax", "BARGES_MAX", "integer", 4, 1, 8,
+    "Most barges of a mining fleet (not below bargesMin)"),
+  highsecMiningFleetRow("bargeHulls", "BARGE_HULLS", "string", "retriever,skiff,venture", undefined, undefined,
+    "Civilian hull keys of the barges (role MINER), drawn by hull weight", "miningFleetHullKeys"),
+  highsecMiningFleetRow("boostHull", "BOOST_HULL", "string", "orca", undefined, undefined,
+    "Civilian hull key of the fleet commander (role FLEET_BOOST or MINER), none = no commander",
+    "miningFleetHullKeys"),
+  highsecMiningFleetRow("bandHullsEnabled", "BAND_HULLS_ENABLED", "boolean", false, undefined, undefined,
+    "Hull lists per security band (needs miningFleet.enabled; restart needed for the new hull profiles)"),
+  highsecMiningFleetRow("bargeHullsHighsec", "BARGE_HULLS_HIGHSEC", "string", "retriever,covetor,procurer,venture",
+    undefined, undefined, "Civilian hull keys of the barges in highsec (role MINER), drawn by hull weight",
+    "miningFleetHullKeys"),
+  highsecMiningFleetRow("boostHullsHighsec", "BOOST_HULLS_HIGHSEC", "string", "orca", undefined, undefined,
+    "Civilian hull keys of the commander in highsec (role FLEET_BOOST or MINER), drawn by hull weight, none = no "
+    + "commander", "miningFleetBoostHullKeys"),
+  highsecMiningFleetRow("bargeHullsLowsec", "BARGE_HULLS_LOWSEC", "string", "procurer,skiff", undefined, undefined,
+    "Civilian hull keys of the barges in lowsec (role MINER), drawn by hull weight", "miningFleetHullKeys"),
+  highsecMiningFleetRow("boostHullsLowsec", "BOOST_HULLS_LOWSEC", "string", "porpoise", undefined, undefined,
+    "Civilian hull keys of the commander in lowsec (role FLEET_BOOST or MINER), drawn by hull weight, none = no "
+    + "commander", "miningFleetBoostHullKeys"),
+  highsecMiningFleetRow("bargeHullsNullsec", "BARGE_HULLS_NULLSEC", "string", "hulk,skiff", undefined, undefined,
+    "Civilian hull keys of the barges in nullsec (role MINER), drawn by hull weight", "miningFleetHullKeys"),
+  highsecMiningFleetRow("boostHullsNullsec", "BOOST_HULLS_NULLSEC", "string", "rorqual,porpoise", undefined,
+    undefined, "Civilian hull keys of the commander in nullsec (role FLEET_BOOST or MINER), drawn by hull weight, "
+    + "none = no commander", "miningFleetBoostHullKeys"),
+  highsecMiningFleetRow("stayMinMs", "STAY_MIN_MS", "integer", 900000, 60000, 14400000,
+    "Shortest stay of a mining fleet at the belt"),
+  highsecMiningFleetRow("stayMaxMs", "STAY_MAX_MS", "integer", 2700000, 60000, 14400000,
+    "Longest stay of a mining fleet at the belt (not below stayMinMs)"),
+  highsecMiningFleetRow("rockRangeMeters", "ROCK_RANGE_METERS", "integer", 20000, 2000, 100000,
+    "Asteroids of the belt within this range of the landing point"),
+  highsecMiningFleetRow("rockSwapMinMs", "ROCK_SWAP_MIN_MS", "integer", 120000, 10000, 3600000,
+    "Shortest time of a barge on one asteroid"),
+  highsecMiningFleetRow("rockSwapMaxMs", "ROCK_SWAP_MAX_MS", "integer", 360000, 10000, 3600000,
+    "Longest time of a barge on one asteroid (not below rockSwapMinMs)"),
+  highsecMiningFleetRow("rockPickNearest", "ROCK_PICK_NEAREST", "integer", 3, 1, 10,
+    "A barge picks one of this many nearest free asteroids"),
+  highsecMiningFleetRow("maxRocksRead", "MAX_ROCKS_READ", "integer", 64, 8, 512, "Asteroids of one belt read"),
+  highsecMiningFleetRow("landingSpreadMeters", "LANDING_SPREAD_METERS", "integer", 3000, 0, 20000,
+    "Radius of the landing formation"),
+  highsecMiningFleetRow("spawnSpacingMeters", "SPAWN_SPACING_METERS", "integer", 400, 0, 5000,
+    "Spacing of the fleet ships at the spawn"),
+  highsecMiningFleetRow("boostOrbitMeters", "BOOST_ORBIT_METERS", "integer", 2500, 500, 30000,
+    "Orbit distance of the commander around a barge"),
+  highsecMiningFleetRow("boostOrbitSpeedPermille", "BOOST_ORBIT_SPEED_PERMILLE", "integer", 250, 1, 1000,
+    "Orbit speed of the commander as a share of the top speed"),
+  highsecMiningFleetRow("boostRepositionMs", "BOOST_REPOSITION_MS", "integer", 240000, 10000, 3600000,
+    "Time of the commander at one barge"),
+  highsecMiningFleetRow("localGreetEnabled", "LOCAL_GREET_ENABLED", "boolean", false, undefined, undefined,
+    "The fleet commander greets a player on the belt and calls belt moves, threats and departure in Local (needs "
+    + "traffic.namesEnabled and localPilots)"),
+  highsecMiningFleetRow("greetMeters", "GREET_METERS", "integer", 30000, 1000, 300000,
+    "Distance from the fleet centre at which a player counts as on the fleet grid"),
+  highsecMiningFleetRow("greetCooldownPerPlayerMs", "GREET_COOLDOWN_PER_PLAYER_MS", "integer", 1800000, 0, 86400000,
+    "Shortest gap between two greetings of one player by any mining fleet"),
+  highsecMiningFleetRow("greetCooldownPerSystemMs", "GREET_COOLDOWN_PER_SYSTEM_MS", "integer", 120000, 0, 3600000,
+    "Shortest gap between two mining fleet greetings in one system"),
+  highsecMiningFleetRow("eventCooldownMs", "EVENT_COOLDOWN_MS", "integer", 300000, 0, 3600000,
+    "Shortest gap between two belt-move or threat lines of one fleet"),
+  highsecMiningFleetRow("maxLinesPerMinute", "MAX_LINES_PER_MINUTE", "integer", 4, 0, 60,
+    "Mining fleet Local lines per minute over all systems (0 = silent)"),
+  highsecMiningFleetRow("maxLineChars", "MAX_LINE_CHARS", "integer", 160, 40, 400, "Longest mining fleet Local line"),
+  highsecMiningFleetRow("escortEnabled", "ESCORT_ENABLED", "boolean", false, undefined, undefined,
+    "Armed escorts guard the mining fleet, attack players and belt rats that hit or lock a barge, and the barges "
+    + "warp off (needs miningFleet.enabled; restart needed for the escort profiles)"),
+  highsecMiningFleetRow("escortMin", "ESCORT_MIN", "integer", 1, 1, 4, "Fewest escorts of a mining fleet"),
+  highsecMiningFleetRow("escortMax", "ESCORT_MAX", "integer", 2, 1, 4,
+    "Most escorts of a mining fleet (not below escortMin)"),
+  highsecMiningFleetRow("escortHulls", "ESCORT_HULLS", "string", "guard_catalyst,guard_stratios", undefined,
+    undefined, "Civilian hull keys of the escorts (role FLEET_ESCORT), drawn by hull weight", "miningFleetHullKeys"),
+  highsecMiningFleetRow("escortOrbitMeters", "ESCORT_ORBIT_METERS", "integer", 3000, 500, 30000,
+    "Orbit distance of an escort around its barge"),
+  highsecMiningFleetRow("escortOrbitSpeedPermille", "ESCORT_ORBIT_SPEED_PERMILLE", "integer", 300, 1, 1000,
+    "Orbit speed of an escort as a share of the top speed"),
+  highsecMiningFleetRow("escortAttackOrbitMeters", "ESCORT_ATTACK_ORBIT_METERS", "integer", 2500, 500, 30000,
+    "Orbit distance of an escort around its target in a fight"),
+  highsecMiningFleetRow("escortCoverTargets", "ESCORT_COVER_TARGETS", "integer", 2, 1, 4,
+    "Different attackers the escorts fight at once"),
+  highsecMiningFleetRow("escortHoldMs", "ESCORT_HOLD_MS", "integer", 60000, 5000, 600000,
+    "An escort returns to its barge after this long without a new threat from its target"),
+  highsecMiningFleetRow("escortMaxEngageMs", "ESCORT_MAX_ENGAGE_MS", "integer", 300000, 30000, 3600000,
+    "Longest fight of one escort"),
+  highsecMiningFleetRow("escortLockCounts", "ESCORT_LOCK_COUNTS", "boolean", true, undefined, undefined,
+    "A player locking a fleet ship counts as a threat (escort attack and fleet warp-off)"),
+  highsecMiningFleetRow("escortRatMeters", "ESCORT_RAT_METERS", "integer", 30000, 0, 150000,
+    "Belt rats within this range of the fleet are escort targets (0 = only rats that hit a fleet ship)"),
+  highsecMiningFleetRow("escortRatKinds", "ESCORT_RAT_KINDS", "string", "asteroidBeltRat", undefined, undefined,
+    "Rat kinds the escorts fight", "miningFleetRatKinds"),
+  highsecMiningFleetRow("escortMaxThreatsRead", "ESCORT_MAX_THREATS_READ", "integer", 16, 1, 64,
+    "Attackers, locks and rats read per fleet and pass"),
+  highsecMiningFleetRow("escortNpcDefense", "ESCORT_NPC_DEFENSE", "boolean", false, undefined, undefined,
+    "Escorts engage NPCs that attack the fleet through the hostility core (needs npcHostility.trafficEnabled)"),
+  highsecMiningFleetRow("beltHopEnabled", "BELT_HOP_ENABLED", "boolean", false, undefined, undefined,
+    "The mining fleet splits its stay over several belts and warps between them together"),
+  highsecMiningFleetRow("beltStayMinMs", "BELT_STAY_MIN_MS", "integer", 600000, 60000, 14400000,
+    "Shortest stay of the mining fleet on one belt"),
+  highsecMiningFleetRow("beltStayMaxMs", "BELT_STAY_MAX_MS", "integer", 1200000, 60000, 14400000,
+    "Longest stay of the mining fleet on one belt"),
+  highsecMiningFleetRow("maxBeltsPerSortie", "MAX_BELTS_PER_SORTIE", "integer", 3, 2, 8,
+    "Most belts one mining fleet visits"),
+  highsecMiningFleetRow("hopGraceMs", "HOP_GRACE_MS", "integer", 180000, 30000, 1800000,
+    "Time a member has to reach the next belt before it leaves on its own"),
+  highsecMiningFleetRow("regroupEnabled", "REGROUP_ENABLED", "boolean", false, undefined, undefined,
+    "After fleeing a threat the fleet waits at a safe spot and moves to a new belt (needs beltHopEnabled and "
+    + "escortEnabled)"),
+  highsecMiningFleetRow("regroupQuietMs", "REGROUP_QUIET_MS", "integer", 120000, 10000, 1800000,
+    "Quiet time without escort fights before the fleet leaves the safe spot"),
+  highsecMiningFleetRow("regroupMaxMs", "REGROUP_MAX_MS", "integer", 600000, 60000, 3600000,
+    "Longest wait at the safe spot before the fleet goes home"),
+  highsecMiningFleetRow("haulerEnabled", "HAULER_ENABLED", "boolean", false, undefined, undefined,
+    "A hauler shuttles between the mining fleet and a station"),
+  highsecMiningFleetRow("haulerHulls", "HAULER_HULLS", "string", "bestower,badger,mammoth", undefined, undefined,
+    "Civilian hull keys of the fleet hauler (role HAULER), drawn by hull weight", "miningFleetHullKeys"),
+  highsecMiningFleetRow("haulerCycleMs", "HAULER_CYCLE_MS", "integer", 600000, 60000, 7200000,
+    "Time the hauler stays with the fleet before it flies to the station"),
+  highsecMiningFleetRow("haulerDockMs", "HAULER_DOCK_MS", "integer", 120000, 10000, 3600000,
+    "Time the hauler stays docked before it undocks again"),
+  highsecMiningFleetRow("ownersEnabled", "OWNERS_ENABLED", "boolean", false, undefined, undefined,
+    "Mining fleet organization from the registry sources in ownerOrigins order; a population mining group near a "
+    + "player spawns as one fleet (needs highsecLife.traffic.registryFleetCorp)"),
+  highsecMiningFleetRow("ownerOrigins", "OWNER_ORIGINS", "string", "population,free,civilian", undefined, undefined,
+    "Registry origins tried in order for the fleet organization: population, free, civilian, capsuleer, faction",
+    "miningFleetOwnerOrigins"),
+  highsecMiningFleetRow("grudgeEnabled", "GRUDGE_ENABLED", "boolean", false, undefined, undefined,
+    "Escorts attack a player the fleet corporation holds a grudge against; barges leave (own flag, "
+    + "corpMemory.aggroHighsecEnabled does not turn it off)"),
+  highsecMiningFleetRow("grudgeMinTier", "GRUDGE_MIN_TIER", "string", "HOSTILE", undefined, undefined,
+    "Lowest corpMemory tier that counts as a grudge (WARY, HOSTILE or VENDETTA)", "corpMemoryDockTier"),
+  highsecMiningFleetRow("grudgeMeters", "GRUDGE_METERS", "integer", 50000, 1000, 300000,
+    "Grudge reach from the fleet belt point"),
+  highsecMiningFleetRow("yieldEnabled", "YIELD_ENABLED", "boolean", false, undefined, undefined,
+    "Mining time of a fleet is reported to the mining yield sink"),
+  highsecMiningFleetRow("yieldMaxStepMs", "YIELD_MAX_STEP_MS", "integer", 60000, 1000, 600000,
+    "Longest gap between traffic passes counted as mining"),
+  highsecMiningFleetRow("anomalyPermille", "ANOMALY_PERMILLE", "integer", 0, 0, 1000,
+    "Share of fleet spawns that try a public ore or moon anomaly before a belt"),
+  highsecMiningFleetRow("anomalyFamilies", "ANOMALY_FAMILIES", "string", "ore,moon_r4,moon_r8,moon_r16,moon_r32,moon_r64",
+    undefined, undefined, "Anomaly site families a fleet may mine", "miningFleetAnomalyFamilies"),
+  highsecMiningFleetRow("anomalyMinRocks", "ANOMALY_MIN_ROCKS", "integer", 3, 1, 64,
+    "Fewest asteroids of the anomaly already in space"),
+  highsecMiningFleetRow("anomalyMaxSites", "ANOMALY_MAX_SITES", "integer", 8, 1, 32,
+    "Anomalies kept per spawn check"),
+  highsecMiningFleetRow("anomalyPlayerClearMeters", "ANOMALY_PLAYER_CLEAR_METERS", "integer", 30000, 0, 300000,
+    "An anomaly with a player this close to its asteroids is skipped; 0 does not check"),
   highsecTrafficRow("fleeEnabled", "FLEE_ENABLED", "boolean", false, undefined, undefined,
     "A hauler attacked by a player warps away"),
   highsecTrafficRow("fleeWindowMs", "FLEE_WINDOW_MS", "integer", 60000, 5000, 600000,
@@ -8745,6 +8956,22 @@ const SCHEMA = deepFreeze([
     "Site reads of all explorers per traffic pass (0 = explorers skip sites)"),
   highsecTrafficRow("explorerLegMs", "EXPLORER_LEG_MS", "integer", 60000, 10000, 600000,
     "Lifetime allowance per leg of an explorer"),
+  highsecTrafficRow("registryFleetCorp", "REGISTRY_FLEET_CORP", "boolean", false, undefined, undefined,
+    "A mining fleet takes all its pilots from one registry corporation on Local; too few pilots means a smaller "
+    + "fleet or none; off = names per member as before"),
+  highsecTrafficRow("registryPresent", "REGISTRY_PRESENT", "boolean", false, undefined, undefined,
+    "Traffic ships keep the registry organization of their pilot in memory; population pilots take name and "
+    + "character from the registry lease"),
+  highsecTrafficRow("registryMaxCandidates", "REGISTRY_MAX_CANDIDATES", "integer", 100, 1, 1000,
+    "Local characters checked per fleet spawn"),
+  highsecTrafficRow("ownerFromRegistry", "OWNER_FROM_REGISTRY", "boolean", false, undefined, undefined,
+    "The owner of a traffic ship is the EveJS corporation of its registry organization (never a character); "
+    + "organizations without an EveJS corporation keep the profile owner"),
+  highsecTrafficRow("corpFromRegistry", "CORP_FROM_REGISTRY", "boolean", false, undefined, undefined,
+    "With ownerFromRegistry also the corporation of the ship entity (overview, killmail, kill log of that "
+    + "corporation)"),
+  highsecTrafficRow("ownerCacheMax", "OWNER_CACHE_MAX", "integer", 4096, 16, 65536,
+    "Owner checks of traffic corporations kept in memory; the cache is cleared when full"),
   highsecLifeRow("civilianHullsEnabled", "CIVILIAN_HULLS_ENABLED", "boolean", false, undefined, undefined,
     "Traffic ships use the civilian hulls lne_civ_* (miners, haulers, frigates, cruisers; restart needed)"),
   highsecGankRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
@@ -9005,6 +9232,102 @@ const SCHEMA = deepFreeze([
     "the crisis faction weighs more in the invasion faction pick (W114)"),
   seasonsRow("invasionBiasPermille", "INVASION_BIAS_PERMILLE", "integer", 2000, 1000, 5000,
     "weight multiplier (per mille) of the crisis faction profile in the invasion roll"),
+  affiliationRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "Pilot, corporation, alliance and faction registry (needs modules.world and persistence)"),
+  affiliationRow("maxPilots", "MAX_PILOTS", "integer", 20000, 1000, 200000,
+    "registry pilot cap; creating above it is refused"),
+  affiliationRow("pilotHeadroomPermille", "PILOT_HEADROOM_PERMILLE", "integer", 100, 0, 900,
+    "share of maxPilots kept for free corporation members and player characters; population.size above the rest "
+    + "is warned at startup"),
+  affiliationRow("maxOrgs", "MAX_ORGS", "integer", 5000, 100, 50000, "registry organization cap"),
+  affiliationRow("importEnabled", "IMPORT_ENABLED", "boolean", false, undefined, undefined,
+    "Import and background sync of owners into the registry (needs affiliation.enabled)"),
+  affiliationRow("importBatch", "IMPORT_BATCH", "integer", 100, 10, 1000,
+    "specs per sync step and rows per transaction; runtime min(v, persistence.maxRowsPerTransaction)"),
+  affiliationRow("importEveryMs", "IMPORT_EVERY_MS", "integer", 2000, 250, 60000, "sync step interval"),
+  affiliationRow("resyncEveryMs", "RESYNC_EVERY_MS", "integer", 300000, 10000, 86400000,
+    "time from one full sync cycle start to the next"),
+  affiliationRow("retiredRetentionMs", "RETIRED_RETENTION_MS", "integer", 21600000, 60000, 2592000000,
+    "how long retired non-durable rows are kept before purge"),
+  affiliationRow("closedRetentionMs", "CLOSED_RETENTION_MS", "integer", 604800000, 0, 31536000000,
+    "how long closed or retired durable registry rows without members are kept before purge; 0 = never"),
+  affiliationRow("sweepMaxRetirePermille", "SWEEP_MAX_RETIRE_PERMILLE", "integer", 500, 1, 1000,
+    "Sweep refused above this share of active rows, counted separately for organizations and pilots. After a "
+    + "deliberate cut of population.size by more than this share, raise it to 1000 for one sync cycle, then restore it"),
+  affiliationRow("presentTtlMs", "PRESENT_TTL_MS", "integer", 60000, 5000, 600000,
+    "a Local lease is shown as live this long after the last pass"),
+  affiliationRow("presentMemory", "PRESENT_MEMORY", "integer", 4096, 0, 65536,
+    "pilots whose last character is remembered for a return to Local; 0 = none"),
+  corpMemoryRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "Memory of NPC corporations about the players who kill their ships (needs modules.world and persistence)"),
+  corpMemoryRow("heatPerKill", "HEAT_PER_KILL", "integer", 10, 1, 1000, "heat added by one kill"),
+  corpMemoryRow("heatMax", "HEAT_MAX", "integer", 100, 1, 100000, "heat ceiling of one corporation-player row"),
+  corpMemoryRow("halfLifeMs", "HALF_LIFE_MS", "integer", 259200000, 3600000, 31536000000,
+    "half-life of the heat (3 days)"),
+  corpMemoryRow("tierWary", "TIER_WARY", "integer", 10, 1, 100000, "least heat of the WARY tier"),
+  corpMemoryRow("tierHostile", "TIER_HOSTILE", "integer", 30, 1, 100000, "least heat of the HOSTILE tier"),
+  corpMemoryRow("tierVendetta", "TIER_VENDETTA", "integer", 60, 1, 100000, "least heat of the VENDETTA tier"),
+  corpMemoryRow("forgetBelow", "FORGET_BELOW", "integer", 1, 0, 100000, "the prune removes rows below this heat"),
+  corpMemoryRow("maxRows", "MAX_ROWS", "integer", 50000, 100, 1000000,
+    "rows of the whole memory (a new row beyond it = ROW_CAP)"),
+  corpMemoryRow("maxOwnersPerCharacter", "MAX_OWNERS_PER_CHARACTER", "integer", 64, 1, 1024,
+    "corporations remembered per player (a new one evicts the coldest)"),
+  corpMemoryRow("pruneEveryMs", "PRUNE_EVERY_MS", "integer", 3600000, 60000, 86400000, "period of the prune pass"),
+  corpMemoryRow("pruneBatch", "PRUNE_BATCH", "integer", 500, 10, 10000,
+    "rows deleted per prune pass (runtime min(v, persistence.maxRowsPerTransaction))"),
+  corpMemoryRow("excludeKinds", "EXCLUDE_KINDS", "string", "", undefined, undefined,
+    "Comma separated victim kinds that are not remembered (npc, navy, concord, convoy, traffic, heavyEvent, "
+    + "ambient, situation, bounty)", "corpMemoryKinds"),
+  corpMemoryRow("standingEnabled", "STANDING_ENABLED", "boolean", true, undefined, undefined,
+    "a kill of a vendor NPC corporation ship lowers the standing with that corporation (needs standings)"),
+  corpMemoryRow("standingRawPerKill", "STANDING_RAW_PER_KILL", "number", 0.002, 0.00001, 0.1,
+    "raw cost of one kill with the corporation at the WARY tier; -0.02 at standing 0"),
+  corpMemoryRow("standingWaryMultiplier", "STANDING_WARY_MULTIPLIER", "number", 1, 0.1, 20,
+    "multiplier of the raw cost while the corporation is WARY (or below) after the kill"),
+  corpMemoryRow("standingHostileMultiplier", "STANDING_HOSTILE_MULTIPLIER", "number", 2, 0.1, 20,
+    "multiplier of the raw cost while the corporation is HOSTILE after the kill"),
+  corpMemoryRow("standingVendettaMultiplier", "STANDING_VENDETTA_MULTIPLIER", "number", 4, 0.1, 20,
+    "multiplier of the raw cost while the corporation is VENDETTA after the kill"),
+  corpMemoryRow("standingMaxPerCorpDay", "STANDING_MAX_PER_CORP_DAY", "integer", 20, 0, 200,
+    "corporation standing charges per player, corporation and UTC day (0 = no cap)"),
+  corpMemoryRow("standingFactionSpillRaw", "STANDING_FACTION_SPILL_RAW", "number", 0, 0, 0.1,
+    "extra raw cost with the faction of the corporation per charge (0 = off, the vendor already charges the faction)"),
+  corpMemoryRow("dockDenyEnabled", "DOCK_DENY_ENABLED", "boolean", true, undefined, undefined,
+    "a station of a corporation at dockDenyMinTier or above refuses docking (a capsule can dock)"),
+  corpMemoryRow("dockDenyMinTier", "DOCK_DENY_MIN_TIER", "string", "VENDETTA", undefined, undefined,
+    "least tier of the station corporation that refuses docking (WARY, HOSTILE or VENDETTA)", "corpMemoryDockTier"),
+  corpMemoryRow("dockDenyPirateCorps", "DOCK_DENY_PIRATE_CORPS", "boolean", false, undefined, undefined,
+    "the dock rule also covers corporations of pirate factions (off = their stations always dock; memory and "
+    + "standing still apply)"),
+  corpMemoryRow("aggroEnabled", "AGGRO_ENABLED", "boolean", true, undefined, undefined,
+    "NPC ships of a corporation at aggroMinTier or above attack the player in a loaded scene (needs presence)"),
+  corpMemoryRow("aggroMinTier", "AGGRO_MIN_TIER", "string", "HOSTILE", undefined, undefined,
+    "least tier of the corporation whose NPC ships attack the player (WARY, HOSTILE or VENDETTA)",
+    "corpMemoryDockTier"),
+  corpMemoryRow("aggroEveryMs", "AGGRO_EVERY_MS", "integer", 3000, 1000, 60000, "period of the aggro pass"),
+  corpMemoryRow("aggroMaxPlayersPerPass", "AGGRO_MAX_PLAYERS_PER_PASS", "integer", 16, 1, 256,
+    "players in space checked per aggro pass (the rest rotate)"),
+  corpMemoryRow("aggroMaxOwnersPerPlayer", "AGGRO_MAX_OWNERS_PER_PLAYER", "integer", 16, 1, 64,
+    "hottest corporations read per player"),
+  corpMemoryRow("aggroMaxOrdersPerPass", "AGGRO_MAX_ORDERS_PER_PASS", "integer", 32, 1, 512,
+    "attack and release orders per aggro pass (releases first)"),
+  corpMemoryRow("aggroMaxScan", "AGGRO_MAX_SCAN", "integer", 128, 8, 2048,
+    "NPC controllers scanned per scene and pass (the scan window rotates)"),
+  corpMemoryRow("aggroRangeMeters", "AGGRO_RANGE_METERS", "integer", 300000, 0, 1000000000,
+    "most distance between the NPC and the ship of the player (0 = the whole scene)"),
+  corpMemoryRow("aggroHighsecEnabled", "AGGRO_HIGHSEC_ENABLED", "boolean", true, undefined, undefined,
+    "the aggro also runs in highsec (navy attacks without a crimewatch flag)"),
+  corpMemoryRow("aggroExcludeOperatorKinds", "AGGRO_EXCLUDE_OPERATOR_KINDS", "string",
+    CORP_MEMORY_AGGRO_EXCLUDED_KINDS, undefined, undefined,
+    "Comma separated NPC operator kinds that never get an aggro order (ships run by other features)",
+    "corpMemoryOperatorKinds"),
+  corpMemoryRow("aggroYieldMs", "AGGRO_YIELD_MS", "integer", 600000, 0, 86400000,
+    "an NPC taken over by another order is left alone this long"),
+  corpMemoryRow("aggroMaxTracked", "AGGRO_MAX_TRACKED", "integer", 512, 16, 8192,
+    "NPC ships under an aggro order at the same time"),
+  corpMemoryRow("registryEnabled", "REGISTRY_ENABLED", "boolean", false, undefined, undefined,
+    "Grudge owners are recognised through the affiliation registry; a traffic kill counts against the corporation "
+    + "shown for the ship; off = faction corporations only, profile corporation for traffic"),
   freeCorpsRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Feature flag (needs modules.world, modules.virtualCorps), off = no free corporations"),
   freeCorpsRow("targetCorps", "TARGET_CORPS", "integer", 60, 0, 1000, "Open corporations; 0 = no founding"),
@@ -9027,6 +9350,15 @@ const SCHEMA = deepFreeze([
     "Review of an ACTIVE corporation (has no ventures)"),
   freeCorpsRow("maxRefused", "MAX_REFUSED", "integer", 50, 1, 10000,
     "Fuse: REFUSED corporations that stop the founding"),
+  freeCorpsRow("registryWrite", "REGISTRY_WRITE", "boolean", false, undefined, undefined,
+    "Free corporations write their organizations and member assignments into the affiliation registry in the same "
+    + "transaction; needs affiliation.enabled and affiliation.importEnabled"),
+  freeCorpsRow("registryRowsPerTx", "REGISTRY_ROWS_PER_TX", "integer", 128, 1, 1000,
+    "Registry rows written in one free corporation transaction; the rest waits for a later pass"),
+  freeCorpsRow("registryDrainPerPass", "REGISTRY_DRAIN_PER_PASS", "integer", 64, 0, 1024,
+    "Pending corporations and characters re-read per pass"),
+  freeCorpsRow("registryPendingMax", "REGISTRY_PENDING_MAX", "integer", 20000, 100, 200000,
+    "Pending registry updates kept in memory"),
   freeCorpsRow("bandWeights", "BAND_WEIGHTS", "string", "highsec:50,lowsec:30,nullsec:20", undefined, undefined,
     "draw weights of the security bands (band:int, sum > 0)", "freeCorpsBandWeights"),
   freeCorpsRow("archetypeWeights", "ARCHETYPE_WEIGHTS", "string",
@@ -9638,6 +9970,11 @@ const SCHEMA = deepFreeze([
     "Rows of one seed transaction (capped by persistence.maxRowsPerTransaction - 1, W198)"),
   populationRow("contextSystemsPerSlice", "CONTEXT_SYSTEMS_PER_SLICE", "integer", 500, 50, 10000,
     "Station reads between two yields of the boot"),
+  populationRow("registryWrite", "REGISTRY_WRITE", "boolean", false, undefined, undefined,
+    "Population writes pilots and corporations into the affiliation registry in the flush transaction; needs "
+    + "affiliation.enabled and affiliation.importEnabled"),
+  populationRow("registryNameAttempts", "REGISTRY_NAME_ATTEMPTS", "integer", 8, 1, 32,
+    "Name attempts of a new population pilot against registry names"),
   populationRow("near.enabled", "NEAR_ENABLED", "boolean", false, undefined, undefined,
     "feature flag of the tiers (needs population.enabled and presence), off = tierOf FAR, bit for bit"),
   populationRow("near.nearJumps", "NEAR_JUMPS", "integer", 2, 1, 10,
@@ -10151,6 +10488,49 @@ const SCHEMA = deepFreeze([
   bountyRow("followSpawnWindowMs", "FOLLOW_SPAWN_WINDOW_MS", "integer", 180000, 0, 1800000,
     "A target that jumped out spawns at the gate back to its old system when a pilot is in space of the new"
       + " one within this window (RAM only; 0 = off, the belt anchor)"),
+  bountyRow("threatEnabled", "THREAT_ENABLED", "boolean", true, undefined, undefined,
+    "A RUNNER / SMUGGLER treats a pilot locking it or a pilot within threatRangeMeters as a threat and flees"
+      + " before the first shot (off = only aggression starts the escape)"),
+  bountyRow("threatRangeMeters", "THREAT_RANGE_METERS", "integer", 30000, 0, 300000,
+    "A pilot ship this close to a RUNNER / SMUGGLER boss is a threat (0 = only a lock is a threat)"),
+  bountyRow("preAlignEnabled", "PRE_ALIGN_ENABLED", "boolean", true, undefined, undefined,
+    "A RUNNER / SMUGGLER boss aligns to the gate of its escape neighbour after the spawn, so the flee warp starts"
+      + " from an aligned course (needs escapeViaGate; renewed every fleeRetryMs while a pilot is in the scene)"),
+  bountyRow("escortCoverEnabled", "ESCORT_COVER_ENABLED", "boolean", true, undefined, undefined,
+    "At the escape start the escorts attack the pilots holding the boss, after its jump the free escorts follow it"
+      + " through the same gate (off = the escorts fight on and vanish with the boss)"),
+  bountyRow("escortCoverTargets", "ESCORT_COVER_TARGETS", "integer", 3, 1, 16,
+    "Distinct pilots the escort attack orders are spread over at the escape start"),
+  bountyRow("escortEngagedRangeMeters", "ESCORT_ENGAGED_RANGE_METERS", "integer", 150000, 1000, 1000000,
+    "An escort with a combat target closer than this stays after the jump of the boss"),
+  bountyRow("escortTailMs", "ESCORT_TAIL_MS", "integer", 60000, 0, 600000,
+    "The escorts stay this long after the jump of the boss (flying to the gate or fighting), then despawn"
+      + " (0 = they vanish with the boss)"),
+  bountyRow("brawlerFleeEnabled", "BRAWLER_FLEE_ENABLED", "boolean", true, undefined, undefined,
+    "A BRAWLER boss below brawlerFleePermille of its hit points flees through the gate like a RUNNER"
+      + " (off = it fights to the end)"),
+  bountyRow("brawlerFleePermille", "BRAWLER_FLEE_PERMILLE", "integer", 250, 1, 999,
+    "Hit points of a BRAWLER boss (shield + armor + structure, per mille of the full sum) below which it flees"),
+  bountyRow("kiterFleeEnabled", "KITER_FLEE_ENABLED", "boolean", true, undefined, undefined,
+    "A KITER boss scrambled by a pilot within kiterMinRangeMeters flees through the gate (off = it keeps orbiting)"),
+  bountyRow("kiterMinRangeMeters", "KITER_MIN_RANGE_METERS", "integer", 15000, 1000, 100000,
+    "Nearest pilot distance at which a scrambled KITER gives up the orbit"),
+  bountyRow("ambushThreatEnabled", "AMBUSH_THREAT_ENABLED", "boolean", true, undefined, undefined,
+    "The AMBUSH escort also starts ambushDelayMs after a threat (lock or threatRangeMeters, needs threatEnabled),"
+      + " not only after the first shot"),
+  bountyRow("ambushAtAggressor", "AMBUSH_AT_AGGRESSOR", "boolean", true, undefined, undefined,
+    "The AMBUSH escort spawns at the aggressor of the boss (then the nearest pilot, then the boss) instead of"
+      + " at the boss"),
+  bountyRow("liveStatusLogMs", "LIVE_STATUS_LOG_MS", "integer", 300000, 0, 86400000,
+    "Period of the LIVE status line in the log (groups, phases, flee counters); 0 = off. Skipped while nothing"
+      + " is live and the counters are unchanged"),
+  bountyRow("gateReapproachMeters", "GATE_REAPPROACH_METERS", "integer", 100000, 0, 100000,
+    "A boss or escort out of its flee warp this close to the gate surface, not yet in jump range, flies at the"
+      + " gate at once (0 = only after fleeRetryMs; W293)"),
+  bountyRow("escapeAvoidSpawnGate", "ESCAPE_AVOID_SPAWN_GATE", "boolean", true, undefined, undefined,
+    "A boss that spawned at a gate does not flee back through it while another neighbour can be picked"),
+  bountyRow("gateJumpMinGridMs", "GATE_JUMP_MIN_GRID_MS", "integer", 30000, 0, 600000,
+    "A boss jumps no sooner than this after its spawn (0 = at once)"),
   bountyRow("payoutEnabled", "PAYOUT_ENABLED", "boolean", false, undefined, undefined,
     "The pump pays the PENDING bounty payouts (off = they wait PENDING, no wallet call)"),
   bountyRow("payoutPassMs", "PAYOUT_PASS_MS", "integer", 5000, 1000, 600000, "Timer of the payout pump"),
@@ -10170,6 +10550,8 @@ const SCHEMA = deepFreeze([
       + "untouched)"),
   bountyRow("smugglerWarpOffDelayMs", "SMUGGLER_WARP_OFF_DELAY_MS", "integer", 60000, 0, 600000,
     "A SMUGGLER boss warps off this long after the first aggression"),
+  bountyRow("smugglerThreatDelayMs", "SMUGGLER_THREAT_DELAY_MS", "integer", 10000, 0, 600000,
+    "A SMUGGLER boss flees this long after the first threat (lock or pilot in threatRangeMeters)"),
   bountyRow("boardEnabled", "BOARD_ENABLED", "boolean", false, undefined, undefined,
     "The board window shows the section Wanted (off = no key wanted, the old client / snapshot unchanged)"),
   bountyRow("boardNearJumps", "BOARD_NEAR_JUMPS", "integer", 8, 1, 15,
@@ -10202,6 +10584,31 @@ const SCHEMA = deepFreeze([
     "A squad leaves after this long in space (TIMEOUT)"),
   bountyRow("revengeMaxScanCycles", "REVENGE_MAX_SCAN_CYCLES", "integer", 10, 1, 100,
     "Scan cycles of a squad before it gives up (NOT_FOUND)"),
+  bountyRow("portraitPoolDir", "PORTRAIT_POOL_DIR", "string", "", undefined, undefined,
+    "Directory of *.jpg portraits for the bosses (absolute or relative to EVEJS_DATA_ROOT); empty = off"),
+  bountyRow("portraitPoolMaxFiles", "PORTRAIT_POOL_MAX_FILES", "integer", 500, 1, 5000,
+    "Pool files read at boot (sorted by name)"),
+  bountyRow("portraitMaxFileBytes", "PORTRAIT_MAX_FILE_BYTES", "integer", 262144, 1024, 1048576,
+    "Larger pool files are skipped"),
+  bountyRow("portraitMaxPerPass", "PORTRAIT_MAX_PER_PASS", "integer", 4, 0, 50,
+    "Boss portraits written in one pass (0 = none)"),
+  bountyRow("npcHostilityEnabled", "NPC_HOSTILITY_ENABLED", "boolean", false, undefined, undefined,
+    "Boss and escort fire back at hostile NPCs shooting them (needs npcHostility.enabled and liveEnabled)"),
+  bountyRow("npcScanRangeMeters", "NPC_SCAN_RANGE_METERS", "integer", 250000, 10000, 1000000,
+    "Range of the scan for NPCs shooting a live bounty group"),
+  bountyRow("npcLossWindowMs", "NPC_LOSS_WINDOW_MS", "integer", 60000, 0, 600000,
+    "A boss lost this long after NPC fire counts as lostToNpc (telemetry only)"),
+  bountyRow("revengeNpcHostilityEnabled", "REVENGE_NPC_HOSTILITY_ENABLED", "boolean", false, undefined, undefined,
+    "Revenge squads fight hostile NPCs like the player hunters (needs npcHostility.enabled, revengeEnabled, "
+      + "liveEnabled)"),
+  { ...bountyRow("revengeNpcHostilityMode", "REVENGE_NPC_HOSTILITY_MODE", "string", "engage", undefined, undefined,
+    "engage (initiative on hostile NPCs without player targets) | defend (only fire back)"),
+  check: "playerHuntNpcHostilityMode" },
+  bountyRow("revengeNpcQuarryKeepShare", "REVENGE_NPC_QUARRY_KEEP_SHARE", "number", 0.5, 0, 1,
+    "Share of the squad that stays on the player while NPCs shoot at it"),
+  bountyRow("registryMembers", "REGISTRY_MEMBERS", "boolean", false, undefined, undefined,
+    "Gang membership for nemesis and revenge squads comes from the affiliation registry once the virtualCorps "
+      + "import is done"),
   nemesisRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "The nemesis captains (needs bountyHunters.enabled, liveEnabled, revengeEnabled; W70)"),
   nemesisRow("createOn", "CREATE_ON", "string", "WIN_OR_SURVIVE", undefined, undefined,
@@ -10457,6 +10864,52 @@ const SCHEMA = deepFreeze([
     "<chance permille>:<gates> tiers of the transit chanceBase, chance ascending", "ambientRatsGatePicketTiers"),
   ambientRatsRow("gatePicketMaxGates", "GATE_PICKET_MAX_GATES", "integer", 3, 0, 8,
     "Ceiling of the gates with a picket in one system (0 = no picket)"),
+  ambientRatsRow("npcHostilityEnabled", "NPC_HOSTILITY_ENABLED", "boolean", false, undefined, undefined,
+    "Ambient groups fight hostile faction NPCs next to a player (needs npcHostility.enabled)"),
+  ambientRatsRow("npcPriority", "NPC_PRIORITY", "string", "afterAggressors", undefined, undefined,
+    "afterAggressors (aggressors, then NPCs, then bad standing) | last (NPCs after every player)",
+    "beltNavyNpcPriority"),
+  npcHostilityRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "NPC versus NPC hostility next to a player: the navy attacks hostile faction NPCs in range (needs modules.world)"),
+  npcHostilityRow("hostileBelowStanding", "HOSTILE_BELOW_STANDING", "number", 0, -10, 10,
+    "two factions are hostile when the lower of their two vendor standings is strictly below this"),
+  npcHostilityRow("vetoFriendlyTable", "VETO_FRIENDLY_TABLE", "boolean", true, undefined, undefined,
+    "a friendly pair of the mod hostility table is never hostile"),
+  npcHostilityRow("excludeKinds", "EXCLUDE_KINDS", "string", "lne-duel,lneHeavyEvent", undefined,
+    undefined,
+    "live controller kinds that are never a target", "npcHostilityKinds"),
+  npcHostilityRow("maxScanEntities", "MAX_SCAN_ENTITIES", "integer", 2000, 100, 20000,
+    "scene entities visited by one scan"),
+  npcHostilityRow("maxCandidates", "MAX_CANDIDATES", "integer", 16, 1, 128, "hostile NPCs returned by one scan"),
+  npcHostilityRow("maxEngaged", "MAX_ENGAGED", "integer", 256, 1, 4096, "attackers held in the engagement ledger"),
+  npcHostilityRow("maxRepairs", "MAX_REPAIRS", "integer", 3, 0, 20, "repairs of one engagement before its release"),
+  npcHostilityRow("ledgerTtlMs", "LEDGER_TTL_MS", "integer", 120000, 10000, 3600000,
+    "an engagement without a sync for this long is released"),
+  npcHostilityRow("maxSweepPerCall", "MAX_SWEEP_PER_CALL", "integer", 16, 1, 256,
+    "stale engagements released by one sync"),
+  npcHostilityRow("repairQuarantineMs", "REPAIR_QUARANTINE_MS", "integer", 60000, 0, 3600000,
+    "a target released at the repair limit is not engaged again for this long (0 = no quarantine)"),
+  npcHostilityRow("returnFireEnabled", "RETURN_FIRE_ENABLED", "boolean", true, undefined, undefined,
+    "an unowned vendor rat attacked by the navy fires back at its nearest attacker (works only with enabled)"),
+  npcHostilityRow("responderKinds", "RESPONDER_KINDS", "string", "asteroidBeltRat,gateRats", undefined, undefined,
+    "vendor operator kinds of unowned rats that return fire", "npcHostilityKinds"),
+  npcHostilityRow("responderSiteContent", "RESPONDER_SITE_CONTENT", "boolean", true, undefined, undefined,
+    "site content NPCs with an empty operator kind return fire"),
+  npcHostilityRow("responderPriority", "RESPONDER_PRIORITY", "string", "attackerFirst", undefined, undefined,
+    "attackerFirst = a rat fighting a player switches to its NPC attacker, playerFirst = it keeps the player",
+    "npcHostilityResponderPriority"),
+  npcHostilityRow("maxResponsesPerSync", "MAX_RESPONSES_PER_SYNC", "integer", 16, 1, 256,
+    "return fire orders written by one sync"),
+  npcHostilityRow("miningWaveResponds", "MINING_WAVE_RESPONDS", "boolean", false, undefined, undefined,
+    "mining encounter waves attacked by the navy fire back like unowned rats"),
+  npcHostilityRow("attackerTargetsEnabled", "ATTACKER_TARGETS_ENABLED", "boolean", false, undefined, undefined,
+    "an NPC attacking on an owner's order can itself be a target; releasing it releases its attackers"),
+  npcHostilityRow("trafficEnabled", "TRAFFIC_ENABLED", "boolean", false, undefined, undefined,
+    "traffic ships with a registry faction become targets of hostile NPC owners"),
+  npcHostilityRow("registryKinds", "REGISTRY_KINDS", "string", "lneTraffic", undefined, undefined,
+    "operator kinds whose faction comes only from the registry", "npcHostilityKinds"),
+  npcHostilityRow("trafficRelations", "TRAFFIC_RELATIONS", "string", "MEMBER", undefined, undefined,
+    "registry relations (MEMBER, ALIGNED, NONE) that make a traffic ship a combatant", "npcHostilityRelations"),
   capsuleFxRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "feature flag (needs modules.world), a capsule warps out of an NPC wreck near a player; effect only"),
   capsuleFxRow("civilianEnabled", "CIVILIAN_ENABLED", "boolean", false, undefined, undefined,
@@ -11029,6 +11482,9 @@ const SCHEMA = deepFreeze([
     "Free pilots also crew unwatched fleets (no reclaim)"),
   crewsRow("observerMaxPilots", "OBSERVER_MAX_PILOTS", "integer", 40, 1, 200, "Pilot lines of the system card"),
   crewsRow("tooltipMaxNames", "TOOLTIP_MAX_NAMES", "integer", 5, 0, 20, "Pilot names in a fleet tooltip"),
+  crewsRow("registryPool", "REGISTRY_POOL", "boolean", false, undefined, undefined,
+    "Fleet crew pool takes corporation, alliance and faction of each character from the affiliation registry once "
+    + "the import is done"),
   frontChatRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Off by default (new EveJS seam; line break and reply length unverified in the "
     + "client); off = no chat hook, `!front` is plain chat text"),
@@ -11125,6 +11581,19 @@ const SCHEMA = deepFreeze([
     "Galaxy-state (one read transaction over all systems) is read again at most once per period"),
   inGameMapRow("windowCorpMarksRefreshMs", "WINDOW_CORP_MARKS_REFRESH_MS", "integer", 30000, 5000, 300000,
     "The listening post sightings of one corporation and scope are read again at most once per period"),
+  inGameMapRow("windowBountyEnabled", "WINDOW_BOUNTY_ENABLED", "boolean", false, undefined, undefined,
+    "lneMapSvc.GetWanted (the Bounty tab) and the last-seen layer (marker kinds 7/8) of the map window; only with "
+    + "inGameMap.windowEnabled"),
+  inGameMapRow("windowBountyTopRows", "WINDOW_BOUNTY_TOP_ROWS", "integer", 20, 0, 50,
+    "Most wanted rows of one GetWanted answer"),
+  inGameMapRow("windowBountyNearJumps", "WINDOW_BOUNTY_NEAR_JUMPS", "integer", 8, 1, 15,
+    "Jumps of the GetWanted distance search from the caller (rows are still filtered by bountyHunters.boardNearJumps)"),
+  inGameMapRow("windowBountyMaxMarkers", "WINDOW_BOUNTY_MAX_MARKERS", "integer", 60, 0, 500,
+    "Markers of the bounty layer reserved within inGameMap.windowMaxMarkers (the base markers are cut from the end)"),
+  inGameMapRow("windowBountyAreaMaxSystems", "WINDOW_BOUNTY_AREA_MAX_SYSTEMS", "integer", 30, 1, 100,
+    "Systems of one constellation marked for a blurred sighting"),
+  inGameMapRow("windowBountyRefreshMs", "WINDOW_BOUNTY_REFRESH_MS", "integer", 30000, 5000, 300000,
+    "The bounty sightings of the map layer are read again at most once per period"),
   jobBoardRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Master: off = no _compile hook at preload (clientHook.js), no lneBoardSvc, no `!board` (read at preload "
     + "too, a change needs a restart)"),
@@ -12797,6 +13266,26 @@ const CHECKS = Object.freeze({
     expected: "distinct site families of data,relic separated by commas",
     test: (value) => parseHighsecExplorerFamilies(value) !== null,
   }),
+  miningFleetHullKeys: Object.freeze({
+    expected: "distinct civilian hull keys (a-z, 0-9, _) separated by commas",
+    test: (value) => parseHighsecFleetHullKeys(value) !== null,
+  }),
+  miningFleetAnomalyFamilies: Object.freeze({
+    expected: "1 to 16 distinct site families (a-z, 0-9, _) separated by commas",
+    test: (value) => parseHighsecFleetAnomalyFamilies(value) !== null,
+  }),
+  miningFleetOwnerOrigins: Object.freeze({
+    expected: `distinct registry origins among ${HIGHSEC_FLEET_OWNER_ORIGINS.join("|")} separated by commas`,
+    test: (value) => parseHighsecFleetOwnerOrigins(value) !== null,
+  }),
+  miningFleetBoostHullKeys: Object.freeze({
+    expected: "none or distinct civilian hull keys (a-z, 0-9, _) separated by commas",
+    test: (value) => value === "none" || parseHighsecFleetHullKeys(value) !== null,
+  }),
+  miningFleetRatKinds: Object.freeze({
+    expected: `distinct rat kinds among ${HIGHSEC_FLEET_RAT_KINDS.join("|")} separated by commas`,
+    test: (value) => parseHighsecFleetRatKinds(value) !== null,
+  }),
   highsecLifeGankSystemIds: Object.freeze({
     expected: "1..16 distinct positive system ids separated by commas",
     test: (value) => parseHighsecGankSystemIds(value) !== null,
@@ -13031,6 +13520,40 @@ const CHECKS = Object.freeze({
   seasonResetMode: Object.freeze({
     expected: "none or offline",
     test: (value) => value === "none" || value === "offline",
+  }),
+  corpMemoryKinds: Object.freeze({
+    expected: "empty or victim kinds (npc, navy, concord, convoy, traffic, heavyEvent, ambient, situation, bounty) "
+      + "separated by commas",
+    test: (value) => require("./lib/corpMemory/schema").parseExcludeKinds(value).ok,
+  }),
+  npcHostilityKinds: Object.freeze({
+    expected: "distinct operator kinds (a letter, then up to 63 letters, digits, colons, underscores or dashes) "
+      + "separated by commas",
+    test: (value) => require("./lib/npcHostility/schema").parseKinds(value).ok,
+  }),
+  npcHostilityRelations: Object.freeze({
+    expected: "distinct registry relations MEMBER, ALIGNED or NONE separated by commas",
+    test: (value) => require("./lib/npcHostility/schema").parseRelations(value).ok,
+  }),
+  npcHostilityResponderPriority: Object.freeze({
+    expected: "attackerFirst or playerFirst",
+    test: (value) => value === "attackerFirst" || value === "playerFirst",
+  }),
+  playerHuntNpcHostilityMode: Object.freeze({
+    expected: "engage or defend",
+    test: (value) => value === "engage" || value === "defend",
+  }),
+  beltNavyNpcPriority: Object.freeze({
+    expected: "afterAggressors or last",
+    test: (value) => value === "afterAggressors" || value === "last",
+  }),
+  corpMemoryDockTier: Object.freeze({
+    expected: "WARY, HOSTILE or VENDETTA",
+    test: (value) => value === "WARY" || value === "HOSTILE" || value === "VENDETTA",
+  }),
+  corpMemoryOperatorKinds: Object.freeze({
+    expected: "empty or operator kinds (a letter, then up to 31 letters, digits or dashes) separated by commas",
+    test: (value) => require("./lib/corpMemory/aggroRules").parseOperatorKinds(value).ok,
   }),
   nemesisCreateOn: Object.freeze({
     expected: "WIN or WIN_OR_SURVIVE",
@@ -13458,6 +13981,10 @@ function resolveConfig(input) {
     if (bh.revengeEnabled === true && bh.revengeWindowMs <= bh.revengeDelayMs) {
       warnings.push(`bountyHunters.revengeWindowMs=${bh.revengeWindowMs} <= revengeDelayMs=${bh.revengeDelayMs} - `
         + "revenge never starts");
+    }
+    if (bh.liveEnabled === true && bh.escapeViaGate === true && bh.gateJumpRangeMeters <= bh.gateLandingMeters) {
+      warnings.push(`bountyHunters.gateJumpRangeMeters=${bh.gateJumpRangeMeters} <= gateLandingMeters=`
+        + `${bh.gateLandingMeters} - a flee warp lands outside the jump range, every jump waits for the approach (W293)`);
     }
   }
   const fcs = config.freeCorps;
@@ -14499,7 +15026,40 @@ function resolveConfig(input) {
         ? "d-scan order" : "NPC targets"}`);
     }
   }
-  const fxp = config.fleetExposure && config.fleetExposure.presence;
+  if (ph && ph.npcHostilityEnabled === true && !(config.npcHostility && config.npcHostility.enabled === true)) {
+    warnings.push("playerHunt.npcHostilityEnabled without npcHostility.enabled - the hunters do not fight NPCs");
+  }
+  const hostilityOn = Boolean(config.npcHostility && config.npcHostility.enabled === true);
+  for (const [section, key] of [["ambientRats", "npcHostilityEnabled"], ["bountyHunters", "npcHostilityEnabled"],
+    ["bountyHunters", "revengeNpcHostilityEnabled"]]) {
+    if (config[section] && config[section][key] === true && !hostilityOn) {
+      warnings.push(`${section}.${key} without npcHostility.enabled - no effect`);
+    }
+  }
+  if (bh && bh.npcHostilityEnabled === true && bh.liveEnabled !== true) {
+    warnings.push("bountyHunters.npcHostilityEnabled without bountyHunters.liveEnabled - no effect");
+  }
+  if (bh && bh.revengeNpcHostilityEnabled === true && !(bh.revengeEnabled === true && bh.liveEnabled === true)) {
+    warnings.push("bountyHunters.revengeNpcHostilityEnabled without bountyHunters.revengeEnabled and liveEnabled "
+      + "- no effect");
+  }
+  const nhc = config.npcHostility;
+  if (hostilityOn && nhc.trafficEnabled === true) {
+    const nhTraffic = config.highsecLife && config.highsecLife.traffic;
+    if (!nhTraffic || (nhTraffic.registryPresent !== true && nhTraffic.registryFleetCorp !== true)) {
+      warnings.push("npcHostility.trafficEnabled without highsecLife.traffic.registryPresent or registryFleetCorp - "
+        + "traffic ships have no faction");
+    }
+  }
+  if (nhc && nhc.trafficEnabled === true) {
+    const { parseKinds: parseNhKinds } = require("./lib/npcHostility/schema");
+    const excluded = parseNhKinds(nhc.excludeKinds);
+    const registry = parseNhKinds(nhc.registryKinds);
+    if (excluded.ok && registry.ok && registry.kinds.some((kind) => excluded.kinds.includes(kind))) {
+      warnings.push("npcHostility.excludeKinds contains a registryKinds kind - those traffic ships stay excluded");
+    }
+  }
+  const fxp =config.fleetExposure && config.fleetExposure.presence;
   if (fxp && fxp.enabled === true) {
     const lli = config.battle && config.battle.liveLossImport;
     if (!lli || lli.enabled !== true) {
@@ -15537,6 +16097,94 @@ function resolveConfig(input) {
   if (lp && lp.xmppEnabled === true && lp.enabled !== true && sources["localPilots.xmppEnabled"] !== "default") {
     warnings.push("localPilots.xmppEnabled without localPilots.enabled - no XMPP pilots");
   }
+  const lpAff = config.affiliation;
+  if (lp && lp.population && lp.population.registryLease === true) {
+    const popLive = config.population && config.population.live;
+    if (!lpAff || lpAff.enabled !== true || lpAff.importEnabled !== true || !popLive
+      || popLive.localEnabled !== true) {
+      warnings.push("localPilots.population.registryLease without affiliation.enabled, affiliation.importEnabled "
+        + "or population.live.localEnabled - no effect (W308)");
+    } else if (lpAff.presentTtlMs < 2 * lp.refreshMs) {
+      warnings.push(`affiliation.presentTtlMs=${lpAff.presentTtlMs} below 2 x localPilots.refreshMs=${lp.refreshMs}`
+        + " - leases expire between passes (W308)");
+    }
+  }
+  const hstr = config.highsecLife && config.highsecLife.traffic;
+  if (hstr && (hstr.registryFleetCorp === true || hstr.registryPresent === true)) {
+    const flags = ["registryFleetCorp", "registryPresent"].filter((k) => hstr[k] === true)
+      .map((k) => `highsecLife.traffic.${k}`).join(" and ");
+    if (!lpAff || lpAff.enabled !== true || lpAff.importEnabled !== true) {
+      warnings.push(`${flags} without affiliation.enabled or affiliation.importEnabled - no effect (W309)`);
+    } else {
+      if (hstr.registryFleetCorp === true && (!hstr.miningFleet || hstr.miningFleet.enabled !== true)) {
+        warnings.push("highsecLife.traffic.registryFleetCorp without highsecLife.traffic.miningFleet.enabled - "
+          + "no effect (W309)");
+      } else if (hstr.registryFleetCorp === true && (!lp || lp.enabled !== true)) {
+        warnings.push("highsecLife.traffic.registryFleetCorp without localPilots.enabled - fleets use the old names "
+          + "path (W309)");
+      }
+      if (hstr.registryPresent === true && !(lp && lp.population && lp.population.registryLease === true)) {
+        warnings.push("highsecLife.traffic.registryPresent without localPilots.population.registryLease - "
+          + "population ships keep the old lease name (W309)");
+      }
+    }
+  }
+  if (hstr && hstr.ownerFromRegistry === true) {
+    if (hstr.registryPresent !== true && hstr.registryFleetCorp !== true) {
+      warnings.push("highsecLife.traffic.ownerFromRegistry without highsecLife.traffic.registryPresent or "
+        + "highsecLife.traffic.registryFleetCorp - no effect (W327)");
+    }
+    const ownCpm = config.corpMemory;
+    if (ownCpm && ownCpm.enabled === true && ownCpm.registryEnabled !== true) {
+      warnings.push("highsecLife.traffic.ownerFromRegistry without corpMemory.registryEnabled - traffic kills are "
+        + "remembered under the mod corporation as npc_corp, without the 1000129 standing loss (W327)");
+    }
+  }
+  if (hstr && hstr.corpFromRegistry === true && hstr.ownerFromRegistry !== true) {
+    warnings.push("highsecLife.traffic.corpFromRegistry without highsecLife.traffic.ownerFromRegistry - no effect "
+      + "(W327)");
+  }
+  const hsmf = hstr && hstr.miningFleet;
+  if (hsmf && hsmf.ownersEnabled === true) {
+    const popCfg = config.population || {};
+    if (hstr.registryFleetCorp !== true || hsmf.enabled !== true || !lpAff || lpAff.enabled !== true
+      || lpAff.importEnabled !== true) {
+      warnings.push("highsecLife.traffic.miningFleet.ownersEnabled without highsecLife.traffic.registryFleetCorp, "
+        + "highsecLife.traffic.miningFleet.enabled, affiliation.enabled or affiliation.importEnabled - no effect (W307)");
+    } else {
+      const origins = parseHighsecFleetOwnerOrigins(hsmf.ownerOrigins) || [];
+      if (origins.includes("population") && !(popCfg.live && popCfg.live.trafficEnabled === true)) {
+        warnings.push("highsecLife.traffic.miningFleet.ownerOrigins lists population without "
+          + "population.live.trafficEnabled - population source gives no crew (W307)");
+      }
+      if (!popCfg.groups || popCfg.groups.enabled !== true || popCfg.groups.liveSpawnEnabled !== true) {
+        warnings.push("highsecLife.traffic.miningFleet.ownersEnabled without population.groups.enabled or "
+          + "population.groups.liveSpawnEnabled - origin order only, no group fleets (W307)");
+      }
+    }
+  }
+  if (hsmf && hsmf.grudgeEnabled === true) {
+    if (hsmf.enabled !== true || hsmf.escortEnabled !== true) {
+      warnings.push("highsecLife.traffic.miningFleet.grudgeEnabled without highsecLife.traffic.miningFleet.enabled or "
+        + "escortEnabled - no effect (W306)");
+    }
+    if (!config.corpMemory || config.corpMemory.enabled !== true) {
+      warnings.push("highsecLife.traffic.miningFleet.grudgeEnabled without corpMemory.enabled - no grudges are read "
+        + "(W306)");
+    }
+    if (hstr.registryFleetCorp !== true) {
+      warnings.push("highsecLife.traffic.miningFleet.grudgeEnabled without highsecLife.traffic.registryFleetCorp - "
+        + "fleets have no corporation, no effect (W306)");
+    }
+  }
+  if (hsmf && hsmf.yieldEnabled === true && hsmf.enabled !== true) {
+    warnings.push("highsecLife.traffic.miningFleet.yieldEnabled without highsecLife.traffic.miningFleet.enabled - "
+      + "no effect (W306)");
+  }
+  if (hsmf && hsmf.anomalyPermille > 0 && hsmf.enabled !== true) {
+    warnings.push("highsecLife.traffic.miningFleet.anomalyPermille above 0 without "
+      + "highsecLife.traffic.miningFleet.enabled - no effect (W306)");
+  }
   const hsg = config.highsecLife && config.highsecLife.gank;
   if (hsg && hsg.enabled === true && hsg.fieldTtlMs < hsg.bucketMs) {
     warnings.push(`highsecLife.gank.fieldTtlMs=${hsg.fieldTtlMs} below highsecLife.gank.bucketMs=${hsg.bucketMs} - `
@@ -15653,6 +16301,78 @@ function resolveConfig(input) {
       if (hslFeature("traffic") && hst[role] === true && hsl.civilianHullsEnabled !== true) {
         warnings.push(`highsecLife.traffic.${role} without highsecLife.civilianHullsEnabled - no effect`);
       }
+    }
+    const fleetOn = Boolean(hst && hst.miningFleet) && hst.miningFleet.enabled === true;
+    const escortOn = Boolean(hst && hst.miningFleet) && hst.miningFleet.escortEnabled === true;
+    if (fleetOn) {
+      const civ = require("./lib/adapter/data/civilianLiveProfiles").civilianDataOf({ fleetHulls: true,
+        escortHulls: escortOn, bandFleetHulls: hst.miningFleet.bandHullsEnabled === true });
+      const fleetSettings = highsecMiningFleetSettingsOf(config, civ.CIVILIAN_HULLS);
+      if (!fleetSettings.ok) {
+        warnings.push(`highsecLife.traffic.miningFleet has invalid settings (${fleetSettings.detail}) - the mining `
+          + "fleet stays off, the traffic runs");
+      } else {
+        if (fleetSettings.settings.escortInvalid) {
+          warnings.push(`highsecLife.traffic.miningFleet has invalid escort settings `
+            + `(${fleetSettings.settings.escortInvalid}) - the escort stays off, the mining fleet runs`);
+        }
+        if (fleetSettings.settings.hopInvalid) {
+          warnings.push(`highsecLife.traffic.miningFleet has invalid belt hop settings `
+            + `(${fleetSettings.settings.hopInvalid}) - the fleet stays on one belt`);
+        }
+        if (fleetSettings.settings.haulerInvalid) {
+          warnings.push(`highsecLife.traffic.miningFleet has invalid hauler settings `
+            + `(${fleetSettings.settings.haulerInvalid}) - the fleet has no hauler`);
+        }
+        if (fleetSettings.settings.bandHullsInvalid) {
+          warnings.push(`highsecLife.traffic.miningFleet has invalid band hull settings `
+            + `(${fleetSettings.settings.bandHullsInvalid}) - the fleet uses bargeHulls and boostHull`);
+        }
+      }
+      const mfs = hst.miningFleet;
+      if (mfs.bandHullsEnabled === true && hslFeature("traffic") && hstBands
+        && !hstBands.includes("lowsec") && !hstBands.includes("nullsec")) {
+        warnings.push("highsecLife.traffic.miningFleet.bandHullsEnabled with traffic.bands without lowsec and nullsec "
+          + "- only the highsec hull lists apply (informative)");
+      }
+      if (mfs.regroupEnabled === true && (mfs.beltHopEnabled !== true || !escortOn)) {
+        warnings.push("highsecLife.traffic.miningFleet.regroupEnabled without beltHopEnabled and escortEnabled - the "
+          + "fleet flees as before");
+      }
+      if (mfs.beltHopEnabled === true && mfs.beltStayMinMs > mfs.stayMaxMs) {
+        warnings.push("highsecLife.traffic.miningFleet.beltStayMinMs above stayMaxMs - every fleet stays on one belt");
+      }
+    }
+    if (escortOn && !fleetOn) {
+      warnings.push("highsecLife.traffic.miningFleet.escortEnabled without miningFleet.enabled - no effect");
+    }
+    if (fleetOn && escortOn && !(config.npcHostility && config.npcHostility.enabled === true)) {
+      warnings.push("highsecLife.traffic.miningFleet.escortEnabled without npcHostility.enabled - escorts engage "
+        + "players only");
+    }
+    if (fleetOn && escortOn && hst.miningFleet.escortNpcDefense === true) {
+      const nhe = config.npcHostility || {};
+      if (nhe.trafficEnabled !== true) {
+        warnings.push("highsecLife.traffic.miningFleet.escortNpcDefense without npcHostility.trafficEnabled - "
+          + "no effect");
+      } else if (nhe.attackerTargetsEnabled !== true) {
+        warnings.push("highsecLife.traffic.miningFleet.escortNpcDefense without npcHostility.attackerTargetsEnabled "
+          + "- escorts fire back only when hit");
+      }
+    }
+    for (const key of ["beltHopEnabled", "haulerEnabled", "regroupEnabled", "bandHullsEnabled"]) {
+      if (!fleetOn && hst && hst.miningFleet && hst.miningFleet[key] === true) {
+        warnings.push(`highsecLife.traffic.miningFleet.${key} without miningFleet.enabled - no effect`);
+      }
+    }
+    if (fleetOn && (!hslFeature("traffic") || hsl.civilianHullsEnabled !== true)) {
+      warnings.push("highsecLife.traffic.miningFleet.enabled without highsecLife.traffic.enabled or without "
+        + "highsecLife.civilianHullsEnabled - no effect");
+    }
+    if (fleetOn && hst.miningFleet.localGreetEnabled === true && (hst.namesEnabled !== true || !lp
+      || lp.enabled !== true)) {
+      warnings.push("highsecLife.traffic.miningFleet.localGreetEnabled without highsecLife.traffic.namesEnabled or "
+        + "localPilots.enabled - the fleet has no Local speaker and stays silent");
     }
   }
   const sit = config.situations;
@@ -15794,6 +16514,55 @@ function resolveConfig(input) {
     }
     if (ssn.hintEnabled === true && (!config.gameMaster || config.gameMaster.enabled !== true)) {
       warnings.push("seasons.hintEnabled without gameMaster.enabled - the Game Master never reads the season hint");
+    }
+  }
+  const cpm = config.corpMemory;
+  if (cpm && cpm.enabled === true) {
+    if (!isModuleEnabled(config, "world") || !isModuleEnabled(config, "persistence")) {
+      warnings.push("corpMemory.enabled without modules.world or modules.persistence - the NPC corporation memory "
+        + "does not start (W288)");
+    }
+    if (!(cpm.forgetBelow < cpm.tierWary && cpm.tierWary < cpm.tierHostile && cpm.tierHostile < cpm.tierVendetta
+      && cpm.tierVendetta <= cpm.heatMax)) {
+      warnings.push(`corpMemory forgetBelow=${cpm.forgetBelow} < tierWary=${cpm.tierWary} < tierHostile=`
+        + `${cpm.tierHostile} < tierVendetta=${cpm.tierVendetta} <= heatMax=${cpm.heatMax} does not hold - the NPC `
+        + "corporation memory refuses to start (W289)");
+    }
+    if (cpm.standingEnabled === true && !isStandingsEnabled(config)) {
+      warnings.push("corpMemory.standingEnabled without standings.enabled - kills of NPC corporation ships do not "
+        + "lower the standing (W290)");
+    }
+    if (cpm.aggroEnabled === true && !isModuleEnabled(config, "presence")) {
+      warnings.push("corpMemory.aggroEnabled without modules.presence - NPC corporations never attack players they "
+        + "hold a grudge against (W294)");
+    }
+  }
+  const regAff = config.affiliation;
+  const regFlags = [["corpMemory.registryEnabled", cpm && cpm.registryEnabled === true],
+    ["crews.registryPool", config.crews && config.crews.registryPool === true],
+    ["population.registryWrite", config.population && config.population.registryWrite === true],
+    ["bountyHunters.registryMembers", config.bountyHunters && config.bountyHunters.registryMembers === true],
+    ["freeCorps.registryWrite", config.freeCorps && config.freeCorps.registryWrite === true],
+    ["highsecLife.traffic.ownerFromRegistry", config.highsecLife && config.highsecLife.traffic
+      && config.highsecLife.traffic.ownerFromRegistry === true]]
+    .filter((f) => f[1]).map((f) => f[0]);
+  if (regFlags.length > 0 && (!regAff || regAff.enabled !== true || regAff.importEnabled !== true)) {
+    warnings.push(`${regFlags.join(" and ")} without affiliation.enabled or affiliation.importEnabled - no effect `
+      + "(W312)");
+  } else if (cpm && cpm.registryEnabled === true) {
+    const regTraffic = config.highsecLife && config.highsecLife.traffic;
+    if (!regTraffic || (regTraffic.registryPresent !== true && regTraffic.registryFleetCorp !== true)) {
+      warnings.push("corpMemory.registryEnabled without highsecLife.traffic.registryPresent or "
+        + "highsecLife.traffic.registryFleetCorp - traffic kills keep the profile corporation (W312)");
+    }
+  }
+  const regPop = config.population;
+  if (regAff && regAff.enabled === true && regAff.importEnabled === true && regPop && regPop.enabled === true) {
+    const reserve = Math.ceil(regAff.maxPilots * regAff.pilotHeadroomPermille / 1000);
+    if (regPop.size + reserve >= regAff.maxPilots) {
+      warnings.push(`population.size=${regPop.size} near or above affiliation.maxPilots=${regAff.maxPilots} `
+        + `(headroom ${reserve} for free corporations and players, affiliation.pilotHeadroomPermille=`
+        + `${regAff.pilotHeadroomPermille}) - registry load truncates and pilot writes are refused`);
     }
   }
   const nms = config.nemesis;

@@ -34,6 +34,41 @@ function createCargoAccess(input) {
   const config = input.config || {};
   const miningFlags = (Array.isArray(deps.MINING_FLAGS) ? deps.MINING_FLAGS : []).map((f) => toInt(f, 0))
     .filter((f) => f > 0 && f !== deps.CARGO_HOLD && f !== deps.FLEET_HANGAR);
+  const now = typeof input.now === "function" ? input.now : Date.now;
+  const counters = {};
+  const lists = new Map();
+  const caps = new Map();
+
+  function bump(name) {
+    counters[name] = (counters[name] || 0) + 1;
+  }
+
+  function versionOf(name) {
+    if (typeof deps[name] !== "function") return null;
+    try {
+      const v = deps[name]();
+      return v === undefined || v === null ? null : v;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function maxEntries() {
+    return Math.max(1, toInt(config.cargoCacheMaxEntries, 1));
+  }
+
+  function remember(map, key, value, limit) {
+    map.delete(key);
+    if (map.size >= limit) map.delete(map.keys().next().value);
+    map.set(key, value);
+  }
+
+  function forget(ownerCharacterId) {
+    const owner = toInt(ownerCharacterId, 0);
+    lists.delete(owner);
+    const prefix = `${owner}:`;
+    for (const key of [...caps.keys()]) if (key.startsWith(prefix)) caps.delete(key);
+  }
 
   function find(id) {
     if (!(id > 0)) return null;
@@ -120,7 +155,56 @@ function createCargoAccess(input) {
     return typeof item.itemName === "string" && item.itemName !== "" ? item.itemName : `type ${toInt(item.typeID, 0)}`;
   }
 
+  function holdsFor(owner, item, isHost) {
+    const ttl = Math.max(0, toInt(config.cargoCapacityCacheMs, 0));
+    if (ttl <= 0) {
+      const rs = resourceOf(owner, item);
+      return rs ? holdsOf(rs, isHost) : [];
+    }
+    const key = `${owner}:${toInt(item.itemID, 0)}`;
+    const typeId = toInt(item.typeID, 0);
+    const skillVer = versionOf("getSkillMutationVersion");
+    const at = now();
+    const hit = caps.get(key);
+    if (hit && hit.typeId === typeId && hit.isHost === isHost && hit.skillVer === skillVer && at - hit.atMs < ttl) {
+      bump("cargo.cap.hit");
+      return hit.holds;
+    }
+    bump("cargo.cap.miss");
+    const rs = resourceOf(owner, item);
+    if (!rs) return [];
+    const holds = holdsOf(rs, isHost);
+    remember(caps, key, { typeId, isHost, skillVer, atMs: at, holds }, maxEntries() * 8);
+    return holds;
+  }
+
+  /** The result is shared with later calls: read it, never mutate it. */
   function listBayCargo(ownerCharacterId, hostShipId, firstShipItemId) {
+    const maxAge = Math.max(0, toInt(config.cargoListCacheMaxAgeMs, 0));
+    const itemVer = maxAge > 0 && !(toInt(firstShipItemId, 0) > 0) ? versionOf("getItemMutationVersion") : null;
+    const skillVer = itemVer !== null ? versionOf("getSkillMutationVersion") : null;
+    if (itemVer === null || skillVer === null) return buildList(ownerCharacterId, hostShipId, firstShipItemId);
+    const owner = toInt(ownerCharacterId, 0);
+    const hostId = toInt(hostShipId, 0);
+    const at = now();
+    const entry = lists.get(owner);
+    let miss = null;
+    if (!entry) miss = "empty";
+    else if (entry.hostId !== hostId) miss = "host";
+    else if (entry.itemVer !== itemVer || entry.skillVer !== skillVer) miss = "version";
+    else if (at - entry.atMs >= maxAge) miss = "age";
+    if (miss === null) {
+      bump("cargo.cache.hit");
+      return entry.out;
+    }
+    bump(`cargo.cache.miss.${miss}`);
+    const out = buildList(owner, hostId, 0);
+    if (out.ok === true) remember(lists, owner, { hostId, itemVer, skillVer, atMs: at, out }, maxEntries());
+    else lists.delete(owner);
+    return out;
+  }
+
+  function buildList(ownerCharacterId, hostShipId, firstShipItemId) {
     const owner = toInt(ownerCharacterId, 0);
     const host = hostOf(owner, toInt(hostShipId, 0));
     if (!host) return refuse("HOST_INVALID");
@@ -142,10 +226,9 @@ function createCargoAccess(input) {
       - Number(toInt(a[0].itemID, 0) === first)) : places;
     for (const [item, isHost] of ordered) {
       const shipItemId = toInt(item.itemID, 0);
-      const rs = resourceOf(owner, item);
       const holds = [];
       let shipTruncated = 0;
-      for (const hold of rs ? holdsOf(rs, isHost) : []) {
+      for (const hold of holdsFor(owner, item, isHost)) {
         const list = contents(shipItemId, hold.flag);
         const mine = list.filter((i) => toInt(i.ownerID, 0) === owner)
           .sort((a, b) => toInt(a.itemID, 0) - toInt(b.itemID, 0));
@@ -208,7 +291,17 @@ function createCargoAccess(input) {
     }
   }
 
-  function moveCargo(opts) {
+  function forgetAfter(run) {
+    return (opts) => {
+      try {
+        return run(opts);
+      } finally {
+        forget(isObj(opts) ? opts.ownerCharacterId : 0);
+      }
+    };
+  }
+
+  function moveOnce(opts) {
     const o = isObj(opts) ? opts : {};
     const owner = toInt(o.ownerCharacterId, 0);
     const host = hostOf(owner, toInt(o.hostShipId, 0));
@@ -279,7 +372,7 @@ function createCargoAccess(input) {
     return out;
   }
 
-  function unloadForStow(opts) {
+  function unloadOnce(opts) {
     const o = isObj(opts) ? opts : {};
     if (typeof deps.validateBayContents !== "function") return refuse("UNAVAILABLE");
     const owner = toInt(o.ownerCharacterId, 0);
@@ -386,12 +479,169 @@ function createCargoAccess(input) {
     return { ok: true, name, movedStacks: moved.size, movedM3: round6(movedM3), changes };
   }
 
-  return Object.freeze({ listBayCargo, moveCargo, unloadForStow });
+  function typeMatcher(typeText) {
+    const text = typeof typeText === "string" ? typeText.trim() : "";
+    if (text === "") return () => true;
+    const t = text.toLowerCase();
+    return (item) => nameOf(item).toLowerCase().includes(t) || String(toInt(item.typeID, 0)) === text;
+  }
+
+  function collectOnce(opts) {
+    const o = isObj(opts) ? opts : {};
+    const owner = toInt(o.ownerCharacterId, 0);
+    const host = hostOf(owner, toInt(o.hostShipId, 0));
+    if (!host) return refuse("HOST_INVALID");
+    const hostId = toInt(host.itemID, 0);
+    const locked = typeof o.isLocked === "function" ? o.isLocked : () => false;
+    try {
+      if (locked(hostId) === true) return refuse("LOST_UNSETTLED");
+    } catch (_err) {
+      return refuse("LOST_UNSETTLED");
+    }
+    const targets = holdsFor(owner, host, true).filter((h) => h.capacity > 0);
+    if (targets.length === 0) return refuse("HOST_INVALID");
+    const free = new Map(targets.map((h) => [h.flag,
+      Math.max(0, round6(h.capacity - usedOf(contents(hostId, h.flag))))]));
+    const skipShip = typeof o.skipShip === "function" ? o.skipShip : () => null;
+    const maxMoves = Math.max(1, toInt(o.maxMoves, 1));
+    const budgetMs = Math.max(1, toInt(o.budgetMs, 1));
+    const wanted = typeMatcher(o.typeText);
+    const sourceFlags = [...miningFlags, deps.CARGO_HOLD];
+    const startedAt = now();
+    const left = { NO_ROOM: { stacks: 0, m3: 0 }, TYPE_NOT_ALLOWED: { stacks: 0, m3: 0 }, NOT_OWNER: { stacks: 0 },
+      MOVE_FAILED: { stacks: 0 } };
+    const ships = [];
+    const changes = [];
+    let moves = 0;
+    let movedStacks = 0;
+    let movedQty = 0;
+    let movedM3 = 0;
+    let pendingStacks = 0;
+    let stop = null;
+    let stopDetail;
+    let bay = [];
+    try {
+      const list = deps.listContainerItems(null, hostId, deps.SHIP_HANGAR);
+      bay = (Array.isArray(list) ? list : []).filter((item) => isObj(item)
+        && toInt(item.categoryID, 0) === SHIP_CATEGORY_ID && toInt(item.singleton, 0) === 1)
+        .sort((a, b) => toInt(a.itemID, 0) - toInt(b.itemID, 0));
+    } catch (_err) {
+      bay = [];
+    }
+    const hostFull = () => [...free.values()].every((room) => !(room > 0));
+    for (const ship of bay) {
+      const shipItemId = toInt(ship.itemID, 0);
+      const row = { shipItemId, name: nameOf(ship), movedStacks: 0, movedM3: 0, skipped: null };
+      ships.push(row);
+      if (toInt(ship.ownerID, 0) !== owner) {
+        row.skipped = "NOT_OWNER";
+        continue;
+      }
+      let skip;
+      try {
+        skip = skipShip(shipItemId);
+      } catch (_err) {
+        skip = "ALREADY_DEPLOYED";
+      }
+      if (typeof skip === "string" && skip !== "") {
+        row.skipped = skip;
+        continue;
+      }
+      for (const flag of sourceFlags) {
+        const stacks = contents(shipItemId, flag).filter((i) => toInt(i.categoryID, 0) !== SHIP_CATEGORY_ID
+          && wanted(i)).sort((a, b) => toInt(a.itemID, 0) - toInt(b.itemID, 0));
+        for (const item of stacks) {
+          if (toInt(item.ownerID, 0) !== owner) {
+            left.NOT_OWNER.stacks += 1;
+            continue;
+          }
+          if (stop === null && moves > 0 && now() - startedAt >= budgetMs) stop = "BUDGET";
+          if (stop === null && moves >= maxMoves) stop = "LIMIT";
+          if (stop !== null) {
+            pendingStacks += 1;
+            continue;
+          }
+          const itemId = toInt(item.itemID, 0);
+          const typeID = toInt(item.typeID, 0);
+          const unit = unitVolumeOf(item);
+          const units = unitsOf(item);
+          const usable = targets.filter((h) => h.kind !== "mining"
+            || deps.isItemTypeAllowedInHoldFlag(typeID, h.flag) === true);
+          if (usable.length === 0) {
+            left.TYPE_NOT_ALLOWED.stacks += 1;
+            left.TYPE_NOT_ALLOWED.m3 = round6(left.TYPE_NOT_ALLOWED.m3 + unit * units);
+            continue;
+          }
+          let rest = units;
+          let atSource = units;
+          let failed = false;
+          for (const hold of usable) {
+            if (rest <= 0) break;
+            const room = free.get(hold.flag);
+            const fit = unit > 0 ? Math.floor(round6(room / unit)) : rest;
+            const qty = Math.min(rest, fit);
+            if (!(qty > 0)) continue;
+            if (moves >= maxMoves) {
+              stop = "LIMIT";
+              break;
+            }
+            moves += 1;
+            const step = moveStep(itemId, hostId, hold.flag, qty === atSource ? null : qty);
+            if (!step.ok) {
+              left.MOVE_FAILED.stacks += 1;
+              stop = "MOVE_FAILED";
+              stopDetail = step.detail;
+              failed = true;
+              break;
+            }
+            free.set(hold.flag, round6(room - unit * qty));
+            rest -= qty;
+            atSource -= qty;
+            changes.push(...step.changes);
+          }
+          const moved = units - rest;
+          if (moved > 0) {
+            const m3 = round6(unit * moved);
+            movedStacks += 1;
+            movedQty += moved;
+            movedM3 = round6(movedM3 + m3);
+            row.movedStacks += 1;
+            row.movedM3 = round6(row.movedM3 + m3);
+          }
+          if (rest > 0 && !failed) {
+            if (stop === "LIMIT") {
+              pendingStacks += 1;
+            } else {
+              left.NO_ROOM.stacks += 1;
+              left.NO_ROOM.m3 = round6(left.NO_ROOM.m3 + unit * rest);
+            }
+          }
+          if (stop === null && hostFull()) stop = "HOST_FULL";
+        }
+      }
+    }
+    emitChanges(owner, changes);
+    const out = { ok: true, hostShipId: hostId, movedStacks, movedQty, movedM3, stop, pendingStacks, left, ships,
+      changes };
+    if (stopDetail !== undefined) out.stopDetail = stopDetail;
+    return out;
+  }
+
+  function stats() {
+    return { counters: { ...counters } };
+  }
+
+  return Object.freeze({ listBayCargo, moveCargo: forgetAfter(moveOnce), unloadForStow: forgetAfter(unloadOnce),
+    collectToHost: forgetAfter(collectOnce), stats });
 }
 
 function depsFromGame(g, emit) {
   const late = (mod, name) => (...args) => g[mod][name](...args);
+  const reader = (mod, name) => (isObj(g[mod]) && typeof g[mod][name] === "function"
+    ? () => g[mod][name]() : undefined);
   return {
+    getItemMutationVersion: reader("itemStore", "getItemMutationVersion"),
+    getSkillMutationVersion: reader("skillState", "getSkillMutationVersion"),
     findItemById: late("itemStore", "findItemById"),
     listContainerItems: late("itemStore", "listContainerItems"),
     moveItemToLocation: late("itemStore", "moveItemToLocation"),
@@ -434,7 +684,19 @@ function loadGame(gameAdapter, modules) {
     || !Array.isArray(game.miningInventory.MINING_SHIP_BAY_FLAGS)) {
     return { ok: false, reason: "no_flag_constants" };
   }
+  game.skillState = loadOptional(gameAdapter, SKILL_STATE_MODULE);
   return { ok: true, game };
+}
+
+const SKILL_STATE_MODULE = "services/skills/skillState";
+
+function loadOptional(gameAdapter, rel) {
+  try {
+    const loaded = gameAdapter.requireGame(rel);
+    return loaded && loaded.ok && isObj(loaded.exports) ? loaded.exports : null;
+  } catch (_err) {
+    return null;
+  }
 }
 
 const STOW_CARGO_MODULES = Object.freeze({

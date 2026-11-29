@@ -81,6 +81,7 @@ function startLocalPilots(deps) {
   let civBucket = null;
   let civGaugesLive = false;
   let popLeases = new Map();
+  let popViaRegistry = false;
   let popGaugeLive = false;
   let resMembers = new Map();
   let resGaugeLive = false;
@@ -503,11 +504,63 @@ function startLocalPilots(deps) {
       wanted += pilotIds.length;
       demand.push({ systemId, pilotIds });
     }
-    const r = leaseCharacters({ poolIds: civPool.ids, demand, previous: popLeases, taken });
+    const reg = registryLeaseOn() ? registryLease(demand, taken, pop) : null;
+    const r = reg && reg.ok === true ? reg
+      : leaseCharacters({ poolIds: civPool.ids, demand, previous: popLeases, taken });
     const bySystem = new Map(base.bySystem);
     for (const [systemId, ids] of r.bySystem) bySystem.set(systemId, [...(base.bySystem.get(systemId) || []), ...ids]);
     return { bySystem, civBySystem: r.bySystem, leases: r.leases, wanted, assigned: r.assigned,
-      shortfall: r.shortfall, noPool: civPool.ids.length === 0 ? wanted : 0 };
+      shortfall: r.shortfall, noPool: civPool.ids.length === 0 ? wanted : 0, ...(reg ? { lease: reg.info } : {}) };
+  }
+
+  function registryLeaseOn() {
+    return Boolean(S.population) && S.population.registryLease === true;
+  }
+
+  function registryLease(demand, taken, pop) {
+    const aff = ctx.affiliation;
+    if (!aff || typeof aff.presentPilots !== "function") return { ok: false, info: legacyInfo("NO_REGISTRY") };
+    if (typeof pop.identityKeyOf !== "function") return { ok: false, info: legacyInfo("NO_IDENTITY") };
+    if (demand.length === 0) {
+      aff.presentPilots({ demand: [], poolIds: civPool.ids, taken: [] });
+      return { ok: true, bySystem: new Map(), leases: new Map(), assigned: 0, shortfall: 0,
+        info: { leaseSource: "registry", idle: true } };
+    }
+    const regDemand = [];
+    let noKey = 0;
+    for (const sys of demand) {
+      const pilots = [];
+      for (const pilotId of sys.pilotIds) {
+        const populationKey = pop.identityKeyOf(pilotId);
+        if (isPositiveInt(populationKey)) pilots.push({ pilotId, populationKey });
+        else noKey += 1;
+      }
+      if (pilots.length > 0) regDemand.push({ systemId: sys.systemId, pilots });
+    }
+    bump("populationNoKey", noKey);
+    if (regDemand.length === 0) return { ok: false, info: legacyInfo("NO_KEY") };
+    const r = aff.presentPilots({ demand: regDemand, poolIds: civPool.ids, taken });
+    if (!r || r.ok !== true || !(r.bySystem instanceof Map) || !(r.leases instanceof Map)) {
+      return { ok: false, info: legacyInfo((r && r.reason) || "NO_RESULT") };
+    }
+    return { ok: true, bySystem: r.bySystem, leases: r.leases, assigned: r.assigned, shortfall: r.shortfall + noKey,
+      info: { leaseSource: "registry", exact: r.exact, faction: r.faction, fallback: r.fallback,
+        unregistered: r.unregistered } };
+  }
+
+  function legacyInfo(reason) {
+    return { leaseSource: "legacy", leaseReason: String(reason) };
+  }
+
+  function releaseRegistry() {
+    popViaRegistry = false;
+    try {
+      const aff = ctx.affiliation;
+      if (aff && typeof aff.presentPilots === "function") aff.presentPilots({ demand: [], poolIds: [], taken: [] });
+    } catch (err) {
+      bump("errors");
+      log(`registry lease release failed - ${messageOf(err)}`);
+    }
   }
 
   function closePopGauge() {
@@ -719,6 +772,11 @@ function startLocalPilots(deps) {
       } else {
         popLeases = new Map();
       }
+      if (registryLeaseOn()) {
+        const viaRegistry = Boolean(popRes && popRes.lease && popRes.lease.leaseSource === "registry");
+        if (popViaRegistry && !viaRegistry) releaseRegistry();
+        popViaRegistry = viaRegistry;
+      }
       const laneCiv = popRes ? popRes.civBySystem : civRes ? civRes.civBySystem : new Map();
       const fc = residentsOf();
       let resRes = null;
@@ -803,6 +861,10 @@ function startLocalPilots(deps) {
         popGaugeLive = true;
         bump("populationShortfall", popRes.shortfall);
         bump("populationNoPool", popRes.noPool);
+        if (popRes.lease) {
+          bump(popRes.lease.idle === true ? "populationIdle"
+            : popRes.lease.leaseSource === "registry" ? "populationRegistry" : "populationLegacy");
+        }
       } else {
         closePopGauge();
       }
@@ -821,7 +883,7 @@ function startLocalPilots(deps) {
         ...(civRes ? { civilians: { wanted: civRes.wanted, assigned: civRes.assigned, shortfall: civRes.shortfall,
           bucket: civRes.bucket, pool: civPool.ids.length } } : {}),
         ...(popRes ? { population: { wanted: popRes.wanted, assigned: popRes.assigned, shortfall: popRes.shortfall,
-          pool: civPool.ids.length } } : {}),
+          pool: civPool.ids.length, ...(popRes.lease || {}) } } : {}),
         ...(resRes ? { residents: { wanted: resRes.wanted, assigned: resRes.assigned, cut: resRes.cut } } : {}),
         ...(outRes ? { outlaws: outRes.shown } : {}) };
       return { ok: true };
@@ -931,6 +993,7 @@ function startLocalPilots(deps) {
     civAssignment = new Map();
     civBucket = null;
     popLeases = new Map();
+    if (registryLeaseOn()) releaseRegistry();
     resMembers = new Map();
     outMembers = new Map();
     speakers = { civ: new Map(), res: new Map(), atMs: null };

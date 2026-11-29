@@ -844,7 +844,8 @@ module.exports = ({ test }) => {
       "broadcastVortonCycleSpecialFx:combatVorton", "buildGenericModuleSpecialFxGraphicInfo:combatArea",
       "dynamicEntities:mirror",
       "getEntitySurfaceDistance:mining", "getEntitySurfaceDistance:spawn",
-      "getEntitySurfaceDistance:twinControl", "getShipChangePursuitError:board", "getTargetersForEntity:combat",
+      "getEntitySurfaceDistance:twinControl", "getItemMutationVersion:cargo", "getShipChangePursuitError:board",
+      "getSkillMutationVersion:cargo", "getTargetersForEntity:combat",
       "isBreacherPodTarget:combatBreacher"]);
     const hardById = GAME_MODULES.flatMap((m) => m.symbols.filter((s) => s.name === "getEntityByID" && !s.optional)
       .map((s) => s.consumer)).sort();

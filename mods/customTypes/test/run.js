@@ -7,6 +7,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const Module = require("node:module");
+const os = require("node:os");
 
 const modDir = path.resolve(__dirname, "..");
 const runtimeRoot = path.resolve(modDir, "../..");
@@ -2206,6 +2207,96 @@ test("CS6 icons[] structure (server never reads the PNG) and pack v2 strict keys
   assert.match(twice.rejected[0].reason, /icon 950000 declared twice/u, "unique across packs");
   const strict = packLib.buildPlan([{ file: "k.json", pack: shipPack({ extra: { foo: 1 } }) }], shipFacts());
   assert.match(strict.rejected[0].reason, /unknown pack keys foo/u);
+});
+
+function createMemoFixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "customTypes-memo-"));
+  const parentFile = path.join(root, "parent.js");
+  const parent = new Module(parentFile);
+  parent.filename = parentFile;
+  parent.paths = Module._nodeModulePaths(root);
+  parent.loaded = true;
+  return {
+    root,
+    parent,
+    write(relative, source) {
+      const file = path.join(root, ...relative.split("/"));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, source);
+    },
+    cleanup() {
+      const prefixes = [root, fs.realpathSync.native(root)];
+      for (const key of Object.keys(Module._cache)) {
+        if (prefixes.some((prefix) => key.startsWith(prefix))) delete Module._cache[key];
+      }
+      fs.rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+function createMemoRuntime() {
+  const runtime = {
+    state: { inert: false },
+    answer: { ok: false, reason: "pending" },
+    calls: [],
+    apply(kind) {
+      runtime.calls.push(kind);
+      return runtime.answer;
+    },
+  };
+  return runtime;
+}
+
+test("R1 request memo: 10000 repeated non-target requires make 0 Module._resolveFilename calls", () => {
+  const fixture = createMemoFixture();
+  fixture.write("plain.js", "module.exports = { plain: true };\n");
+  const savedLoad = Module._load;
+  const savedResolve = Module._resolveFilename;
+  try {
+    const hookState = loader._testing.installModuleHook(createMemoRuntime(), fixture.root, () => {});
+    assert.ok(hookState.pending.size > 0);
+    fixture.parent.require("./plain");
+    let calls = 0;
+    Module._resolveFilename = function countingResolve() {
+      calls += 1;
+      return savedResolve.apply(this, arguments);
+    };
+    for (let index = 0; index < 10000; index += 1) fixture.parent.require("./plain");
+    assert.strictEqual(calls, 0);
+  } finally {
+    Module._resolveFilename = savedResolve;
+    Module._load = savedLoad;
+    fixture.cleanup();
+  }
+});
+
+test("R2 request memo: a target loaded after many non-targets is applied, a pending target retries apply", () => {
+  const fixture = createMemoFixture();
+  const target = loader.TARGETS.industry;
+  fixture.write("plain.js", "module.exports = { plain: true };\n");
+  fixture.write("other.js", "module.exports = { other: true };\n");
+  fixture.write(target, "module.exports = { target: true };\n");
+  const runtime = createMemoRuntime();
+  const errors = [];
+  const savedLoad = Module._load;
+  try {
+    const hookState = loader._testing.installModuleHook(runtime, fixture.root, (message) => errors.push(message));
+    for (let index = 0; index < 50; index += 1) {
+      fixture.parent.require("./plain");
+      fixture.parent.require("./other.js");
+      fixture.parent.require("node:path");
+    }
+    assert.deepStrictEqual(runtime.calls, []);
+    assert.deepStrictEqual(fixture.parent.require(`./${target}`), { target: true });
+    assert.deepStrictEqual(runtime.calls, ["industry"]);
+    fixture.parent.require(`./${target}`);
+    assert.deepStrictEqual(runtime.calls, ["industry", "industry"]);
+    assert.ok(hookState.pending.has("industry"));
+    assert.deepStrictEqual(errors, []);
+  } finally {
+    Module._load = savedLoad;
+    fixture.cleanup();
+  }
 });
 
 async function main() {

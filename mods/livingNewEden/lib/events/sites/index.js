@@ -20,6 +20,7 @@ function unavailableSites(reason, detail) {
     releaseSlotInTx: refuse,
     listSitesByEvent: refuse,
     countLiveSitesBySystem: refuse,
+    countLive: refuse,
     addSiteStateListener: () => () => {},
     registerContentProvider: () => Object.freeze({ ok: false, reason: "SITES_UNAVAILABLE" }),
     nudge() {},
@@ -84,6 +85,7 @@ function startSites(deps) {
       releaseSlotInTx: service.releaseSlotInTx,
       listSitesByEvent: service.listSitesByEvent,
       countLiveSitesBySystem: service.countLiveSitesBySystem,
+      countLive: service.countLive,
       addSiteStateListener: service.addSiteStateListener,
       registerContentProvider: service.registerContentProvider,
       nudge() {

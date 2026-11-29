@@ -66,9 +66,11 @@ const CHANNELS = Object.freeze(["tick", "gc", "process", "persistence", "journal
   "situations",
   "gameMaster",
   "seasons",
+  "corpMemory",
   "population",
   "extraction",
   "capsuleFx",
+  "npcHostility",
   "perf"]);
 
 const NAME_RE = /^[a-zA-Z][a-zA-Z0-9]*(\.[a-zA-Z0-9_]+)+$/;

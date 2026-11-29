@@ -262,8 +262,8 @@ module.exports = ({ test }) => {
     const rpc = [...text.matchAll(/RemoteSvc\(SVC\)\.(\w+)/g), ...text.matchAll(/\bsvc\.(\w+)\(/g)].map((m) => m[1]);
     assert.ok(rpc.length >= 4, rpc.join());
     for (const name of rpc) {
-      assert.ok(["GetState", "Command", "SetDrones", "SetEngage", "SetFormation", "Report", "GetCargo", "MoveCargo"]
-        .includes(name), name);
+      assert.ok(["GetState", "Command", "SetDrones", "SetEngage", "SetFormation", "Report", "GetCargo", "MoveCargo",
+        "CollectCargo"].includes(name), name);
     }
     assert.ok(text.includes("RemoteSvc(SVC).GetCargo()") && text.includes("RemoteSvc(SVC).MoveCargo([item_id], target, "
       + "None, None)"), "the window sends GetCargo and MoveCargo");
@@ -1017,6 +1017,168 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(out.before, [true, 1]);
     assert.deepStrictEqual(out.reset, [null, 0, {}, [], false],
       "another character: no data, target, folds or show-all of the old one, the window closed");
+  });
+
+  test("CD-CC wing.py Cargo window Collect: no button without collect or without a bay ship; confirm > 0: the first "
+    + "click arms it (Collect?, no RPC), the second sends CollectCargo + GetCargo, the arming runs out; confirm 0: "
+    + "one click", () => {
+    const text = wingText();
+    assert.ok(classBlock(text, "_ShipWingCargoWindow").includes("RemoteSvc(SVC).CollectCargo(None)"));
+    const cmd = python();
+    if (!cmd) return;
+    const dedent = (lines, n) => lines.split("\n").map((l) => l.slice(Math.min(n, l.length - l.trimStart().length)))
+      .join("\n");
+    const start = text.indexOf("\n    PROTO = 1\n");
+    const end = text.indexOf("\n    _sw_previous = getattr(");
+    assert.ok(start > 0 && end > start, "client body");
+    const source = [
+      "import sys, types, json, re, time as _sw_time",
+      "_sw_builtins = types.ModuleType('b')",
+      "Q = []",
+      "class U(object):",
+      "    def new(self, f, *a):",
+      "        Q.append((f, a))",
+      "_sw_uthread = U()",
+      "_sw_blue = None",
+      "def drain():",
+      "    while Q:",
+      "        f, a = Q.pop(0)",
+      "        if getattr(f, '__name__', '') != 'loop':",
+      "            f(*a)",
+      "m = types.ModuleType('swfake')",
+      "class Ctl(object):",
+      "    def __init__(self, **kw):",
+      "        self.kw = kw; self.children = []; self.closed = False; self.height = kw.get('height', 0)",
+      "        if kw.get('parent') is not None:",
+      "            kw['parent'].children.append(self)",
+      "    def Close(self):",
+      "        self.closed = True",
+      "    def Flush(self):",
+      "        self.children = []",
+      "class Window(Ctl):",
+      "    opened = {}",
+      "    @classmethod",
+      "    def Open(cls, **kw):",
+      "        w = cls(**kw); w.content = Ctl(); cls.opened[kw['windowID']] = w",
+      "        return w",
+      "    @classmethod",
+      "    def GetIfOpen(cls, windowID=None):",
+      "        w = cls.opened.get(windowID)",
+      "        return w if w is not None and not w.closed else None",
+      "for name in ('Window', 'Container', 'Button', 'Label', 'Combo', 'Checkbox', 'ScrollContainer'):",
+      "    setattr(m, name, Window if name == 'Window' else Ctl)",
+      "m.TOTOP, m.TOLEFT, m.TORIGHT, m.TOALL = 'top', 'left', 'right', 'all'",
+      "sys.modules['swfake'] = m",
+      "_sw_context = {}",
+      dedent(text.slice(start + 1, end), 4),
+      "for table in ('_SW_WINDOW_CLASSES', '_SW_BUTTON_CLASSES', '_SW_SCROLL_CLASSES', '_SW_CONT_CLASSES',",
+      "              '_SW_LABEL_CLASSES', '_SW_CHECKBOX_CLASSES', '_SW_COMBO_CLASSES'):",
+      "    globals()[table] = tuple(('fake', 'swfake', row[2]) for row in globals()[table])",
+      "_SW_LABEL_CLASSES = (('fake', 'swfake', 'Label'),)",
+      "_SW_CONST_MODULES = ('swfake',)",
+      "class Clock(object):",
+      "    t = 1000.0",
+      "    def time(self):",
+      "        return Clock.t",
+      "sleeps = []",
+      "class Sync(object):",
+      "    def SleepWallclock(self, ms):",
+      "        sleeps.append(ms)",
+      "class Pyos(object):",
+      "    synchro = Sync()",
+      "class Blue(object):",
+      "    pyos = Pyos()",
+      "_sw_time = Clock()",
+      "_sw_blue = Blue()",
+      "calls = []",
+      "class Svc(object):",
+      "    collect = False",
+      "    confirm = 4000",
+      "    bay = True",
+      "    def GetCargo(self):",
+      "        calls.append('GetCargo')",
+      "        ships = [{'shipItemID': 1, 'name': 'Host', 'host': True, 'holds': []}]",
+      "        if Svc.bay:",
+      "            ships.append({'shipItemID': 2, 'name': 'Barge', 'host': False, 'holds': []})",
+      "        out = {'v': WIRE, 'ok': True, 'hostShipID': 1, 'ships': ships}",
+      "        if Svc.collect:",
+      "            out['collect'] = True",
+      "            out['collectConfirmMs'] = Svc.confirm",
+      "        return out",
+      "    def CollectCargo(self, *a):",
+      "        calls.append(['CollectCargo'] + list(a))",
+      "        return {'v': WIRE, 'ok': True, 'movedStacks': 3, 'movedM3': 12, 'pendingStacks': 2}",
+      "    def Report(self, proto, build, items):",
+      "        pass",
+      "class SM(object):",
+      "    def RemoteSvc(self, name):",
+      "        return Svc()",
+      "    def GetService(self, name):",
+      "        raise RuntimeError()",
+      "def state(cargo):",
+      "    ship = {'shipItemID': 2, 'name': 'Barge', 'state': 'ACTIVE', 'task': 'MINE', 'engage': 'off',",
+      "            'verbs': ['return', 'hold', 'mine', 'attack', 'salvage', 'board'], 'hp': [1000, 1000, 1000],",
+      "            'drones': {'mode': 'auto', 'out': 0, 'max': 4}}",
+      "    return {'v': WIRE, 'deployed': 1, 'limit': 4, 'verbs': ['launch', 'return', 'hold', 'mine', 'attack',",
+      "            'salvage'], 'ships': [ship], 'formation': {'current': 'sphere', 'options': ['none', 'sphere']},",
+      "            'cargo': cargo, 'ui': {}}",
+      "owner = _ShipWingClient({})",
+      "owner.sm = SM()",
+      "setattr(_sw_builtins, _SW_KEY, owner)",
+      "owner.state = state(True)",
+      "owner.window.open(owner.state, [])",
+      "drain()",
+      "[c for c in owner.window.body.children[2].children if 'Crg' in '%s' % c.kw.get('label')][0].kw['func']()",
+      "drain()",
+      "cw = owner.cargo",
+      "def bar():",
+      "    return [b.kw.get('label') for b in cw.body.children[1].children]",
+      "def press(text):",
+      "    [b for b in cw.body.children[1].children if b.kw.get('label') == text][0].kw['func']()",
+      "    drain()",
+      "def refresh():",
+      "    press('Refresh')",
+      "rpc = lambda: [c[0] if isinstance(c, list) else c for c in calls]",
+      "out = {'off': bar()}",
+      "Svc.collect = True",
+      "Svc.bay = False",
+      "refresh()",
+      "out['noBay'] = bar()",
+      "Svc.bay = True",
+      "refresh()",
+      "hint = [getattr(b, 'hint', None) for b in cw.body.children[1].children if b.kw.get('label') == 'Collect']",
+      "out['on'] = [bar(), hint]",
+      "n = len(calls)",
+      "s = len(sleeps)",
+      "press('Collect')",
+      "out['armed'] = [bar(), cw.note, rpc()[n:], sleeps[s:]]",
+      "press('Collect?')",
+      "out['sent'] = [rpc()[n:], cw.note, bar(), calls[n]]",
+      "n = len(calls)",
+      "press('Collect')",
+      "Clock.t += 5",
+      "cw.request_render()",
+      "drain()",
+      "out['expired'] = [bar(), rpc()[n:]]",
+      "Svc.confirm = 0",
+      "refresh()",
+      "n = len(calls)",
+      "press('Collect')",
+      "out['one'] = [rpc()[n:], bar()]",
+      "sys.stdout.write(json.dumps(out))",
+    ].join("\n");
+    const r = spawnSync(cmd, ["-I", "-"], { input: source, encoding: "utf8", timeout: 10000, windowsHide: true });
+    assert.strictEqual(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.deepStrictEqual(out.off, ["To: Host", "Refresh"], "no collect from the server = no button");
+    assert.deepStrictEqual(out.noBay, ["To: Host", "Refresh"], "no bay ship = no button");
+    assert.deepStrictEqual(out.on, [["To: Host", "Collect", "Refresh"],
+      ["Collect the cargo of all bay ships into your ship"]]);
+    assert.deepStrictEqual(out.armed, [["To: Host", "Collect?", "Refresh"], "click Collect again", [], [4000]]);
+    assert.deepStrictEqual(out.sent, [["CollectCargo", "GetCargo"], "collected 3 stacks (12 m3), 2 left",
+      ["To: Host", "Collect", "Refresh"], ["CollectCargo", null]]);
+    assert.deepStrictEqual(out.expired, [["To: Host", "Collect", "Refresh"], []], "the arming runs out, no RPC");
+    assert.deepStrictEqual(out.one, [["CollectCargo", "GetCargo"], ["To: Host", "Collect", "Refresh"]]);
   });
 
   test("CD18 wing.py client build gate: BUILDS holds the server protocol build; run: 3396210 and 3724492 "

@@ -362,7 +362,7 @@ test("owner-lock-wait: scheduler and wallet connections wait longer, world and r
   assert.strictEqual(wait(exportsObject.init(file, { readOnly: true })), 5000);
   role.value = "world";
   assert.strictEqual(wait(exportsObject.init(file)), 5000);
-  assert.deepStrictEqual(lines, ["v1.2.0 lock wait 15000ms for the scheduler owner connections"]);
+  assert.deepStrictEqual(lines, [`v${loader.MOD_VERSION} lock wait 15000ms for the scheduler owner connections`]);
 
   const worker = runtimeFor(false);
   const workerExports = { init: rawInit };
@@ -618,6 +618,47 @@ test("mirror-hook: loader wraps the structure state module on load and publishes
     delete require.cache[stateFile];
     delete require.cache[storeFile];
     delete globalThis[Symbol.for(mirrorSkip.STATS_SYMBOL)];
+  }
+});
+
+test("require-memo-non-target: 10k repeated requires of a non-target never resolve, a later target still wraps", () => {
+  const root = path.join(tmpRoot, "memo-runtime");
+  const storeFile = path.join(root, "server", "src", "gameStore", "sqliteStore.js");
+  const plainFile = path.join(root, "server", "src", "gameStore", "plain.js");
+  fs.mkdirSync(path.dirname(storeFile), { recursive: true });
+  fs.writeFileSync(storeFile, "\"use strict\";\nmodule.exports = { init() { return null; } };\n");
+  fs.writeFileSync(plainFile, "\"use strict\";\nmodule.exports = { plain: true };\n");
+  const runtime = loader._testing.createRuntime({
+    runtimeRoot: root,
+    config: { enabled: true, pinRows: PIN_ROWS, busyTimeoutMs: 0 },
+    vendorFacts: { ok: true, applicationId: APPLICATION_ID, vendorSchemaSql: structuresSchema, vendorVersion: "test" },
+    logFn: () => {},
+  });
+  const parentFile = path.join(root, "server", "src", "gameStore", "index.js");
+  const parent = new Module(parentFile, null);
+  parent.filename = parentFile;
+  parent.paths = Module._nodeModulePaths(path.dirname(parentFile));
+  parent.loaded = true;
+  const savedResolve = Module._resolveFilename;
+  const hookState = loader._testing.installModuleHook(runtime, root, () => {}, null);
+  try {
+    const first = parent.require("./plain");
+    let calls = 0;
+    Module._resolveFilename = function countedResolve() {
+      calls += 1;
+      return savedResolve.apply(this, arguments);
+    };
+    for (let i = 0; i < 10000; i += 1) assert.strictEqual(parent.require("./plain"), first);
+    assert.strictEqual(calls, 0);
+    Module._resolveFilename = savedResolve;
+    assert.strictEqual(runtime.state.wrapped, false);
+    parent.require("./sqliteStore");
+    assert.strictEqual(runtime.state.wrapped, true);
+  } finally {
+    Module._load = hookState.previousLoad;
+    Module._resolveFilename = savedResolve;
+    delete require.cache[plainFile];
+    delete require.cache[storeFile];
   }
 });
 

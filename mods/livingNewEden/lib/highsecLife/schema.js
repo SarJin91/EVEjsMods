@@ -43,11 +43,48 @@ const TRAFFIC_METRICS = Object.freeze({
   pilotDuplicates: "highsecLife.trafficPilotDuplicates",
   maxPerSystem: "highsecLife.trafficMaxPerSystem",
   aggroMs: "highsecLife.trafficAggroMs",
+  miningFleets: "highsecLife.trafficMiningFleets",
+  fleetLines: "highsecLife.trafficFleetLines",
 });
+
+const FLEET_COUNTER_NAMES = Object.freeze(["checks", "rolledOut", "systemFull", "globalFull", "noRoute", "noRoom",
+  "noHull", "spawned", "ships", "aborted", "rockReads", "rockSwaps", "noRock", "rockMissed", "boostOrbits",
+  "boostRefused", "boostReleased", "beamFx", "beamBudgetCut", "ended", "failed", "bandFallback",
+  "corpPicked", "corpShort", "corpNoOrg", "corpTrimmed", "corpLegacy", "corpUnknown",
+  "corpOriginPopulation", "corpOriginFree", "corpOriginCivilian", "corpOriginOther", "groupAdopted", "groupShort",
+  "groupFull", "grudgeChecks", "yieldRecords", "yieldDuplicate", "yieldNoSink", "yieldRefused", "yieldEmpty",
+  "yieldUnknownHull", "yieldDropped", "yieldM3", "anomalyRolls", "anomalyFleets", "anomalyNone", "anomalyOwned",
+  "anomalyMission", "anomalyBare", "anomalyTaken", "anomalyPlayerNear", "anomalyEmpty"]);
+
+const FLEET_ORG_ORIGINS = Object.freeze(["civilian", "free"]);
+
+const FLEET_OWNER_ORIGINS = Object.freeze(["population", "free", "civilian", "capsuleer", "faction"]);
+
+function parseFleetOwnerOrigins(value) {
+  if (typeof value !== "string" || !/^[a-z]+(,[a-z]+)*$/.test(value)) return null;
+  const list = value.split(",");
+  if (new Set(list).size !== list.length || !list.every((o) => FLEET_OWNER_ORIGINS.includes(o))) return null;
+  return Object.freeze(list);
+}
+
+const ESCORT_COUNTER_NAMES = Object.freeze(["spawned", "reads", "hits", "locks", "ratsSeen", "concordSkipped",
+  "fleeOrders", "ordered", "refusedBusy", "refusedConcord", "refusedGone", "refusedOther", "released",
+  "releaseFailed", "holdExpired", "maxEngage", "targetGone", "escortGone", "retarget", "covers", "coverRefused",
+  "escortsLeft", "failed", "grudgeSeen"]);
+
+const HOP_COUNTER_NAMES = Object.freeze(["hops", "hopWarps", "hopWarpFailed", "hopLeftBehind", "hopNoBelt",
+  "hopDeferred", "hopReadFailed", "retreats", "retreatNoSpot", "regrouped", "regroupTimeout"]);
+
+const HAULER_COUNTER_NAMES = Object.freeze(["planned", "noStation", "undocks", "skippedNoRoom", "skippedBudget",
+  "spawnFailed", "docked", "lost", "follows", "late", "released", "noCrew", "crewSwapped"]);
+
+const FLEET_VOICE_COUNTER_NAMES = Object.freeze(["greetSeen", "lines", "aiLines", "greetPlayerCooldown",
+  "greetSystemCooldown", "eventCooldown", "rateLimited", "noAudience", "noSpeaker", "noLine", "nameFailed",
+  "sendNotOccupant", "sendNoSocket", "sendOther", "failed"]);
 
 const AGGRO_COUNTER_NAMES = Object.freeze(["passes", "systemsRead", "hostileSeen", "friendlySkipped", "armed",
   "attackersOrdered", "disarmed", "noStandings", "failed",
-  "liveBattleSkipped", "attackersReleased", "attackersKept", "releaseFailed"]);
+  "liveBattleSkipped", "attackersReleased", "attackersKept", "releaseFailed", "engagedSkipped"]);
 
 const RAT_AGGRO_COUNTER_NAMES = Object.freeze(["orders", "ratsOrdered", "quotaSkipped", "borrowedSkipped",
   "engagedReleased"]);
@@ -70,7 +107,12 @@ const TRAFFIC_COUNTER_NAMES = Object.freeze(["passes", "spawned", "arrived", "ex
   "gateArrivalPoses", "gateArrivalRotations", "gateArrivalPoseFailed", "gateArrivalNoHeading",
   "ratters", "ratterCapped", "ratterBelts", "ratterOrbits", "ratterOrbitRefused", "patrolReleased",
   "explorers", "explorerCapped", "explorerScans", "explorerSites", "explorerNoSite", "explorerSiteGone",
-  "explorerNpcBlocked", "explorerReadBudget", "explorerNoSafeSpot", "failed.sites"]);
+  "explorerNpcBlocked", "explorerReadBudget", "explorerNoSafeSpot", "failed.sites",
+  "presentRegistry", "presentLegacy", "presentFailed",
+  "crewPopUnavailable", "pilotCrewed", "groupFleets", "groupFleetKind", "groupFleetNoOrg", "groupFleetFallback",
+  "groupFleetFull", "groupFleetOtherOrg", "groupFleetNoSlot", "groupFleetDemoted",
+  "ownerApplied", "ownerUnbound", "ownerCharacter", "ownerNoCorporation", "ownerUnverified", "ownerSpawnRefused",
+  "ownerCacheCleared", "corpApplied"]);
 
 const TRAFFIC_STATE = Object.freeze({ OFF: "off", RUNNING: "running", STOPPED: "stopped" });
 
@@ -209,18 +251,20 @@ const TRAFFIC_INTS = Object.freeze(["pollMs", "spawnIntervalMs", "maxLifetimeMs"
   "explorerPermille", "explorerMaxPerSystem", "explorerMaxSites", "explorerScanMs", "explorerSiteDwellMs",
   "explorerSiteOffsetMeters", "explorerNpcClearMeters", "explorerSafeSpotOffsetMeters", "explorerSafeSpotMinMeters",
   "explorerSafeSpotTries", "explorerSiteReadsPerPass", "explorerLegMs", "fleeAlarmMeters", "fleeAlarmMaxPerPass",
-  "visibleWarpMaxFxPerPass", "gateArrivalTurnMinDeg", "gateArrivalTurnMaxDeg"]);
+  "visibleWarpMaxFxPerPass", "gateArrivalTurnMinDeg", "gateArrivalTurnMaxDeg", "registryMaxCandidates",
+  "ownerCacheMax"]);
 const TRAFFIC_POSITIVE = Object.freeze(["pollMs", "spawnIntervalMs", "maxLifetimeMs", "civiliansPerShip",
   "maxSystemsPerPass", "arrivalMeters", "maxWarpAttempts", "gateJumpInDurationMs", "gateJumpOutDespawnMs",
   "alignTimeoutMs", "miningBeamViewMeters", "miningBeamRockMeters", "miningBeamRefreshMs", "fleeWindowMs",
   "fleeRetryMs", "miningBeamStartMeters", "miningBeamApproachMeters", "miningBeamRetryMs",
   "ratterBeltsMin", "ratterBeltsMax", "ratterDwellMinMs", "ratterOrbitMeters", "ratterOrbitSpeedPermille",
   "ratterLegMs", "explorerMaxSites", "explorerScanMs", "explorerSiteDwellMs", "explorerNpcClearMeters",
-  "explorerSafeSpotTries", "explorerLegMs", "fleeAlarmMeters"]);
+  "explorerSafeSpotTries", "explorerLegMs", "fleeAlarmMeters", "registryMaxCandidates", "ownerCacheMax"]);
 const TRAFFIC_BOOLEANS = Object.freeze(["undockEnabled", "dockToPointEnabled", "gateIdleEnabled", "namesEnabled",
   "minerEnabled", "gateJumpFxEnabled", "alignBeforeWarpEnabled", "miningBeamsEnabled", "fleeEnabled",
   "gateControllerEventsEnabled", "miningBeamApproachEnabled", "ratterEnabled", "explorerEnabled", "fleeAlarmEnabled",
-  "visibleWarpEnabled", "gateArrivalPoseEnabled"]);
+  "visibleWarpEnabled", "gateArrivalPoseEnabled", "registryFleetCorp", "registryPresent", "ownerFromRegistry",
+  "corpFromRegistry"]);
 const NO_ACTIVITY_INTENTS = Object.freeze([]);
 const EXPLORER_FAMILIES = Object.freeze(["data", "relic"]);
 
@@ -290,6 +334,232 @@ function trafficSettingsOf(config) {
   settings.ratterOrbitSpeedPermille = Math.min(T.ratterOrbitSpeedPermille, MAX_PERMILLE);
   settings.explorerPermille = Math.min(T.explorerPermille, MAX_PERMILLE);
   settings.miningBeamApproachMeters = followMetersOf(T.miningBeamApproachMeters, T.miningBeamStartMeters);
+  return { ok: true, settings: Object.freeze(settings) };
+}
+
+const GRUDGE_TIERS = Object.freeze(["WARY", "HOSTILE", "VENDETTA"]);
+const FLEET_HULL_KEYS_RE = /^[a-z0-9_]+(,[a-z0-9_]+)*$/;
+const NO_BOOST_HULL = "none";
+const FLEET_BOOST_ROLES = Object.freeze(["FLEET_BOOST", "MINER"]);
+const FLEET_BARGE_ROLE = "MINER";
+const FLEET_INTS = Object.freeze(["checkIntervalMs", "spawnPermille", "maxPerSystem", "maxGlobal", "maxSpawnsPerPass",
+  "bargesMin", "bargesMax", "stayMinMs", "stayMaxMs", "rockRangeMeters", "rockSwapMinMs", "rockSwapMaxMs",
+  "rockPickNearest", "maxRocksRead", "landingSpreadMeters", "spawnSpacingMeters", "boostOrbitMeters",
+  "boostOrbitSpeedPermille", "boostRepositionMs"]);
+const FLEET_POSITIVE = Object.freeze(["checkIntervalMs", "bargesMin", "bargesMax", "stayMinMs", "stayMaxMs",
+  "rockRangeMeters", "rockSwapMinMs", "rockSwapMaxMs", "rockPickNearest", "maxRocksRead", "boostOrbitMeters",
+  "boostOrbitSpeedPermille", "boostRepositionMs"]);
+const FLEET_RANGES = Object.freeze([["bargesMin", "bargesMax"], ["stayMinMs", "stayMaxMs"],
+  ["rockSwapMinMs", "rockSwapMaxMs"]]);
+
+function parseFleetHullKeys(value) {
+  if (typeof value !== "string" || !FLEET_HULL_KEYS_RE.test(value)) return null;
+  const keys = value.split(",");
+  return new Set(keys).size === keys.length ? Object.freeze(keys) : null;
+}
+
+const MAX_ANOMALY_FAMILIES = 16;
+
+function parseFleetAnomalyFamilies(value) {
+  const keys = parseFleetHullKeys(value);
+  return keys && keys.length <= MAX_ANOMALY_FAMILIES ? keys : null;
+}
+
+function anomalySettingsOf(F) {
+  const families = parseFleetAnomalyFamilies(F.anomalyFamilies);
+  if (!families) return { ok: false, detail: "anomalyFamilies" };
+  for (const k of ["anomalyMinRocks", "anomalyMaxSites"]) {
+    if (!Number.isSafeInteger(F[k]) || F[k] <= 0) return { ok: false, detail: k };
+  }
+  if (!Number.isSafeInteger(F.anomalyPlayerClearMeters) || F.anomalyPlayerClearMeters < 0) {
+    return { ok: false, detail: "anomalyPlayerClearMeters" };
+  }
+  return { ok: true, settings: Object.freeze({ permille: Math.min(F.anomalyPermille, MAX_PERMILLE), families,
+    minRocks: F.anomalyMinRocks, maxSites: F.anomalyMaxSites, playerClearMeters: F.anomalyPlayerClearMeters }) };
+}
+
+function fleetHullOk(hulls, key, roles) {
+  if (!Array.isArray(hulls)) return true;
+  const h = hulls.find((x) => x && x.key === key);
+  return Boolean(h) && Array.isArray(h.roles) && h.roles.some((r) => roles.includes(r));
+}
+
+function miningFleetSettingsOf(config, hulls) {
+  const T = config && config.highsecLife && config.highsecLife.traffic;
+  const F = T && typeof T === "object" ? T.miningFleet : null;
+  const bad = (detail) => ({ ok: false, reason: "INVALID_SETTINGS", detail: `traffic.miningFleet.${detail}` });
+  if (!F || typeof F !== "object") return { ok: false, reason: "INVALID_SETTINGS", detail: "traffic.miningFleet" };
+  if (typeof F.enabled !== "boolean") return bad("enabled");
+  for (const k of FLEET_INTS) if (!Number.isSafeInteger(F[k]) || F[k] < 0) return bad(k);
+  for (const k of FLEET_POSITIVE) if (F[k] <= 0) return bad(k);
+  for (const [lo, hi] of FLEET_RANGES) if (F[lo] > F[hi]) return bad(`${lo}>${hi}`);
+  const bargeHulls = parseFleetHullKeys(F.bargeHulls);
+  if (!bargeHulls) return bad("bargeHulls");
+  for (const key of bargeHulls) if (!fleetHullOk(hulls, key, [FLEET_BARGE_ROLE])) return bad(`bargeHulls:${key}`);
+  const boostRaw = F.boostHull === undefined || F.boostHull === "" ? NO_BOOST_HULL : F.boostHull;
+  if (typeof boostRaw !== "string" || !/^[a-z0-9_]+$/.test(boostRaw)) return bad("boostHull");
+  const boostHull = boostRaw === NO_BOOST_HULL ? null : boostRaw;
+  if (boostHull !== null && !fleetHullOk(hulls, boostHull, FLEET_BOOST_ROLES)) return bad(`boostHull:${boostHull}`);
+  const settings = { enabled: F.enabled, bargeHulls, boostHull };
+  for (const k of FLEET_INTS) settings[k] = F[k];
+  settings.spawnPermille = Math.min(F.spawnPermille, MAX_PERMILLE);
+  settings.boostOrbitSpeedPermille = Math.min(F.boostOrbitSpeedPermille, MAX_PERMILLE);
+  settings.escort = null;
+  if (F.escortEnabled === true) {
+    const e = escortSettingsOf(F, hulls);
+    if (e.ok) settings.escort = e.settings;
+    else settings.escortInvalid = e.detail;
+  }
+  settings.hop = null;
+  if (F.beltHopEnabled === true) {
+    const h = hopSettingsOf(F);
+    if (h.ok) settings.hop = h.settings;
+    else settings.hopInvalid = h.detail;
+  }
+  settings.hauler = null;
+  if (F.haulerEnabled === true) {
+    const h = haulerSettingsOf(F, hulls);
+    if (h.ok) settings.hauler = h.settings;
+    else settings.haulerInvalid = h.detail;
+  }
+  settings.bandHulls = null;
+  if (F.bandHullsEnabled === true) {
+    const b = bandHullsOf(F, hulls);
+    if (b.ok) settings.bandHulls = b.table;
+    else settings.bandHullsInvalid = b.detail;
+  }
+  settings.owners = null;
+  if (F.ownersEnabled === true) {
+    const origins = parseFleetOwnerOrigins(F.ownerOrigins);
+    if (origins) settings.owners = Object.freeze({ origins });
+    else settings.ownersInvalid = "ownerOrigins";
+  }
+  settings.grudge = null;
+  if (F.grudgeEnabled === true && settings.escort) {
+    if (!GRUDGE_TIERS.includes(F.grudgeMinTier)) settings.grudgeInvalid = "grudgeMinTier";
+    else if (!Number.isSafeInteger(F.grudgeMeters) || F.grudgeMeters <= 0) settings.grudgeInvalid = "grudgeMeters";
+    else settings.grudge = Object.freeze({ minTier: F.grudgeMinTier, meters: F.grudgeMeters });
+  }
+  settings.yield = null;
+  if (F.yieldEnabled === true) {
+    if (Number.isSafeInteger(F.yieldMaxStepMs) && F.yieldMaxStepMs > 0) {
+      settings.yield = Object.freeze({ maxStepMs: F.yieldMaxStepMs });
+    } else {
+      settings.yieldInvalid = "yieldMaxStepMs";
+    }
+  }
+  settings.anomaly = null;
+  if (Number.isSafeInteger(F.anomalyPermille) && F.anomalyPermille > 0) {
+    const a = anomalySettingsOf(F);
+    if (a.ok) settings.anomaly = a.settings;
+    else settings.anomalyInvalid = a.detail;
+  }
+  return { ok: true, settings: Object.freeze(settings) };
+}
+
+const FLEET_BAND_SUFFIX = Object.freeze({ highsec: "Highsec", lowsec: "Lowsec", nullsec: "Nullsec" });
+
+function bandHullsOf(F, hulls) {
+  const bad = (detail) => ({ ok: false, reason: "INVALID_SETTINGS", detail });
+  if (!F || typeof F !== "object") return bad("miningFleet");
+  const table = {};
+  for (const band of BANDS) {
+    const bargeKey = `bargeHulls${FLEET_BAND_SUFFIX[band]}`;
+    const boostKey = `boostHulls${FLEET_BAND_SUFFIX[band]}`;
+    const bargeHulls = parseFleetHullKeys(F[bargeKey]);
+    if (!bargeHulls) return bad(bargeKey);
+    for (const key of bargeHulls) if (!fleetHullOk(hulls, key, [FLEET_BARGE_ROLE])) return bad(`${bargeKey}:${key}`);
+    const boostHulls = F[boostKey] === NO_BOOST_HULL ? Object.freeze([]) : parseFleetHullKeys(F[boostKey]);
+    if (!boostHulls) return bad(boostKey);
+    for (const key of boostHulls) if (!fleetHullOk(hulls, key, FLEET_BOOST_ROLES)) return bad(`${boostKey}:${key}`);
+    table[band] = Object.freeze({ bargeHulls, boostHulls });
+  }
+  return { ok: true, table: Object.freeze(table) };
+}
+
+const HOP_INTS = Object.freeze(["beltStayMinMs", "beltStayMaxMs", "maxBeltsPerSortie", "hopGraceMs", "regroupQuietMs",
+  "regroupMaxMs"]);
+const MIN_BELTS_PER_SORTIE = 2;
+const FLEET_HAULER_ROLE = "HAULER";
+const HAULER_INTS = Object.freeze(["haulerCycleMs", "haulerDockMs"]);
+
+function hopSettingsOf(F) {
+  const bad = (detail) => ({ ok: false, reason: "INVALID_SETTINGS", detail });
+  if (!F || typeof F !== "object") return bad("miningFleet");
+  for (const k of HOP_INTS) if (!Number.isSafeInteger(F[k]) || F[k] <= 0) return bad(k);
+  if (F.beltStayMinMs > F.beltStayMaxMs) return bad("beltStayMinMs>beltStayMaxMs");
+  if (F.maxBeltsPerSortie < MIN_BELTS_PER_SORTIE) return bad("maxBeltsPerSortie");
+  if (typeof F.regroupEnabled !== "boolean") return bad("regroupEnabled");
+  const settings = { regroupEnabled: F.regroupEnabled };
+  for (const k of HOP_INTS) settings[k] = F[k];
+  return { ok: true, settings: Object.freeze(settings) };
+}
+
+function haulerSettingsOf(F, hulls) {
+  const bad = (detail) => ({ ok: false, reason: "INVALID_SETTINGS", detail });
+  if (!F || typeof F !== "object") return bad("miningFleet");
+  for (const k of HAULER_INTS) if (!Number.isSafeInteger(F[k]) || F[k] <= 0) return bad(k);
+  const keys = parseFleetHullKeys(F.haulerHulls);
+  if (!keys) return bad("haulerHulls");
+  for (const key of keys) if (!fleetHullOk(hulls, key, [FLEET_HAULER_ROLE])) return bad(`haulerHulls:${key}`);
+  const settings = { hulls: keys };
+  for (const k of HAULER_INTS) settings[k] = F[k];
+  return { ok: true, settings: Object.freeze(settings) };
+}
+
+const FLEET_RAT_KINDS = Object.freeze(["asteroidBeltRat", "gateRats", "lneMiningWave"]);
+const FLEET_ESCORT_ROLE = "FLEET_ESCORT";
+const ESCORT_INTS = Object.freeze(["escortMin", "escortMax", "escortOrbitMeters", "escortOrbitSpeedPermille",
+  "escortAttackOrbitMeters", "escortCoverTargets", "escortHoldMs", "escortMaxEngageMs", "escortRatMeters",
+  "escortMaxThreatsRead"]);
+const ESCORT_POSITIVE = Object.freeze(["escortMin", "escortMax", "escortOrbitMeters", "escortOrbitSpeedPermille",
+  "escortAttackOrbitMeters", "escortCoverTargets", "escortHoldMs", "escortMaxEngageMs", "escortMaxThreatsRead"]);
+const MAX_ESCORT_THREATS = 64;
+
+function parseFleetRatKinds(value) {
+  if (typeof value !== "string" || value === "") return null;
+  const kinds = value.split(",");
+  if (!kinds.every((k) => FLEET_RAT_KINDS.includes(k)) || new Set(kinds).size !== kinds.length) return null;
+  return Object.freeze(kinds);
+}
+
+function escortSettingsOf(F, hulls) {
+  const bad = (detail) => ({ ok: false, reason: "INVALID_SETTINGS", detail });
+  if (!F || typeof F !== "object") return bad("miningFleet");
+  for (const k of ESCORT_INTS) if (!Number.isSafeInteger(F[k]) || F[k] < 0) return bad(k);
+  for (const k of ESCORT_POSITIVE) if (F[k] <= 0) return bad(k);
+  if (F.escortMin > F.escortMax) return bad("escortMin>escortMax");
+  if (F.escortMaxThreatsRead > MAX_ESCORT_THREATS) return bad("escortMaxThreatsRead");
+  if (typeof F.escortLockCounts !== "boolean") return bad("escortLockCounts");
+  if (F.escortNpcDefense !== undefined && typeof F.escortNpcDefense !== "boolean") return bad("escortNpcDefense");
+  const escortHulls = parseFleetHullKeys(F.escortHulls);
+  if (!escortHulls) return bad("escortHulls");
+  for (const key of escortHulls) {
+    if (!fleetHullOk(hulls, key, [FLEET_ESCORT_ROLE])) return bad(`escortHulls:${key}`);
+  }
+  const escortRatKinds = parseFleetRatKinds(F.escortRatKinds);
+  if (!escortRatKinds) return bad("escortRatKinds");
+  const settings = { escortHulls, escortRatKinds, escortLockCounts: F.escortLockCounts,
+    escortNpcDefense: F.escortNpcDefense === true };
+  for (const k of ESCORT_INTS) settings[k] = F[k];
+  settings.escortOrbitSpeedPermille = Math.min(F.escortOrbitSpeedPermille, MAX_PERMILLE);
+  return { ok: true, settings: Object.freeze(settings) };
+}
+
+const FLEET_VOICE_INTS = Object.freeze(["greetMeters", "greetCooldownPerPlayerMs", "greetCooldownPerSystemMs",
+  "eventCooldownMs", "maxLinesPerMinute", "maxLineChars"]);
+const FLEET_VOICE_POSITIVE = Object.freeze(["greetMeters", "maxLineChars"]);
+
+function miningFleetVoiceSettingsOf(config) {
+  const T = config && config.highsecLife && config.highsecLife.traffic;
+  const F = T && typeof T === "object" ? T.miningFleet : null;
+  const bad = (detail) => ({ ok: false, reason: "INVALID_SETTINGS", detail: `traffic.miningFleet.${detail}` });
+  if (!F || typeof F !== "object") return { ok: false, reason: "INVALID_SETTINGS", detail: "traffic.miningFleet" };
+  if (typeof F.localGreetEnabled !== "boolean") return bad("localGreetEnabled");
+  for (const k of FLEET_VOICE_INTS) if (!Number.isSafeInteger(F[k]) || F[k] < 0) return bad(k);
+  for (const k of FLEET_VOICE_POSITIVE) if (F[k] <= 0) return bad(k);
+  const settings = { localGreetEnabled: F.localGreetEnabled };
+  for (const k of FLEET_VOICE_INTS) settings[k] = F[k];
   return { ok: true, settings: Object.freeze(settings) };
 }
 
@@ -379,6 +649,14 @@ module.exports = {
   RESIDENT_CHATTER_COUNTER_NAMES,
   TRAFFIC_METRICS,
   TRAFFIC_COUNTER_NAMES,
+  FLEET_COUNTER_NAMES,
+  FLEET_ORG_ORIGINS,
+  FLEET_OWNER_ORIGINS,
+  ESCORT_COUNTER_NAMES,
+  FLEET_RAT_KINDS,
+  FLEET_VOICE_COUNTER_NAMES,
+  HOP_COUNTER_NAMES,
+  HAULER_COUNTER_NAMES,
   AGGRO_COUNTER_NAMES,
   RAT_AGGRO_COUNTER_NAMES,
   TRAFFIC_STATE,
@@ -400,6 +678,13 @@ module.exports = {
   parseHubSystemIds,
   parseGankSystemIds,
   parseExplorerFamilies,
+  parseFleetHullKeys,
+  parseFleetAnomalyFamilies,
+  parseFleetOwnerOrigins,
+  parseFleetRatKinds,
+  escortSettingsOf,
+  miningFleetSettingsOf,
+  miningFleetVoiceSettingsOf,
   settingsOf,
   chatterSettingsOf,
   freeChatterSettingsOf,

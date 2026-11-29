@@ -12,6 +12,7 @@ const GROUP_RADIUS_METERS = 3000;
 const GROUP_SPREAD_METERS = 2000;
 const FORMATION_SPACING_METERS = 2000;
 const MAX_DETAIL = 120;
+const FRIENDLY_TARGETS_KEY = "allowFriendlyNpcTargets";
 
 const PATHS = Object.freeze({
   belt: "space/npc/beltRatRuntime",
@@ -47,10 +48,16 @@ function positionOf(entity) {
   return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? { x, y, z } : null;
 }
 
+function isAmbientRecord(record) {
+  if (!record || typeof record !== "object") return false;
+  if (typeof record.selectionID === "string" && record.selectionID !== "") {
+    return record.selectionID.startsWith(`${SELECTION_PREFIX}:`);
+  }
+  return String(record.operatorKind || "").trim() === OPERATOR_KIND;
+}
+
 function isAmbientVictim(entity) {
-  if (!entity || typeof entity !== "object") return false;
-  if (String(entity.operatorKind).trim() === OPERATOR_KIND) return true;
-  return typeof entity.selectionID === "string" && entity.selectionID.startsWith(`${SELECTION_PREFIX}:`);
+  return isAmbientRecord(entity);
 }
 
 function unitVector(random) {
@@ -126,7 +133,7 @@ function createAmbientRatSeam(deps) {
       const dynamics = sc.scene.dynamicEntities instanceof Map ? sc.scene.dynamicEntities.values() : [];
       for (const entity of dynamics) {
         if (!entity || entity.nativeNpc !== true || entity.lneCapsuleFx === true) continue;
-        if (String(entity.operatorKind || "").trim() === OPERATOR_KIND) {
+        if (isAmbientRecord(entity)) {
           const itemId = toPositiveInt(entity.itemID);
           if (itemId) ambient.add(itemId);
           continue;
@@ -136,7 +143,7 @@ function createAmbientRatSeam(deps) {
       }
       const controllers = store.listNativeControllersForSystem(id);
       for (const controller of Array.isArray(controllers) ? controllers : []) {
-        if (String((controller && controller.operatorKind) || "").trim() !== OPERATOR_KIND) continue;
+        if (!isAmbientRecord(controller)) continue;
         const entityId = toPositiveInt(controller.entityID);
         if (entityId) ambient.add(entityId);
       }
@@ -286,6 +293,9 @@ function createAmbientRatSeam(deps) {
           ? { ...NAVY_PASSIVE_BEHAVIOR, proximityAggroRangeMeters: range,
             proximityAggroTargetClasses: [...AMBIENT_ARMED_TARGET_CLASSES] }
           : { ...NAVY_PASSIVE_BEHAVIOR };
+        if (Object.prototype.hasOwnProperty.call(current, FRIENDLY_TARGETS_KEY)) {
+          overrides[FRIENDLY_TARGETS_KEY] = current[FRIENDLY_TARGETS_KEY];
+        }
         const set = npc.setBehaviorOverrides(entityId, overrides);
         if (set && set.success === true) changed += 1;
         else missing += 1;

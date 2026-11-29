@@ -1,13 +1,16 @@
 "use strict";
 
+const fs = require("node:fs");
+const path = require("node:path");
 const { isModuleEnabled } = require("../../config");
 const { createPoller } = require("../presence/poller");
 const killObservation = require("../adapter/killObservation");
 const { LEVELS } = require("./data/levels");
 const { createBountyService, COUNTER_NAMES } = require("./service");
+const { loadPool } = require("./portraits");
 
 const BOUNTY_METHODS = Object.freeze(["getStatus", "stop", "runPassNow", "residentsFor", "listBoardRows",
-  "postFameBounty"]);
+  "postFameBounty", "listMapSightings", "listWantedTab", "gangFactionOf"]);
 const FAME_DISABLED = Object.freeze({ outcome: "disabled" });
 const MAX_FACTION_IDS_TEXT = 200;
 
@@ -27,12 +30,20 @@ function parseFactionIds(text) {
   return out.length > 0 ? out : null;
 }
 
+function portraitDirOf(dir, dataDir) {
+  const text = typeof dir === "string" ? dir.trim() : "";
+  if (text === "" || path.isAbsolute(text)) return text;
+  if (typeof dataDir !== "string" || dataDir === "") return null;
+  return path.resolve(dataDir, "..", "..", text);
+}
+
 function createUnavailableBounty(reason, detail) {
   const why = String(reason || "BOUNTY_UNAVAILABLE");
   const status = Object.freeze({ state: "unavailable", reason: why, ...(detail ? { detail: String(detail) } : {}) });
   const refusal = Object.freeze({ ok: false, reason: why === "BOUNTY_DISABLED" ? "BOUNTY_DISABLED" : "NOT_READY" });
   return Object.freeze({ getStatus: () => status, stop() {}, runPassNow: () => refusal, residentsFor: () => refusal,
-    listBoardRows: () => refusal, postFameBounty: () => FAME_DISABLED });
+    listBoardRows: () => refusal, postFameBounty: () => FAME_DISABLED, listMapSightings: () => refusal,
+    listWantedTab: () => refusal, gangFactionOf: () => refusal });
 }
 
 function startBounty(deps) {
@@ -58,7 +69,21 @@ function startBounty(deps) {
     const liveState = !liveWanted ? null : killObservation.killWrapMounted() === true ? "on" : "no_wrap";
     const settings = liveState === "no_wrap" ? Object.freeze({ ...P, liveEnabled: false }) : P;
 
+    const portraitDir = portraitDirOf(P.portraitPoolDir, config.dataDir);
+    const pool = portraitDir === "" ? { ok: true, off: true, files: [] }
+      : portraitDir === null ? { ok: false, reason: "POOL_DIR_UNRESOLVED" }
+        : loadPool({ dir: portraitDir, maxFiles: P.portraitPoolMaxFiles, maxBytes: P.portraitMaxFileBytes,
+          fs: deps.fs || fs });
+    const portraitSeams = pool.ok && !pool.off && typeof deps.getPortraitSeams === "function"
+      ? deps.getPortraitSeams() : null;
+    if (portraitDir !== "") {
+      logger.log(!pool.ok ? `bounty: portraits off - ${pool.reason}${pool.detail ? ` ${pool.detail}` : ""}`
+        : `bounty: portraits pool=${pool.files.length} skipped=${pool.skipped}`
+          + (portraitSeams ? "" : " seam=unavailable"));
+    }
     const service = createBountyService({ store: persistence.store, worldSeed, settings, factionIds,
+      portraitPool: pool.ok && portraitSeams ? pool.files : null, portraitSeams,
+      readPortraitFile: (file) => (deps.fs || fs).readFileSync(file),
       levels: LEVELS, getGraph: deps.getGraph, getVirtualCorps: deps.getVirtualCorps,
       homeStationOf: deps.homeStationOf, bloodlinesOf: deps.bloodlinesOf, excludedRegionIds: deps.excludedRegionIds,
       systemFactionsOf: deps.systemFactionsOf,
@@ -79,6 +104,8 @@ function startBounty(deps) {
       readFactionNames: typeof deps.readFactionNames === "function" ? deps.readFactionNames : null,
       fameHighsec: deps.fameHighsec && typeof deps.fameHighsec === "object" ? deps.fameHighsec : null,
       getConcord: typeof deps.getConcord === "function" ? deps.getConcord : null,
+      getNpcHostility: typeof deps.getNpcHostility === "function" ? deps.getNpcHostility : null,
+      getAffiliation: typeof deps.getAffiliation === "function" ? deps.getAffiliation : null,
       journal: persistence.journal || null });
     const booted = service.boot(clock.now());
     if (!booted.ok) {
@@ -134,11 +161,26 @@ function startBounty(deps) {
       getStatus: () => (liveState ? Object.freeze({ ...service.getStatus(), liveState }) : service.getStatus()),
       runPassNow: () => service.runPass(clock.now()),
       residentsFor: (systemIds, now) => service.residentsFor(systemIds, now),
+      gangFactionOf: (gangId) => service.gangFactionOf(gangId),
       listBoardRows: (q) => {
         try {
           return service.listBoardRows(q);
         } catch (_err) {
           return { ok: false, reason: "BOARD_FAILED" };
+        }
+      },
+      listMapSightings: (q) => {
+        try {
+          return service.listMapSightings(q);
+        } catch (_err) {
+          return { ok: false, reason: "MAP_FAILED" };
+        }
+      },
+      listWantedTab: (q) => {
+        try {
+          return service.listWantedTab(q);
+        } catch (_err) {
+          return { ok: false, reason: "TAB_FAILED" };
         }
       },
       postFameBounty: (spec) => {
@@ -162,4 +204,5 @@ function startBounty(deps) {
   }
 }
 
-module.exports = { startBounty, createUnavailableBounty, parseFactionIds, BOUNTY_METHODS, COUNTER_NAMES };
+module.exports = { startBounty, createUnavailableBounty, parseFactionIds, portraitDirOf, BOUNTY_METHODS,
+  COUNTER_NAMES };

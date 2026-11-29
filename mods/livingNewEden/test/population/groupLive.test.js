@@ -58,7 +58,7 @@ function flyToArrival(svc) {
 }
 
 module.exports = ({ test }) => {
-  test("GL1 population: liveGroupOf after the claim, releaseGroupMember = POD + out of the group, EMPTY; flag off",
+  test("GL1 population: liveGroupOf after the claim with the group kind, releaseGroupMember = POD + out of the group, EMPTY; flag off",
     async () => {
       const { svc, members } = await G.formed({ ...LIVE, groups: G.groupsOn({ minMembers: 3, maxSize: 3,
         liveSpawnEnabled: true }) }, { deps: liveDeps([SYS]) });
@@ -67,7 +67,7 @@ module.exports = ({ test }) => {
       const c = svc.claimLive(1, SYS, NOW);
       assert.ok(c.ok, JSON.stringify(c));
       const g = svc.liveGroupOf(1, SYS, NOW);
-      assert.deepStrictEqual([g.ok, g.members.map((m) => m.pilotId)], [true, members]);
+      assert.deepStrictEqual([g.ok, g.members.map((m) => m.pilotId), g.kind], [true, members, "MINING_OP"]);
       for (const m of g.members) assert.strictEqual(m.shipTypeId, svc.pilot(m.pilotId).shipTypeId);
       assert.deepStrictEqual(svc.liveGroupOf(1, F.sid(6), NOW), { ok: false, reason: "NOT_OWNED" });
 

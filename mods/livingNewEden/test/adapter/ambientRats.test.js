@@ -271,6 +271,36 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual([cold.calls.sceneGet, cold.calls.overrides.length], [0, 0]);
   });
 
+  test("AH2 setAggro keeps the friendly NPC target flag; ambient identity by selectionID, the borrowed kind is no ambient", () => {
+    const g = fakeGame();
+    const R = 150000;
+    g.controllers.get(900).behaviorOverrides = { ...NAVY_PASSIVE_BEHAVIOR, allowFriendlyNpcTargets: true };
+    g.seam.setAggro(SYSTEM, [900], true, R);
+    assert.strictEqual(g.controllers.get(900).behaviorOverrides.allowFriendlyNpcTargets, true, "armed keeps the flag");
+    g.seam.setAggro(SYSTEM, [900], false, R);
+    assert.strictEqual(g.controllers.get(900).behaviorOverrides.allowFriendlyNpcTargets, true, "passive keeps the flag");
+    g.seam.setAggro(SYSTEM, [900], true, R);
+    assert.strictEqual(g.controllers.get(900).behaviorOverrides.allowFriendlyNpcTargets, true);
+    const plain = fakeGame();
+    plain.seam.setAggro(SYSTEM, [900], true, R);
+    plain.seam.setAggro(SYSTEM, [900], false, R);
+    assert.ok(plain.calls.overrides.every(([, o]) => !("allowFriendlyNpcTargets" in o)), "no flag appears from nothing");
+
+    const s = fakeGame();
+    s.scene.dynamicEntities.set(910, { itemID: 910, nativeNpc: true, operatorKind: "lneAmbient",
+      selectionID: "lne_belt_navy:500001:x", position: { x: 1, y: 2, z: 3 } });
+    s.scene.dynamicEntities.set(911, { itemID: 911, nativeNpc: true, operatorKind: "beltNavy",
+      selectionID: "lne_ambient:500010:amb:1:1", position: { x: 4, y: 5, z: 6 } });
+    const snap = s.seam.snapshot(SYSTEM, { anchorKinds: "stargate" });
+    assert.deepStrictEqual([snap.ambientIds, snap.blockers], [[900, 903, 911], [{ x: 5, y: 6, z: 7 },
+      { x: 1, y: 2, z: 3 }]]);
+    assert.strictEqual(seams.isAmbientVictim({ operatorKind: "lneAmbient", selectionID: "lne_belt_navy:500001:x" }),
+      false, "a navy ship with a borrowed kind");
+    assert.strictEqual(seams.isAmbientVictim({ operatorKind: "beltNavy", selectionID: "lne_ambient:500010:amb:1:1" }),
+      true);
+    assert.strictEqual(seams.isAmbientVictim({ operatorKind: "lneAmbient" }), true, "no selectionID: the kind decides");
+  });
+
   test("AR-V vendor facts: proximity aggro whitelist and gate, spawnDistanceMeters first, setBehaviorOverrides", () => {
     const loop = readSource("space/npc/npcBehaviorLoop.js");
     const normalize = block(loop, "normalizeBehaviorOverrides");

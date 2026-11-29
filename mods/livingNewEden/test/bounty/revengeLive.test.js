@@ -30,7 +30,7 @@ const BOSS_A = 7000;
 const SYS = 4;
 const GATE = Object.freeze({ x: 1000000000, y: 0, z: 0 });
 const GANG = Object.freeze({ ok: true, state: "LINKED", characterIds: [BOSS_A, 7001, 7002, 7003],
-  memberNames: [null, "Ana Hunter", "Bo Hunter", null], name: "Blood Gang" });
+  memberNames: [null, "Ana Hunter", "Bo Hunter", null], name: "Blood Gang", corporationId: 98000100 });
 
 const readSource = (rel) => fs.readFileSync(path.join(SERVER_SRC, rel), "utf8").replace(/\r\n/g, "\n");
 
@@ -174,7 +174,7 @@ function rig(opened, P, opts = {}) {
     sendCharacterSystemLine: (spec) => {
       sent.push(spec);
       return { ok: true };
-    } });
+    }, ...(opts.deps || {}) });
   assert.strictEqual(svc.boot(opts.at || T0).ok, true);
   const pass = (t) => {
     const r = svc.runPass(t);
@@ -455,4 +455,38 @@ module.exports = ({ test, skip }) => {
       svc.stop();
     });
   });
+
+  test("GM4 registry members on: the squad leader comes from the registry roster, the name from its pilot", () => {
+    withStore(driver, (opened) => {
+      const P = settings({ registryMembers: true });
+      const rev = revengeRow(opened, P);
+      const corp = { orgId: 55, kind: "corporation", origin: "outlaw", state: "ACTIVE", name: "Blood Registry" };
+      const pilots = new Map([[7005, "Cy Hunter"], [7009, null]]);
+      const aff = {
+        importReady: () => ({ virtualCorps: true, population: true }),
+        chainOf: (ref) => {
+          if (ref.evejsCorporationId === GANG.corporationId) return { ok: true, found: true, pilot: null, corp };
+          if (pilots.has(ref.characterId)) {
+            return { ok: true, found: true, pilot: { name: pilots.get(ref.characterId) }, corp };
+          }
+          return { ok: true, found: false };
+        },
+        membersOf: (orgId, o) => (orgId === corp.orgId && o && o.characters === true
+          ? { ok: true, total: 2, ids: [1, 2], characterIds: [7005, 7009] } : { ok: false, reason: "ORG_NOT_FOUND" }),
+      };
+      const { svc, scene, pass, sent, counters } = rig(opened, P, { deps: { getAffiliation: () => aff } });
+      pass(T0 + 1000);
+      const row = rowOf(opened, rev.revengeId);
+      assert.deepStrictEqual([row.state, row.commander_id], ["LIVE", 7005]);
+      assert.ok(!GANG.characterIds.includes(7005));
+      assert.strictEqual(scene.of("spawnGroup")[0][1].slimName, "Cy Hunter");
+      assert.deepStrictEqual(sent.map((s) => s.text),
+        ["Cy Hunter of Blood Registry has found you. The gang wants its revenge."]);
+      const c = counters();
+      assert.deepStrictEqual([c.registryMembers, c.registryMemberFallback], [1, 0]);
+      svc.stop();
+    });
+  });
 };
+
+module.exports.harness = { settings, base, revengeRow, rig, rowOf, loadDriver, withStore, T0, SYS, KILLER_SHIP };

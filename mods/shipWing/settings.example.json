@@ -1,5 +1,7 @@
 {
   "enabled": false,
   "maxWingPerPilot": 2,
-  "controlRangeMeters": 20000
+  "controlRangeMeters": 20000,
+  "cargoPanelEnabled": false,
+  "cargoCollectAllEnabled": false
 }

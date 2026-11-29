@@ -136,6 +136,37 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual(near.arrivalsInto(F.sid(1), 0), []);
   });
 
+  test("PN6 presentation: a lease shows the Local character name, listed; without one the registry name; no dep = "
+    + "the old view", () => {
+    const pilots = lineStore(1);
+    const presence = fakePresence(F.fakeGraph());
+    const leased = new Map([[7, "Civ Pilot Seven"]]);
+    const asked = [];
+    const presentationOf = (key) => {
+      asked.push(key);
+      if (key === 8) throw new Error("boom");
+      if (key === 9) return { ok: true, found: false, leased: true, characterId: 92000009, name: null };
+      return leased.has(key) ? { ok: true, found: true, leased: true, characterId: 92000007, name: leased.get(key) }
+        : { ok: true, found: true, leased: false, name: `Registry ${key}` };
+    };
+    const S = F.settings({ near: { enabled: true, nearJumps: 1 } });
+    const graph = F.fakeGraph();
+    const mk = (extra) => createNearLayer({ S, worldSeed: SEED, pilots, getPresence: () => presence,
+      getGraph: () => graph, getTable: () => F.table(S, graph), bump: () => {}, ...extra });
+    const withDep = mk({ presentationOf });
+    const plain = mk({});
+    const flags = FLAG_NEAR;
+    assert.deepStrictEqual(withDep.viewOf(7, flags), { substate: "DOCKED", name: "Civ Pilot Seven", listed: true });
+    assert.deepStrictEqual(withDep.viewOf(6, flags), { substate: "DOCKED", name: "Registry 6", listed: false });
+    assert.deepStrictEqual(withDep.viewOf(8, flags), { substate: "DOCKED", name: displayNameOf(SEED, 8),
+      listed: false }, "a throwing dep falls back to the generated name");
+    assert.deepStrictEqual(withDep.viewOf(9, flags), { substate: "DOCKED", name: displayNameOf(SEED, 9),
+      listed: true }, "a lease without a registry name is still listed");
+    assert.deepStrictEqual(plain.viewOf(7, flags), { substate: "DOCKED", name: displayNameOf(SEED, 7) });
+    assert.strictEqual(withDep.viewOf(7, 0), null);
+    assert.deepStrictEqual(asked, [7, 6, 8, 9]);
+  });
+
   if (!driver.ok) {
     skip("PN1 population near off", `no sqlite driver: ${driver.detail || driver.reason}`);
     skip("PN4 population near attraction", `no sqlite driver: ${driver.detail || driver.reason}`);

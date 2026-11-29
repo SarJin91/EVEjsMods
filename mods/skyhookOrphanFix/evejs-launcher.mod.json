@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "skyhookOrphanFix",
   "displayName": "Skyhook Orphan Fix",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "An Orbital Skyhook deployed at a planet outside sovereignty null-sec becomes known to the sovereignty state (an empty planet definition, no reagents), so its window opens instead of failing with 404 SKYHOOK_NOT_FOUND. Workaround for an EveJS bug; remove once EveJS fixes it.",
   "kind": "loader",
   "supportedBackends": [

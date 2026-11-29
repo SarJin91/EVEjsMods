@@ -132,6 +132,32 @@ function planPirateKillCharge(kill, params) {
   rawChange: -params.pirateKillChargeRaw };
 }
 
+const NPC_CORP = "npc_corp";
+const RAW_DECIMALS = 1e9;
+
+function tierMultiplier(tier, cp) {
+  if (tier === "VENDETTA") return cp.vendettaMultiplier;
+  if (tier === "HOSTILE") return cp.hostileMultiplier;
+  return cp.waryMultiplier;
+}
+
+function planCorpGrudge(kill, facts, cp) {
+  if (!kill || !isId(kill.characterId) || !isId(kill.ownerId) || !isId(kill.systemId) || !S.isTime(kill.atMs)) {
+    return { ok: false, reason: "KILL_INVALID_INPUT" };
+  }
+  if (kill.ownerKind !== NPC_CORP || !facts || facts.npcOwner !== true) return { ok: false, reason: "NOT_NPC_OWNER" };
+  const raw = Math.round(cp.rawPerKill * tierMultiplier(kill.tier, cp) * RAW_DECIMALS) / RAW_DECIMALS;
+  if (!(raw > 0)) return { ok: false, reason: "ZERO_RAW" };
+  const day = S.dayOf(kill.atMs);
+  const g = { characterId: kill.characterId, day, systemId: kill.systemId, atMs: kill.atMs, victimId: kill.victimId };
+  const factionId = isId(facts.factionId) && facts.factionId !== kill.ownerId ? facts.factionId : null;
+  const spill = cp.factionSpillRaw > 0 && factionId !== null
+    ? { key: S.corpGrudgeKey({ ...g, factionId }), factionId, day, window: null, rawChange: -cp.factionSpillRaw }
+    : null;
+  return { ok: true, key: S.corpGrudgeKey({ ...g, factionId: kill.ownerId }), day, window: null, rawChange: -raw,
+    capPrefix: S.ownerDayPrefix(kill.characterId, day, kill.ownerId), spill };
+}
+
 function validateData(data, pirateIds) {
   const bad = (detail) => ({ ok: false, reason: "STANDINGS_DATA_INVALID", detail });
   if (!data || typeof data !== "object") return bad("data");
@@ -150,7 +176,8 @@ function validateData(data, pirateIds) {
   }
   if (!isId(data.eventTypeId)) return bad("eventTypeId");
   if (!isId(data.navyEventTypeId)) return bad("navyEventTypeId");
-  for (const reason of [S.REASON, S.REASON_NAVY, S.REASON_PIRATE_SIDE, S.REASON_CONVOY, S.REASON_PIRATE_KILL]) {
+  for (const reason of [S.REASON, S.REASON_NAVY, S.REASON_PIRATE_SIDE, S.REASON_CONVOY, S.REASON_PIRATE_KILL,
+    S.REASON_CORP_GRUDGE]) {
     const msg = data.msgByReason && data.msgByReason[reason];
     if (typeof msg !== "string" || msg === "") return bad(`msgByReason ${reason}`);
   }
@@ -158,4 +185,4 @@ function validateData(data, pirateIds) {
 }
 
 module.exports = { classifySystem, resolveBeneficiary, planGrant, planPirateGrant, planNavyPenalty,
-  planConvoyPenalty, planPirateKillCharge, validateData, NAVY_ATTACK, NAVY_KILL };
+  planConvoyPenalty, planPirateKillCharge, planCorpGrudge, validateData, NAVY_ATTACK, NAVY_KILL };

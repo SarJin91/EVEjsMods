@@ -4,7 +4,7 @@ const Module = require("node:module");
 const workerThreads = require("node:worker_threads");
 const defaultLogger = require("./lib/log");
 
-const MOD_VERSION = "0.2.1";
+const MOD_VERSION = "0.3.0";
 const MOD_DIR = __dirname;
 
 const INSTALL_FLAG = "__livingNewEdenLoaderInstalled";
@@ -280,6 +280,11 @@ function seasonKillsEnabled(c) {
     && Boolean(c.seasons) && c.seasons.enabled === true;
 }
 
+function corpMemoryEnabled(c) {
+  return Boolean(c) && c.enabled === true && Boolean(c.modules && c.modules.world) && c.modules.world.enabled === true
+    && Boolean(c.corpMemory) && c.corpMemory.enabled === true;
+}
+
 function liveLossImportEnabled(ctx) {
   const cfg = getConfig(ctx);
   const c = cfg.ok ? cfg.config : null;
@@ -315,6 +320,29 @@ function materializationEnabled(ctx) {
     && Boolean(c.modules && c.modules.materialization) && c.modules.materialization.enabled === true;
 }
 
+function npcHostilityEnabled(ctx) {
+  const cfg = getConfig(ctx);
+  const c = cfg.ok ? cfg.config : null;
+  return Boolean(c) && c.enabled === true
+    && Boolean(c.modules && c.modules.world) && c.modules.world.enabled === true
+    && Boolean(c.npcHostility) && c.npcHostility.enabled === true;
+}
+
+function installNpcHostilityHook(ctx, stateKey, label, install, exports) {
+  if (!npcHostilityEnabled(ctx)) {
+    ctx.state[stateKey] = "disabled";
+    ctx.logger.debug(`${label}: not wrapped - disabled by config`);
+    return;
+  }
+  const r = install(exports, () => ctx.npcHostility || null);
+  if (!r.ok) {
+    ctx.state[stateKey] = "refused";
+    ctx.logger.log(`${label} wrap refused - ${r.reason}`);
+    return;
+  }
+  ctx.state[stateKey] = r.alreadyInstalled ? "already_installed" : "wrapped";
+}
+
 function capitalLiveEnabled(ctx) {
   const cfg = getConfig(ctx);
   const c = cfg.ok ? cfg.config : null;
@@ -347,6 +375,23 @@ function pilotHullsEnabled(ctx) {
   const c = cfg.ok ? cfg.config : null;
   return civilianHullsEnabled(ctx) && Boolean(c.population) && c.population.enabled === true
     && Boolean(c.population.hulls) && c.population.hulls.enabled === true;
+}
+
+function miningFleetHullsEnabled(ctx) {
+  const cfg = getConfig(ctx);
+  const c = cfg.ok ? cfg.config : null;
+  const t = civilianHullsEnabled(ctx) ? c.highsecLife.traffic : null;
+  return Boolean(t) && t.enabled === true && Boolean(t.miningFleet) && t.miningFleet.enabled === true;
+}
+
+function miningFleetEscortHullsEnabled(ctx) {
+  const cfg = getConfig(ctx);
+  return miningFleetHullsEnabled(ctx) && cfg.config.highsecLife.traffic.miningFleet.escortEnabled === true;
+}
+
+function miningFleetBandHullsEnabled(ctx) {
+  const cfg = getConfig(ctx);
+  return miningFleetHullsEnabled(ctx) && cfg.config.highsecLife.traffic.miningFleet.bandHullsEnabled === true;
 }
 
 function noteFactionProfiles(ctx, outcome, detail) {
@@ -1865,7 +1910,8 @@ function buildHooks(ctx) {
           && Boolean(c.occupation) && c.occupation.enabled === true
           && Boolean(c.liberation) && c.liberation.enabled === true;
         if (!liberationOn && !standingsEnabled(c) && !playerActivityEnabled(c) && !frontJobsEnabled(c)
-          && !shipAiKillsEnabled(c) && !bountyLiveEnabled(c) && !situationKillsEnabled(c) && !seasonKillsEnabled(c)) {
+          && !shipAiKillsEnabled(c) && !bountyLiveEnabled(c) && !situationKillsEnabled(c) && !seasonKillsEnabled(c)
+          && !corpMemoryEnabled(c)) {
           return;
         }
         const { wrapNpcKillStandingLoss, setNavyKillsLiberate, setKillWrapMounted } =
@@ -1950,6 +1996,27 @@ function buildHooks(ctx) {
       },
     },
     {
+      name: "npcHostilityDormancy",
+      match(request, exports) {
+        return request.includes("npcCombatDormancy")
+          && exportHas(exports, "dematerializeDormantCombatControllersForScene", "function");
+      },
+      run(exports) {
+        installNpcHostilityHook(ctx, "npcHostilityDormancy", "npcHostilityDormancy",
+          require("./lib/adapter/npcHostilityHooks").installDormancyRelease, exports);
+      },
+    },
+    {
+      name: "npcHostilityStoreFlag",
+      match(request, exports) {
+        return request.includes("nativeNpcStore") && exportHas(exports, "upsertNativeController", "function");
+      },
+      run(exports) {
+        installNpcHostilityHook(ctx, "npcHostilityStoreFlag", "npcHostilityStoreFlag",
+          require("./lib/adapter/npcHostilityHooks").installStoreFlagStrip, exports);
+      },
+    },
+    {
       name: "capitalNpcAuthority",
       match(request, exports) {
         return request.includes("capitalNpcAuthority") && exportHas(exports, "CAPITAL_NPC_AUTHORITY", "object");
@@ -2000,7 +2067,9 @@ function buildHooks(ctx) {
             data: require("./lib/adapter/data/factionLiveProfiles"), includeFactions: factions,
             bountyFreighters: freighters,
             ...(civilians ? { civilianRows: true, civilianData: require("./lib/adapter/data/civilianLiveProfiles")
-              .civilianDataOf({ pilotHulls: pilotHullsEnabled(ctx) }) } : {}) }),
+              .civilianDataOf({ pilotHulls: pilotHullsEnabled(ctx), fleetHulls: miningFleetHullsEnabled(ctx),
+                escortHulls: miningFleetEscortHullsEnabled(ctx), bandFleetHulls: miningFleetBandHullsEnabled(ctx) }) }
+              : {}) }),
           onOutcome: (outcome, detail) => noteFactionProfiles(ctx, outcome, detail),
         });
         if (!r.ok) {
@@ -2231,22 +2300,31 @@ function buildHooks(ctx) {
 function installModuleHook(moduleApi, hooks, logger = defaultLogger) {
   const originalLoad = moduleApi._load;
   const pending = hooks.map((hook) => ({ hook, done: false }));
+  let active = pending.slice();
 
   moduleApi._load = function livingNewEdenHookedLoad(request, parent) {
     const result = originalLoad.apply(this, arguments);
     if (!parent || !parent.filename) return result;
-    for (const entry of pending) {
-      if (entry.done) continue;
+    if (active.length === 0) return result;
+    let finished = false;
+    for (const entry of active) {
+      if (entry.done) {
+        finished = true;
+        continue;
+      }
       try {
         if (typeof request !== "string" || !entry.hook.match(request, result)) continue;
         entry.done = true;
+        finished = true;
         entry.hook.run(result, request, parent);
         logger.debug(`hook "${entry.hook.name}" applied`);
       } catch (err) {
         entry.done = true;
+        finished = true;
         logger.logError(`hook "${entry.hook.name}" failed - continuing without it`, err);
       }
     }
+    if (finished) active = active.filter((entry) => !entry.done);
     return result;
   };
   return pending;
@@ -2310,6 +2388,7 @@ function install(deps = {}) {
       empireBelts: null, empireBeltsFailureLogged: false, empireBeltsFallbackLogged: false,
       liveLossImport: null,
       dormancyGuard: null,
+      npcHostilityDormancy: null, npcHostilityStoreFlag: null,
       capitalNpcAuthority: null, capitalLive: null, capitalLiveFailedReported: 0,
       capitalFighterStrike: null, capitalFighterGate: null, capitalFighterErrorLogged: false,
       capitalFaxRepair: null, capitalFaxErrorLogged: false,

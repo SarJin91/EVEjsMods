@@ -7,11 +7,13 @@ const { rollTarget, pickNextSystem, gangSpecOf, slotLayout, bossOf } = require("
 const { createRamIndex } = require("./ramIndex");
 const { buildTerritory, territorySizes, allocateGangFactions, TERRITORY_CLASSES } = require("./territory");
 const { SECURITY_RATING, CANONICAL_GANG_FACTIONS } = require("./data/gangNames");
-const { createLiveStep, LIVE_COUNTER_NAMES } = require("./live");
+const { createLiveStep, formatLiveStatusLine, LIVE_COUNTER_NAMES, LIVE_STATUS_COUNTERS } = require("./live");
 const { createBountyPayoutPump, PAYOUT_COUNTER_NAMES } = require("./payouts");
 const { createRevengeStep, REVENGE_COUNTER_NAMES } = require("./revenge");
+const { createGangMembers } = require("./gangMembers");
 const RR = require("./revengeRepository");
-const { rankBoard, nearOf, compose } = require("./view");
+const { createPortraitStep, PORTRAIT_COUNTER_NAMES } = require("./portraits");
+const { rankBoard, nearOf, compose, sightingsOf } = require("./view");
 const { deriveSeed } = require("../util/rng");
 const { fameWantedIdOf } = require("../fame/schema");
 
@@ -22,7 +24,8 @@ const COUNTER_NAMES = Object.freeze(["created", "moved", "held", "expired", "noS
   "characterBusy", "memberPending", "noBudget", "ensureDeferred", "resync", "levelFallback", "classFallback",
   "territoryFailed", "factionOff", ...LIVE_COUNTER_NAMES, ...PAYOUT_COUNTER_NAMES, "claimLine", "claimLineFailed",
   ...REVENGE_COUNTER_NAMES,
-  "fameCreated", "fameSkippedOpen", "fameNoGang", "fameGangNotReady", "fameFailed"]);
+  "fameCreated", "fameSkippedOpen", "fameNoGang", "fameGangNotReady", "fameFailed",
+  "registryMembers", "registryMemberFallback", ...PORTRAIT_COUNTER_NAMES]);
 const UNKNOWN_BOSS = "a wanted outlaw";
 
 function claimLineOf(name, level, amountIsk) {
@@ -31,6 +34,7 @@ function claimLineOf(name, level, amountIsk) {
 }
 const ACTIVE_READ_CAP = 1024;
 const MAX_DETAIL = 160;
+const MAX_TAB_ROWS = 50;
 const LINKED = "LINKED";
 const REFUSED = "REFUSED";
 const WRITE_COUNTERS = Object.freeze(["created", "moved", "held", "expired", "noSystem", "noNeighbor", "casLost",
@@ -108,32 +112,39 @@ function createBountyService(deps) {
   let territoryRetryAt = 0;
   const awake = new Set(Array.isArray(deps.factionIds) ? deps.factionIds : []);
 
-  const pickEscape = (row, now) => pickNextSystem({ seed: row.seed, stayIndex: row.stayIndex, systemId: row.systemId,
-    level: row.level, factionId: row.factionId, levels, territory, graph: passGraph, busySystems: ram.busySystems(),
-    now, minStayMs: P.minStayMs, highsecEnabled: P.highsecEnabled });
+  const pickEscape = (row, now, avoid) => {
+    const base = { seed: row.seed, stayIndex: row.stayIndex, systemId: row.systemId, level: row.level,
+      factionId: row.factionId, levels, territory, graph: passGraph, busySystems: ram.busySystems(), now,
+      minStayMs: P.minStayMs, highsecEnabled: P.highsecEnabled };
+    if (!isId(avoid)) return pickNextSystem(base);
+    const away = pickNextSystem({ ...base, isExcluded: (n) => n === avoid });
+    if (away && away.ok === true) return away;
+    bump("escapeAvoidFallback");
+    return pickNextSystem(base);
+  };
+  let nextStatusAt = null;
+  let lastStatusKey = null;
   const claims = [];
   const pump = createBountyPayoutPump({ store, settings: P,
     rewardCreditIsk: typeof deps.rewardCreditIsk === "function" ? deps.rewardCreditIsk
       : () => Promise.resolve({ ok: false, reason: "SEAM_UNAVAILABLE", permanent: false }),
     bump, metric, log: (line) => log(line), isStopped: () => stopped });
+  const portraits = createPortraitStep({ pool: deps.portraitPool, seams: deps.portraitSeams || null, worldSeed,
+    maxPerPass: P.portraitMaxPerPass, maxBytes: P.portraitMaxFileBytes, readFile: deps.readPortraitFile, bump });
   const nemesis = typeof deps.createNemesisStep === "function" && deps.nemesisSettings
     && deps.nemesisSettings.enabled === true ? deps.createNemesisStep({ settings: deps.nemesisSettings, store,
       journal: deps.journal || null, worldSeed, metric, log: (line) => log(line) }) : null;
   let factionNames = null;
+  const members = createGangMembers({ registryMembers: P.registryMembers === true, outlawKind: S.OUTLAW_OWNER_KIND,
+    getVirtualCorps: () => vcOf(), getAffiliation: typeof deps.getAffiliation === "function" ? deps.getAffiliation
+      : () => null, bump });
   const nemesisCtx = nemesis ? Object.freeze({
     getPresence: typeof deps.getPresence === "function" ? deps.getPresence : () => null,
     getGraph: () => passGraph,
     openFor: (characterId) => revenge.openFor(characterId),
     isWantedBusy: (characterId) => Boolean(ram.byCharacter(characterId)),
     isSquadCommander: (characterId) => revenge.isCommander(characterId),
-    memberOf: (gangId, commanderId) => {
-      const vc = vcOf();
-      const idn = vc ? safeCall(() => vc.getOwnerIdentity(S.OUTLAW_OWNER_KIND, gangId), null) : null;
-      if (!idn || idn.ok !== true || idn.state !== LINKED || !Array.isArray(idn.characterIds)) {
-        return { member: null, corpName: null };
-      }
-      return { member: idn.characterIds.includes(commanderId), corpName: typeof idn.name === "string" ? idn.name : null };
-    },
+    memberOf: (gangId, commanderId) => members.memberOf(gangId, commanderId),
     adoptRevenge: (rows) => revenge.adopt(rows),
     rollOfficerLoot: typeof deps.rollOfficerLoot === "function" ? deps.rollOfficerLoot : null,
     typesKnown: typeof deps.typesKnown === "function" ? deps.typesKnown : null,
@@ -158,7 +169,7 @@ function createBountyService(deps) {
     levels, getScene: typeof deps.getBountyScene === "function" ? deps.getBountyScene : () => null,
     getHuntScene: typeof deps.getHuntScene === "function" ? deps.getHuntScene : () => null,
     getHuntParams: typeof deps.getHuntParams === "function" ? deps.getHuntParams : () => null,
-    getVirtualCorps: () => vcOf(), characterNameOf: typeof deps.characterNameOf === "function" ? deps.characterNameOf
+    getVirtualCorps: () => vcOf(), gangRosterOf: (gangId) => members.rosterOf(gangId), characterNameOf: typeof deps.characterNameOf === "function" ? deps.characterNameOf
       : null,
     sendCharacterSystemLine: typeof deps.sendCharacterSystemLine === "function" ? deps.sendCharacterSystemLine : null,
     isCharacterBusy: (characterId) => Boolean(ram.byCharacter(characterId))
@@ -167,7 +178,8 @@ function createBountyService(deps) {
     onRevengeEndCommitted: nemesis ? nemesis.onRevengeEndCommitted : undefined,
     nemesisSquadOf: nemesis ? (row) => nemesis.squadOf(row, nemesisCtx) : undefined,
     fameHighsec: deps.fameHighsec && typeof deps.fameHighsec === "object" ? deps.fameHighsec : null,
-    getConcord: typeof deps.getConcord === "function" ? deps.getConcord : () => null });
+    getConcord: typeof deps.getConcord === "function" ? deps.getConcord : () => null,
+    getNpcHostility: typeof deps.getNpcHostility === "function" ? deps.getNpcHostility : () => null });
   const onKilled = (k) => {
     if (k.payout && k.payout.planned) pump.notePlanned();
     claims.push({ characterId: k.characterId, systemId: k.target.systemId, bossId: k.target.characterId,
@@ -179,6 +191,7 @@ function createBountyService(deps) {
     rollOfficerLoot: typeof deps.rollOfficerLoot === "function" ? deps.rollOfficerLoot : null,
     getPresence: typeof deps.getPresence === "function" ? deps.getPresence : () => null,
     getScene: typeof deps.getBountyScene === "function" ? deps.getBountyScene : () => null,
+    getNpcHostility: typeof deps.getNpcHostility === "function" ? deps.getNpcHostility : () => null,
     characterNameOf: typeof deps.characterNameOf === "function" ? deps.characterNameOf : null,
     admitScene: typeof deps.admitScene === "function" ? deps.admitScene : null,
     onResidentsChanged: typeof deps.onResidentsChanged === "function" ? deps.onResidentsChanged : null,
@@ -584,6 +597,37 @@ function createBountyService(deps) {
   }
 
   function runPass(now) {
+    const res = runPassCore(now);
+    if (portraits.active && !stopped && ready) {
+      try {
+        portraits.step(ram.activeRows().map((r) => r.characterId));
+      } catch (err) {
+        bump("portraitFailed");
+        lastError = `portraits ${messageOf(err)}`;
+      }
+    }
+    return res;
+  }
+
+  function liveStatus(now) {
+    if (P.liveEnabled !== true || !(P.liveStatusLogMs > 0)) return;
+    try {
+      if (nextStatusAt === null) {
+        nextStatusAt = now + P.liveStatusLogMs;
+        return;
+      }
+      if (now < nextStatusAt) return;
+      nextStatusAt = now + P.liveStatusLogMs;
+      const st = live.status();
+      const key = LIVE_STATUS_COUNTERS.map((n) => counters[n]).join(",");
+      if (st.groups === 0 && st.tails === 0 && key === lastStatusKey) return;
+      lastStatusKey = key;
+      log(formatLiveStatusLine(st, counters));
+    } catch (_err) {
+    }
+  }
+
+  function runPassCore(now) {
     if (stopped) return { ok: false, reason: "STOPPED" };
     const t0 = nowMs();
     try {
@@ -609,6 +653,7 @@ function createBountyService(deps) {
       }
       passGraph = graph;
       live.step(now);
+      liveStatus(now);
       revenge.step(now);
       if (nemesis && P.revengeEnabled === true && P.liveEnabled === true) nemesis.step(now, nemesisCtx);
       if (nemesis) nemesis.lettersStep(now, nemesisCtx);
@@ -718,6 +763,10 @@ function createBountyService(deps) {
       nicks = new Map();
       boardCache = { at: now, board: rankBoard(ram.activeRows(), { ...o, keep: P.boardTopRows + P.boardNearRows }) };
     }
+    return { ok: true, ...compose(boardCache.board, nearRowsOf(q, o), P.boardTopRows) };
+  }
+
+  function nearRowsOf(q, o) {
     const distances = q && q.distances instanceof Map ? q.distances : null;
     const candidates = [];
     if (distances && P.boardNearRows > 0) {
@@ -725,8 +774,34 @@ function createBountyService(deps) {
         if (jumps <= P.boardNearJumps) candidates.push(...ram.byTraceSystem(systemId));
       }
     }
-    const near = nearOf(candidates, { ...o, distances, nearJumps: P.boardNearJumps, nearRows: P.boardNearRows });
-    return { ok: true, ...compose(boardCache.board, near, P.boardTopRows) };
+    return nearOf(candidates, { ...o, distances, nearJumps: P.boardNearJumps, nearRows: P.boardNearRows });
+  }
+
+  let tabCache = null;
+
+  function listWantedTab(q) {
+    if (stopped || !ready) return { ok: false, reason: "NOT_READY" };
+    const now = q && Number.isFinite(q.now) ? q.now : 0;
+    const topRows = Math.min(MAX_TAB_ROWS, Math.max(0, q && Number.isSafeInteger(q.topRows) ? q.topRows : 0));
+    const identityOf = identityCache(vcOf());
+    const o = { now, levels, graph: graphOf(), nickOf: (t) => nickOfRow(identityOf, t) };
+    const keep = topRows + P.boardNearRows;
+    const ttl = P.boardCacheTtlMs;
+    if (!tabCache || ttl <= 0 || now < tabCache.at || now - tabCache.at >= ttl || tabCache.keep !== keep) {
+      nicks = new Map();
+      tabCache = { at: now, keep, board: rankBoard(ram.activeRows(), { ...o, keep }) };
+    }
+    return { ok: true, ...compose(tabCache.board, nearRowsOf(q, o), topRows) };
+  }
+
+  function listMapSightings(q) {
+    if (stopped || !ready) return { ok: false, reason: "NOT_READY" };
+    const now = q && Number.isFinite(q.now) ? q.now : 0;
+    const areaMax = q && Number.isSafeInteger(q.areaMax) ? q.areaMax : 0;
+    const identityOf = identityCache(vcOf());
+    nicks = new Map();
+    return { ok: true, rows: sightingsOf(ram.activeRows(), { now, levels, graph: graphOf(),
+      nickOf: (t) => nickOfRow(identityOf, t), areaMax }) };
   }
 
   function censusOf(rows) {
@@ -784,11 +859,20 @@ function createBountyService(deps) {
     }
   }
 
+  function gangFactionOf(gangId) {
+    const g = gangs.get(Number(gangId));
+    const factionId = g && Number.isSafeInteger(g.factionId) && g.factionId > 0 ? g.factionId : 0;
+    return { ok: true, found: factionId > 0, factionId };
+  }
+
   return {
     boot,
     runPass,
     residentsFor,
+    gangFactionOf,
     listBoardRows,
+    listWantedTab,
+    listMapSightings,
     getStatus,
     onNpcKill,
     runPayoutPass,

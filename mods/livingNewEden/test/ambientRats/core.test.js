@@ -115,9 +115,9 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual([g.provoked.size, g.seenAggressedAt.size, scene.pilots], [0, 0, [9]], "input not mutated");
   });
 
-  test("AMB4 config: 31 keys, defaults, enabled false, bad CSV token / scope -> warning and default", () => {
+  test("AMB4 config: 33 keys, defaults, enabled false, bad CSV token / scope -> warning and default", () => {
     const keys = SCHEMA.filter((row) => row.key.startsWith("ambientRats.")).map((row) => row.key);
-    assert.strictEqual(keys.length, 31);
+    assert.strictEqual(keys.length, 33);
     assert.strictEqual(DEFAULTS.enabled, false);
     assert.strictEqual(DEFAULTS.highsecNavy, false, "highsecNavy default");
     assert.strictEqual(DEFAULTS.vendorAggroEnabled, true, "vendorAggroEnabled default");

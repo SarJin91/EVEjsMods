@@ -224,4 +224,55 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(probe.modules[0].affects, ["board (optional)"]);
     assert.deepStrictEqual(probe.disabled, {}, "a missing pursuit export does not disable board");
   });
+
+  test("V-WW1 warp methods only with the wingWarp probe; warpTwin passes no destination key to the vendor; "
+    + "warpStateOf reads align, warp and a dungeon destination", () => {
+    const { game, scene } = fakeGame();
+    assert.strictEqual(createWingAdapterCore(game).warpTwin, undefined, "no probe, no warp methods");
+    const byPath = Object.fromEntries(Object.entries(LIVE_MODULES).map(([key, rel]) => [rel, game[key]]));
+    const probeAdapter = (on) => ({ isConsumerAvailable: (c) => c === "spawn" || (on && c === "wingWarp"),
+      requireGame: (rel) => (byPath[rel] ? { ok: true, exports: byPath[rel] } : { ok: false, reason: "x" }) });
+    assert.strictEqual(createLiveAdapter(probeAdapter(false)).wingWarpReason, "probe_wingWarp_unavailable");
+    const live = createLiveAdapter(probeAdapter(true));
+    assert.strictEqual(live.wingWarpReason, null);
+    const a = live.adapter;
+    const seen = [];
+    scene.warpDynamicEntityToPoint = (entity, point, options) => {
+      seen.push([entity.itemID, point, options]);
+      return { success: true, data: {}, queued: true };
+    };
+    const twin = { itemID: 42, kind: "ship" };
+    const point = { x: 1, y: 2, z: 3 };
+    assert.deepStrictEqual(a.warpTwin(scene, twin, point, { warpSpeedAU: 3 }),
+      { ok: true, queued: true, redundant: false });
+    assert.deepStrictEqual(a.warpTwin(scene, twin, point, { warpSpeedAU: null }).ok, true);
+    assert.deepStrictEqual(seen.map((s) => s[2]), [{ warpSpeedAU: 3 }, {}]);
+    assert.ok(seen.every((s) => Object.keys(s[2]).every((k) => !k.startsWith("destination") && k !== "session"
+      && k !== "ignoreWarpDisruptionField")), "no destination, session or bubble keys");
+    assert.notStrictEqual(seen[0][1], point, "the point is copied");
+    scene.warpDynamicEntityToPoint = () => ({ success: false, errorMsg: "WARP_DISRUPTED_BY_BUBBLE" });
+    assert.deepStrictEqual(a.warpTwin(scene, twin, point, {}), { ok: false, reason: "WARP_DISRUPTED_BY_BUBBLE" });
+    scene.warpDynamicEntityToPoint = () => {
+      throw new Error("boom");
+    };
+    assert.deepStrictEqual(a.warpTwin(scene, twin, point, {}), { ok: false, reason: "THREW" });
+
+    const dest = { targetPoint: { x: 1000.4, y: -2.6, z: 0 }, warpSpeedAU: 3, requestedAtMs: 100, activatedAtMs: null };
+    const aligning = a.warpStateOf({ mode: "WARP", effectStamp: -1, warpDestination: dest });
+    assert.deepStrictEqual([aligning.warpish, aligning.aligning, aligning.inWarp, aligning.key, aligning.dungeon],
+      [true, true, false, "100:1000:-3:0", false]);
+    const warping = a.warpStateOf({ mode: "WARP", effectStamp: 5, warpDestination: { ...dest, activatedAtMs: 150 } });
+    assert.deepStrictEqual([warping.aligning, warping.inWarp, warping.activatedAtMs, warping.warpSpeedAU],
+      [false, true, 150, 3]);
+    assert.strictEqual(a.warpStateOf({ mode: "WARP", effectStamp: -1,
+      warpDestination: { ...dest, destinationDungeonSiteID: 7 } }).dungeon, true);
+    assert.deepStrictEqual([a.warpStateOf({ mode: "STOP" }).warpish, a.warpStateOf({ mode: "STOP" }).key],
+      [false, null]);
+    assert.strictEqual(a.warpStateOf(null), null);
+    assert.strictEqual(a.simNowOf(scene), 777);
+    scene.isShipWarpScrambled = () => {
+      throw new Error("boom");
+    };
+    assert.strictEqual(a.isWarpScrambled(scene, twin), false);
+  });
 };

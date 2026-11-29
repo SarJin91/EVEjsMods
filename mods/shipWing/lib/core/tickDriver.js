@@ -6,6 +6,7 @@ function createTickDriver(deps) {
   const timers = deps.timers || { setInterval, clearInterval };
   const onTelemetry = typeof deps.onTelemetry === "function" ? deps.onTelemetry : () => {};
   const onTick = typeof deps.onTick === "function" ? deps.onTick : null;
+  const perf = deps.perf && typeof deps.perf.time === "function" ? deps.perf : null;
   let tickHandle = null;
   let telemetryHandle = null;
   let stopped = false;
@@ -23,7 +24,8 @@ function createTickDriver(deps) {
     }
     if (!onTick || nowMs === undefined) return;
     try {
-      onTick(nowMs);
+      if (perf) perf.time("tick.onTick", () => onTick(nowMs));
+      else onTick(nowMs);
     } catch (_err) {
       errors += 1;
     }

@@ -4,6 +4,8 @@ process.env.EVEJS_MARKET_ALL_REGIONS_NO_INSTALL = "1";
 
 const assert = require("node:assert");
 const fs = require("node:fs");
+const Module = require("node:module");
+const os = require("node:os");
 const path = require("node:path");
 
 const modDir = path.resolve(__dirname, "..");
@@ -325,6 +327,99 @@ test("T7 install: api.stats reports proxyWrapped/daemonWrapped", () => {
     Module._load = originalLoad;
     delete globalThis[apiKey];
     delete globalThis[loader.INSTALL_FLAG];
+  }
+});
+
+const DAEMON_TARGET = "server/src/services/market/marketDaemonClient.js";
+
+function createMemoFixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "marketAllRegions-memo-"));
+  const parentFile = path.join(root, "parent.js");
+  const parent = new Module(parentFile);
+  parent.filename = parentFile;
+  parent.paths = Module._nodeModulePaths(root);
+  parent.loaded = true;
+  return {
+    root,
+    parent,
+    write(relative, source) {
+      const file = path.join(root, ...relative.split("/"));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, source);
+    },
+    cleanup() {
+      const prefixes = [root, fs.realpathSync.native(root)];
+      for (const key of Object.keys(Module._cache)) {
+        if (prefixes.some((prefix) => key.startsWith(prefix))) delete Module._cache[key];
+      }
+      fs.rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+function createMemoRuntime() {
+  const runtime = {
+    state: { inert: false },
+    answer: { ok: false, reason: "pending" },
+    calls: [],
+    applyProxy() {
+      runtime.calls.push("proxy");
+      return runtime.answer;
+    },
+    applyDaemon() {
+      runtime.calls.push("daemon");
+      return runtime.answer;
+    },
+  };
+  return runtime;
+}
+
+test("R1 request memo: 10000 repeated non-target requires make 0 Module._resolveFilename calls", () => {
+  const fixture = createMemoFixture();
+  fixture.write("plain.js", "module.exports = { plain: true };\n");
+  const savedLoad = Module._load;
+  const savedResolve = Module._resolveFilename;
+  try {
+    const hookState = loader._testing.installModuleHook(createMemoRuntime(), fixture.root);
+    assert.ok(hookState.pending.size > 0);
+    fixture.parent.require("./plain");
+    let calls = 0;
+    Module._resolveFilename = function countingResolve() {
+      calls += 1;
+      return savedResolve.apply(this, arguments);
+    };
+    for (let index = 0; index < 10000; index += 1) fixture.parent.require("./plain");
+    assert.strictEqual(calls, 0);
+  } finally {
+    Module._resolveFilename = savedResolve;
+    Module._load = savedLoad;
+    fixture.cleanup();
+  }
+});
+
+test("R2 request memo: a target loaded after many non-targets is applied, a pending target retries apply", () => {
+  const fixture = createMemoFixture();
+  fixture.write("plain.js", "module.exports = { plain: true };\n");
+  fixture.write("other.js", "module.exports = { other: true };\n");
+  fixture.write(DAEMON_TARGET, "module.exports = { target: true };\n");
+  const runtime = createMemoRuntime();
+  const savedLoad = Module._load;
+  try {
+    const hookState = loader._testing.installModuleHook(runtime, fixture.root);
+    for (let index = 0; index < 50; index += 1) {
+      fixture.parent.require("./plain");
+      fixture.parent.require("./other.js");
+      fixture.parent.require("node:path");
+    }
+    assert.deepStrictEqual(runtime.calls, []);
+    assert.deepStrictEqual(fixture.parent.require(`./${DAEMON_TARGET}`), { target: true });
+    assert.deepStrictEqual(runtime.calls, ["daemon"]);
+    fixture.parent.require(`./${DAEMON_TARGET}`);
+    assert.deepStrictEqual(runtime.calls, ["daemon", "daemon"]);
+    assert.ok(hookState.pending.has("daemon"));
+  } finally {
+    Module._load = savedLoad;
+    fixture.cleanup();
   }
 });
 

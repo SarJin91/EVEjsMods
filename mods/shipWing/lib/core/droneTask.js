@@ -827,8 +827,12 @@ function createDroneSidecar(deps) {
       ...(fromJournal && fromJournal.counters ? fromJournal.counters : {}) }, pilots: perPilot.size };
   }
 
+  function warpBlocker(rt) {
+    return rt && rt.drones && rt.drones.out instanceof Map && rt.drones.out.size > 0 ? "DRONES" : null;
+  }
+
   return { name: "drones", step, suspend, beforeEnd, dispose, view, stats, hasCombatDrones, setMode, clearAll, flush,
-    reclaimBoot, hasSalvageDrones, salvageProgress };
+    reclaimBoot, hasSalvageDrones, salvageProgress, warpBlocker };
 }
 
 module.exports = { DRONE_MODE, DRONE_PHASE, DRONE_COUNTER_NAMES, SCOOP_DISTANCE_M, SALVAGE_REFUSAL, createDroneSidecar,

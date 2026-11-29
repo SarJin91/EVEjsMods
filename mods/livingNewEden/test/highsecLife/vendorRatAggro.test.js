@@ -280,6 +280,36 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual([...RAT_AGGRO_SCENE_METHODS], [...seams.RAT_AGGRO_METHODS]);
   });
 
+  test("VR6 a traffic pilot held by the hostility core is never armed; a flagged rat is not idle", () => {
+    const g = ratGame();
+    const seam = SA.adapterSeam(g);
+    const pilot = g.controllers.get(9001);
+    pilot.behaviorOverrides = { ...pilot.behaviorOverrides, [FLAG]: true };
+    assert.deepStrictEqual(seam.armPilotTarget(SYS, 9001, [7001], "lne"), { ok: false, reason: "PILOT_ENGAGED" });
+    assert.deepStrictEqual(seam.armPilotRatTarget(SYS, 9001, [8001], BELT), { ok: false, reason: "PILOT_ENGAGED" });
+    assert.deepStrictEqual([g.writes, g.orders, g.wakes], [[], [], []], "no write for an engaged pilot");
+    delete pilot.behaviorOverrides[FLAG];
+
+    g.controllers.get(8009).behaviorOverrides = { autoAggro: true, [FLAG]: true };
+    const read = seam.readThreats(SYS, [9001], { rangeMeters: 100000, maxCandidates: 32, vendorRats: true });
+    assert.ok(!read.threats[0].attackers.some((a) => a.entityId === 8009), "a flagged rat is not offered");
+    assert.deepStrictEqual(seam.armPilotRatTarget(SYS, 9001, [8009], BELT), { ok: false, reason: "RAT_NOT_IDLE",
+      detail: "8009" });
+
+    const s = SA.aggroScene(() => [att(7001, "lne", HOSTILE_F, 3000)]);
+    s.f.scene.armPilotTarget = (sys, id, attackerIds, kind) => {
+      s.calls.push(["arm", id, [...attackerIds], kind]);
+      return { ok: false, reason: "PILOT_ENGAGED" };
+    };
+    const h = boot({ ...SA.AGGRO_ON, standingAggroCooldownMs: 600000 }, s, 1);
+    h.tick();
+    const ag = h.traffic.status().aggro;
+    assert.deepStrictEqual([s.calls.filter((c) => c[0] === "arm").length, ag.counters.engagedSkipped,
+      ag.counters.failed], [1, 1, 0]);
+    h.tick(2);
+    assert.strictEqual(s.calls.filter((c) => c[0] === "arm").length, 1, "the cooldown holds the next pass");
+  });
+
   test("VR5 config: 3 vendorRatAggro keys (defaults, env, clamp), W266 both cases, compose lines", () => {
     const rows = SCHEMA.filter((r) => r.key.startsWith("population.live.vendorRatAggro"));
     assert.deepStrictEqual(rows.map((r) => [r.key.slice("population.live.".length), r.default, r.env]), [

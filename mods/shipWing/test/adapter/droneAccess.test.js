@@ -266,4 +266,44 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(cycle(), { ok: false, reason: "NO_TARGET" });
     assert.strictEqual(v.cycles.length, 4, "no vendor call without a salvageable wreck or a host");
   });
+
+  test("DA-C1 salvageCycle with deps.salvageCredit: the vendor onWreckSalvaged is wrapped (it gets characterID 0), "
+    + "the owner, the host callbacks and suppressSalvageMessages stay", () => {
+    const { createSalvageCredit } = require("../../lib/adapter/salvageCredit");
+    const WRECK = 4100000000000009;
+    const v = fakeVendor();
+    const vendorSeen = [];
+    const records = [];
+    Object.assign(v.deps, {
+      isSalvageableTarget: () => true,
+      buildSalvageChanceSnapshot: () => ({ chancePercent: 40 }),
+      buildSalvagerRuntimeCallbacks: () => ({
+        getEntityRuntimeShipItem: (e) => ({ itemID: e.itemID }), resolveSession: (e) => ({ ship: e.itemID }),
+        getEntityRuntimeFittedItems: () => [], getEntityRuntimeSkillMap: () => new Map(),
+        resolveCharacterID: () => 0, isEntityLockedTarget: () => false,
+        onWreckSalvaged: (e) => vendorSeen.push(e) }),
+      executeSalvagerCycle: (args) => {
+        v.cycles = args;
+        args.callbacks.onWreckSalvaged({ characterID: args.callbacks.resolveCharacterID(args.entity), targetID: WRECK,
+          sourceEntity: args.entity, scene: args.scene });
+        return { success: false, stopReason: "target", data: { salvaged: true } };
+      },
+      salvageCredit: createSalvageCredit({ mode: "deferred", deps: { salvagingMethodId: "m",
+        buildLocationValues: (id) => ({ solarsystem: [id] }),
+        recordContribution: (...a) => { records.push(a); return { success: true }; } } }),
+    });
+    v.scene.entities.set(HOST, { itemID: HOST });
+    v.scene.entities.set(WRECK, { itemID: WRECK });
+    const access = createDroneAccess({ deps: v.deps, config: { droneSalvageEnabled: true } });
+    const drone = { itemID: 8801, typeID: 32787 };
+    const out = access.salvageCycle(v.scene, v.twin, drone, WRECK, OWNER, HOST, 50000,
+      { durationMs: 10000, maxRangeMeters: 5000, accessBonusPercent: 0 });
+    assert.deepStrictEqual(out, { ok: true, salvaged: true, durationMs: 10000 });
+    const cb = v.cycles.callbacks;
+    assert.deepStrictEqual([cb.resolveCharacterID(drone), cb.getEntityRuntimeShipItem(drone), cb.suppressSalvageMessages,
+      cb.isEntityLockedTarget(drone, WRECK)], [OWNER, { itemID: HOST }, true, true]);
+    assert.deepStrictEqual(vendorSeen.map((e) => e.characterID), [0]);
+    assert.deepStrictEqual(records, [[OWNER, "m", { delta: 1, uniqueValueType: "salvage_wreck", deferSave: true,
+      valuesByType: { solarsystem: [SYSTEM], salvage_wreck: [`wreck:${WRECK}`] } }]]);
+  });
 };

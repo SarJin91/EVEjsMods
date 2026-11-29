@@ -3,7 +3,8 @@
 const { performance } = require("node:perf_hooks");
 const { STATE, COUNTER_NAMES, CIVILIAN_OWNER_KIND, CHATTER_METRICS, CHATTER_COUNTER_NAMES, settingsOf,
   chatterSettingsOf, TRAFFIC_STATE, trafficSettingsOf, GANK_STATE, gankSettingsOf, RESIDENT_CHATTER_METRICS,
-  RESIDENT_CHATTER_COUNTER_NAMES, freeChatterSettingsOf } = require("./schema");
+  RESIDENT_CHATTER_COUNTER_NAMES, freeChatterSettingsOf, miningFleetSettingsOf,
+  miningFleetVoiceSettingsOf } = require("./schema");
 const { createTraffic } = require("./traffic/service");
 const { civilianProfilesByRole, pilotHullProfilesOf } = require("./traffic/plan");
 const { createGank } = require("./gank/service");
@@ -15,8 +16,12 @@ const { toWarRumour, toBattleRumour, toGankRumour, toFreeCorpRumour, toSituation
   eligibleRumours } = require("./rumours");
 const { deterministicUnit } = require("../util/rng");
 const { createPoller } = require("../presence/poller");
+const { createMiningRates, fleetRatePermille } = require("../economy/mining/rates");
+const { YIELD_HULL_GROUPS } = require("./data/fleetYield");
 
 const MAX_DETAIL = 160;
+const GRUDGE_LIST_LIMIT = 64;
+const NO_YIELD_SINK = Object.freeze({ ok: false, reason: "NO_SINK" });
 const HOME_BAND = "highsec";
 const MS_DECIMALS = 10;
 const CHATTER_STATE = Object.freeze({ OFF: "off", RUNNING: "running", STOPPED: "stopped" });
@@ -40,8 +45,10 @@ function createUnavailableHighsecLife(reason) {
     civilianChurn: () => new Set(),
     noteCivilians: () => {},
     listCivilianRoster: () => ({ ok: false, reason: why }),
+    civilianHomes: () => ({ ok: false, reason: why }),
     noteResidents: () => {},
     trafficShipsIn: () => 0,
+    trafficPresentedOf: () => ({ ok: false, reason: why }),
     onSituationRumour: () => false,
     getStatus: () => Object.freeze({ state: "unavailable", reason: why }),
     stop: () => {},
@@ -621,6 +628,72 @@ function startHighsecLife(deps) {
       readTypeLooks: deps.readTypeLooks };
   }
 
+  function miningFleetOf() {
+    const F = TR && H.traffic ? H.traffic.miningFleet : null;
+    const civ = deps.civilianHulls;
+    if (!F || F.enabled !== true || TR.civilianHullsEnabled !== true || !civ || typeof civ.civilianDataOf !== "function"
+      || typeof civ.civilianProfileId !== "function") return {};
+    const all = civ.civilianDataOf({ fleetHulls: true, escortHulls: F.escortEnabled === true,
+      bandFleetHulls: F.bandHullsEnabled === true }).CIVILIAN_HULLS;
+    const r = miningFleetSettingsOf(config, all);
+    if (!r.ok) {
+      log(`traffic mining fleet off - ${r.reason}:${r.detail}`);
+      return {};
+    }
+    if (r.settings.escortInvalid) log(`traffic mining fleet escort off - INVALID_SETTINGS:${r.settings.escortInvalid}`);
+    if (r.settings.hopInvalid) log(`traffic mining fleet belt hop off - INVALID_SETTINGS:${r.settings.hopInvalid}`);
+    if (r.settings.ownersInvalid) log(`traffic mining fleet owners off - INVALID_SETTINGS:${r.settings.ownersInvalid}`);
+    if (r.settings.haulerInvalid) log(`traffic mining fleet hauler off - INVALID_SETTINGS:${r.settings.haulerInvalid}`);
+    if (r.settings.bandHullsInvalid) {
+      log(`traffic mining fleet band hulls off - INVALID_SETTINGS:${r.settings.bandHullsInvalid}`);
+    }
+    if (r.settings.grudgeInvalid) log(`traffic mining fleet grudge off - INVALID_SETTINGS:${r.settings.grudgeInvalid}`);
+    if (r.settings.yieldInvalid) log(`traffic mining fleet yield off - INVALID_SETTINGS:${r.settings.yieldInvalid}`);
+    if (r.settings.anomalyInvalid) {
+      log(`traffic mining fleet anomalies off - INVALID_SETTINGS:${r.settings.anomalyInvalid}`);
+    }
+    const hulls = Object.freeze(all.map((h) => Object.freeze({ key: h.key, profileId: civ.civilianProfileId(h.key),
+      shipTypeId: h.shipTypeId, roles: h.roles, weight: h.weight })));
+    return { miningFleet: Object.freeze({ settings: r.settings, hulls, ...fleetGrudgeOf(r.settings),
+      ...fleetYieldOf(r.settings, civ) }) };
+  }
+
+  function fleetGrudgeOf(F) {
+    if (!F.grudge || typeof deps.getCorpMemory !== "function") return {};
+    return { grudgesOf: (characterId) => {
+      const cm = deps.getCorpMemory();
+      return cm && typeof cm.grudgesOf === "function"
+        ? cm.grudgesOf(characterId, { minTier: F.grudge.minTier, limit: GRUDGE_LIST_LIMIT }) : [];
+    } };
+  }
+
+  function fleetYieldOf(F, civ) {
+    if (!F.yield) return {};
+    const rates = createMiningRates(config.mining);
+    const groups = new Map(Object.entries(YIELD_HULL_GROUPS).map(([key, group]) => [civ.civilianProfileId(key), group]));
+    return { yieldRateOf: (composition) => Number(fleetRatePermille(composition, rates).sum),
+      yieldGroupOf: (profileId) => groups.get(profileId) || null,
+      ...(typeof deps.getMiningYieldSink === "function" ? { recordFleetYield: (rec) => {
+        const sink = deps.getMiningYieldSink();
+        return sink && typeof sink.recordFleetYield === "function" ? sink.recordFleetYield(rec) : NO_YIELD_SINK;
+      } } : {}) };
+  }
+
+  function fleetVoiceOf(mf) {
+    if (!mf || !mf.miningFleet) return {};
+    const r = miningFleetVoiceSettingsOf(config);
+    if (!r.ok) {
+      log(`traffic mining fleet voice off - ${r.reason}:${r.detail}`);
+      return {};
+    }
+    if (r.settings.localGreetEnabled !== true || typeof deps.sendOccupantMessage !== "function") return {};
+    return { fleetVoice: Object.freeze({ settings: r.settings, send: deps.sendOccupantMessage, aiOverlay: aiOverlayNow,
+      systemNameOf: (id) => {
+        const p = placeOfSystem(Number(id));
+        return p ? p.name : null;
+      } }) };
+  }
+
   function startTraffic() {
     if (!trafficWanted) return;
     const refuse = (why) => {
@@ -644,6 +717,7 @@ function startHighsecLife(deps) {
       const lp = typeof deps.getLocalPilots === "function" ? deps.getLocalPilots() : null;
       return lp && typeof lp.speakersOf === "function" ? lp.speakersOf(id) : { ok: false, reason: "NOT_RUNNING" };
     };
+    const mf = miningFleetOf();
     const made = createTraffic({ settings: TR, scene: seam, clock, rng: deps.rng, getPresence: deps.getPresence,
       describeSystem: (id) => systems.get(Number(id)) || null,
       wantedOf: (id, now) => {
@@ -659,7 +733,9 @@ function startHighsecLife(deps) {
       speakersOf, readCharacterNames: deps.readCharacterNames,
       profiles: deps.trafficProfiles,
       ...(TR.civilianHullsEnabled === true ? { profilesByRole: civilianProfilesByRole(deps.civilianHulls) } : {}),
-      ...populationLiveOf(), getGovernor: deps.getGovernor, telemetry, logger, nowMs });
+      ...populationLiveOf(), ...mf, ...fleetVoiceOf(mf), getGovernor: deps.getGovernor, telemetry, logger, nowMs,
+      ...(typeof deps.getAffiliation === "function" ? { getAffiliation: deps.getAffiliation } : {}),
+      ...(typeof deps.getNpcHostility === "function" ? { getNpcHostility: deps.getNpcHostility } : {}) });
     if (!made.ok) return refuse(`${made.reason}:${made.detail}`);
     traffic = made.traffic;
     trafficPoller = createPoller({ runPass: () => traffic.tick(), intervalMs: TR.pollMs, now: () => clock.now(),
@@ -797,15 +873,24 @@ function startHighsecLife(deps) {
     return homeStations;
   }
 
+  let civHomes = null;
+
+  function civilianHomes() {
+    if (stopped || civHomes === null) return { ok: false, reason: "NOT_RUNNING" };
+    return { ok: true, rows: civHomes };
+  }
+
   function ensureIdentities(graph, homeStations) {
+    const specs = buildCivilianSpecs({ slots: S.civilianCorps, members: S.civilianMembersPerCorp, worldSeed,
+      stations: homeStations, getSystem: (id) => graph.getSystem(id), bloodlinesOf: deps.bloodlinesOf });
+    civHomes = Object.freeze(specs.filter((item) => item.ok).map((item) => Object.freeze({ slot: item.slot,
+      systemId: item.spec.systemId, regionId: item.spec.regionId })));
     const vc = deps.getVirtualCorps();
     if (!vc || typeof vc.ensureOwnerIdentity !== "function" || typeof vc.getOwnerIdentity !== "function") {
       counters.identitiesFailed += S.civilianCorps;
       log("virtualCorps unavailable - no civilian identities");
       return;
     }
-    const specs = buildCivilianSpecs({ slots: S.civilianCorps, members: S.civilianMembersPerCorp, worldSeed,
-      stations: homeStations, getSystem: (id) => graph.getSystem(id), bloodlinesOf: deps.bloodlinesOf });
     for (const item of specs) {
       if (stopped) return;
       if (!item.ok) {
@@ -952,7 +1037,10 @@ function startHighsecLife(deps) {
     getStatus: () => Object.freeze({ state, systems: systems.size, counters: Object.freeze({ ...counters }),
       chatter: chatterStatus(), traffic: trafficStatus(), gank: gankStatus(), ...(lastError ? { lastError } : {}) }),
     listCivilianRoster,
+    civilianHomes,
     trafficShipsIn: (systemId) => (traffic && trafficState === TRAFFIC_STATE.RUNNING ? traffic.shipsIn(systemId) : 0),
+    trafficPresentedOf: (entityId) => (traffic && trafficState === TRAFFIC_STATE.RUNNING
+      ? traffic.presentedOf(entityId) : { ok: false, reason: "NOT_RUNNING" }),
     onSituationRumour: (event) => {
       try {
         return onSituationRumour(event);

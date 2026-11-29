@@ -13,10 +13,10 @@ const REFUSAL = Object.freeze(["BAND_INELIGIBLE", "BAND_OFF", "NO_CONTROLLER", "
   "NO_GROUPS", "SCENE_NOT_LOADED", "SEAM_UNAVAILABLE", "READ_FAILED", "HIGHSEC_PIRATE", "CONCORD_AGGRO_NPC"]);
 const DEFERRAL = Object.freeze(["GOVERNOR", "SPAWN_INTERVAL", "COOLDOWN", "SYSTEM_FULL", "GLOBAL_FULL", "NO_ANCHOR",
   "NO_PLAYER_IN_SPACE"]);
-const FAILURES = Object.freeze(["spawn", "despawn", "order", "read", "paint", "aggro"]);
+const FAILURES = Object.freeze(["spawn", "despawn", "order", "read", "paint", "aggro", "npcHostility"]);
 
 const COUNTER_NAMES = Object.freeze(["passes", "spawned", "ships", "wiped", "expired", "stale", "left", "orphans",
-  "orders", "attacks", "repainted", "armed", "disarmed", "gatePicketsSpawned",
+  "orders", "attacks", "repainted", "armed", "disarmed", "gatePicketsSpawned", "npcSynced", "npcAssigned",
   ...FAILURES.map((name) => `failed.${name}`),
   ...REFUSAL.map((reason) => `refused.${reason}`),
   ...DEFERRAL.map((reason) => `deferred.${reason}`)]);

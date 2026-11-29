@@ -504,6 +504,13 @@ const GAME_MODULES = Object.freeze([
   mod("space/runtime/moduleRuntimeCallbacks", [
     sym("buildSalvagerRuntimeCallbacks", "export", "droneSalvage"),
   ]),
+  mod("services/achievement/achievementState", [
+    sym("recordContribution", "export", "salvageCredit"),
+  ]),
+  mod("services/achievement/achievementRuntime", [
+    sym("METHOD_IDS", "export", "salvageCredit", { valueType: "object" }),
+    sym("buildLocationValues", "export", "salvageCredit"),
+  ]),
   mod("services/ship/shipService", [
     sym("Handle_Board", "classPrototypeMethod", "board", { wrap: true }),
     sym("_testing", "property", "board"),
@@ -561,6 +568,10 @@ const GAME_MODULES = Object.freeze([
   mod("services/inventory/itemStore", [
     sym("ITEM_FLAGS", "export", "cargo", { valueType: "object" }),
     ...["moveItemToLocation", "listContainerItems", "findItemById"].map((name) => sym(name, "export", "cargo")),
+    sym("getItemMutationVersion", "export", "cargo", { optional: true }),
+  ]),
+  mod("services/skills/skillState", [
+    sym("getSkillMutationVersion", "export", "cargo", { optional: true }),
   ]),
   mod("services/fitting/liveFittingState", [
     sym("buildShipResourceState", "export", "cargo"),
@@ -591,6 +602,9 @@ const GAME_MODULES = Object.freeze([
     sym("broadcastSpecialFx", "exportClassPrototypeMethod", "ewar", { exportName: "SolarSystemScene",
       optional: true }),
   ]),
+  mod("space/runtime/solarSystemScene", ["warpDynamicEntityToPoint", "forceStartPendingWarp", "isShipWarpScrambled",
+    "getCurrentSimTimeMs"].map((name) => sym(name, "exportClassPrototypeMethod", "wingWarp",
+    { exportName: "SolarSystemScene" }))),
 ]);
 
 module.exports = { GAME_MODULES, SHIP_SERVICE_GUARDED, INV_BROKER_GUARDED };

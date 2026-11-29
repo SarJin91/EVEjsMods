@@ -142,4 +142,5 @@ function createLineLimiter(maxLinesPerMinute) {
   });
 }
 
-module.exports = { chatterIntervalMs, pickLine, fillTemplate, createLineLimiter, PLACEHOLDERS, WINDOW_MS };
+module.exports = { chatterIntervalMs, pickLine, fillTemplate, safeLinesOf, createLineLimiter, PLACEHOLDERS,
+  WINDOW_MS };

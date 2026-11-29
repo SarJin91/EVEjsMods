@@ -13,6 +13,9 @@ const { createRng } = require("../../lib/util/rng");
 const { TRAFFIC_HAULER_PROFILES } = require("../../lib/adapter/data/trafficProfiles");
 const { createSpawnBackoff, failureReasonOf } = require("../../lib/materialization/spawnBackoff");
 const seams = require("../../lib/adapter/highsecTrafficScene");
+const { POP_PREFIX } = require("../../lib/highsecLife/traffic/registryView");
+const AFF_SOURCES = require("../../lib/affiliation/sources");
+const { createUnavailableHighsecLife } = require("../../lib/highsecLife");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const SERVER_SRC = path.resolve(MOD_DIR, "..", "..", "server", "src");
@@ -265,7 +268,8 @@ module.exports = ({ test }) => {
       assert.deepStrictEqual(seam.spawnCivilian(SYS, { profileId: "p", gateId: 2, spawnOffsetMeters: 0 }),
         { ok: false, reason: "SCENE_NPC_BUDGET" });
       assert.deepStrictEqual(Object.keys(seam).sort(), [...seams.SEAM_METHODS, ...seams.AGGRO_METHODS,
-        ...seams.RAT_AGGRO_METHODS, ...seams.FX_METHODS, ...seams.PATROL_METHODS, ...seams.EXPLORER_METHODS].sort());
+        ...seams.RAT_AGGRO_METHODS, ...seams.FX_METHODS, ...seams.PATROL_METHODS, ...seams.EXPLORER_METHODS,
+        ...seams.FLEET_METHODS, ...seams.MINING_SITE_METHODS, ...seams.ESCORT_METHODS, ...seams.OWNER_METHODS].sort());
       const src = fs.readFileSync(path.join(SERVER_SRC, "space", "runtime", "staticSceneEntity.js"), "utf8");
       assert.ok(src.includes("destinationSolarSystemID: stargate.destinationSolarSystemID"), "vendor fact");
 
@@ -297,6 +301,62 @@ module.exports = ({ test }) => {
     }
     assert.strictEqual(planPilot(cand(1, "HAULER", "GATE", FROM, NEXT), NODES, rng, T()).role, "HAULER");
     assert.strictEqual(planPilot(cand(1, "UNDOCK", "GATE", 0, NEXT), NODES, rng, T()).role, "UNDOCK");
+  });
+
+  test("FC4 registryPresent: a population pilot takes character and name from the registry lease, the presented "
+    + "organization keeps the pilot loyalty; no lease = the old lease name; flag off = no registry call", () => {
+    assert.strictEqual(POP_PREFIX, AFF_SOURCES.POP_PREFIX);
+    const ORG = 7001;
+    const CORP = 98000101;
+    const reg = { calls: 0 };
+    reg.affiliation = {
+      importReady: () => {
+        reg.calls += 1;
+        return { virtualCorps: true, population: true };
+      },
+      chainOf: (ref) => {
+        reg.calls += 1;
+        if (ref.orgId === ORG) {
+          return { ok: true, found: true, pilot: null, alliance: null, factionId: 500001, relation: "MEMBER",
+            corp: { orgId: ORG, kind: "corporation", origin: "civilian", evejsId: CORP, state: "ACTIVE" } };
+        }
+        if (ref.identityKey === `${POP_PREFIX}101`) {
+          return { ok: true, found: true, pilot: {}, corp: null, alliance: null, factionId: 500003, relation: "HOME" };
+        }
+        return { ok: true, found: false };
+      },
+      presentPilot: (ref) => {
+        reg.calls += 1;
+        return ref.populationKey === 101 ? { ok: true, found: true, leased: true, characterId: 92000001,
+          corporationId: CORP, orgId: ORG, exact: false, name: "Reg Pilot One", atMs: T0 }
+          : { ok: true, found: false, leased: false, name: null };
+      },
+    };
+    const run = (flag) => {
+      const pop = fakePopulation([cand(1, "HAULER", "GATE", FROM, NEXT), cand(2, "HAULER", "GATE", FROM, NEXT)]);
+      pop.identityKeyOf = (id) => id + 100;
+      const h = harness({ pop, settings: T({ namesEnabled: true, registryPresent: flag }),
+        plExtra: { leaseOf: (id) => ({ ok: true, characterId: 92000100 + id }) },
+        extra: { getAffiliation: () => reg.affiliation,
+          readCharacterNames: (ids) => ({ ok: true, names: new Map(ids.map((id) => [id, `Lease ${id}`])) }) } });
+      h.tick();
+      return h;
+    };
+    const on = run(true);
+    assert.deepStrictEqual(spawns(on).map((s) => s.slimName), ["Reg Pilot One", "Lease 92000102"]);
+    assert.deepStrictEqual(on.traffic.presentedOf(9001), { ok: true, found: true, entityId: 9001, systemId: SYS,
+      fleetId: null, characterId: 92000001, orgId: ORG, corporationId: CORP, origin: "civilian", factionId: 500003,
+      relation: "HOME", source: "population" });
+    assert.deepStrictEqual(on.traffic.presentedOf(9002), { ok: true, found: false });
+    const c = on.traffic.status().counters;
+    assert.deepStrictEqual([c.presentRegistry, c.presentLegacy, c.presentFailed], [1, 1, 0]);
+
+    const calls = reg.calls;
+    const off = run(false);
+    assert.strictEqual(reg.calls, calls, "flag off: zero registry calls");
+    assert.deepStrictEqual(spawns(off).map((s) => s.slimName), ["Lease 92000101", "Lease 92000102"]);
+    assert.deepStrictEqual(off.traffic.presentedOf(9001), { ok: true, found: false });
+    assert.deepStrictEqual(createUnavailableHighsecLife("off").trafficPresentedOf(9001), { ok: false, reason: "off" });
   });
 };
 

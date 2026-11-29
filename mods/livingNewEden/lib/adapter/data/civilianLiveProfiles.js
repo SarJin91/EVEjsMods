@@ -45,6 +45,33 @@ const PILOT_HULLS = deepFreeze([
   hull("charon", "Charon", 20185, 53561, ["PILOT"], 1),
 ]);
 
+const FLEET_HULLS = deepFreeze([
+  { ...hull("orca", "Orca", 28606, 28606, ["FLEET_BOOST"], 1), selfPresented: true },
+]);
+
+const BAND_FLEET_HULLS = deepFreeze([
+  { ...hull("covetor", "Covetor", 17476, 17476, ["MINER"], 2), selfPresented: true },
+  { ...hull("procurer", "Procurer", 17480, 17480, ["MINER"], 2), selfPresented: true },
+  { ...hull("hulk", "Hulk", 22544, 22544, ["MINER"], 1), selfPresented: true },
+  { ...hull("mackinaw", "Mackinaw", 22548, 22548, ["MINER"], 1), selfPresented: true },
+  hull("porpoise", "Porpoise", 42244, 90005, ["FLEET_BOOST"], 2),
+  { ...hull("rorqual", "Rorqual", 28352, 28352, ["FLEET_BOOST"], 1), selfPresented: true },
+]);
+
+const ESCORT_BEHAVIOR_PROFILE_ID = "npc_passive_idle";
+const ESCORT_HARDWARE_FAMILY = "serpentis";
+
+function guard(key, label, shipTypeId, presentationTypeId, loadoutId, weight) {
+  return { key, label, shipTypeId, presentationTypeId, loadoutId, behaviorProfileId: ESCORT_BEHAVIOR_PROFILE_ID,
+    hardwareFamily: ESCORT_HARDWARE_FAMILY, roles: ["FLEET_ESCORT"], weight };
+}
+
+const ESCORT_HULLS = deepFreeze([
+  guard("guard_catalyst", "Catalyst", 16240, 25125, "serpentis_small_blaster_frigate", 3),
+  guard("guard_stratios", "Stratios", 33470, 57798, "serpentis_medium_blaster_cruiser", 2),
+  guard("guard_brutix", "Brutix", 16229, 46076, "serpentis_medium_blaster_battlecruiser", 1),
+]);
+
 const CIVILIAN_HARDWARE_FAMILY = "miningOps";
 const CIVILIAN_SECURITY_STATUS = 0;
 
@@ -52,19 +79,25 @@ function civilianProfileId(key) {
   return `${CIVILIAN_PROFILE_PREFIX}${key}`;
 }
 
-let withPilotHulls = null;
+const withExtraHulls = new Map();
 
 function civilianDataOf(opts) {
-  if (!opts || opts.pilotHulls !== true) return module.exports;
-  if (!withPilotHulls) {
-    withPilotHulls = Object.freeze({ ...module.exports,
-      CIVILIAN_HULLS: Object.freeze([...CIVILIAN_HULLS, ...PILOT_HULLS]) });
+  const pilots = Boolean(opts) && opts.pilotHulls === true;
+  const fleet = Boolean(opts) && opts.fleetHulls === true;
+  const escort = Boolean(opts) && opts.escortHulls === true;
+  const band = Boolean(opts) && opts.bandFleetHulls === true;
+  if (!pilots && !fleet && !escort && !band) return module.exports;
+  const key = `p${pilots ? 1 : 0}f${fleet ? 1 : 0}e${escort ? 1 : 0}b${band ? 1 : 0}`;
+  if (!withExtraHulls.has(key)) {
+    withExtraHulls.set(key, Object.freeze({ ...module.exports, CIVILIAN_HULLS: Object.freeze([...CIVILIAN_HULLS,
+      ...(pilots ? PILOT_HULLS : []), ...(fleet ? FLEET_HULLS : []), ...(escort ? ESCORT_HULLS : []),
+      ...(band ? BAND_FLEET_HULLS : [])]) }));
   }
-  return withPilotHulls;
+  return withExtraHulls.get(key);
 }
 
 module.exports = {
   CIVILIAN_PROFILE_PREFIX, CIVILIAN_HULLS, CIVILIAN_CORPORATION_ID, CIVILIAN_FACTION_ID, CIVILIAN_LOADOUT_ID,
   CIVILIAN_BEHAVIOR_PROFILE_ID, CIVILIAN_HARDWARE_FAMILY, CIVILIAN_SECURITY_STATUS, civilianProfileId,
-  PILOT_HULLS, civilianDataOf,
+  PILOT_HULLS, FLEET_HULLS, ESCORT_HULLS, BAND_FLEET_HULLS, civilianDataOf,
 };

@@ -24,6 +24,8 @@ function createCorpsService(deps) {
     && typeof deps.activity.isEligible === "function" ? deps.activity : null;
   const compactAt = activity && Number.isSafeInteger(activity.compactAt) && activity.compactAt > 0
     ? activity.compactAt : Infinity;
+  const orgNames = deps.orgNames && typeof deps.orgNames.reserve === "function"
+    && typeof deps.orgNames.release === "function" ? deps.orgNames : null;
 
   const queue = new DeadlineQueue();
   const corps = new Map();
@@ -180,7 +182,8 @@ function createCorpsService(deps) {
       } catch (_err) {
         g = null;
       }
-      if (validName(g) && !nameKeys.has(nameKeyOf(g.name))) return g;
+      if (validName(g) && !nameKeys.has(nameKeyOf(g.name))
+        && (orgNames === null || orgNames.reserve(g.name, corpId) === true)) return g;
     }
     return null;
   }
@@ -384,6 +387,7 @@ function createCorpsService(deps) {
       if (!rec || rec.state !== CORP_STATE.DISSOLVED) continue;
       corps.delete(id);
       nameKeys.delete(nameKeyOf(rec.name));
+      if (orgNames !== null) orgNames.release(id);
     }
     dissolvedQueue = dissolvedQueue.filter((rec) => !gone.has(rec.corpId));
   }
@@ -453,6 +457,25 @@ function createCorpsService(deps) {
     return Object.freeze({ ...rec, members: set ? set.size : 0 });
   }
 
+  function listForAffiliation(afterCorpId, limit) {
+    const ids = [];
+    for (const id of corps.keys()) if (id > afterCorpId) ids.push(id);
+    ids.sort((a, b) => a - b);
+    const page = ids.slice(0, limit);
+    const rows = page.map((id) => affiliationRowOf(corps.get(id)));
+    return { rows, nextAfter: page.length > 0 ? page[page.length - 1] : afterCorpId, done: ids.length <= limit };
+  }
+
+  function affiliationRowOf(rec) {
+    return Object.freeze({ corpId: rec.corpId, name: rec.name,
+      ticker: typeof rec.ticker === "string" ? rec.ticker : null, state: rec.state === CORP_STATE.ACTIVE ? "ACTIVE" : "DISSOLVED", homeSystemId: rec.homeId,
+      regionId: rec.regionId });
+  }
+
+  function affiliationRows() {
+    return [...corps.keys()].sort((a, b) => a - b).map((id) => affiliationRowOf(corps.get(id)));
+  }
+
   function membersOf(corpId) {
     const set = members.get(corpId);
     return set ? Object.freeze([...set].sort((a, b) => a - b)) : Object.freeze([]);
@@ -473,7 +496,7 @@ function createCorpsService(deps) {
   }
 
   return Object.freeze({ load, step, pending, takeDirty, markDirty, expiredIds, forget, profileOf, corp, membersOf,
-    getStatus, approxBytes, removeMember, noteHomeChange,
+    listForAffiliation, affiliationRowOf, affiliationRows, getStatus, approxBytes, removeMember, noteHomeChange,
     dirtyCount: () => dirty.size,
     size: () => corps.size });
 }

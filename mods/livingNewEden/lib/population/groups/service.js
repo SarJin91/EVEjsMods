@@ -57,6 +57,11 @@ function createGroupsService(deps) {
     return rec ? Object.freeze(rec.members.slice()) : null;
   }
 
+  function kindOf(leaderId) {
+    const rec = groups.get(leaderId);
+    return rec ? G_.nameOf(G_.GROUP_KIND_NAMES, rec.kind) : null;
+  }
+
   function detach(memberId, leaderId, now) {
     const rec = groups.get(leaderId);
     if (!rec || pilots.groupOf(memberId) !== leaderId || memberId === leaderId) return false;
@@ -207,7 +212,7 @@ function createGroupsService(deps) {
   }
 
   return Object.freeze({ restore, beginPass, isMember, isLeader, checkLeaderEvent, tryForm, follow, dissolve,
-    membersOf, detach, size: () => groups.size, members: () => memberTotal, getStatus, approxBytes });
+    membersOf, kindOf, detach, size: () => groups.size, members: () => memberTotal, getStatus, approxBytes });
 }
 
 module.exports = { createGroupsService };

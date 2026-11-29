@@ -44,8 +44,10 @@ function planAmbientGroup(group, scene, relationFor, settings, at) {
     return r === null ? NaN : 1;
   };
 
-  const plan = planGroup(safeGroup, { ships, players }, standingOf,
-    { hostileBelowStanding: 0, aggroRangeMeters: s.aggroRangeMeters, groupTtlMs: s.groupTtlMs }, at);
+  const npcs = Array.isArray(sc.npcs) ? sc.npcs : [];
+  const plan = planGroup(safeGroup, { ships, players, npcs }, standingOf,
+    { hostileBelowStanding: 0, aggroRangeMeters: s.aggroRangeMeters, groupTtlMs: s.groupTtlMs,
+      npcPriority: s.npcPriority }, at);
 
   const angry = (characterId) => safeGroup.provoked.has(characterId) || plan.attacks.includes(characterId);
   const perPlayer = players.map((p) => ({ characterId: p.characterId,

@@ -1,11 +1,12 @@
 "use strict";
 
-const { REFUSAL, PER_SHIP_REFUSAL, CARGO_REFUSAL } = require("../core/reasons");
+const { REFUSAL, PER_SHIP_REFUSAL, CARGO_REFUSAL, CARGO_COLLECT_STOP } = require("../core/reasons");
 const { EWAR_KIND } = require("../adapter/ewarAccess");
 
 const VERBS = Object.freeze(["launch", "return", "status", "ui", "hold", "mine", "attack", "salvage", "drones",
   "formation", "board", "store", "cargo", "move"]);
 const HOST_WORD = "host";
+const ALL_WORD = "all";
 const HOLD_TEXT = Object.freeze({ mining: "mining", cargo: "cargo", fleet: "fleet" });
 const CARGO_TEXT = Object.freeze({
   COOLDOWN: "wait a moment before the next move",
@@ -20,6 +21,13 @@ const CARGO_TEXT = Object.freeze({
   NO_ROOM: "no room there",
   QUANTITY_INVALID: "nothing to move",
   MOVE_FAILED: "the server refused the move",
+  NOTHING_TO_COLLECT: "nothing to collect in your bay ships",
+});
+const COLLECT_STOP_TEXT = Object.freeze({
+  HOST_FULL: "your ship is full",
+  LIMIT: "stacks left - run it again",
+  BUDGET: "stacks left - run it again",
+  MOVE_FAILED: "the server refused a move",
 });
 const STORE_TEXT = Object.freeze({
   NONE: "Ship Wing: hauler none - ore of full copies goes to your ship.",
@@ -126,11 +134,13 @@ function matches(ship, filter) {
 }
 
 function formatUsage(trigger, windowOn = false, holdOn = false, mineOn = false, attackOn = false, dronesOn = false,
-  formationOn = false, salvageOn = false, boardOn = false, uiAutoOn = false, storeOn = false, cargoOn = false) {
+  formationOn = false, salvageOn = false, boardOn = false, uiAutoOn = false, storeOn = false, cargoOn = false,
+  collectOn = false) {
   return `Ship Wing: ${trigger} launch [name] | ${trigger} return [name] | ${trigger} status`
     + `${holdOn ? ` | ${trigger} hold [name]` : ""}${mineOn ? ` | ${trigger} mine [name]` : ""}`
     + `${storeOn ? ` | ${trigger} store [name|off]` : ""}`
     + `${cargoOn ? ` | ${trigger} cargo [name] | ${trigger} move <from> to <to|${HOST_WORD}> [type]` : ""}`
+    + `${cargoOn && collectOn ? ` | ${trigger} move ${ALL_WORD} to ${HOST_WORD} [type]` : ""}`
     + `${attackOn ? ` | ${trigger} attack [name]` : ""}${salvageOn ? ` | ${trigger} salvage [name]` : ""}`
     + `${dronesOn ? ` | ${trigger} drones auto|off [name]` : ""}`
     + `${formationOn ? ` | ${trigger} formation [name]` : ""}${boardOn ? ` | ${trigger} board [name]` : ""}`
@@ -243,14 +253,55 @@ function runCargo(core, charId, filter) {
   return formatCargo(view, String(filter || "").trim());
 }
 
-function runMove(core, charId, filter, trigger) {
+const COLLECT_LEFT = Object.freeze(["NO_ROOM", "TYPE_NOT_ALLOWED", "NOT_OWNER", "MOVE_FAILED"]);
+
+function formatCollect(result) {
+  const r = result && typeof result === "object" ? result : {};
+  const ships = Array.isArray(r.ships) ? r.ships : [];
+  const left = r.left && typeof r.left === "object" ? r.left : {};
+  const leftParts = COLLECT_LEFT.filter((code) => !(code === "MOVE_FAILED" && r.stop === "MOVE_FAILED"))
+    .filter((code) => left[code] && Number(left[code].stacks) > 0)
+    .map((code) => `${cargoText(code)} (${left[code].stacks} stacks`
+      + `${Number(left[code].m3) > 0 ? `, ${Math.round(left[code].m3)} m3` : ""})`);
+  const skipped = ships.filter((s) => typeof s.skipped === "string" && s.skipped !== "")
+    .map((s) => `${label(s)} (${refusalText(s.skipped)})`);
+  const stopText = Object.prototype.hasOwnProperty.call(COLLECT_STOP_TEXT, r.stop)
+    ? `${r.stop === "LIMIT" || r.stop === "BUDGET" ? `${Number(r.pendingStacks) || 0} ` : ""}${COLLECT_STOP_TEXT[r.stop]}`
+    : "";
+  const parts = [];
+  if (Number(r.movedStacks) > 0) {
+    const from = ships.filter((s) => Number(s.movedStacks) > 0).length;
+    parts.push(`collected ${r.movedStacks} stacks (${Math.round(Number(r.movedM3) || 0)} m3) from ${from} ships`);
+  } else if (leftParts.length > 0 || stopText !== "") {
+    parts.push("nothing collected");
+  } else {
+    parts.push(`nothing collected (${cargoText(r.reason || "NOTHING_TO_COLLECT")})`);
+  }
+  if (leftParts.length > 0) parts.push(`not moved: ${leftParts.join(", ")}`);
+  if (skipped.length > 0) parts.push(`skipped: ${skipped.join(", ")}`);
+  if (stopText !== "") parts.push(stopText);
+  return `Ship Wing: ${parts.join("; ")}.`;
+}
+
+function runCollect(core, charId, rest, trigger) {
+  if (String(rest[0] || "").toLowerCase() !== HOST_WORD) {
+    return `Ship Wing: ${trigger} move ${ALL_WORD} to ${HOST_WORD} [type] - all goes only to your ship.`;
+  }
+  const type = rest.slice(1).join(" ");
+  return formatCollect(core.collectCargo(charId, { typeText: type || null }));
+}
+
+function runMove(core, charId, filter, trigger, collectOn = false) {
   const words = String(filter || "").trim().split(/\s+/).filter(Boolean);
   const at = words.findIndex((w, i) => i > 0 && w.toLowerCase() === "to");
   const usage = `Ship Wing: ${trigger} move <from> to <to|${HOST_WORD}> [type]`;
   if (at < 1 || at === words.length - 1) return usage;
+  const fromText = words.slice(0, at).join(" ");
+  if (collectOn === true && fromText.toLowerCase() === ALL_WORD) {
+    return runCollect(core, charId, words.slice(at + 1), trigger);
+  }
   const view = core.cargoOf(charId);
   if (!view || view.ok !== true) return `Ship Wing: cargo not moved (${cargoText(view ? view.reason : "DISABLED")}).`;
-  const fromText = words.slice(0, at).join(" ");
   let from = cargoShip(view, fromText);
   if (!from) return `Ship Wing: no ship matching "${fromText}" (your ship or its bay).`;
   if (Number(from.truncated) > 0) {
@@ -493,8 +544,9 @@ function createChatChannel(deps) {
   const storeOn = deps.core.cargoStoreOn === true && typeof deps.core.setCargoStore === "function";
   const cargoOn = deps.core.cargoOn === true && typeof deps.core.cargoOf === "function"
     && typeof deps.core.moveCargo === "function";
+  const collectOn = cargoOn && deps.core.collectOn === true && typeof deps.core.collectCargo === "function";
   const usage = () => formatUsage(trigger, windowOn, holdOn, mineOn, attackOn, dronesOn, formationOn, salvageOn,
-    boardOn, uiAutoOn, storeOn, cargoOn);
+    boardOn, uiAutoOn, storeOn, cargoOn, collectOn);
   let seq = 0;
   return {
     match: (text) => parse(text, trigger) !== null,
@@ -525,7 +577,7 @@ function createChatChannel(deps) {
       if (cmd.verb === "formation") return runFormation(deps.core, charId, cmd.filter);
       if (cmd.verb === "store") return storeOn ? runStore(deps.core, charId, cmd.filter) : usage();
       if (cmd.verb === "cargo") return cargoOn ? runCargo(deps.core, charId, cmd.filter) : usage();
-      if (cmd.verb === "move") return cargoOn ? runMove(deps.core, charId, cmd.filter, trigger) : usage();
+      if (cmd.verb === "move") return cargoOn ? runMove(deps.core, charId, cmd.filter, trigger, collectOn) : usage();
       if (cmd.verb === "board") {
         return boardOn ? runBoard(deps.board, deps.core, session, charId, cmd.filter) : BOARD_OFF_TEXT;
       }
@@ -537,9 +589,12 @@ function createChatChannel(deps) {
 
 const MISSING_TEXT = REFUSAL.filter((code) => !Object.prototype.hasOwnProperty.call(REFUSAL_TEXT, code));
 const MISSING_CARGO_TEXT = CARGO_REFUSAL.filter((code) => cargoText(code) === code);
+const MISSING_COLLECT_STOP_TEXT = CARGO_COLLECT_STOP
+  .filter((code) => !Object.prototype.hasOwnProperty.call(COLLECT_STOP_TEXT, code));
 
 module.exports = {
   VERBS, REFUSAL_TEXT, STATE_TEXT, TASK_TEXT, PER_SHIP, WINDOW_TEXT, UI_AUTO_TEXT, MISSING_TEXT, CARGO_TEXT,
-  MISSING_CARGO_TEXT, parse, refusalText, cargoText, formatUsage, formatOutcome, formatStatus, formatCargo,
+  MISSING_CARGO_TEXT, COLLECT_STOP_TEXT, MISSING_COLLECT_STOP_TEXT, parse, refusalText, cargoText, formatUsage,
+  formatOutcome, formatStatus, formatCargo, formatCollect,
   createChatChannel,
 };

@@ -21,6 +21,7 @@ function createDockGateHook(deps) {
   const throwUserError = deps && deps.throwUserError;
   const decide = deps && deps.decide;
   const stationFactionOf = deps && typeof deps.stationFactionOf === "function" ? deps.stationFactionOf : null;
+  const stationCorporation = Boolean(deps && deps.stationCorporation === true);
   const logger = deps && deps.logger && typeof deps.logger.log === "function" ? deps.logger : null;
   const nowMs = deps && typeof deps.nowMs === "function" ? deps.nowMs : () => Date.now();
   let installed = false;
@@ -68,8 +69,12 @@ function createDockGateHook(deps) {
     const shipId = toPositiveInt(space && space.shipID);
     const item = shipId ? itemStore.findItemById(shipId) : null;
     const typeId = toPositiveInt(item && item.typeID) || toPositiveInt(session && session.shipTypeID);
-    return decide({ characterId, stationId, systemId: toPositiveInt(station.solarSystemID),
-      isCapsule: itemStore.isCapsuleTypeID(typeId) === true, stationFactionId: stationFactionIdOf(stationId) });
+    const q = { characterId, stationId, systemId: toPositiveInt(station.solarSystemID),
+      isCapsule: itemStore.isCapsuleTypeID(typeId) === true, stationFactionId: stationFactionIdOf(stationId) };
+    if (stationCorporation) {
+      q.stationCorporationId = toPositiveInt(station.corporationID) || toPositiveInt(station.ownerID) || null;
+    }
+    return decide(q);
   }
 
   function stationFactionIdOf(stationId) {

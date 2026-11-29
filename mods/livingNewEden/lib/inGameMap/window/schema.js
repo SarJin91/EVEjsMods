@@ -16,7 +16,8 @@ const COUNTER_NAMES = Object.freeze(["reports", "reportSuppressed", "probesSent"
   "mapReads", "mapRateLimited", "mapBusy", "mapRefused", "mapUnchanged", "mapStaticSent", "mapStateSent",
   "mapCacheHits", "mapStaleSources", "mapTruncSys", "mapTruncMk",
   "opens", "openNoSession", "openFallbackLink",
-  "mapCorpMarkReads", "mapCorpMarkHits", "mapCorpMarkRefused"]);
+  "mapCorpMarkReads", "mapCorpMarkHits", "mapCorpMarkRefused",
+  "wantedReads", "wantedUnchanged", "wantedRefused", "mapBountyMerged", "mapBountyRefused"]);
 const SCOPES = Object.freeze(["here", "region", "galaxy"]);
 const NOTIFY_OPEN = "OnLneMapOpen";
 const PART_MAP = "map";

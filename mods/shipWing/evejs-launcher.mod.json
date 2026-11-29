@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "shipWing",
   "displayName": "Ship Wing",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Launch copies of the fitted ships in your current ship's Ship Maintenance Bay (any hull) as a wing that follows you. Type !wing launch, !wing return or !wing status in Local. The real ship stays locked in the bay while its copy is out. Copies can also mine and fight NPCs (each feature has its own flag, off by default). A destroyed copy is settled: the real ship is removed and leaves a wreck and a killmail. TEST BUILD: do not turn it on for players yet (read the README). Off by default.",
   "kind": "loader",
   "supportedBackends": [
@@ -72,6 +72,32 @@
         "file": "settings",
         "key": [
           "controlRangeMeters"
+        ]
+      },
+      {
+        "id": "cargoPanelEnabled",
+        "label": "Cargo panel",
+        "description": "The holds of your ship and of the ships in its Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] and the Cargo panel of the wing window. EVEJS_SHIPWING_CARGO_PANEL_ENABLED in the mod's .env file or in the environment overrides this setting. Default: off.",
+        "group": "Ship Wing",
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "cargoPanelEnabled"
+        ]
+      },
+      {
+        "id": "cargoCollectAllEnabled",
+        "label": "Collect all bay cargo",
+        "description": "The Collect button of the Cargo panel and !wing move all to host [type]: the cargo of every ship in the bay goes to your ship. Needs the Cargo panel (cargoPanelEnabled). EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED in the mod's .env file or in the environment overrides this setting. Default: off.",
+        "group": "Ship Wing",
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "cargoCollectAllEnabled"
         ]
       }
     ]

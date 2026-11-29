@@ -35,6 +35,10 @@ const SCHEMA = Object.freeze([
   row("guardMaxScannedIds", "int", 4096, { min: 1, max: 100000 }),
   row("guardErrorLogIntervalMs", "int", 60000, { min: 1000, max: 3600000 }),
   row("telemetryIntervalMs", "int", 600000, { min: 10000, max: 86400000 }),
+  row("perfStatsEnabled", "bool", false),
+  row("perfSampleWindow", "int", 512, { min: 32, max: 8192 }),
+  row("perfSlowMs", "int", 200, { min: 10, max: 60000 }),
+  row("perfSlowLogMinIntervalMs", "int", 10000, { min: 0, max: 3600000 }),
   row("chatTrigger", "trigger", "!wing"),
   row("clientWindowEnabled", "bool", false),
   row("clientWindowStateMinIntervalMs", "int", 1000, { min: 100, max: 60000 }),
@@ -93,6 +97,14 @@ const SCHEMA = Object.freeze([
   row("cargoMoveMinIntervalMs", "int", 1000, { min: 0, max: 60000 }),
   row("cargoMoveMaxItems", "int", 20, { min: 1, max: 100 }),
   row("cargoListMaxRows", "int", 60, { min: 5, max: 500 }),
+  row("cargoListCacheMaxAgeMs", "int", 0, { min: 0, max: 60000 }),
+  row("cargoCapacityCacheMs", "int", 0, { min: 0, max: 600000 }),
+  row("cargoCacheMaxEntries", "int", 64, { min: 1, max: 4096 }),
+  row("cargoCollectAllEnabled", "bool", false),
+  row("cargoCollectMaxMoves", "int", 50, { min: 1, max: 500 }),
+  row("cargoCollectMinIntervalMs", "int", 5000, { min: 0, max: 600000 }),
+  row("cargoCollectBudgetMs", "int", 20, { min: 1, max: 1000 }),
+  row("cargoCollectConfirmMs", "int", 4000, { min: 0, max: 30000 }),
   row("combatEnabled", "bool", false),
   row("combatAssistOnLaunch", "bool", true),
   row("combatDefendWhenAttacked", "bool", true),
@@ -178,7 +190,15 @@ const SCHEMA = Object.freeze([
   row("formationRelaunchEnabled", "bool", true),
   row("formationRelaunchTimeoutMs", "int", 120000, { min: 10000, max: 600000 }),
   row("formationRelaunchPerTick", "int", 4, { min: 1, max: 20 }),
+  row("wingWarpEnabled", "bool", true),
+  row("wingWarpJoinRangeMeters", "int", 20000, { min: 1000, max: 250000 }),
+  row("wingWarpSpeedMode", "enum", "host", { values: Object.freeze(["host", "own"]) }),
+  row("wingWarpCatchUpMs", "int", 2000, { min: 0, max: 30000 }),
+  row("wingWarpStartTimeoutMs", "int", 5000, { min: 1000, max: 60000 }),
+  row("wingWarpMaxMs", "int", 300000, { min: 30000, max: 1800000 }),
+  row("wingWarpOrdersPerTick", "int", 8, { min: 1, max: 100 }),
   row("salvageEnabled", "bool", false),
+  row("salvageAchievementMode", "enum", "deferred", { values: Object.freeze(["deferred", "off", "vendor"]) }),
   row("salvageSearchRangeMeters", "int", 15000, { min: 1000, max: 100000 }),
   row("salvageLeashMarginMeters", "int", 2500, { min: 500, max: 20000 }),
   row("salvageSeekRetryMs", "int", 10000, { min: 1000, max: 600000 }),
@@ -376,8 +396,11 @@ function resolveConfig(input) {
   }
   for (const key of ["miningEnabled", "commandMirrorEnabled", "combatEnabled", "activeModulesEnabled",
     "safeLogoffAbortOnOrder", "safeLogoffBlockWhileDeployed", "burstEnabled", "dronesEnabled", "npcAggroEnabled",
-    "salvageEnabled", "cargoPanelEnabled"]) {
+    "salvageEnabled", "cargoPanelEnabled", "cargoCollectAllEnabled"]) {
     if (values[key] === true && values.enabled !== true) warnings.push(`${key} has no effect while enabled is off`);
+  }
+  if (values.cargoCollectAllEnabled === true && values.cargoPanelEnabled !== true) {
+    warnings.push("cargoCollectAllEnabled has no effect while cargoPanelEnabled is off");
   }
   if (values.formationEnabled === true && values.enabled !== true && sources.formationEnabled !== "default") {
     warnings.push("formationEnabled has no effect while enabled is off");
@@ -385,6 +408,10 @@ function resolveConfig(input) {
   if (values.formationRelaunchEnabled === true && values.formationEnabled !== true
     && sources.formationRelaunchEnabled !== "default") {
     warnings.push("formationRelaunchEnabled has no effect while formationEnabled is off");
+  }
+  if (values.wingWarpJoinRangeMeters > values.controlRangeMeters) {
+    warnings.push(`wingWarpJoinRangeMeters (${values.wingWarpJoinRangeMeters}) above controlRangeMeters `
+      + `(${values.controlRangeMeters}) has no effect beyond the control range`);
   }
   if (values.formationEnabled === true && values.formationMaxDistanceMeters >= values.controlRangeMeters) {
     warnings.push(`formationMaxDistanceMeters (${values.formationMaxDistanceMeters}) is not below controlRangeMeters `

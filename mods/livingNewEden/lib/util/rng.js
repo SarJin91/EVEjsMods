@@ -127,6 +127,7 @@ module.exports = {
   stableHash32,
   deterministicUnit,
   deriveSeed,
+  fmix32,
   createRng,
   rngFromState,
   createStreams,

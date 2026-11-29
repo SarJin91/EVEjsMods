@@ -205,7 +205,10 @@ const COUNTER_NAMES = Object.freeze(["passes", "deferrals", "passTruncated", "pa
   "whRaidBadBands",
   "whContractPlanned", "whContractSkipLimit", "whContractSkipNoStation", "whContractSkipNoIdentity",
   "whContractSkipNoFacts", "whContractSkipChance", "whContractSkipNoGoods", "whContractSkipSmallLot",
-  "ctGasFactsMissing"]);
+  "ctGasFactsMissing",
+  "registry.written", "registry.deferred", "registry.unknown", "registry.fallback", "registry.refused",
+  "registry.detached", "registry.pendingOverflow", "registry.nameTaken", "registry.unknownCeo",
+  "registry.reconcileRetry", "registry.nameTakenFailed"]);
 const GAUGE_OPEN = "freeCorps.open";
 const GAUGE_FOUNDING = "freeCorps.founding";
 const GAUGE_OPEN_VENTURES = "freeCorps.openVentures";
@@ -228,7 +231,7 @@ const HISTOGRAM_NAMES = Object.freeze([HISTOGRAM_PASS_MS, HISTOGRAM_CHATTER_READ
   HISTOGRAM_KILLMAIL_CALL_MS, HISTOGRAM_CONTRACT_ISSUE_MS, HISTOGRAM_JOIN_CALL_MS, HISTOGRAM_STRUCTURE_CALL_MS]);
 
 const FACADE_METHODS = Object.freeze(["runPassNow", "getStatus", "stop", "residentsFor", "listMapMarks",
-  "chatterSpeakers", "ventureNews"]);
+  "chatterSpeakers", "ventureNews", "corpHomes"]);
 const SERVICE_STATE = Object.freeze({ STARTING: "starting", RUNNING: "running", STOPPED: "stopped" });
 const WORK_CLASS = "MAINTENANCE";
 

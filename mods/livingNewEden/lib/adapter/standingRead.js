@@ -47,4 +47,29 @@ function readCharacterStandingFrom(characterState, standingRuntime, characterId,
   return { ok: true, found: true, standing };
 }
 
-module.exports = { readCharacterStandingFrom };
+function readOwnerFactsFrom(standingRuntime, ownerId, corporationState) {
+  if (!Number.isSafeInteger(ownerId) || ownerId <= 0) {
+    return { ok: false, reason: "STANDING_READ_INVALID", detail: "ownerId" };
+  }
+  if (!standingRuntime || typeof standingRuntime.isNpcOwner !== "function") {
+    return { ok: false, reason: "SEAM_UNAVAILABLE", detail: "isNpcOwner_missing" };
+  }
+  if (!corporationState || typeof corporationState.isNpcCorporationID !== "function") {
+    return { ok: false, reason: "SEAM_UNAVAILABLE", detail: "isNpcCorporationID_missing" };
+  }
+  try {
+    // isNpcOwner is true for any known owner (player corps, alliances, factions), so the NPC corp range decides.
+    const npcOwner = corporationState.isNpcCorporationID(ownerId) === true
+      && standingRuntime.isNpcOwner(ownerId) === true;
+    let factionId = null;
+    if (npcOwner && typeof standingRuntime.getOwnerFactionID === "function") {
+      const f = Number(standingRuntime.getOwnerFactionID(ownerId));
+      factionId = Number.isSafeInteger(f) && f > 0 ? f : null;
+    }
+    return { ok: true, npcOwner, factionId };
+  } catch (err) {
+    return { ok: false, reason: "STANDING_READ_THREW", detail: String((err && err.message) || err) };
+  }
+}
+
+module.exports = { readCharacterStandingFrom, readOwnerFactsFrom };

@@ -570,7 +570,7 @@ module.exports = ({ test }) => {
     assert.ok(consumersOf("space/runtime", "scenes").includes(MAT));
     assert.deepStrictEqual(consumersOf("space/runtime", "isSolarSystemSceneLoaded"),
       ["salvageAnomaly", MAT, "sentries", "sentryFaction", "ambientRats", "heavyEvents", "highsecTraffic",
-        "shipAiWing", "officerSpawns", "bounty", "trigBridge", "situations", "fameConcord"]);
+        "shipAiWing", "officerSpawns", "bounty", "trigBridge", "situations", "fameConcord", "corpGrudgeAggro"]);
     for (const [p, name] of [["space/runtime", "ensureScene"], ["space/runtime", "warpDynamicEntityToPoint"],
       ["space/npc/npcService", "spawnNpcGroupInSystem"],
       ["space/npc/npcService", "noteNpcIncomingAggression"],

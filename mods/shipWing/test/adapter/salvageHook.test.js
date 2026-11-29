@@ -44,7 +44,7 @@ function setup(opts = {}) {
     twinTaskContext: (e) => (e && e.itemID === TWIN ? { task: opts.task || "SALVAGE",
       salvage: { hostShipId: opts.noHost ? 0 : HOST } } : null),
   };
-  const hook = createSalvageHook({ salvagerRuntime, wing,
+  const hook = createSalvageHook({ salvagerRuntime, wing, credit: opts.credit,
     deps: { buildRuntimeShipItemFromEntity: (e) => ({ itemID: e.itemID, typeID: e.typeID, tag: "twinHull" }) } });
   return { calls, salvagerRuntime, twin, hook };
 }
@@ -229,5 +229,49 @@ module.exports = ({ test }) => {
     wrapBoundaryExports(snapshot, () => { throw new Error("boom"); });
     assert.strictEqual(snapshot[BOUNDARY_EXPORT]({}, {}, null, {}, 1), "vendor");
     assert.strictEqual(calls, 1);
+  });
+
+  test("SH-C1 a twin cycle with a salvage credit: onWreckSalvaged is the credit wrapper (the vendor callback gets "
+    + "characterID 0), host callbacks and the owner stay, the cycle result object is returned as is; a non-twin "
+    + "cycle still passes its args 1:1", () => {
+    const { createSalvageCredit } = require("../../lib/adapter/salvageCredit");
+    const records = [];
+    const credit = createSalvageCredit({ mode: "deferred", deps: { salvagingMethodId: "m",
+      buildLocationValues: () => ({}),
+      recordContribution: (...a) => { records.push(a); return { success: true }; } } });
+    const wraps = [];
+    const spy = { wrap: (cb) => { wraps.push(cb); return credit.wrap(cb); } };
+    const { calls, salvagerRuntime, twin, hook } = setup({ credit: spy });
+    const loot = { success: true, data: { targetID: WRECK, salvaged: true, rewards: [{ itemType: 25590 }] } };
+    const seenArgs = [];
+    salvagerRuntime.executeSalvagerCycle = (args) => {
+      seenArgs.push(args);
+      const resolve = args.callbacks.resolveCharacterID;
+      args.callbacks.onWreckSalvaged({ characterID: typeof resolve === "function" ? resolve(args.entity) : OWNER,
+        targetID: WRECK, sourceEntity: args.entity });
+      return loot;
+    };
+    hook.install();
+    const host = { itemID: HOST, kind: "ship", characterID: OWNER };
+    const vendorSeen = [];
+    const callbacks = { ...vendorCallbacks([]), onWreckSalvaged: (e) => vendorSeen.push(e) };
+    const out = salvagerRuntime.executeSalvagerCycle({ scene: sceneWith([twin, host]), entity: twin,
+      effectState: { targetID: WRECK }, nowMs: 5, callbacks });
+    assert.strictEqual(out, loot, "loot and wreck result unchanged");
+    assert.deepStrictEqual(wraps, [callbacks]);
+    const cb = seenArgs[0].callbacks;
+    assert.strictEqual(cb.resolveCharacterID(twin), OWNER);
+    assert.deepStrictEqual(cb.getEntityRuntimeShipItem(twin), { itemID: HOST, of: "host" });
+    assert.notStrictEqual(cb.onWreckSalvaged, callbacks.onWreckSalvaged);
+    assert.deepStrictEqual(vendorSeen.map((e) => e.characterID), [0]);
+    assert.deepStrictEqual(records.map((r) => [r[0], r[2].deferSave]), [[OWNER, true]]);
+    const other = { itemID: OTHER, kind: "ship", characterID: OWNER };
+    const plain = { scene: sceneWith([]), entity: other, effectState: {}, callbacks };
+    salvagerRuntime.executeSalvagerCycle(plain);
+    assert.strictEqual(seenArgs[1], plain, "the player's own cycle: the same args object");
+    assert.strictEqual(wraps.length, 1);
+    assert.deepStrictEqual(vendorSeen.map((e) => e.characterID), [0, OWNER], "the player's credit is the vendor's");
+    assert.strictEqual(records.length, 1);
+    assert.strictEqual(calls.length, 0);
   });
 };

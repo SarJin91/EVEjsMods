@@ -213,6 +213,7 @@ module.exports = ({ test }) => {
       try {
         const env = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_GAMESTORE_OWNER_ROLE: "world", EVEJS_DATA_ROOT: dir,
           EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED: windowOn ? "1" : "0",
+          EVEJS_SHIPWING_WING_WARP_ENABLED: windowOn ? "1" : "0",
           EVEJS_SHIPWING_CLIENT_WINDOW_HANDSHAKE_HASHES: FAKE_HANDSHAKE_HASH };
         const fixture = bootstrapFixture([]);
         const moduleApi = fakeModuleApi({ [BOOTSTRAP]: fixture.exports });
@@ -232,14 +233,16 @@ module.exports = ({ test }) => {
           assert.ok(ready.endsWith("clientWindow=hook:HOOKED service:probe_clientWindow_unavailable "
             + "tasks=probe_tasks_unavailable twinControl=probe_twinControl_unavailable mining=off combat=off "
             + "mirror=off active=off safeLogoff=off logi=off prop=off weapons=off burst=off drones=off aggro=off "
-            + "autoTarget=off droneMining=off formation=probe_formation_unavailable salvage=off board=off boardOrphan=off"), ready);
+            + "autoTarget=off droneMining=off formation=probe_formation_unavailable salvage=off board=off boardOrphan=off "
+            + "wingWarp=live_unavailable"), ready);
           assert.strictEqual(globalObj[DELIVERY_KEY].isReady(), false, "no service -> no client code");
           assert.ok(logger.lines.includes("client window NOT installed - probe_clientWindow_unavailable"),
             logger.lines.join("\n"));
         } else {
           assert.ok(ready.endsWith("clientWindow=off tasks=probe_tasks_unavailable "
             + "twinControl=probe_twinControl_unavailable mining=off combat=off mirror=off active=off safeLogoff=off "
-            + "logi=off prop=off weapons=off burst=off drones=off aggro=off autoTarget=off droneMining=off formation=probe_formation_unavailable salvage=off board=off boardOrphan=off"),
+            + "logi=off prop=off weapons=off burst=off drones=off aggro=off autoTarget=off droneMining=off formation=probe_formation_unavailable salvage=off board=off boardOrphan=off "
+            + "wingWarp=off"),
           ready);
           assert.ok(!logger.lines.some((l) => l.startsWith("safe logoff")), "both flags off: no hook, no line");
           assert.strictEqual(result.ctx.safeLogoffHook, null);
@@ -373,7 +376,8 @@ module.exports = ({ test }) => {
         + "active=probe_active_twinControl_unavailable safeLogoff=probe_safeLogoff_unavailable "
         + "logi=probe_active_twinControl_unavailable prop=probe_active_twinControl_unavailable "
         + "weapons=probe_combat_unavailable burst=probe_burst_unavailable drones=probe_drones_unavailable aggro=off "
-        + "autoTarget=off droneMining=off formation=probe_formation_unavailable salvage=off board=off boardOrphan=off"), ready);
+        + "autoTarget=off droneMining=off formation=probe_formation_unavailable salvage=off board=off boardOrphan=off "
+        + "wingWarp=live_unavailable"), ready);
       assert.ok(logger.lines.includes("copy drones NOT available - probe_drones_unavailable; twins launch no drones"),
         lines);
       assert.strictEqual(result.ctx.drones, null);
@@ -603,7 +607,8 @@ module.exports = ({ test }) => {
         await new Promise((resolve) => setImmediate(resolve));
         const ready = logger.lines.find((l) => l.startsWith("ready v")) || "";
         assert.ok(ready.endsWith(`burst=off drones=off aggro=${flag ? "probe_npcAggro_unavailable" : "off"} `
-          + "autoTarget=off droneMining=off formation=probe_formation_unavailable salvage=off board=off boardOrphan=off"), ready);
+          + "autoTarget=off droneMining=off formation=probe_formation_unavailable salvage=off board=off boardOrphan=off "
+          + "wingWarp=live_unavailable"), ready);
         assert.strictEqual(logger.lines.includes("npc aggro NOT available - probe_npcAggro_unavailable; NPCs ignore "
           + "twins"), flag, logger.lines.join("\n"));
         assert.ok(ready.includes(" tasks=probe_tasks_unavailable "), "the rest as without the flag");
@@ -628,8 +633,8 @@ module.exports = ({ test }) => {
       await moduleApi._load(BOOTSTRAP, INDEX).bootWorld({});
       await new Promise((resolve) => setImmediate(resolve));
       const ready = logger.lines.find((l) => l.startsWith("ready v")) || "";
-      assert.ok(ready.endsWith(" formation=probe_formation_unavailable salvage=probe_tasks_unavailable board=off boardOrphan=off"),
-        ready);
+      assert.ok(ready.endsWith(" formation=probe_formation_unavailable salvage=probe_tasks_unavailable board=off boardOrphan=off "
+        + "wingWarp=live_unavailable"), ready);
       assert.ok(logger.lines.includes("salvage engine NOT created - probe_tasks_unavailable; salvage off"),
         logger.lines.join("\n"));
       assert.ok(logger.lines.includes("twin control NOT available - probe_twinControl_unavailable; salvage off"),
@@ -772,14 +777,14 @@ module.exports = ({ test }) => {
     };
     const off = await run(false);
     assert.deepStrictEqual([off.handler[GUARDED], off.handler[BOARD_HOOKED]], [true, undefined]);
-    assert.ok(off.ready.endsWith(" board=off boardOrphan=off"), off.ready);
+    assert.ok(off.ready.endsWith(" board=off boardOrphan=off wingWarp=no_goto"), off.ready);
     const on = await run(true);
     assert.deepStrictEqual([on.handler[GUARDED], on.handler[BOARD_HOOKED], on.handler.name],
       [true, true, "shipWingGuard"], "the guard outside, the board mark copied from the wrap inside");
-    assert.ok(on.ready.endsWith(" board=ok boardOrphan=off"), on.ready);
+    assert.ok(on.ready.endsWith(" board=ok boardOrphan=off wingWarp=no_goto"), on.ready);
     assert.strictEqual(on.handler.call(new (class {})(), [1], {}, null), "vendor", "the chain ends at the vendor");
-    assert.ok((await run(true, true)).ready.endsWith(" board=ok boardOrphan=ok"));
-    assert.ok((await run(false, true)).ready.endsWith(" board=off boardOrphan=off"));
+    assert.ok((await run(true, true)).ready.endsWith(" board=ok boardOrphan=ok wingWarp=no_goto"));
+    assert.ok((await run(false, true)).ready.endsWith(" board=off boardOrphan=off wingWarp=no_goto"));
   });
 
   test("ET5 ewarEnabled off -> the ready line as before, no `ewar` sidecar, the plan "
@@ -835,16 +840,16 @@ module.exports = ({ test }) => {
       }
     };
     const off = await run(false);
-    assert.ok(off.ready.endsWith(" board=off boardOrphan=off"), off.ready);
+    assert.ok(off.ready.endsWith(" board=off boardOrphan=off wingWarp=live_unavailable"), off.ready);
     assert.ok(!off.ready.includes("ewar="), off.ready);
     assert.deepStrictEqual([off.sidecars, "ewarFamilyOf" in off.activeInput, off.activeInput.config.ewarEnabled],
       [["active"], false, false]);
     const on = await run(true);
-    assert.ok(on.ready.endsWith(" board=off boardOrphan=off ewar=ok"), on.ready);
+    assert.ok(on.ready.endsWith(" board=off boardOrphan=off ewar=ok wingWarp=live_unavailable"), on.ready);
     assert.deepStrictEqual([on.sidecars, typeof on.activeInput.ewarFamilyOf, on.activeInput.config.ewarEnabled],
       [["active", "ewar"], "function", true]);
     const drift = await run(true, false);
-    assert.ok(drift.ready.endsWith(" ewar=probe_ewar_unavailable"), drift.ready);
+    assert.ok(drift.ready.endsWith(" ewar=probe_ewar_unavailable wingWarp=live_unavailable"), drift.ready);
     assert.ok(drift.lines.includes("EWAR NOT available - probe_ewar_unavailable; twins use no EWAR"),
       drift.lines.join("\n"));
     assert.deepStrictEqual([drift.sidecars, "ewarFamilyOf" in drift.activeInput], [["active"], false]);

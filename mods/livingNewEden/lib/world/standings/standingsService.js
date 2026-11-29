@@ -9,7 +9,9 @@ const COUNTER_NAMES = Object.freeze(["killsSeen", "granted", "debounced", "daily
   "txFailed", "invalidPayload", "staleKill", "navyCharged", "navyDebounced", "pirateSideGranted",
   "pirateSideDebounced", "pirateSideNoBeneficiary", "pirateSideNoRow", "pirateSideDailyCap", "pirateApplied",
   "convoyCharged", "convoyDebounced",
-  "pirateKillCharged", "pirateKillDebounced"]);
+  "pirateKillCharged", "pirateKillDebounced",
+  "corpGrudgeGranted", "corpGrudgeDebounced", "corpGrudgeDailyCap", "corpGrudgeNotNpcOwner", "corpGrudgeFactsFailed",
+  "corpGrudgeSpilled"]);
 const PARAM_KEYS = Object.freeze(["rawChangePerGrant", "debounceWindowMs", "maxGrantsPerCharacterDay",
   "maxGrantsPerPass", "grantMaxAgeMs", "navyPenaltyEnabled", "navyAttackRaw", "navyKillRaw", "navyAttackWindowMs",
   "pirateSideEnabled", "pirateSideRawChangePerGrant", "convoyPenaltyEnabled", "convoyAttackRaw", "convoyKillRaw",
@@ -34,6 +36,18 @@ class Rollback extends Error {
   }
 }
 
+function corpParamsOf(config) {
+  const c = (config && config.corpMemory) || {};
+  const maxRows = config && config.persistence ? config.persistence.maxRowsPerTransaction : undefined;
+  const cap = Number.isSafeInteger(c.standingMaxPerCorpDay) && c.standingMaxPerCorpDay > 0
+    ? c.standingMaxPerCorpDay : 0;
+  return Object.freeze({ enabled: c.enabled === true && c.standingEnabled === true,
+    rawPerKill: c.standingRawPerKill, waryMultiplier: c.standingWaryMultiplier,
+    hostileMultiplier: c.standingHostileMultiplier, vendettaMultiplier: c.standingVendettaMultiplier,
+    factionSpillRaw: c.standingFactionSpillRaw,
+    maxPerCorpDay: Number.isSafeInteger(maxRows) && maxRows > 0 ? Math.min(cap, maxRows) : cap });
+}
+
 function createStandingsService(deps) {
   const { store, journal, repository, scheduler, adapter, clock, config, pirateIds, data } = deps;
   const graph = deps.graph || null;
@@ -42,6 +56,7 @@ function createStandingsService(deps) {
   const nowMs = typeof deps.nowMs === "function" ? deps.nowMs : () => performance.now();
   const params = Object.freeze(Object.fromEntries(PARAM_KEYS.map((k) => [k, config.standings[k]])));
   const rules = Object.freeze({ pirateIds, data, params });
+  const corpParams = corpParamsOf(config);
   const counters = Object.fromEntries(COUNTER_NAMES.map((n) => [n, 0]));
   let stopped = false;
   let seq = 0;
@@ -353,6 +368,91 @@ function createStandingsService(deps) {
     }
   }
 
+  function ownerFactsOf(ownerId) {
+    if (!adapter || typeof adapter.readOwnerFacts !== "function") {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: "readOwnerFacts" };
+    }
+    const r = adapter.readOwnerFacts(ownerId);
+    return r && r.ok === true ? r : { ok: false, reason: (r && r.reason) || "OWNER_FACTS_FAILED",
+      ...(r && r.detail ? { detail: r.detail } : {}) };
+  }
+
+  function corpGrudgeInTx(tx, kill, plan) {
+    const seen = journal.findByKey(tx, plan.key);
+    if (!seen.ok) throw new Rollback(seen.reason);
+    if (seen.found) return "DEBOUNCED";
+    const cap = corpParams.maxPerCorpDay;
+    if (cap > 0) {
+      const c = journal.countKeyRange(tx, plan.capPrefix, S.dayRangeEnd(plan.capPrefix), cap);
+      if (!c.ok) throw new Rollback(c.detail ? `${c.reason}:${c.detail}` : c.reason);
+      if (c.count >= cap) return "DAILY_CAP";
+    }
+    const p = { kind: S.REASON_CORP_GRUDGE, characterId: kill.characterId, systemId: kill.systemId, atMs: kill.atMs,
+      ...(S.isId(kill.victimId) ? { victimId: kill.victimId } : {}) };
+    const main = chargeInTx(tx, { ...p, factionId: kill.ownerId }, plan);
+    if (main !== "CHARGED") return main;
+    if (plan.spill && chargeInTx(tx, { ...p, factionId: plan.spill.factionId }, plan.spill) === "CHARGED") {
+      return "GRANTED_SPILL";
+    }
+    return "GRANTED";
+  }
+
+  function onCorpGrudge(kill) {
+    try {
+      if (stopped) return { ok: false, reason: "STANDINGS_STOPPED" };
+      if (corpParams.enabled !== true) return { ok: true, outcome: "OFF" };
+      if (!kill || !S.isId(kill.characterId) || !S.isId(kill.ownerId) || !S.isId(kill.systemId)
+        || !S.isTime(kill.atMs)) {
+        bump("invalidKill");
+        return { ok: true, outcome: "INVALID" };
+      }
+      if (kill.ownerKind !== "npc_corp") {
+        bump("corpGrudgeNotNpcOwner");
+        return { ok: true, outcome: "NOT_NPC_OWNER" };
+      }
+      if (clock.now() - kill.atMs > S.STALE_KILL_MS) {
+        bump("staleKill");
+        return { ok: true, outcome: "STALE_KILL" };
+      }
+      const facts = ownerFactsOf(kill.ownerId);
+      if (!facts.ok) {
+        bump("corpGrudgeFactsFailed");
+        refuse("standings.corpGrudge", facts.detail ? `${facts.reason}:${facts.detail}` : facts.reason);
+        return { ok: false, reason: "OWNER_FACTS_UNAVAILABLE", detail: facts.reason };
+      }
+      const plan = R.planCorpGrudge(kill, facts, corpParams);
+      if (!plan.ok) {
+        bump(plan.reason === "NOT_NPC_OWNER" ? "corpGrudgeNotNpcOwner" : "invalidKill");
+        return { ok: true, outcome: plan.reason === "NOT_NPC_OWNER" ? plan.reason : "INVALID" };
+      }
+      let result;
+      try {
+        result = store.transaction("standings.corpGrudge", (tx) => corpGrudgeInTx(tx, kill, plan));
+      } catch (err) {
+        if (!(err instanceof Rollback)) throw err;
+        result = { ok: false, reason: messageOf(err) };
+      }
+      if (!result || !result.ok || typeof result.value !== "string") {
+        bump("txFailed");
+        const reason = (result && result.reason) || "TX_FAILED";
+        refuse("standings.corpGrudge", reason);
+        return { ok: false, reason: "STANDINGS_TX_FAILED", detail: reason };
+      }
+      const v = result.value;
+      if (v === "DEBOUNCED") bump("corpGrudgeDebounced");
+      else if (v === "DAILY_CAP") bump("corpGrudgeDailyCap");
+      else bump("corpGrudgeGranted");
+      if (v === "GRANTED_SPILL") bump("corpGrudgeSpilled");
+      const outcome = v === "GRANTED_SPILL" ? "GRANTED" : v;
+      return { ok: true, outcome, ...(outcome === "GRANTED" ? { key: plan.key, rawChange: plan.rawChange,
+        spilled: v === "GRANTED_SPILL" } : {}) };
+    } catch (err) {
+      bump("txFailed");
+      refuse("standings.onCorpGrudge", messageOf(err));
+      return { ok: false, reason: "STANDINGS_FAILED", detail: messageOf(err) };
+    }
+  }
+
   const markFailed = (journalId, detail) => (tx) => journal.markFailed(tx, journalId, detail);
 
   function handler(ev, hctx) {
@@ -379,9 +479,10 @@ function createStandingsService(deps) {
       const slot = (S.parseGrantKey(key) || {}).slot;
       const convoy = navy && S.isConvoySlot(slot);
       const pirateKill = navy && S.isPirateKillSlot(slot);
+      const corpGrudge = navy && S.isCorpGrudgeSlot(slot);
       const pirate = !navy && pirateIds.has(p.factionId);
-      const grantReason = convoy ? S.REASON_CONVOY : pirateKill ? S.REASON_PIRATE_KILL : navy ? S.REASON_NAVY
-        : pirate ? S.REASON_PIRATE_SIDE : S.REASON;
+      const grantReason = convoy ? S.REASON_CONVOY : pirateKill ? S.REASON_PIRATE_KILL
+        : corpGrudge ? S.REASON_CORP_GRUDGE : navy ? S.REASON_NAVY : pirate ? S.REASON_PIRATE_SIDE : S.REASON;
       const w = adapter.applyStandingGrant({ key, characterId: p.characterId, factionId: p.factionId,
         rawChange: p.rawChange, reason: grantReason },
       { eventTypeId: navy ? data.navyEventTypeId : data.eventTypeId, msgByReason: data.msgByReason });
@@ -426,6 +527,7 @@ function createStandingsService(deps) {
     onNavyPenalty,
     onConvoyPenalty,
     onPirateKillCharge,
+    onCorpGrudge,
     handler,
     getStatus,
     params,

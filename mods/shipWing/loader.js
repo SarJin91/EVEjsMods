@@ -4,7 +4,7 @@ const Module = require("node:module");
 const workerThreads = require("node:worker_threads");
 const defaultLogger = require("./lib/log");
 
-const MOD_VERSION = "0.2.2";
+const MOD_VERSION = "0.3.0";
 const MOD_DIR = __dirname;
 
 const INSTALL_FLAG = "__shipWingLoaderInstalled";
@@ -62,12 +62,15 @@ function logTelemetry(ctx, final) {
     delivery: ctx.clientDelivery && ctx.clientDelivery.delivery ? ctx.clientDelivery.delivery.stats() : null,
     mining: ctx.miningHook ? ctx.miningHook.stats() : null,
     salvage: ctx.salvageHook ? ctx.salvageHook.stats() : null,
+    salvageCredit: ctx.salvageCredit ? ctx.salvageCredit.stats() : null,
     combat: ctx.combatAccess ? ctx.combatAccess.stats() : null,
     mirror: ctx.commandMirror ? ctx.commandMirror.stats() : null,
     safeLogoff: ctx.safeLogoffHook ? ctx.safeLogoffHook.stats() : null,
     npcAggro: ctx.npcAggro ? ctx.npcAggro.stats() : null,
     board: ctx.boardHook ? ctx.boardHook.stats() : null,
+    cargo: ctx.cargoAccess && typeof ctx.cargoAccess.stats === "function" ? ctx.cargoAccess.stats() : null,
     start: ctx.state.startErrors || null,
+    perf: ctx.perf ? ctx.perf.snapshot({ reset: true }) : null,
   });
   if (!final && line === ctx.state.lastTelemetry) return;
   ctx.state.lastTelemetry = line;
@@ -431,6 +434,20 @@ function createSalvageTaskEngine(ctx) {
   };
 }
 
+function salvageCreditFor(ctx) {
+  if (ctx.salvageCredit) return ctx.salvageCredit;
+  const { salvageCreditFromGame } = require("./lib/adapter/salvageCredit");
+  const made = salvageCreditFromGame(ctx.adapter, { mode: ctx.config.salvageAchievementMode });
+  if (made.ok) {
+    ctx.logger.log(`salvage achievement credit: ${made.credit.mode}`);
+  } else {
+    ctx.logger.log(`salvage achievement credit deferred NOT available - ${made.reason}; `
+      + "twin salvage does not count toward achievements");
+  }
+  ctx.salvageCredit = made.credit;
+  return ctx.salvageCredit;
+}
+
 function startSalvageHook(ctx, wing, made) {
   if (!made || !made.engine) return made ? made.status : "off";
   const boundary = ctx.state.salvageBoundary;
@@ -440,7 +457,7 @@ function startSalvageHook(ctx, wing, made) {
     return reason;
   }
   const { installSalvageHookFromGame } = require("./lib/adapter/salvageHook");
-  const installed = installSalvageHookFromGame(ctx.adapter, { wing });
+  const installed = installSalvageHookFromGame(ctx.adapter, { wing, credit: salvageCreditFor(ctx) });
   if (!installed.ok) {
     ctx.logger.log(`salvage hook NOT installed - ${installed.reason}; salvage off`);
     return installed.reason;
@@ -574,7 +591,9 @@ function createDrones(ctx) {
     return { sidecar: null, status: reason };
   }
   const { createDroneAccessFromGame } = require("./lib/adapter/droneAccess");
-  const made = createDroneAccessFromGame(ctx.adapter, { config: ctx.config });
+  const salvageCredit = ctx.config.droneSalvageEnabled === true && ctx.config.salvageEnabled === true
+    && available("droneSalvage") ? salvageCreditFor(ctx) : null;
+  const made = createDroneAccessFromGame(ctx.adapter, { config: ctx.config, salvageCredit });
   if (!made.ok) {
     ctx.logger.log(`copy drones NOT available - ${made.reason}; twins launch no drones`);
     return { sidecar: null, status: made.reason };
@@ -816,8 +835,10 @@ function startClientService(ctx, wing, world, live, characterIdOf) {
   const channel = createClientWindowChannel({
     core: wing, config: ctx.config, notify: createNotifier(live.ok ? live.adapter : null), log: ctx.logger,
     liveConfig: ctx.liveSettings || null, board: serverBoardFor(ctx), uiPrefs: uiPrefs || undefined,
+    perf: ctx.perf || undefined,
   });
-  const installed = installClientServiceFromGame(ctx.adapter, world, channel, { characterIdOf, log: ctx.logger });
+  const installed = installClientServiceFromGame(ctx.adapter, world, channel, { characterIdOf, log: ctx.logger,
+    perf: ctx.perf || undefined });
   if (!installed.ok) {
     channel.stop();
     ctx.logger.log(`client window NOT installed - ${installed.reason}`);
@@ -849,6 +870,15 @@ function startStepFailed(ctx, step, message, err) {
   ctx.logger.logError(message, err);
 }
 
+function createPerf(ctx) {
+  if (!ctx.config || ctx.config.perfStatsEnabled !== true) return null;
+  const { createPerfStats } = require("./lib/core/perfStats");
+  return createPerfStats({
+    windowSamples: ctx.config.perfSampleWindow, slowMs: ctx.config.perfSlowMs,
+    slowLogMinIntervalMs: ctx.config.perfSlowLogMinIntervalMs, log: ctx.logger,
+  });
+}
+
 function defaultStartServices(world, ctx) {
   const { createWingService } = require("./lib/core/wingService");
   const { createTickDriver } = require("./lib/core/tickDriver");
@@ -858,6 +888,7 @@ function defaultStartServices(world, ctx) {
   ctx.state.derivedReady = false;
   ctx.state.tickReady = false;
   ctx.state.startErrors = {};
+  ctx.perf = createPerf(ctx);
   const live = vendor.createLiveAdapter(ctx.adapter,
     ctx.npcAggro ? { afterSpawn: (entity) => ctx.npcAggro && ctx.npcAggro.attach(entity) } : {});
   if (!live.ok) ctx.logger.log(`live adapter NOT available - ${live.reason}; launch refused (DISABLED)`);
@@ -932,6 +963,7 @@ function defaultStartServices(world, ctx) {
       cargo = { access: null, status: "error" };
     }
   }
+  ctx.cargoAccess = cargo.access || null;
   const wing = createWingService({
     adapter: live.ok ? live.adapter : null, store: ctx.store, config: ctx.config, log: ctx.logger,
     liveConfig: ctx.liveSettings || null,
@@ -952,6 +984,7 @@ function defaultStartServices(world, ctx) {
     formationReady: () => formation.status === "ok" || formation.status === "ok-memory",
     boardReady: () => Boolean(ctx.boardHook),
     cargo: cargo.access || undefined,
+    perf: ctx.perf || undefined,
   });
   ctx.wing = wing;
   try {
@@ -1047,6 +1080,7 @@ function defaultStartServices(world, ctx) {
     const driver = createTickDriver({
       wing, tickIntervalMs: ctx.config.tickIntervalMs, telemetryIntervalMs: ctx.config.telemetryIntervalMs,
       onTelemetry: (final) => logTelemetry(ctx, final), timers: ctx.timers || undefined,
+      perf: ctx.perf || undefined,
       onTick: (nowMs) => {
         if (ctx.drones && !ctx.state.stopped) ctx.drones.flush();
         if (ctx.uiPrefs && !ctx.state.stopped && ctx.uiPrefs.isDirty()) ctx.uiPrefs.flush();
@@ -1088,7 +1122,16 @@ function defaultStartServices(world, ctx) {
     + `boardOrphan=${board === "ok" && ctx.config.boardOrphanEnabled === true ? "ok" : "off"}`
     + `${ctx.config.miningRealCargoEnabled === true ? ` realCargo=${mine && ctx.realCargoReady === true ? "on" : "off"}`
       : ""}${ctx.config.cargoPanelEnabled === true ? ` cargo=${cargo.status}` : ""}`
-    + `${ctx.config.ewarEnabled === true ? ` ewar=${activeModules.ewar}` : ""}`);
+    + `${ctx.config.ewarEnabled === true ? ` ewar=${activeModules.ewar}` : ""}`
+    + ` wingWarp=${wingWarpStatus(ctx, live, wing)}`);
+}
+
+function wingWarpStatus(ctx, live, wing) {
+  if (ctx.config.wingWarpEnabled !== true) return "off";
+  if (!live || !live.ok) return "live_unavailable";
+  if (live.wingWarpReason) return live.wingWarpReason;
+  if (!live.adapter || typeof live.adapter.gotoPoint !== "function") return "no_goto";
+  return wing && wing.wingWarpOn === true ? "ok" : "off";
 }
 
 function sidecarsOf(...sidecars) {
@@ -1309,21 +1352,30 @@ function hookStatus(ctx) {
 function installModuleHook(moduleApi, hooks, logger = defaultLogger) {
   const originalLoad = moduleApi._load;
   const pending = hooks.map((hook) => ({ hook, done: false }));
+  let active = pending.slice();
   moduleApi._load = function shipWingHookedLoad(request, parent) {
     const result = originalLoad.apply(this, arguments);
     if (!parent || !parent.filename) return result;
-    for (const entry of pending) {
-      if (entry.done) continue;
+    if (active.length === 0) return result;
+    let finished = false;
+    for (const entry of active) {
+      if (entry.done) {
+        finished = true;
+        continue;
+      }
       try {
         if (typeof request !== "string" || !entry.hook.match(request, result)) continue;
         entry.done = true;
+        finished = true;
         entry.hook.run(result, request, parent);
         logger.debug(`hook "${entry.hook.name}" applied`);
       } catch (err) {
         entry.done = true;
+        finished = true;
         logger.logError(`hook "${entry.hook.name}" failed - continuing without it`, err);
       }
     }
+    if (finished) active = active.filter((entry) => !entry.done);
     return result;
   };
   return pending;
@@ -1383,6 +1435,7 @@ function install(deps = {}) {
     sceneGuard: null,
     miningHook: null,
     salvageHook: null,
+    salvageCredit: null,
     combatAccess: null,
     ammoReceipts: null,
     commandMirror: null,
@@ -1390,6 +1443,8 @@ function install(deps = {}) {
     burst: null,
     drones: null,
     npcAggro: null,
+    perf: null,
+    cargoAccess: null,
     stop: null,
     state: { readinessSeen: false, serverSrc: null, bootstrapFile: null, started: false, guardsReady: false,
       lossReady: false, derivedReady: false, tickReady: false, stopped: false, lastTelemetry: null,

@@ -121,7 +121,8 @@ module.exports = ({ test }) => {
       windowEnabled: false, windowPollMs: 30000, windowMinIntervalMs: 5000, windowMaxReadsPerMinute: 120,
       windowMaxSystems: 300, windowMaxMarkers: 200, windowNeighborJumps: 1, windowCacheEntries: 64,
       windowClientCacheRegions: 8, windowMaxLabels: 150, windowStateMinRefreshMs: 10000,
-      windowCorpMarksRefreshMs: 30000 });
+      windowCorpMarksRefreshMs: 30000, windowBountyEnabled: false, windowBountyTopRows: 20, windowBountyNearJumps: 8,
+      windowBountyMaxMarkers: 60, windowBountyAreaMaxSystems: 30, windowBountyRefreshMs: 30000 });
     const W = (x) => x.warnings.filter((w) => w.startsWith("inGameMap."));
     assert.deepStrictEqual(W(def), [], "defaults: chatEnabled true without the master is no warning");
     for (const bad of ["ftp://x", "127.0.0.1:26410", "http://a\"b", "http://a<b", "http://a>b", "http://a'b",

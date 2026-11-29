@@ -10,11 +10,17 @@ const { SHIP_STATE, DESPAWN_REASON, SHIP_ROLE, MINER_LEG, PATROL_LEG, PATROL_ROL
 const { FLEE_ROLES, noteAggression, fleeStepOf, fleeTargetOf, planAlarm } = require("./flee");
 const { aggroSettingsOf, vendorRatSettingsOf, planAggro } = require("./aggro");
 const { planBeams, applyBeams } = require("../../util/miningBeamPlan");
+const { createFleetRunner } = require("./fleetRunner");
+const { createFleetVoice } = require("./fleetVoice");
+const { createRegistryView } = require("./registryView");
+const { GROUP_FLEET_SLOT } = require("./fleetGroup");
+const { ownerCandidateOf, createOwnerGate } = require("./shipOwner");
 
 const SCENE_METHODS = Object.freeze(["readNodes", "readPlayers", "spawnCivilian", "warpTo", "readShips", "despawn",
   "listTrafficIds", "dockPointOf"]);
 const AGGRO_SCENE_METHODS = Object.freeze(["readThreats", "armPilotTarget", "disarmPilotTarget"]);
 const RAT_AGGRO_SCENE_METHODS = Object.freeze(["armPilotRatTarget", "releaseEngagedRats"]);
+const FLEET_FEED_HOOKS = Object.freeze(["grudgesOf", "yieldRateOf", "yieldGroupOf", "recordFleetYield"]);
 const WORK_CLASS = "OPERATIONAL";
 const LEFT = "LEFT";
 const MS_DECIMALS = 10;
@@ -54,6 +60,8 @@ function createTraffic(deps) {
 
   const counters = Object.fromEntries(TRAFFIC_COUNTER_NAMES.map((name) => [name, 0]));
   const ships = new Map();
+  const view = (T.registryFleetCorp === true || T.registryPresent === true) && typeof deps.getAffiliation === "function"
+    ? createRegistryView({ getAffiliation: deps.getAffiliation, onFail: () => bump("presentFailed") }) : null;
   const PL = deps.populationLive && typeof deps.populationLive === "object" && deps.populationLive.settings
     && typeof deps.populationLive.getPopulation === "function" ? deps.populationLive : null;
   const PLS = PL ? PL.settings : null;
@@ -63,6 +71,9 @@ function createTraffic(deps) {
   const hullProfiles = PL && PL.hullProfiles instanceof Map && PL.hullProfiles.size > 0
     && typeof PL.readTypeLooks === "function" ? PL.hullProfiles : null;
   const GS = PL && PL.groupSpawn && Number.isFinite(PL.groupSpawn.spacingMeters) ? PL.groupSpawn : null;
+  const MFS = deps.miningFleet && deps.miningFleet.settings ? deps.miningFleet.settings : null;
+  const OWNERS = MFS && MFS.owners && Array.isArray(MFS.owners.origins) ? MFS.owners : null;
+  const popCrewOn = OWNERS !== null && OWNERS.origins.includes("population");
   let hullsVerified = null;
   let hullsRejected = [];
   let hullsFailedPass = -1;
@@ -124,6 +135,35 @@ function createTraffic(deps) {
     } catch (err) {
       return { ok: false, reason: "READ_FAILED", detail: messageOf(err) };
     }
+  }
+
+  const ownerGate = T.ownerFromRegistry === true ? createOwnerGate({ cacheMax: T.ownerCacheMax, bump,
+    read: (id) => (typeof scene.readTrafficOwner === "function" ? scene.readTrafficOwner(id) : null) }) : null;
+
+  function shipOwnerOf(presentedOrOrg) {
+    if (ownerGate === null || !presentedOrOrg || typeof presentedOrOrg !== "object") return 0;
+    const id = ownerCandidateOf(presentedOrOrg);
+    if (id === 0) {
+      bump("ownerUnbound");
+      return 0;
+    }
+    return ownerGate.check(id);
+  }
+
+  function ownerSpecOf(ownerId) {
+    return ownerId > 0 ? { ownerId, ...(T.corpFromRegistry === true ? { corporationId: ownerId } : {}) } : {};
+  }
+
+  function ownerShipOf(r, ownerId) {
+    if (!(ownerId > 0)) return {};
+    const owner = r && r.owner;
+    if (!owner || owner.applied !== true) {
+      bump("ownerSpawnRefused");
+      return {};
+    }
+    bump("ownerApplied");
+    if (owner.corporation === true) bump("corpApplied");
+    return { ownerId };
   }
 
   function presenceOf() {
@@ -216,7 +256,7 @@ function createTraffic(deps) {
 
   function leave(ship, now) {
     const patrol = PATROL_ROLES.includes(ship.role);
-    if (patrol) releaseMotion(ship);
+    releaseMotion(ship);
     ship.targetPoint = ship.exitPoint;
     ship.leg = patrol ? PATROL_LEG.EXIT : MINER_LEG.EXIT;
     warp(ship, now);
@@ -600,11 +640,14 @@ function createTraffic(deps) {
       return seenShip ? { live: true, inWarp: seenShip.inWarp === true, position: seenShip.position || null }
         : { live: false, inWarp: false, position: null };
     };
-    if (fleeOn) noteSystemAggression(list, live, seenOf, alarmOn, now);
+    const controlOf = (ship) => (fleetRunner && ship.fleetId ? fleetRunner.controlOf(ship) : "none");
+    if (fleeOn) noteSystemAggression(list.filter((s) => controlOf(s) === "none"), live, seenOf, alarmOn, now);
     for (const ship of list) {
       if (!ships.has(ship.entityId)) continue;
+      const ctl = controlOf(ship);
+      if (ctl === "hold") continue;
       const seen = seenOf(ship);
-      if (fleeOn) {
+      if (fleeOn && ctl === "none") {
         if (!isExpired(ship, now, T)) {
           const f = fleeStepOf(ship, seen, now, T);
           if (f.kind === "hold") continue;
@@ -624,7 +667,8 @@ function createTraffic(deps) {
         ship.warpMode = WARP_MODE.IMMEDIATE;
       } else if (step.kind === "mine") {
         ship.state = SHIP_STATE.MINING;
-        ship.mineUntil = now + ship.stayMs;
+        ship.mineUntil = ship.leaveOnArrival === true ? now
+          : fleetRunner && ship.fleetId ? fleetRunner.mineUntilOf(ship, now) : now + ship.stayMs;
         ship.warpAttempts = 0;
       } else if (step.kind === "dwell") dwell(ship, now);
       else if (step.kind === "nextLeg") nextLeg(ship, now);
@@ -644,13 +688,20 @@ function createTraffic(deps) {
     if (T.miningBeamsEnabled === true && typeof scene.presentMiningBeams === "function") {
       stepBeams(systemId, list, live, now);
     }
+    if (fleetRunner) {
+      try {
+        fleetRunner.stepSystem(systemId, list, live, now);
+      } catch (err) {
+        fleetRunner.noteFailure("step", messageOf(err));
+      }
+    }
   }
 
   function stepBeams(systemId, list, live, now) {
     const st = systemOf(systemId, now);
     const miners = [];
     for (const ship of list) {
-      if (!ships.has(ship.entityId) || ship.state !== SHIP_STATE.MINING) continue;
+      if (!ships.has(ship.entityId) || ship.state !== SHIP_STATE.MINING || ship.fleetId) continue;
       const seen = live.get(ship.entityId);
       if (!seen || !seen.position || seen.inWarp === true) continue;
       miners.push({ entityId: ship.entityId, position: seen.position,
@@ -762,7 +813,7 @@ function createTraffic(deps) {
     bump("orphans", despawnIds(systemId, orphans).length);
   }
 
-  function pickName(systemId, st) {
+  function speakerCandidates(systemId, st, max) {
     const sp = typeof deps.speakersOf === "function" ? call(() => deps.speakersOf(systemId)) : null;
     if (!sp || sp.ok !== true) return null;
     const ids = [];
@@ -786,12 +837,84 @@ function createTraffic(deps) {
       }
     }
     const inUse = new Set();
-    for (const ship of ships.values()) if (ship.systemId === systemId && ship.slimName) inUse.add(ship.slimName);
-    for (const id of ids) {
-      const name = cache.get(id);
-      if (typeof name === "string" && !inUse.has(name)) return name;
+    const usedIds = new Set();
+    for (const ship of ships.values()) {
+      if (ship.systemId !== systemId) continue;
+      if (ship.slimName) inUse.add(ship.slimName);
+      if (Number.isSafeInteger(ship.characterId)) usedIds.add(ship.characterId);
     }
-    return null;
+    if (T.registryFleetCorp === true && fleetRunner) {
+      for (const c of fleetRunner.reservedCrew(systemId)) usedIds.add(c.characterId);
+    }
+    const out = [];
+    for (const id of ids) {
+      if (out.length >= max) break;
+      const name = cache.get(id);
+      if (typeof name === "string" && !inUse.has(name) && !usedIds.has(id)) out.push({ name, characterId: id });
+    }
+    return out;
+  }
+
+  function pickSpeaker(systemId, st) {
+    const list = speakerCandidates(systemId, st, 1);
+    return list && list.length > 0 ? list[0] : null;
+  }
+
+  function crewOf(systemId, st) {
+    if (!view || !view.fleetReady()) return { ok: false, reason: "REGISTRY_NOT_READY" };
+    const list = speakerCandidates(systemId, st, T.registryMaxCandidates);
+    if (list === null) return { ok: false, reason: "LOCAL_UNAVAILABLE" };
+    const base = list.map((c) => ({ characterId: c.characterId, name: c.name,
+      org: view.orgOfCharacter(c.characterId) }));
+    return { ok: true, crew: popCrewOn ? [...base, ...populationCrew(systemId, list)] : base };
+  }
+
+  function populationCrew(systemId, list) {
+    const pop = populationOf();
+    if (!pop || typeof pop.localIdsIn !== "function" || typeof pop.identityKeyOf !== "function"
+      || typeof PL.leaseOf !== "function" || !view.populationReady()) {
+      bump("crewPopUnavailable");
+      return [];
+    }
+    const ids = call(() => pop.localIdsIn(systemId, T.registryMaxCandidates));
+    if (!Array.isArray(ids)) {
+      bump("crewPopUnavailable");
+      return [];
+    }
+    const crewed = crewedPilots(systemId);
+    const byChar = new Map();
+    for (const id of ids) {
+      if (!Number.isSafeInteger(id) || id <= 0 || pilotOf.has(id) || crewed.has(id)) continue;
+      const lease = call(() => PL.leaseOf(id));
+      const ch = lease && lease.ok === true && Number.isSafeInteger(lease.characterId) && lease.characterId > 0
+        ? lease.characterId : null;
+      if (ch === null || byChar.has(ch)) continue;
+      const key = call(() => pop.identityKeyOf(id));
+      if (Number.isSafeInteger(key) && key > 0) byChar.set(ch, { pilotId: id, key });
+    }
+    const out = [];
+    for (const c of list) {
+      const e = byChar.get(c.characterId);
+      const org = e ? view.populationOrgOf(e.key) : null;
+      if (org) out.push({ characterId: c.characterId, name: c.name, org, crewPilotId: e.pilotId });
+    }
+    return out;
+  }
+
+  function crewedPilots(systemId) {
+    const out = new Set();
+    for (const s of ships.values()) {
+      if (s.systemId === systemId && Number.isSafeInteger(s.crewPilotId)) out.add(s.crewPilotId);
+    }
+    if (fleetRunner) {
+      for (const r of fleetRunner.reservedCrew(systemId)) if (Number.isSafeInteger(r.crewPilotId)) out.add(r.crewPilotId);
+    }
+    return out;
+  }
+
+  function pickName(systemId, st) {
+    const s = pickSpeaker(systemId, st);
+    return s ? s.name : null;
   }
 
   function planOne(systemId, nodes, now) {
@@ -906,13 +1029,23 @@ function createTraffic(deps) {
       bump("noProfile");
       return;
     }
-    const slimName = T.namesEnabled === true ? pickName(systemId, st) : null;
+    let slimName = null;
+    let local = null;
+    if (T.namesEnabled === true && T.registryPresent === true && view) {
+      const sp = pickSpeaker(systemId, st);
+      slimName = sp ? sp.name : null;
+      const presented = sp ? view.presentedOfLocal(sp.characterId) : null;
+      if (presented) local = { presented, characterId: sp.characterId };
+    } else if (T.namesEnabled === true) {
+      slimName = pickName(systemId, st);
+    }
     const hull = plan.spec.undock === true ? list.find((p) => p.profileId === profileId) : null;
     const shipTypeId = hull && Number.isSafeInteger(hull.shipTypeId) && hull.shipTypeId > 0 ? hull.shipTypeId : null;
+    const ownerId = shipOwnerOf(local ? local.presented : null);
     const spec = { profileId, ...plan.spec,
       spawnOffsetMeters: T.spawnOffsetMeters, ...(slimName !== null ? { slimName } : {}),
       ...(shipTypeId !== null ? { shipTypeId } : {}), ...jumpInSpec(plan.spec),
-      ...arrivalSpec(plan, gateNodeOf(nodes, plan.spec), T.spawnOffsetMeters) };
+      ...arrivalSpec(plan, gateNodeOf(nodes, plan.spec), T.spawnOffsetMeters), ...ownerSpecOf(ownerId) };
     const r = call(() => scene.spawnCivilian(systemId, spec));
     if (!r || r.ok !== true || !Number.isSafeInteger(r.entityId) || r.entityId <= 0) {
       fail("spawn", r && (r.detail ? `${r.reason} ${r.detail}` : r.reason));
@@ -923,7 +1056,7 @@ function createTraffic(deps) {
       startGateId: plan.startGateId, startStationId: plan.startStationId, target: plan.target,
       targetPoint: plan.targetPoint, docking: plan.docking, idleUntil: plan.idleUntil, slimName,
       spawnedAt: now, warpAt: null, arrivedAt: null, warpAttempts: 0, ...(plan.miner || {}),
-      ...(plan.patrol || {}) });
+      ...(plan.patrol || {}), ...(local || {}), ...ownerShipOf(r, ownerId) });
     bump("spawned");
     noteRole(plan);
     if (T.namesEnabled === true) bump(slimName !== null ? "named" : "noName");
@@ -959,9 +1092,14 @@ function createTraffic(deps) {
       list = call(() => pop.liveCandidatesIn(systemId, now - PLS.maxEventAgeMs, PLS.maxSpawnsPerSystemPass));
     }
     if (!Array.isArray(list)) return [];
+    const crewed = OWNERS !== null ? crewedPilots(systemId) : null;
     const out = [];
     for (const c of list) {
       if (!c || !Number.isSafeInteger(c.pilotId) || pilotOf.has(c.pilotId)) continue;
+      if (crewed !== null && crewed.has(c.pilotId)) {
+        bump("pilotCrewed");
+        continue;
+      }
       if (backoff && backoff.blocked(`pop:${c.pilotId}`, now) !== null) {
         bump("pilotBackoff");
         continue;
@@ -995,6 +1133,16 @@ function createTraffic(deps) {
     const characterId = lease && lease.ok === true && Number.isSafeInteger(lease.characterId)
       && lease.characterId > 0 ? lease.characterId : null;
     if (characterId === null) return null;
+    return characterName(systemId, st, characterId, null);
+  }
+
+  function characterName(systemId, st, characterId, known) {
+    if (known !== null) {
+      const own = slimNameOf(known);
+      if (own === null) return null;
+      for (const ship of ships.values()) if (ship.systemId === systemId && ship.slimName === own) return null;
+      return own;
+    }
     if (!st.names.has(characterId) && typeof deps.readCharacterNames === "function") {
       const read = call(() => deps.readCharacterNames([characterId]));
       if (read && read.ok === true && read.names instanceof Map) {
@@ -1007,6 +1155,20 @@ function createTraffic(deps) {
     if (typeof name !== "string") return null;
     for (const ship of ships.values()) if (ship.systemId === systemId && ship.slimName === name) return null;
     return name;
+  }
+
+  function pilotIdentity(systemId, st, pilotId, pop) {
+    const legacy = () => ({ slimName: T.namesEnabled === true ? pilotName(systemId, st, pilotId) : null, own: null });
+    if (T.registryPresent !== true || !view) return legacy();
+    const key = typeof pop.identityKeyOf === "function" ? call(() => pop.identityKeyOf(pilotId)) : null;
+    const p = Number.isSafeInteger(key) && key > 0 ? view.presentedOfPopulation(key) : null;
+    if (!p) {
+      bump("presentLegacy");
+      return legacy();
+    }
+    bump("presentRegistry");
+    return { slimName: T.namesEnabled === true ? characterName(systemId, st, p.characterId, p.name) : null,
+      own: { presented: p.presented, characterId: p.characterId } };
   }
 
   function verifiedHulls() {
@@ -1067,15 +1229,17 @@ function createTraffic(deps) {
     const key = `pop:${cand.pilotId}`;
     let refused = true;
     try {
-      const slimName = T.namesEnabled === true ? pilotName(systemId, st, cand.pilotId) : null;
+      const who = pilotIdentity(systemId, st, cand.pilotId, pop);
+      const slimName = who.slimName;
       const hull = plan.spec.undock !== true ? null
         : hullOwn || list.find((p) => p.profileId === profileId);
       const shipTypeId = hull && Number.isSafeInteger(hull.shipTypeId) && hull.shipTypeId > 0 ? hull.shipTypeId : null;
       const gateNode = gateNodeOf(nodes, plan.spec);
+      const ownerId = shipOwnerOf(who.own ? who.own.presented : null);
       const spec = { profileId, ...plan.spec,
         spawnOffsetMeters: T.spawnOffsetMeters, ...(slimName !== null ? { slimName } : {}),
         ...(shipTypeId !== null ? { shipTypeId } : {}), ...jumpInSpec(plan.spec),
-        ...arrivalSpec(plan, gateNode, T.spawnOffsetMeters) };
+        ...arrivalSpec(plan, gateNode, T.spawnOffsetMeters), ...ownerSpecOf(ownerId) };
       const r = call(() => scene.spawnCivilian(systemId, spec));
       if (!r || r.ok !== true || !Number.isSafeInteger(r.entityId) || r.entityId <= 0) {
         const reason = r && r.reason;
@@ -1088,7 +1252,8 @@ function createTraffic(deps) {
         startGateId: plan.startGateId, startStationId: plan.startStationId, target: plan.target,
         targetPoint: plan.targetPoint, docking: plan.docking, idleUntil: plan.idleUntil, slimName,
         spawnedAt: now, warpAt: null, arrivedAt: null, warpAttempts: 0, ...(plan.miner || {}),
-        ...(plan.patrol || {}), pilotId: cand.pilotId, token: claim.token, exit: cand.exit };
+        ...(plan.patrol || {}), pilotId: cand.pilotId, token: claim.token, exit: cand.exit, ...(who.own || {}),
+        ...ownerShipOf(r, ownerId) };
       ships.set(r.entityId, leaderShip);
       pilotOf.set(cand.pilotId, r.entityId);
       refused = false;
@@ -1100,7 +1265,16 @@ function createTraffic(deps) {
       metric("count", TRAFFIC_METRICS.spawned, 1);
       if (GS === null || typeof pop.liveGroupOf !== "function") return 1;
       try {
-        return 1 + spawnMembers(systemId, now, st, cand, pop, plan, leaderShip, claim.token, reserve, gateNode);
+        if (!groupFleetOn() || plan.role !== SHIP_ROLE.MINER) {
+          return 1 + spawnMembers(systemId, now, st, cand, pop, plan, leaderShip, claim.token, reserve, gateNode, null);
+        }
+        const g = call(() => pop.liveGroupOf(cand.pilotId, systemId, now));
+        if (!g || g.ok !== true || !Array.isArray(g.members) || g.members.length === 0) return 1;
+        if (g.kind !== "MINING_OP") {
+          bump("groupFleetKind");
+          return 1 + spawnMembers(systemId, now, st, cand, pop, plan, leaderShip, claim.token, reserve, gateNode, g);
+        }
+        return 1 + spawnGroupFleet(systemId, now, st, cand, pop, plan, leaderShip, claim.token, reserve, gateNode, g);
       } catch (err) {
         fail("spawn", messageOf(err));
         return 1 + (Array.isArray(leaderShip.groupShips) ? leaderShip.groupShips.length : 0);
@@ -1117,72 +1291,169 @@ function createTraffic(deps) {
     return { list, profileId: own ? own.profileId : pickProfile(list, rng) };
   }
 
-  function spawnMembers(systemId, now, st, cand, pop, plan, leaderShip, token, reserve, gateNode) {
-    const g = call(() => pop.liveGroupOf(cand.pilotId, systemId, now));
-    if (!g || g.ok !== true || !Array.isArray(g.members) || g.members.length === 0) return 0;
+  function memberRoomOf(systemId, plan, reserve) {
     const capRoom = Math.min(T.maxShipsPerSystem - liveIn(systemId), T.maxShipsGlobal - ships.size);
     const shipRoom = Math.max(0, capRoom - (Number.isSafeInteger(reserve) && reserve > 0 ? reserve : 0));
     const roleRoom = plan.role === SHIP_ROLE.RATTER ? T.ratterMaxPerSystem - rattersIn(systemId)
       : plan.role === SHIP_ROLE.EXPLORER ? T.explorerMaxPerSystem - explorersIn(systemId) : shipRoom;
-    const memberRoom = Math.min(shipRoom, Math.max(0, roleRoom));
+    return Math.min(shipRoom, Math.max(0, roleRoom));
+  }
+
+  function spawnMembers(systemId, now, st, cand, pop, plan, leaderShip, token, reserve, gateNode, group) {
+    const g = group || call(() => pop.liveGroupOf(cand.pilotId, systemId, now));
+    if (!g || g.ok !== true || !Array.isArray(g.members) || g.members.length === 0) return 0;
+    const memberRoom = memberRoomOf(systemId, plan, reserve);
+    const ctx = { systemId, now, st, cand, pop, plan, leaderShip, token, gateNode,
+      crewed: OWNERS !== null ? crewedPilots(systemId) : null };
     let k = 0;
     for (let i = 0; i < g.members.length; i += 1) {
       if (k >= memberRoom || ships.size >= T.maxShipsGlobal) {
         bump("groupMembersCapped", g.members.length - i);
         break;
       }
-      const m = g.members[i];
-      if (!m || !Number.isSafeInteger(m.pilotId) || pilotOf.has(m.pilotId)) continue;
-      let profileId = null;
-      let hull = null;
-      if (hullProfiles) {
-        const v = verifiedHulls();
-        hull = v ? v.get(m.shipTypeId) || null : null;
-        if (!hull) {
-          bump("groupMemberNoProfile");
-          continue;
-        }
-        profileId = hull.profileId;
-      } else {
-        const pf = profileFor(plan.role, m.shipTypeId);
-        if (pf.profileId === null) {
-          bump("noProfile");
-          continue;
-        }
-        profileId = pf.profileId;
-        hull = pf.list.find((p) => p && p.profileId === profileId) || null;
-      }
-      const slimName = T.namesEnabled === true ? pilotName(systemId, st, m.pilotId) : null;
-      const shipTypeId = plan.spec.undock === true && hull && Number.isSafeInteger(hull.shipTypeId)
-        && hull.shipTypeId > 0 ? hull.shipTypeId : null;
-      const offset = T.spawnOffsetMeters + GS.spacingMeters * (k + 1);
-      const spec = { profileId, ...plan.spec,
-        spawnOffsetMeters: offset, ...(slimName !== null ? { slimName } : {}),
-        ...(shipTypeId !== null ? { shipTypeId } : {}), ...jumpInSpec(plan.spec),
-        ...arrivalSpec(plan, gateNode || null, offset) };
-      const r = call(() => scene.spawnCivilian(systemId, spec));
-      if (!r || r.ok !== true || !Number.isSafeInteger(r.entityId) || r.entityId <= 0) {
-        fail("spawn", r && (r.detail ? `${r.reason} ${r.detail}` : r.reason));
-        if (r && r.reason === "SCENE_NPC_BUDGET") break;
-        continue;
-      }
-      noteJumpIn(r, spec);
-      ships.set(r.entityId, { entityId: r.entityId, systemId, state: plan.state, role: plan.role, profileId,
-        startGateId: plan.startGateId, startStationId: plan.startStationId, target: plan.target,
-        targetPoint: plan.targetPoint, docking: plan.docking, idleUntil: plan.idleUntil, slimName,
-        spawnedAt: now, warpAt: null, arrivedAt: null, warpAttempts: 0, ...(plan.miner || {}),
-        ...(plan.patrol || {}), pilotId: m.pilotId, token, leaderPilotId: cand.pilotId, exit: cand.exit });
-      if (!Array.isArray(leaderShip.groupShips)) leaderShip.groupShips = [];
-      leaderShip.groupShips.push(r.entityId);
-      pilotOf.set(m.pilotId, r.entityId);
-      k += 1;
-      bump("spawned");
-      bump("groupMemberSpawned");
-      noteRole(plan);
-      if (T.namesEnabled === true) bump(slimName !== null ? "named" : "noName");
-      metric("count", TRAFFIC_METRICS.spawned, 1);
+      const res = spawnMember(ctx, g.members[i], k, null);
+      if (res.ship) k += 1;
+      else if (res.stop) break;
     }
     return k;
+  }
+
+  function spawnMember(ctx, m, k, fleetSlot) {
+    const { systemId, now, st, cand, pop, plan, leaderShip, token, gateNode } = ctx;
+    if (!m || !Number.isSafeInteger(m.pilotId) || pilotOf.has(m.pilotId)) return {};
+    if (ctx.crewed && ctx.crewed.has(m.pilotId)) {
+      bump("pilotCrewed");
+      return {};
+    }
+    let profileId = null;
+    let hull = null;
+    if (fleetSlot && fleetSlot.escortProfileId) {
+      profileId = fleetSlot.escortProfileId;
+      hull = { profileId, shipTypeId: m.shipTypeId };
+    } else if (hullProfiles) {
+      const v = verifiedHulls();
+      hull = v ? v.get(m.shipTypeId) || null : null;
+      if (!hull) {
+        bump("groupMemberNoProfile");
+        return {};
+      }
+      profileId = hull.profileId;
+    } else {
+      const pf = profileFor(plan.role, m.shipTypeId);
+      if (pf.profileId === null) {
+        bump("noProfile");
+        return {};
+      }
+      profileId = pf.profileId;
+      hull = pf.list.find((p) => p && p.profileId === profileId) || null;
+    }
+    const who = pilotIdentity(systemId, st, m.pilotId, pop);
+    const slimName = who.slimName;
+    const shipTypeId = plan.spec.undock === true && hull && Number.isSafeInteger(hull.shipTypeId)
+      && hull.shipTypeId > 0 ? hull.shipTypeId : null;
+    const offset = T.spawnOffsetMeters + GS.spacingMeters * (k + 1);
+    const targetPoint = fleetSlot ? fleetSlot.targetPoint : plan.targetPoint;
+    const ownerId = shipOwnerOf(who.own ? who.own.presented : null);
+    const spec = { profileId, ...plan.spec,
+      spawnOffsetMeters: offset, ...(slimName !== null ? { slimName } : {}),
+      ...(shipTypeId !== null ? { shipTypeId } : {}), ...jumpInSpec(plan.spec),
+      ...arrivalSpec(fleetSlot ? { spec: plan.spec, targetPoint } : plan, gateNode || null, offset),
+      ...ownerSpecOf(ownerId) };
+    const r = call(() => scene.spawnCivilian(systemId, spec));
+    if (!r || r.ok !== true || !Number.isSafeInteger(r.entityId) || r.entityId <= 0) {
+      fail("spawn", r && (r.detail ? `${r.reason} ${r.detail}` : r.reason));
+      return r && r.reason === "SCENE_NPC_BUDGET" ? { stop: true } : {};
+    }
+    noteJumpIn(r, spec);
+    const ship = { entityId: r.entityId, systemId, state: plan.state, role: plan.role, profileId,
+      startGateId: plan.startGateId, startStationId: plan.startStationId, target: plan.target,
+      targetPoint, docking: plan.docking, idleUntil: plan.idleUntil, slimName,
+      spawnedAt: now, warpAt: null, arrivedAt: null, warpAttempts: 0, ...(plan.miner || {}),
+      ...(plan.patrol || {}), pilotId: m.pilotId, token, leaderPilotId: cand.pilotId, exit: cand.exit,
+      ...(who.own || {}), ...ownerShipOf(r, ownerId) };
+    if (fleetSlot && !Number.isSafeInteger(ship.characterId)) {
+      const lease = typeof PL.leaseOf === "function" ? call(() => PL.leaseOf(m.pilotId)) : null;
+      if (lease && lease.ok === true && Number.isSafeInteger(lease.characterId) && lease.characterId > 0) {
+        ship.characterId = lease.characterId;
+      }
+    }
+    ships.set(r.entityId, ship);
+    if (!Array.isArray(leaderShip.groupShips)) leaderShip.groupShips = [];
+    leaderShip.groupShips.push(r.entityId);
+    pilotOf.set(m.pilotId, r.entityId);
+    bump("spawned");
+    bump("groupMemberSpawned");
+    noteRole(plan);
+    if (T.namesEnabled === true) bump(slimName !== null ? "named" : "noName");
+    metric("count", TRAFFIC_METRICS.spawned, 1);
+    return { ship };
+  }
+
+  function groupFleetOn() {
+    return OWNERS !== null && T.registryFleetCorp === true && view !== null && GS !== null && Boolean(fleetRunner)
+      && typeof fleetRunner.planGroup === "function";
+  }
+
+  function populationOrgOfPilot(pop, pilotId) {
+    const key = call(() => pop.identityKeyOf(pilotId));
+    return Number.isSafeInteger(key) && key > 0 ? view.populationOrgOf(key) : null;
+  }
+
+  function spawnGroupFleet(systemId, now, st, cand, pop, plan, leaderShip, token, reserve, gateNode, g) {
+    const loose = () => spawnMembers(systemId, now, st, cand, pop, plan, leaderShip, token, reserve, gateNode, g);
+    const leaderOrg = typeof pop.identityKeyOf === "function" && view.populationReady()
+      ? populationOrgOfPilot(pop, cand.pilotId) : null;
+    if (!leaderOrg) {
+      bump("groupFleetNoOrg");
+      return loose();
+    }
+    const room = memberRoomOf(systemId, plan, reserve);
+    const byPilot = new Map();
+    const members = [];
+    const crewed = crewedPilots(systemId);
+    for (const m of g.members) {
+      if (!m || !Number.isSafeInteger(m.pilotId) || pilotOf.has(m.pilotId)) continue;
+      if (crewed.has(m.pilotId)) {
+        bump("pilotCrewed");
+        continue;
+      }
+      byPilot.set(m.pilotId, m);
+      const org = populationOrgOfPilot(pop, m.pilotId);
+      members.push({ pilotId: m.pilotId, shipTypeId: m.shipTypeId,
+        sameOrg: Boolean(org) && org.orgId === leaderOrg.orgId });
+    }
+    const r = call(() => fleetRunner.planGroup(systemId, { leader: { shipTypeId: cand.shipTypeId,
+      beltPoint: leaderShip.targetPoint }, members, room }));
+    if (!r || r.ok !== true || !r.plan) {
+      bump("groupFleetFallback");
+      if (r && r.reason === "FULL") bump("groupFleetFull");
+      return loose();
+    }
+    const p = r.plan;
+    bump("groupFleetOtherOrg", p.dropped.otherOrg);
+    bump("groupFleetNoSlot", p.dropped.noSlot);
+    bump("groupMembersCapped", p.dropped.capped);
+    const order = [...p.members.keys()].filter((i) => p.members[i].slot !== GROUP_FLEET_SLOT.ESCORT)
+      .concat([...p.members.keys()].filter((i) => p.members[i].slot === GROUP_FLEET_SLOT.ESCORT));
+    const ctx = { systemId, now, st, cand, pop, plan, leaderShip, token, gateNode, crewed };
+    const memberShips = [];
+    for (let j = 0; j < order.length; j += 1) {
+      if (ships.size >= T.maxShipsGlobal) {
+        bump("groupMembersCapped", order.length - j);
+        break;
+      }
+      const pm = p.members[order[j]];
+      const res = spawnMember(ctx, byPilot.get(pm.pilotId), memberShips.length,
+        { targetPoint: p.points[order[j]], escortProfileId: pm.escortProfileId });
+      if (res.ship) memberShips.push({ ship: res.ship, slot: pm.slot });
+      else if (res.stop) break;
+    }
+    const adopted = call(() => fleetRunner.adoptGroup(systemId, now, { leaderShip, memberShips,
+      leaderSlot: p.leaderSlot, org: leaderOrg, leaderPilotId: cand.pilotId,
+      boostPlanned: p.leaderSlot === GROUP_FLEET_SLOT.BOOST
+        || p.members.some((pm) => pm.slot === GROUP_FLEET_SLOT.BOOST) }));
+    bump(adopted && adopted.ok === true ? "groupFleets" : "groupFleetDemoted");
+    return memberShips.length;
   }
 
   function spawnPilotsIn(systemId, now, pop) {
@@ -1509,6 +1780,9 @@ function createTraffic(deps) {
             borrowed: Array.isArray(r.borrowed) ? r.borrowed : [] });
           aggroBump("armed");
           aggroBump("attackersOrdered", Number.isSafeInteger(r.ordered) ? r.ordered : 0);
+        } else if (r && r.reason === "PILOT_ENGAGED") {
+          aggroBump("engagedSkipped");
+          cooldownUntil.set(order.pilotShipId, now + AG.cooldownMs);
         } else {
           failAggro(r && (r.detail ? `${r.reason} ${r.detail}` : r.reason));
         }
@@ -1520,6 +1794,7 @@ function createTraffic(deps) {
     if (stopped) return { ok: false, reason: "STOPPED" };
     const t0 = nowMs();
     passNo += 1;
+    if (view) view.reset();
     try {
       const now = clock.now();
       const presence = presenceOf();
@@ -1530,6 +1805,13 @@ function createTraffic(deps) {
       alarmLeft = T.fleeAlarmEnabled === true ? T.fleeAlarmMaxPerPass : 0;
       runLifecycle(now);
       runExit(now, presence);
+      if (fleetRunner) {
+        try {
+          fleetRunner.spawnPass(now, presence);
+        } catch (err) {
+          fleetRunner.noteFailure("spawnPass", messageOf(err));
+        }
+      }
       runSpawn(now, presence);
       if (AG !== null) {
         const a0 = nowMs();
@@ -1548,6 +1830,7 @@ function createTraffic(deps) {
       return { ok: false, reason: "PASS_FAILED", detail: messageOf(err) };
     } finally {
       metric("gauge", TRAFFIC_METRICS.live, ships.size);
+      if (fleetRunner) metric("gauge", TRAFFIC_METRICS.miningFleets, fleetRunner.status().fleets);
       const ms = Math.round((nowMs() - t0) * MS_DECIMALS) / MS_DECIMALS;
       metric("observe", TRAFFIC_METRICS.passMs, ms);
       if (PL) {
@@ -1582,6 +1865,7 @@ function createTraffic(deps) {
     pilotOf.clear();
     ships.clear();
     systems.clear();
+    if (fleetRunner) fleetRunner.clear();
   }
 
   function status() {
@@ -1592,6 +1876,7 @@ function createTraffic(deps) {
       ...(AG ? { aggro: Object.freeze({ armed: armed.size, counters: Object.freeze({ ...aggroCounters }),
         ...(VR ? { vendorRats: Object.freeze({ windowSystems: ratWindow.size,
           counters: Object.freeze({ ...ratCounters }) }) } : {}) }) } : {}),
+      ...(fleetRunner ? { miningFleets: fleetRunner.status() } : {}),
       counters: Object.freeze({ ...counters }) });
   }
 
@@ -1600,7 +1885,76 @@ function createTraffic(deps) {
     return Number.isSafeInteger(id) && id > 0 ? liveIn(id) : 0;
   }
 
-  return { ok: true, traffic: Object.freeze({ tick, stop, status, shipsIn }) };
+  function presentedOf(entityId) {
+    if (stopped) return { ok: false, reason: "NOT_RUNNING" };
+    const id = Number(entityId);
+    if (!Number.isSafeInteger(id) || id <= 0) return { ok: false, reason: "BAD_ID" };
+    const s = ships.get(id);
+    const p = s && s.presented;
+    if (!p) return { ok: true, found: false };
+    return { ok: true, found: true, entityId: id, systemId: s.systemId,
+      fleetId: Number.isSafeInteger(s.fleetId) ? s.fleetId : null,
+      characterId: Number.isSafeInteger(s.characterId) ? s.characterId : null, orgId: p.orgId,
+      corporationId: p.corporationId, origin: p.origin, factionId: p.factionId, relation: p.relation,
+      source: p.source,
+      ...(ownerGate !== null ? { ownerId: Number.isSafeInteger(s.ownerId) && s.ownerId > 0 ? s.ownerId : null } : {}) };
+  }
+
+  function fleeShips(systemId, entries, now) {
+    let nodesRead = false;
+    let nodesMemo = null;
+    const nodesOf = () => {
+      if (nodesRead) return nodesMemo;
+      nodesRead = true;
+      const r = call(() => scene.readNodes(systemId));
+      if (r && r.ok === true) nodesMemo = r;
+      else fail("read", r && r.reason);
+      return nodesMemo;
+    };
+    let ordered = 0;
+    for (const { ship, seen } of Array.isArray(entries) ? entries : []) {
+      if (!ship || !ships.has(ship.entityId) || !seen) continue;
+      flee(ship, seen, true, nodesOf, now);
+      if (ship.fleeOrdered === true) ordered += 1;
+    }
+    return ordered;
+  }
+
+  function fleetRunnerOf() {
+    const MF = deps.miningFleet;
+    if (!MF) return null;
+    const FV = deps.fleetVoice && typeof deps.fleetVoice.send === "function" ? deps.fleetVoice : null;
+    let voice = null;
+    if (FV) {
+      const v = createFleetVoice({ V: FV.settings, send: FV.send, aiOverlay: FV.aiOverlay,
+        systemNameOf: FV.systemNameOf, readNames: typeof deps.readCharacterNames === "function"
+          ? deps.readCharacterNames : null, rng, isAlive: (id) => ships.has(id), metric });
+      if (v.ok) voice = v.voice;
+      else log(`mining fleet voice off - ${v.reason}:${v.detail}`);
+    }
+    const made = createFleetRunner({ F: MF.settings, T, hulls: MF.hulls, scene, ships, rng,
+      ...(voice ? { voice } : {}),
+      hooks: { call, bumpTraffic: bump, log, metric, systemOf, liveIn, playersOf, spaceOf, secClassOf, governorAdmits,
+        pickName, pickSpeaker, jumpInSpec, arrivalSpec, gateNodeOf, noteJumpIn, despawnIds, fleeShips,
+        ...(T.registryFleetCorp === true && view ? { crewOf } : {}),
+        ...(ownerGate !== null ? { shipOwnerOf, ownerSpecOf, ownerShipOf } : {}),
+        ...(typeof deps.getNpcHostility === "function" ? { getNpcHostility: deps.getNpcHostility } : {}),
+        ...Object.fromEntries(FLEET_FEED_HOOKS.filter((name) => typeof MF[name] === "function")
+          .map((name) => [name, MF[name]])),
+        leaveShip: (ship, now) => leave(ship, now),
+        warpMember: (ship, now) => {
+          releaseMotion(ship);
+          return warp(ship, now);
+        },
+        fx: { left: () => beamFxLeft, spend: (n) => { beamFxLeft -= n; } } } });
+    if (made.ok) return made.runner;
+    log(`mining fleet off - ${made.reason}:${made.detail}`);
+    return null;
+  }
+
+  const fleetRunner = fleetRunnerOf();
+
+  return { ok: true, traffic: Object.freeze({ tick, stop, status, shipsIn, presentedOf }) };
 }
 
 function pilotAuditOf(shipList) {

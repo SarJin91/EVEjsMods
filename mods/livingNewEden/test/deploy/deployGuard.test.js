@@ -179,7 +179,8 @@ module.exports = ({ test, skip }) => {
     }
   });
 
-  function rig(verifyResult, { ignored = "content-packs/a.json\0content-packs/b.json\0", porcelain = "" } = {}) {
+  function rig(verifyResult, { ignored = "content-packs/a.json\0content-packs/b.json\0", porcelain = "",
+    docker = null } = {}) {
     const source = tmpDir("src");
     const context = tmpDir("ctx");
     fs.writeFileSync(path.join(source, ".dockerignore"), dockerignoreText);
@@ -196,6 +197,8 @@ module.exports = ({ test, skip }) => {
         return { status: 0, stdout: ignored, stderr: "" };
       }
       if (cmd === "git" && args.includes("status")) return { status: 0, stdout: porcelain, stderr: "" };
+      const answer = cmd === "docker" && docker ? docker(args) : null;
+      if (answer) return { status: 0, stdout: "", stderr: "", ...answer };
       if (cmd === "docker" && args[0] === "run") {
         return { status: 2, stdout: `${JSON.stringify(verifyResult)}\n`, stderr: "" };
       }
@@ -260,6 +263,88 @@ module.exports = ({ test, skip }) => {
       assert.deepStrictEqual([res.ok, res.step, res.exitCode, res.report.codeRootsDirty], [false, 4, 2, 1]);
     } finally {
       d.done();
+    }
+  });
+
+  const verifiedOk = { ok: true, missing: [], sizeMismatch: [], hashMismatch: [], byRoot: {}, files: 2 };
+  const imageRefs = ["evejs-local:latest", "evejs-local:rollback-202611151200", "evejs-local:rollback-202611141200",
+    "evejs-local:rollback-202611131200", "evejs-local:rollback-202611121200", "evejs-local:rollback-202611111200",
+    "evejs-local:pending-202611151200", "evejs-local:baseline-202611010000", "evejs-local:pre-update",
+    "evejs-local:rollback-manual", "evejs-local:rollback-2026111012", "other-repo:rollback-202601010000"];
+  const volumes = ["evejs-data", "evejs-data-bak-202611281000", "evejs-data-bak-202611270900",
+    "evejs-data-bak-202611260800", "evejs-data-bak-202611250700", "evejs-data-bak-old", "x_evejs-data-bak-202611010000",
+    "evejs-data-bak-2026112810001"];
+  const dockerWorld = ({ rmiFails = [] } = {}) => (args) => {
+    if (args[0] === "image" && args[1] === "ls") return { stdout: `${imageRefs.join("\n")}\n` };
+    if (args[0] === "volume" && args[1] === "ls") return { stdout: `${volumes.join("\n")}\n` };
+    if (args[0] === "rmi") return { status: rmiFails.includes(args[1]) ? 1 : 0, stderr: "image is in use" };
+    if (args[0] === "compose" && args.includes("ps")) return { stdout: '[{"Service":"server","Health":"healthy"}]' };
+    return null;
+  };
+  const okStatus = async () => ({ status: 200, body: JSON.stringify({ data: { buildInputs: { state: "ok" } } }) });
+  const removals = (calls) => calls.filter((c) => c[0] === "docker"
+    && (c[1] === "rmi" || (c[1] === "volume" && c[2] === "rm") || c[1] === "builder"));
+
+  test("DR1 deploy retention: keeps the 3 newest rollback tags and the current one, other tags and volumes untouched", async () => {
+    const { selectRollbackTags, selectDataBackups, parseRetention } = require(path.join(DEPLOY_DIR, "lib", "retention.js"));
+    const r = rig(verifiedOk, { docker: dockerWorld() });
+    try {
+      r.deps.httpGet = okStatus;
+      const res = await runDeploy(["--context", r.context], r.deps);
+      assert.deepStrictEqual([res.ok, res.step, res.exitCode], [true, 11, 0]);
+      assert.deepStrictEqual(removals(r.calls).map((c) => c.slice(1).join(" ")), [
+        "rmi evejs-local:rollback-202611121200", "rmi evejs-local:rollback-202611111200",
+        "volume rm evejs-data-bak-202611250700", "builder prune -f --filter until=72h"]);
+      assert.deepStrictEqual(res.report.prune.warnings, 0);
+    } finally {
+      r.done();
+    }
+    const pinned = selectRollbackTags(imageRefs, "evejs-local", 3, "evejs-local:rollback-202611111200");
+    assert.deepStrictEqual(pinned.remove, ["evejs-local:rollback-202611121200"]);
+    assert.deepStrictEqual(selectDataBackups(volumes, 1).remove,
+      ["evejs-data-bak-202611270900", "evejs-data-bak-202611260800", "evejs-data-bak-202611250700"]);
+    assert.deepStrictEqual(parseRetention({ rollbackImages: 0 }).value,
+      { rollbackImages: 0, dataBackups: 0, builderCacheUntil: "" });
+    for (const bad of [{ rollbackImages: 2.5 }, { dataBackups: -1 }, { rollbackImages: "3" }, { builderCacheUntil: "3d" }]) {
+      assert.strictEqual(parseRetention(bad).ok, false, JSON.stringify(bad));
+    }
+  });
+
+  test("DR2 deploy retention: a failed rmi is a warning and the deploy stays ok", async () => {
+    const r = rig(verifiedOk, { docker: dockerWorld({ rmiFails: ["evejs-local:rollback-202611121200"] }) });
+    const lines = [];
+    try {
+      r.deps.httpGet = okStatus;
+      r.deps.log = (line) => lines.push(line);
+      const res = await runDeploy(["--context", r.context], r.deps);
+      assert.deepStrictEqual([res.ok, res.exitCode], [true, 0]);
+      assert.deepStrictEqual([res.report.prune.removedImages, res.report.prune.warnings],
+        [["evejs-local:rollback-202611111200"], 1]);
+      assert.ok(lines.some((l) => l.startsWith("deploy: prune WARNING docker rmi evejs-local:rollback-202611121200")));
+    } finally {
+      r.done();
+    }
+  });
+
+  test("DR3 deploy retention: nothing pruned after a failure, with --no-up, --no-prune or --dry-run", async () => {
+    const cases = [
+      { argv: ["--no-up"], expect: [true, 10] },
+      { argv: ["--no-prune"], expect: [true, 11] },
+      { argv: ["--dry-run"], expect: [true, 5] },
+      { argv: [], expect: [false, 11], status: async () => ({ status: 200, body: '{"buildInputs":{"state":"missing"}}' }) },
+    ];
+    for (const c of cases) {
+      const r = rig(verifiedOk, { docker: dockerWorld() });
+      try {
+        r.deps.httpGet = c.status || okStatus;
+        const res = await runDeploy(["--context", r.context, ...c.argv], r.deps);
+        assert.deepStrictEqual([res.ok, res.step], c.expect, c.argv.join(" "));
+        assert.deepStrictEqual(removals(r.calls), [], c.argv.join(" "));
+        assert.ok(!r.calls.some((c2) => c2[0] === "docker" && c2[2] === "ls"), `no listing: ${c.argv.join(" ")}`);
+        if (c.argv[0] === "--dry-run") assert.deepStrictEqual(r.calls.filter((c2) => c2[0] === "docker"), []);
+      } finally {
+        r.done();
+      }
     }
   });
 };

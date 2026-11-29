@@ -903,6 +903,49 @@ test("T24 epic cap per hour, dropRates --faction", () => {
   assert.match(DR.formatFactionTable(rows), /^\| faction \| tier \| hull \|/);
 });
 
+test("R1 request memo: 10000 repeated non-target requires make 0 Module._resolveFilename calls", () => {
+  const Module = require("node:module");
+  const os = require("node:os");
+  const loaderPath = path.join(modDir, "loader.js");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "blueprintDrops-memo-"));
+  const parentFile = path.join(root, "parent.js");
+  fs.writeFileSync(path.join(root, "plain.js"), "module.exports = { plain: true };\n");
+  const parent = new Module(parentFile);
+  parent.filename = parentFile;
+  parent.paths = Module._nodeModulePaths(root);
+  parent.loaded = true;
+  const realLoad = Module._load;
+  const realResolve = Module._resolveFilename;
+  const realLog = console.log;
+  try {
+    console.log = () => {};
+    delete require.cache[require.resolve(loaderPath)];
+    global.__blueprintDropsInstalled = false;
+    require(loaderPath);
+    assert.notStrictEqual(Module._load, realLoad, "hook installed");
+    assert.deepStrictEqual(parent.require("./plain"), { plain: true });
+    parent.require("node:path");
+    let calls = 0;
+    Module._resolveFilename = function countingResolve() {
+      calls += 1;
+      return realResolve.apply(this, arguments);
+    };
+    for (let index = 0; index < 10000; index += 1) {
+      parent.require("./plain");
+      parent.require("node:path");
+    }
+    assert.strictEqual(calls, 0);
+  } finally {
+    Module._resolveFilename = realResolve;
+    Module._load = realLoad;
+    console.log = realLog;
+    for (const key of Object.keys(Module._cache)) {
+      if (key.startsWith(root) || key.startsWith(fs.realpathSync.native(root))) delete Module._cache[key];
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 let passed = 0;
 let failed = 0;
 const selected = tests.filter((t) => !only.length || only.some((o) => t.name.includes(o)));

@@ -9,7 +9,7 @@ const repo = require("./repository");
 const rules = require("./rules");
 const { buildSystemTable } = require("./context");
 const { createPilotStore } = require("./store");
-const { createNearLayer } = require("./near");
+const { createNearLayer, displayNameOf, pilotNameOf } = require("./near");
 const { createLiveOwnership, activityIntentCodes } = require("./live");
 const { createWorldContext } = require("./worldContext");
 const { buildStandingTables, createStandings } = require("./standings");
@@ -27,6 +27,7 @@ const UINT32_RANGE = 4294967296;
 const LIST_DEFAULT_LIMIT = 200;
 const COUNTER_NAMES = S_.COUNTER_NAMES;
 const EMPTY_LIST = Object.freeze([]);
+const REGISTRY_PILOT_MAX_ROWS = 3;
 
 const messageOf = (err) => String((err && err.message) || err);
 const keyOf = (id) => `p:${id}`;
@@ -79,6 +80,10 @@ function createPopulationService(deps) {
   let eventsTotal = 0;
   let runningAt = null;
   let memoryProbe = null;
+  const registryOn = S.registryWrite === true;
+  let writer = null;
+  let writerDetail = "NOT_ATTACHED";
+  let writerRefused = 0;
   let resolveReady;
   const ready = new Promise((resolve) => {
     resolveReady = resolve;
@@ -105,9 +110,11 @@ function createPopulationService(deps) {
   const activityIntents = S.near.enabled === true && S.live.trafficEnabled === true
     ? activityIntentCodes(deps.activityIntents) : EMPTY_LIST;
   const near = S.near.enabled === true ? createNearLayer({ S, worldSeed, pilots, bump, identityOf,
+    ...(typeof deps.presentationOf === "function" ? { presentationOf: deps.presentationOf } : {}),
     getPresence: typeof deps.getPresence === "function" ? deps.getPresence : () => null,
     getGraph: () => graph, getTable: () => table, departures: S.live.trafficEnabled === true,
-    ...(activityIntents.length > 0 ? { activityIntents } : {}) }) : null;
+    ...(activityIntents.length > 0 ? { activityIntents } : {}),
+    ...(registryOn ? { registryNameOf: (key) => (writer !== null ? writer.pilotName(key) : null) } : {}) }) : null;
   const activeLife = S.activeLife && S.activeLife.enabled === true;
   const standingsOn = S.standings && S.standings.enabled === true;
   let standingTables = null;
@@ -146,7 +153,7 @@ function createPopulationService(deps) {
     ...(activityIntents.length > 0 ? { activityIntents: new Set(activityIntents) } : {}),
     ...(groups ? { isGroupMember: (id) => groups.isMember(id) } : {}),
     ...(hullsOn ? { isLiveHull } : {}),
-    ...(groupLive ? { membersOf: (id) => groups.membersOf(id),
+    ...(groupLive ? { membersOf: (id) => groups.membersOf(id), kindOf: (id) => groups.kindOf(id),
       detachMember: (id, leaderId, now) => groups.detach(id, leaderId, now) } : {}) })
     : null;
   let corpsActive = false;
@@ -166,7 +173,8 @@ function createPopulationService(deps) {
     standings: { profileOfPilot: (id) => (standings ? standings.profileOfPilot(id) : 0),
       distance: (a, b) => (standings ? standings.distance(a, b) : Infinity) },
     generateName: deps.generateName, bump, metric: (kind, name, value) => metric(kind, name, value), nowMs,
-    ...(activity ? { activity } : {}) }) : null;
+    ...(activity ? { activity } : {}),
+    ...(registryOn ? { orgNames: { reserve: reserveCorpName, release: releaseCorpName } } : {}) }) : null;
 
   function fail(reason, detail) {
     state = "failed";
@@ -329,6 +337,7 @@ function createPopulationService(deps) {
         corpsActive = true;
       }
       corpRows = null;
+      if (registryOn) attachWriter();
       const restored = groups ? groups.restore(clock.now()) : null;
       if (hullCounts) recountHulls();
       if (careerOn) lifecycle.recountCareers(S.size);
@@ -542,15 +551,128 @@ function createPopulationService(deps) {
     commit(p, r.next, now);
   }
 
+  function reserveCorpName(name, corpId) {
+    const w = activeWriter();
+    if (w === null) return true;
+    const ok = safeCall(() => w.reserveCorpName(name, corpId), false) === true;
+    if (!ok) bump("registry.nameRetry");
+    return ok;
+  }
+
+  function releaseCorpName(corpId) {
+    if (writer !== null) safeCall(() => writer.releaseCorpName(corpId));
+  }
+
+  function popRowOf(id) {
+    const i = table.indexOf.get(pilots.homeOf(id));
+    return { pilotId: id, identityKey: identityOf(id), corpId: corpsActive ? pilots.corpOf(id) : 0,
+      homeRegionId: i !== undefined ? table.regionId[i] : 0 };
+  }
+
+  function attachWriter() {
+    if (maxRows - 1 - 2 * corpsCap < corpsCap + REGISTRY_PILOT_MAX_ROWS) {
+      writerDetail = "ROW_BUDGET";
+      logger.log("population: registry writer off - persistence.maxRowsPerTransaction too small for the registry rows");
+      return;
+    }
+    const aff = safeCall(deps.getAffiliation);
+    const claimed = aff && typeof aff.populationWriter === "function" ? safeCall(() => aff.populationWriter()) : null;
+    if (!claimed || claimed.ok !== true || !claimed.writer) {
+      writerDetail = (claimed && claimed.reason) || "AFFILIATION_UNAVAILABLE";
+      logger.log(`population: registry writer off - ${writerDetail}`);
+      return;
+    }
+    const w = claimed.writer;
+    const r = safeCall(() => w.reconcile({ forEachPilot: (cb) => {
+      for (let id = 1; id <= pilots.capacity; id += 1) if (pilots.has(id)) cb(popRowOf(id));
+    }, corps: corpsActive ? corps.affiliationRows() : EMPTY_LIST }));
+    if (!r || r.ok !== true) {
+      writerDetail = (r && r.reason) || "RECONCILE_FAILED";
+      logger.log(`population: registry writer off - ${writerDetail}`);
+      return;
+    }
+    for (const id of r.dirtyPilots) pilots.markDirty(id);
+    if (corpsActive) for (const corpId of r.dirtyCorps) corps.markDirty(corpId);
+    writer = w;
+    writerDetail = null;
+    writerRefused = safeCall(() => w.status().refused, 0);
+    logger.log(`population: registry writer attached dirtyPilots=${r.dirtyPilots.length} `
+      + `dirtyCorps=${r.dirtyCorps.length} retire=${r.retireQueued} close=${r.closeQueued} ms=${Math.round(r.ms)}`);
+  }
+
+  function detachWriter(reason) {
+    const w = writer;
+    if (w !== null) safeCall(() => w.release(reason));
+    writer = null;
+    writerDetail = reason;
+    bump("registry.detached");
+    logger.log(`population: registry writer detached - ${reason}, population writes stay local`);
+  }
+
+  function activeWriter() {
+    if (writer === null) return null;
+    if (safeCall(() => writer.active(), false) === true) return writer;
+    detachWriter("REGISTRY_STOPPED");
+    return null;
+  }
+
+  function registryNameFor(identityKey, isTaken) {
+    const r = pilotNameOf(worldSeed, identityKey, isTaken, S.registryNameAttempts);
+    if (r && r.attempt === 0) return r.name;
+    bump("registry.nameRetry");
+    return r ? r.name : displayNameOf(worldSeed, identityKey);
+  }
+
+  function registryInput(w, ids, corpRowsOut, retire) {
+    const budget = Math.max(0, maxRows - 1 - 2 * corpsCap - (retire ? flushCap : 0));
+    const corpRows = corpRowsOut.map((c) => corps.affiliationRowOf(c));
+    const pilotRows = ids.map(popRowOf);
+    const fit = safeCall(() => w.costOf({ pilots: pilotRows, corps: corpRows }, budget));
+    const n = fit && Number.isSafeInteger(fit.pilotsFit) ? Math.max(0, Math.min(fit.pilotsFit, ids.length)) : -1;
+    if (n < 0 || (n === 0 && ids.length > 0)) {
+      detachWriter(n < 0 ? "COST_FAILED" : "ROW_BUDGET");
+      return null;
+    }
+    if (n === ids.length) return { ids, pilots: pilotRows, corps: corpRows, budget, result: null };
+    for (const id of ids.slice(n)) pilots.markDirty(id);
+    bump("registry.trimmed", ids.length - n);
+    return { ids: ids.slice(0, n), pilots: pilotRows.slice(0, n), corps: corpRows, budget, result: null };
+  }
+
+  function writeRegistry(w, tx, reg, popRows) {
+    try {
+      return w.writeInTx(tx, { pilots: reg.pilots, corps: reg.corps, nameOf: registryNameFor,
+        rowBudget: reg.budget - popRows });
+    } catch (err) {
+      if (tx.inTransaction !== true) throw err;
+      return { ok: false, reason: "WRITER_THREW", detail: messageOf(err) };
+    }
+  }
+
+  function noteRegistry(w, reg) {
+    const result = reg.result;
+    if (result && result.ok === true) bump("registry.written", result.rows);
+    else {
+      bump("registry.refused");
+      safeCall(() => w.markPending({ pilots: reg.pilots, corps: reg.corps }));
+    }
+    const refusedNow = safeCall(() => w.status().refused, writerRefused);
+    bump("registry.refused", refusedNow - writerRefused);
+    writerRefused = refusedNow;
+  }
+
   function flushSlice(now) {
     const retire = retirePending;
+    const w = registryOn ? activeWriter() : null;
     const corpsIn = corpsActive && !retire;
     const corpRowsOut = corpsIn ? corps.takeDirty(corpsCap) : EMPTY_LIST;
     const expired = corpsIn ? corps.expiredIds(now - S.corps.retentionMs, corpsCap) : EMPTY_LIST;
-    const ids = retire ? [] : pilots.takeDirty(flushCap);
+    let ids = retire ? [] : pilots.takeDirty(flushCap);
+    const reg = w !== null ? registryInput(w, ids, corpRowsOut, retire) : null;
+    if (reg !== null) ids = reg.ids;
     const rows = ids.map((id) => pilots.get(id));
     const t = nowMs();
-    const r = store.transaction("population.flush", (tx) => {
+    const txFn = (tx) => {
       store.labelTx("population_flush");
       if (corpRowsOut.length > 0) corpsRepo.upsertCorpsInTx(tx, corpRowsOut);
       if (expired.length > 0) corpsRepo.deleteDissolvedBeforeInTx(tx, now - S.corps.retentionMs, expired);
@@ -558,19 +680,25 @@ function createPopulationService(deps) {
       const written = rows.length > 0 ? repo.upsertSliceInTx(tx, rows) : 0;
       const meta = repo.writeMetaInTx(tx, { rulesVersion: S_.RULES_VERSION, size: S.size, seededAt: metaSeededAt,
         flushedAt: now });
+      if (reg !== null) reg.result = writeRegistry(w, tx, reg, rows.length);
       return { deleted, written, meta };
-    });
+    };
+    const r = reg !== null ? w.withStage(() => store.transaction("population.flush", txFn))
+      : store.transaction("population.flush", txFn);
     const ms = Math.max(0, nowMs() - t);
     if (!r || r.ok !== true) {
       for (const id of ids) pilots.markDirty(id);
       for (const c of corpRowsOut) corps.markDirty(c.corpId);
       bump("flushFailed");
+      const detached = reg !== null && Boolean(r) && (r.reason === "TX_ROW_LIMIT" || r.reason === "STOPPED");
+      if (detached) detachWriter(r.reason);
       if (now - failLogAt >= S.flushIntervalMs) {
         failLogAt = now;
         logger.log(`population: flush failed - ${(r && r.reason) || "no result"} (rows stay dirty)`);
       }
-      return { ok: false, rows: 0 };
+      return { ok: false, rows: 0, detached };
     }
+    if (reg !== null) noteRegistry(w, reg);
     if (retire && r.value.deleted < flushCap) retirePending = false;
     if (expired.length > 0) corps.forget(expired);
     if (inWarmup()) metric("observe", "population.warmupFlushMs", ms);
@@ -688,6 +816,7 @@ function createPopulationService(deps) {
         const now = clock.now();
         while (pilots.dirtyCount() > 0 || retirePending || corpsFlushPending(now)) {
           const r = flushSlice(now);
+          if (!r.ok && r.detached === true) continue;
           if (!r.ok) break;
           flushed += r.rows;
         }
@@ -721,7 +850,13 @@ function createPopulationService(deps) {
       standings: standingsStatus(), ...(corpsWanted ? { corps: corpsStatus() } : {}),
       ...(groups ? { groups: groups.getStatus() } : {}),
       ...(hullCounts ? { hulls: hullsStatus() } : {}),
-      ...(lifecycle ? { lifecycle: lifecycle.status() } : {}) });
+      ...(lifecycle ? { lifecycle: lifecycle.status() } : {}),
+      ...(registryOn ? { registry: registryStatus() } : {}) });
+  }
+
+  function registryStatus() {
+    if (writer !== null) return Object.freeze({ attached: true, ...safeCall(() => writer.status(), {}) });
+    return Object.freeze({ attached: false, reason: writerDetail });
   }
 
   function corpsStatus() {
@@ -785,6 +920,10 @@ function createPopulationService(deps) {
       const p = pilots.get(Number(pilotId));
       return p ? viewOf(p) : null;
     },
+    identityKeyOf(pilotId) {
+      if (state !== "running" || stopped || !Number.isSafeInteger(pilotId) || pilotId <= 0) return 0;
+      return pilots.has(pilotId) ? identityOf(pilotId) : 0;
+    },
     tierOf: (systemId) => (near ? near.tierOf(systemId) : "FAR"),
     arrivalsInto: (systemId, sinceMs, limit) => (near ? near.arrivalsInto(systemId, sinceMs, limit) : EMPTY_LIST),
     onTierChange: (cb) => (near ? near.onTierChange(cb) : { ok: false, reason: "NEAR_DISABLED" }),
@@ -792,6 +931,36 @@ function createPopulationService(deps) {
     standingCensus,
     standings: () => standings,
     corps: () => (corpsActive ? corps : null),
+    listAffiliations(afterPilotId, limit, needName) {
+      if (state !== "running" || stopped) return { ok: false, reason: "NOT_RUNNING" };
+      if (!Number.isSafeInteger(limit) || limit < 1) return { ok: false, reason: "INVALID_INPUT" };
+      try {
+        const after = Number.isSafeInteger(afterPilotId) && afterPilotId > 0 ? afterPilotId : 0;
+        const rows = [];
+        let id = after + 1;
+        for (; id <= pilots.capacity && rows.length < limit; id += 1) {
+          if (!pilots.has(id)) continue;
+          const key = identityOf(id);
+          const row = { pilotId: id, identityKey: key, corpId: pilots.corpOf(id), homeSystemId: pilots.homeOf(id) };
+          if (typeof needName !== "function" || needName(key) !== false) row.name = displayNameOf(worldSeed, key);
+          rows.push(Object.freeze(row));
+        }
+        return { ok: true, rows, nextAfter: id - 1, done: id > pilots.capacity };
+      } catch (err) {
+        return { ok: false, reason: "LIST_FAILED", detail: messageOf(err) };
+      }
+    },
+    listAffiliationCorps(afterCorpId, limit) {
+      if (state !== "running" || stopped) return { ok: false, reason: "NOT_RUNNING" };
+      if (!Number.isSafeInteger(limit) || limit < 1) return { ok: false, reason: "INVALID_INPUT" };
+      const after = Number.isSafeInteger(afterCorpId) && afterCorpId > 0 ? afterCorpId : 0;
+      if (!corpsActive) return { ok: true, rows: [], nextAfter: after, done: true };
+      try {
+        return { ok: true, ...corps.listForAffiliation(after, limit) };
+      } catch (err) {
+        return { ok: false, reason: "LIST_FAILED", detail: messageOf(err) };
+      }
+    },
     liveCandidatesIn(systemId, sinceMs, limit, acceptHull) {
       if (!live || state !== "running" || stopped) return EMPTY_LIST;
       return safeCall(() => live.candidatesIn(systemId, sinceMs, limit, acceptHull), EMPTY_LIST);

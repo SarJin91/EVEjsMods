@@ -272,4 +272,42 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual([clamped.world.beltNavy.hostileBelowStanding, clamped.world.beltNavy.pollMs,
       clamped.standings.navyKillRaw], [-10, 1000, 0.1]);
   });
+
+  test("NH2b npcHostility wiring: scan with a player, sync before player orders, NPC orders not given twice", () => {
+    const calls = [];
+    const hostility = { state: "ready", hostiles: [{ entityId: 901, distanceMeters: 500, factionId: 500010 }],
+      getStatus() { return { state: this.state }; },
+      scan(input) { calls.push(["scan", input.excludeIds]); return { ok: true, hostiles: this.hostiles }; },
+      sync(input) { calls.push(["sync", input.attackers]); return { ok: true, engaged: [1], kept: [], released: [],
+        refused: [] }; },
+      releaseOwner(key) { calls.push(["releaseOwner", key]); return { ok: true, released: 0 }; } };
+    const h = harness({ getNpcHostility: () => hostility });
+    h.addShip(1);
+    h.world.players = [pilot(7)];
+    h.register(1);
+    assert.deepStrictEqual(calls, [["scan", [1]], ["sync", [{ entityId: 1, targetId: 901 }]]]);
+    assert.deepStrictEqual(h.world.orders, [], "the NPC order goes through sync only");
+    assert.strictEqual(h.world.counts["world.beltNavy.npcOrders"], 1);
+
+    calls.length = 0;
+    h.world.players = [];
+    h.fire();
+    assert.deepStrictEqual(calls, [["sync", [{ entityId: 1, targetId: 0 }]]], "no player: no scan, a release sync");
+    calls.length = 0;
+    h.world.failGroup = 1;
+    h.fire();
+    h.world.failGroup = 0;
+    assert.deepStrictEqual(calls, [["releaseOwner", "site:1"]], "a failed group pass releases its engagements");
+    h.service.stop();
+    assert.deepStrictEqual(calls.at(-1), ["releaseOwner", "site:1"]);
+
+    calls.length = 0;
+    hostility.state = "disabled_by_config";
+    const off = harness({ getNpcHostility: () => hostility });
+    off.addShip(1);
+    off.world.players = [pilot(7)];
+    off.world.standing.set(7, -5);
+    off.register(1);
+    assert.deepStrictEqual([calls, off.world.orders], [[], [{ entityId: 1, targetId: 700 }]], "not ready = today");
+  });
 };

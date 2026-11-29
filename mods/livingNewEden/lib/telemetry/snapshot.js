@@ -77,9 +77,11 @@ const MODULE_CHANNELS = Object.freeze(["scheduler", "economy", "battleResolver",
   "situations",
   "gameMaster",
   "seasons",
+  "corpMemory",
   "population",
   "extraction",
   "capsuleFx",
+  "npcHostility",
   "perf"]);
 
 const ALARMS = Object.freeze([

@@ -43,6 +43,7 @@ const structureModule = require("./structureRepository");
 const { createStructurePump } = require("./structurePump");
 const whCorpModule = require("./whCorpRepository");
 const { pickWhHome } = require("./whCorps");
+const { createRegistryWrites } = require("./registryWrites");
 
 const WAR_SCAN_LIMIT = 200;
 const WAR_PLAN_COUNTERS = Object.freeze({ LIMIT: "warLimit", NO_TARGET: "warNoTarget", AT_WAR: "warAtWar" });
@@ -90,6 +91,25 @@ function reservedOf(r) {
   return r && r.names instanceof Set && r.tickers instanceof Set ? r : null;
 }
 
+function linkRegistry(deps, P) {
+  const repo = createFreeCorpRepository();
+  const members = membersModule.createFreeCorpMembersRepository();
+  if (P.registryWrite !== true) return { repo, members, writer: null, reason: null };
+  const aff = typeof deps.getAffiliation === "function" ? safe(() => deps.getAffiliation(), null) : null;
+  const claim = aff && typeof aff.freeCorpsWriter === "function" ? safe(() => aff.freeCorpsWriter(), null) : null;
+  if (claim && claim.ok === true && claim.writer) return { repo, members, writer: claim.writer, reason: null };
+  return { repo, members, writer: null, reason: String((claim && claim.reason) || "AFFILIATION_UNAVAILABLE") };
+}
+
+function registrySettingsOf(P, config, store) {
+  const fromStore = store && store.limits ? store.limits.maxRowsPerTransaction : undefined;
+  const fromConfig = config.persistence ? config.persistence.maxRowsPerTransaction : undefined;
+  const maxRows = Number.isSafeInteger(fromStore) && fromStore > 0 ? fromStore
+    : Number.isSafeInteger(fromConfig) && fromConfig > 0 ? fromConfig : P.registryRowsPerTx + 1;
+  return Object.freeze({ maxRowsPerTransaction: maxRows, rowsPerTx: P.registryRowsPerTx,
+    drainPerPass: P.registryDrainPerPass, pendingMax: P.registryPendingMax });
+}
+
 function startFreeCorps(deps) {
   const config = deps && deps.config;
   const S0 = config && config.freeCorps;
@@ -124,12 +144,17 @@ function startFreeCorps(deps) {
   const P = Object.freeze({ ...S0, bandWeights, archetypeWeights });
   const membersLo = Math.min(P.membersMin, P.membersMax);
   const excluded = new Set(deps.excludedRegionIds);
-  const store = persistence.store;
+  const link = linkRegistry(deps, P);
+  const rw = link.writer ? createRegistryWrites({ store: persistence.store, repo: link.repo, members: link.members,
+    writer: link.writer, settings: registrySettingsOf(P, config, persistence.store),
+    regionOf: (systemId) => regionOfSystem(systemId), bump: (name, n) => bump(name, n), log: (line) => log(line),
+    nowMs: () => nowMs() }) : null;
+  const store = rw ? rw.store : persistence.store;
   const journal = persistence.journal;
   const telemetry = deps.telemetry || null;
   const logger = deps.logger && typeof deps.logger.log === "function" ? deps.logger : null;
   const nowMs = typeof deps.nowMs === "function" ? deps.nowMs : () => performance.now();
-  const repo = createFreeCorpRepository();
+  const repo = rw ? rw.repo : link.repo;
   const vrepo = createFreeCorpVentureRepository();
   const V = P.ventures && P.lifecycle && P.retention && P.ventures.enabled === true ? P.ventures : null;
   const R = P.retention || null;
@@ -170,7 +195,7 @@ function startFreeCorps(deps) {
   };
   const hullEhpOf = typeof deps.hullEhpOf === "function" ? deps.hullEhpOf : () => null;
   const RC = V && P.recycle && P.recycle.enabled === true ? P.recycle : null;
-  const members = membersModule.createFreeCorpMembersRepository();
+  const members = rw ? rw.members : link.members;
   let membersPresent = false;
   const mergeCap = Math.min(P.membersMax, S.MAX_MEMBERS);
   if (RC && !outbox) outbox = outboxModule.createFreeCorpOutboxRepository();
@@ -229,6 +254,7 @@ function startFreeCorps(deps) {
 
   let state = S.SERVICE_STATE.STARTING;
   let inPass = false;
+  let reconcileDue = false;
   let salt = 0;
   let nextFoundingCheckAt = 0;
   let writeVersion = 0;
@@ -248,6 +274,12 @@ function startFreeCorps(deps) {
   function graphOf() {
     const g = safe(() => deps.getGraph(), null);
     return g && g.ok === true && g.graph && typeof g.graph.getSystem === "function" ? g.graph : null;
+  }
+
+  function regionOfSystem(systemId) {
+    const g = graphOf();
+    const v = g ? safe(() => g.getSystem(systemId), null) : null;
+    return v && Number.isSafeInteger(v.regionId) && v.regionId > 0 ? v.regionId : null;
   }
 
   let systemsGraph = null;
@@ -1352,7 +1384,9 @@ function startFreeCorps(deps) {
             nameTaken: (name, ticker) => {
               const r = repo.nameOrTickerTakenInTx(tx, name, ticker);
               if (!r.ok) throw new Error(`name check: ${r.reason}`);
-              return r.taken;
+              if (r.taken || !rw || !rw.nameTaken(name)) return r.taken;
+              tally("registry.nameTaken");
+              return true;
             },
             reserved, raceSourceFactionIds: raceIds, memberRoom: budget - used + poolR + ceoAvail });
           let p = null;
@@ -1472,6 +1506,17 @@ function startFreeCorps(deps) {
       preyRows: preyRows === null ? null : preyRows.length, whPresent };
   }
 
+  function retryReconcile() {
+    bump("registry.reconcileRetry");
+    const rc = safe(() => rw.reconcile(), { ok: false, reason: "TX_FAILED" });
+    if (rc.ok) {
+      reconcileDue = false;
+      log(`registry writes on - pending corps=${rc.corps} members=${rc.members} orgs=${rc.orgs}`);
+    } else if (rc.reason === "DETACHED" || !rw.attached()) {
+      reconcileDue = false;
+    }
+  }
+
   function pass() {
     if (state !== S.SERVICE_STATE.RUNNING || inPass) return { ok: true, ran: false };
     const governor = safe(() => deps.getGovernor(), null);
@@ -1482,6 +1527,7 @@ function startFreeCorps(deps) {
     }
     inPass = true;
     try {
+      if (rw && reconcileDue) retryReconcile();
       const vc = vcOf();
       const graph = graphOf();
       const now = clock.now();
@@ -1744,6 +1790,22 @@ function startFreeCorps(deps) {
     return r.rows;
   };
   const storeClosed = () => typeof store.isOpen === "function" && safe(() => store.isOpen(), true) === false;
+
+  function corpHomes(limit) {
+    if (state !== S.SERVICE_STATE.RUNNING) return { ok: false, reason: "NOT_RUNNING" };
+    if (!Number.isSafeInteger(limit) || limit < 1) return { ok: false, reason: "INVALID_INPUT" };
+    if (storeClosed()) return { ok: false, reason: "STORE_CLOSED" };
+    try {
+      const r = store.transaction("freeCorps.homes", (tx) => repo.listOpenBriefInTx(tx, { limit }));
+      if (!r || r.ok !== true) return { ok: false, reason: (r && r.reason) || "TX_FAILED" };
+      const listed = r.value;
+      if (!listed || listed.ok !== true) return { ok: false, reason: (listed && listed.reason) || "READ_FAILED" };
+      return { ok: true, rows: listed.rows.map((row) => Object.freeze({ corpId: row.corp_id,
+        homeSystemId: row.home_system_id })), truncated: listed.truncated };
+    } catch (err) {
+      return { ok: false, reason: "READ_FAILED", detail: messageOf(err) };
+    }
+  }
 
   function residentsFor(systemIds, atMs) {
     if (state !== S.SERVICE_STATE.RUNNING) return { ok: false, reason: "NOT_RUNNING" };
@@ -2009,7 +2071,9 @@ function startFreeCorps(deps) {
         seam: stPump ? stPump.status().seam : "UNAVAILABLE", open: stPump ? stPump.status().open : null,
         lastRefusal: stPump ? stPump.status().lastRefusal : "NO_PUMP" }) } : {}),
       ...(structureQuota ? { structureQuota } : {}),
-      ...(WC ? { whCorps: Object.freeze({ open: whCorpCount, target: WC.targetCorps }) } : {}) });
+      ...(WC ? { whCorps: Object.freeze({ open: whCorpCount, target: WC.targetCorps }) } : {}),
+      ...(P.registryWrite === true ? { registry: Object.freeze(rw ? rw.status()
+        : { attached: false, reason: link.reason, pending: 0 }) } : {}) });
   }
 
   function stop() {
@@ -2034,6 +2098,7 @@ function startFreeCorps(deps) {
     listMapMarks,
     chatterSpeakers,
     ventureNews,
+    corpHomes,
   });
 
   state = S.SERVICE_STATE.RUNNING;
@@ -2061,6 +2126,16 @@ function startFreeCorps(deps) {
   if (stPump) {
     const pumpStarted = stPump.start();
     if (!pumpStarted.ok) log(`structure pump not started - ${pumpStarted.reason}`);
+  }
+  if (rw) {
+    const rc = rw.reconcile();
+    if (rc.ok) log(`registry writes on - pending corps=${rc.corps} members=${rc.members} orgs=${rc.orgs}`);
+    else {
+      reconcileDue = rc.reason !== "DETACHED" && rw.attached();
+      log(`registry reconcile failed - ${rc.reason}${rc.detail ? ` ${rc.detail}` : ""}`);
+    }
+  } else if (link.reason !== null) {
+    log(`registry writes off - ${link.reason}`);
   }
   viewHandle = registerFreeCorpsView({ views: deps.views || null, store, repository: repo,
     ventureRepository: V ? vrepo : null, warRepository: warRepo, outboxRepository: KM ? outbox : null,

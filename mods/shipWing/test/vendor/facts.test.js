@@ -470,8 +470,9 @@ module.exports = ({ test, skip }) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
         const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) walk(full);
-        else if (entry.name.endsWith(".js") && fs.readFileSync(full, "utf8").includes("destroyShipEntityWithWreck")) {
+        if (entry.isDirectory()) {
+          if (entry.name !== "test") walk(full);
+        } else if (entry.name.endsWith(".js") && fs.readFileSync(full, "utf8").includes("destroyShipEntityWithWreck")) {
           hits.push(path.relative(modsDir, full).split(path.sep)[0]);
         }
       }
@@ -1947,10 +1948,58 @@ module.exports = ({ test, skip }) => {
       "if (hasPendingNpcMovement(scene, entity)) return \"waiting\";\n    controller.warpOffOrdered = false;", "F-E9");
   });
 
+  test("F-CC1 cargo cache versions: writeItems is the only items table write and bumps itemMutationVersion; "
+    + "getItemMutationVersion and getSkillMutationVersion are exports", () => {
+    const store = src("services/inventory/itemStore.js");
+    has(block(store, "\nfunction writeItems(data, options = {}) {", "F-CC1"), "    itemMutationVersion += 1;",
+      "F-CC1 writeItems bump");
+    assert.strictEqual(store.split("repo.write(ITEMS_TABLE").length - 1, 1, "F-CC1 one items table write");
+    has(store, "\nfunction getItemMutationVersion() {\n  return itemMutationVersion;", "F-CC1");
+    has(store, "\n  getItemMutationVersion,", "F-CC1 export");
+    const skills = src("services/skills/skillState.js");
+    has(skills, "\nfunction getSkillMutationVersion() {\n  return skillMutationVersion;", "F-CC1");
+    has(skills, "\n  getSkillMutationVersion,", "F-CC1 export");
+  });
+
   test("F-NOS1 (BUG nos-rr) hostileModuleRuntime: energynosferatufalloff is the nos definition; the "
     + "transfer amount is the attribute powerTransferAmount", () => {
     const hmr = src("space/modules/hostileModuleRuntime.js");
     has(hmr, "energynosferatufalloff: BASE_HOSTILE_DEFINITIONS.nos", "F-NOS1 effect");
     has(hmr, "getAttributeIDByNames(\"powerTransferAmount\")", "F-NOS1 attribute");
+  });
+
+  test("F-WW1 warp with the pilot: align = mode WARP with effectStamp < 0; the warp order writes targetPoint, "
+    + "warpSpeedAU, requestedAtMs and the warp start activatedAtMs; the sessionless warp has no scramble check; "
+    + "destination keys are read by hasOwnProperty; the align gate walks dynamicEntities; ships without "
+    + "persistSpaceState are not persisted", () => {
+    const evolve = src("space/destiny/simulation/evolve.js");
+    has(evolve, "function isWarpish(ball) {\n  return modeOf(ball) === \"WARP\";", "F-WW1 warpish");
+    has(evolve, "function isAligningForWarp(ball) {\n  return isWarpish(ball) && finite(ball.effectStamp, -1) < 0;",
+      "F-WW1 align");
+    const warp = src("space/destiny/commands/warpCommands.js");
+    const slice = (head, next) => {
+      const from = warp.indexOf(head);
+      assert.ok(from >= 0, `F-WW1: missing ${JSON.stringify(head)}`);
+      const to = warp.indexOf(next, from + head.length);
+      return warp.slice(from, to > from ? to : undefined);
+    };
+    const order = slice("\n  function applyWarpOrder(runtime, entity, request) {", "\n  function ");
+    for (const needle of ["targetPoint: cloneVector(request.targetPoint)", "warpSpeedAU: request.warpSpeedAU",
+      "requestedAtMs: runtime.getCurrentSimTimeMs()", "activatedAtMs: null"]) {
+      has(order, needle, "F-WW1 applyWarpOrder");
+    }
+    const body = slice("\n    warpDynamicEntityToPoint(runtime, entityOrID, point, options = {}) {",
+      "\n    forceStartPendingWarp(");
+    assert.ok(body.includes("resolveCommandDestinationStaticInstanceID(") && !body.includes("isWarpBlockedByScramble"),
+      "F-WW1 no scramble check at the order");
+    const resolve = slice("\nfunction resolveCommandDestinationStaticInstanceID(", "\nfunction ");
+    has(resolve, "Object.prototype.hasOwnProperty.call(", "F-WW1 destination keys");
+    has(src("space/runtime/scene/evolve.js"), "entity.warpDestination.activatedAtMs = now;", "F-WW1 activated");
+    const pilot = src("space/runtime/scene/pilotCommands.js");
+    has(block(pilot, "\ngateAligningWarps() {", "F-WW1"), "for (const entity of [...this.dynamicEntities.values()])",
+      "F-WW1 align gate");
+    has(src("space/runtime/entitySpacePersistence.js"),
+      "function persistShipEntity(entity, options = {}) {\n  if (!entity || entity.kind !== \"ship\" || "
+      + "entity.persistSpaceState !== true) {", "F-WW1 persist");
   });
 };

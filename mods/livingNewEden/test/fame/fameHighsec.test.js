@@ -50,7 +50,8 @@ function graph() {
 }
 
 function rig(opened, o = {}) {
-  const P = { ...cfg().bountyHunters, enabled: true, liveEnabled: true, revengeEnabled: true, revengeMaxLive: 4 };
+  const P = { ...cfg().bountyHunters, enabled: true, liveEnabled: true, revengeEnabled: true, revengeMaxLive: 4,
+    ...o.settings };
   const H = { enabled: true, spawnEnabled: false, extraMs: 0, fallbackMs: 15000, killMs: 30000, leaveMs: 10000,
     maxLive: 1, minSecurity: 0.5, maxSecurity: 1, ...o.highsec };
   const journal = createJournal({ clock: { now: () => T0 }, maxPayloadBytes: 4096, maxRows: 500 });
@@ -126,12 +127,12 @@ function rig(opened, o = {}) {
       hooks.push(outcome);
       return null;
     },
-    fameHighsec: H, getConcord: () => concord });
+    fameHighsec: H, getConcord: () => concord, getNpcHostility: () => r.hostility });
   const killedAt = T0 - P.revengeDelayMs - 1000;
   const spec = (wantedId, characterId, extra = {}) => ({ wantedId, characterId, factionId: GURISTAS, gangId: 1,
     bossCharacterId: 7010, targetLevel: 4, killSystemId: KILL_SYS, killedAt, seed: characterId, delayMs: P.revengeDelayMs,
     windowMs: P.revengeWindowMs, ...extra });
-  const r = { P, H, step, where, own, counts, calls, hooks, logs, concord, clock, sceneGone: false };
+  const r = { P, H, step, where, own, counts, calls, hooks, logs, concord, clock, sceneGone: false, hostility: null };
   r.rows = (list) => {
     const made = opened.store.transaction("fh.rows", (tx) => list.map((x) => {
       where.set(x.cid, x.systemId);
@@ -321,6 +322,36 @@ module.exports = ({ test, skip }) => {
         assert.deepStrictEqual([r.squads().length, r.c("concordEnded"), r.calls.spawn.length, r.hooks.length,
           r.hooks[0] && r.hooks[0].reason, r.hooks[0] && r.hooks[0].state], [0, 0, 0, 1, "SCENE_GONE", "DONE"],
         JSON.stringify(r.counts));
+      });
+    });
+
+    test("FH6 npcHostility owner: the CONCORD leave releases the revenge owner before the warp, once", () => {
+      withStore(driver, (opened) => {
+        const r = rig(opened, { settings: { revengeNpcHostilityEnabled: true } });
+        const released = [];
+        let synced = 0;
+        r.hostility = {
+          getStatus: () => ({ state: "ready" }),
+          scan: () => ({ ok: true, hostiles: [] }),
+          sync: () => {
+            synced += 1;
+            return { ok: true, engaged: [], kept: [], released: [], refused: [], responded: [], countered: [],
+              uncountered: [] };
+          },
+          releaseOwner: (key) => {
+            released.push([key, r.calls.warp.length]);
+            return { ok: true, released: 0 };
+          },
+        };
+        const t1 = engaged(r);
+        const key = `revenge:${r.squads()[0].revengeId}`;
+        assert.ok(synced > 0, "the owner synced before the leave");
+        assert.deepStrictEqual(released, [], "no release while hunting");
+        r.at(t1 + 19000);
+        assert.deepStrictEqual([r.c("concordNoSpawn"), r.calls.warp.length], [1, 1]);
+        assert.deepStrictEqual(released, [[key, 0]], "released before the warp to the gate");
+        r.at(t1 + 19000 + 10000);
+        assert.deepStrictEqual([r.squads().length, r.c("concordEnded"), released.length], [0, 1, 1], "released once");
       });
     });
   }

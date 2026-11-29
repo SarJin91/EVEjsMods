@@ -66,8 +66,8 @@ function createUnavailableStandings(reason, detail) {
   const refusal = Object.freeze({ ok: false, reason: String(reason), ...(detail ? { detail: String(detail) } : {}) });
   const status = Object.freeze({ state: STATE_UNAVAILABLE, reason: refusal.reason });
   const refuse = () => refusal;
-  return Object.freeze({ onNpcKill: refuse, onNavyPenalty: refuse, onConvoyPenalty: refuse, getStatus: () => status,
-    stop() {} });
+  return Object.freeze({ onNpcKill: refuse, onNavyPenalty: refuse, onConvoyPenalty: refuse, onCorpGrudge: refuse,
+    getStatus: () => status, stop() {} });
 }
 
 function startStandings(deps) {
@@ -140,6 +140,7 @@ function startStandings(deps) {
       onNpcKill: service.onNpcKill,
       onNavyPenalty: service.onNavyPenalty,
       onConvoyPenalty: service.onConvoyPenalty,
+      onCorpGrudge: service.onCorpGrudge,
       params: service.params,
       getStatus: () => Object.freeze({ ...service.getStatus(), prune: pruneStatus() }),
       stop() {

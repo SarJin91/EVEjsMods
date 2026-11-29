@@ -10,6 +10,7 @@ const { runSagaForFaction, runSagaForOwner, adoptExisting, repairExisting } = re
 const { createRenamePass, RENAME_STATE } = require("./rename");
 const { createVirtualIdentitiesAdapter } = require("../adapter/virtualIdentities");
 const { buildPilotCandidates, buildCivilianCandidates } = require("./pilotCandidates");
+const { buildImportRows } = require("./ownerIndex");
 const strategyData = require("../strategy/data/virtualCorps");
 
 let repo = null;
@@ -42,6 +43,8 @@ let ownerChain = Promise.resolve();
 const ownerQueued = new Set();
 let generation = 0;
 let renamePass = null;
+let ownerIndex = null;
+let ownerIndexBuilds = 0;
 
 const CORP_SLOT_KEY = /^f:(\d+):corp:(\d+)$/;
 const SLOT_HEAD_KEY = /^f:(\d+):corp:(\d+):char:0$/;
@@ -420,6 +423,7 @@ function startVirtualCorps(ctx) {
       ensureOwnerIdentity,
       getOwnerIdentity,
       countOwnerCharacters,
+      listImportRows,
       getStatus,
       stop: () => { if (startGeneration === generation) stopVirtualCorps(); },
     };
@@ -456,6 +460,43 @@ function stopVirtualCorps(ctx) {
   ownerQueued.clear();
   if (renamePass) renamePass.stop();
   renamePass = null;
+  ownerIndex = null;
+  ownerIndexBuilds = 0;
+}
+
+function listImportRows() {
+  if (!enabled) return { ok: false, reason: "DISABLED" };
+  if (!repo || linkedRows === null) return { ok: false, reason: "NOT_STARTED" };
+  if (!ownerIndex || ownerIndex.version !== mapVersion) {
+    const names = virtualCharacterNames();
+    const built = { version: mapVersion, ...buildImportRows(linkedRows, names.ok ? (id) => names.byId.get(id) : null) };
+    ownerIndexBuilds += 1;
+    if (!names.ok && names.retry) {
+      return { ok: true, version: built.version, alliances: built.alliances, corporations: built.corporations,
+        characters: built.characters };
+    }
+    ownerIndex = built;
+  }
+  return { ok: true, version: ownerIndex.version, alliances: ownerIndex.alliances,
+    corporations: ownerIndex.corporations, characters: ownerIndex.characters };
+}
+
+function virtualCharacterNames() {
+  const adapter = sagaContext && sagaContext.adapter;
+  if (!adapter || typeof adapter.scanVirtualCharacters !== "function") return { ok: false, retry: false };
+  let scan = null;
+  try {
+    scan = adapter.scanVirtualCharacters();
+  } catch (_err) {
+    scan = null;
+  }
+  if (!scan || scan.ok !== true || !Array.isArray(scan.characters)) return { ok: false, retry: true };
+  const byId = new Map();
+  for (const c of scan.characters) {
+    const id = c ? Number(c.characterId) : 0;
+    if (Number.isSafeInteger(id) && id > 0 && typeof c.name === "string" && c.name !== "") byId.set(id, c.name);
+  }
+  return { ok: true, byId };
 }
 
 function ensureOwnerIdentity(spec) {
@@ -615,7 +656,8 @@ function stubFacade(reason, methodReason, detail, ready) {
     ensureOwnerIdentity: () => ({ ok: false, reason: methodReason }),
     getOwnerIdentity: () => ({ ok: false, reason: methodReason }),
     countOwnerCharacters: () => ({ ok: false, reason: methodReason }),
-    getStatus: () => ({ rename: { state: RENAME_STATE.IDLE, enabled: false } }),
+    listImportRows: () => ({ ok: false, reason: methodReason }),
+    getStatus: () => ({ rename: { state: RENAME_STATE.IDLE, enabled: false }, ownerIndexBuilds: 0 }),
     stop: () => {},
   };
   if (detail !== undefined) out.detail = detail;
@@ -652,7 +694,7 @@ function startRenamePass(config, adapter, persistence, persistenceStore, clock, 
 
 function getStatus() {
   return { rename: renamePass ? { enabled: true, ...renamePass.getStatus() }
-    : { state: RENAME_STATE.IDLE, enabled: false } };
+    : { state: RENAME_STATE.IDLE, enabled: false }, ownerIndexBuilds };
 }
 
 function createSagaAdapter(adapter) {
@@ -787,7 +829,8 @@ function createUnavailableVirtualCorps(reason, detail) {
   return out;
 }
 
-function setRepoForTest(testRepo) {
+function setRepoForTest(testRepo, testAdapter) {
+  if (testAdapter) sagaContext = { adapter: testAdapter };
   repo = testRepo;
   store = null;
   enabled = true;
@@ -813,6 +856,8 @@ module.exports = {
   ensureOwnerIdentity,
   getOwnerIdentity,
   countOwnerCharacters,
+  listImportRows,
+  getStatus,
   rebuildMaps,
   setRepoForTest,
 };

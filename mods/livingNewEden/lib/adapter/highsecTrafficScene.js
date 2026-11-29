@@ -3,9 +3,12 @@
 const data = require("./data/liveProfiles");
 const { factionResolverOf } = require("./huntScene");
 const { GATE_EVENT, jumpInOptionsOf, broadcastJumpIn, broadcastJumpOut, broadcastGateEvent } = require("./gateJumpFx");
-const { presentBeams, motionOf } = require("./miningBeams");
+const { presentBeams, motionOf, beltRocksOf, siteRocksOf } = require("./miningBeams");
 const explorerSites = require("./explorerSites");
+const miningSites = require("./miningSites");
+const fleetEscort = require("./fleetEscort");
 const { queueRotation } = require("./ballUpdates");
+const trafficOwner = require("./trafficOwner");
 
 const MAX_DETAIL = 120;
 const UNDOCK_SELECTION = "first";
@@ -44,6 +47,12 @@ const MOTION_PATHS = Object.freeze({ npc: "space/npc/npcService" });
 const FX_METHODS = Object.freeze(["presentGateJumpOut", "presentMiningBeams", "presentGateDeparture"]);
 const PATROL_METHODS = Object.freeze(["presentPatrolOrbit", "releasePatrolMotion"]);
 const EXPLORER_METHODS = Object.freeze(["readExplorerSites"]);
+const FLEET_METHODS = Object.freeze(["readBeltRocks"]);
+const MINING_SITE_METHODS = Object.freeze(["readMiningSites", "readSiteRocks"]);
+const ESCORT_METHODS = Object.freeze(["readFleetThreats", "orderEscortAttack", "releaseEscort"]);
+const OWNER_METHODS = Object.freeze(["readTrafficOwner"]);
+const OWNER_PATHS = trafficOwner.OWNER_PATHS;
+const MAX_BELT_ROCKS = 512;
 const PATROL_MARKER = "lnePatrol";
 const ORBIT_OPTIONS = Object.freeze({ queueHistorySafeContract: true, suppressFreshAcquireReplay: true });
 const ALLOW_FRIENDLY_KEY = "allowFriendlyNpcTargets";
@@ -147,6 +156,26 @@ function createHighsecTrafficScene(deps) {
     return mod && UNDOCK_FUNCTIONS[key].every((name) => typeof mod[name] === "function") ? mod : null;
   };
 
+  const ownerModuleOf = (key) => {
+    if (typeof requireGame !== "function") return null;
+    try {
+      const read = requireGame(OWNER_PATHS[key]);
+      return read && read.ok === true && read.exports ? read.exports : null;
+    } catch (_err) {
+      return null;
+    }
+  };
+
+  const readTrafficOwner = (ownerId) => trafficOwner.ownerVerdictFrom(ownerModuleOf("character"),
+    ownerModuleOf("corporation"), ownerId);
+
+  const ownerOutcomeOf = (ownerId) => {
+    const who = trafficOwner.isCharacterFrom(ownerModuleOf("character"), ownerId);
+    if (who.ok && who.character === false) return { applied: true };
+    return { applied: false, reason: who.ok ? "OWNER_IS_CHARACTER"
+      : who.reason === "READ_FAILED" ? "READ_FAILED" : "SEAM_UNAVAILABLE" };
+  };
+
   const undockStateOf = (systemId, stationId, selectionKey, shipTypeId) => {
     try {
       const runtime = undockModuleOf("runtime");
@@ -238,7 +267,11 @@ function createHighsecTrafficScene(deps) {
     const gateEventsRaw = spec ? spec.gateEvents : undefined;
     const poseRaw = spec ? spec.arrivalPose : undefined;
     const pose = given(poseRaw) ? arrivalPoseFrom(poseRaw) : null;
+    const ownerRaw = spec ? spec.ownerId : undefined;
+    const corpRaw = spec ? spec.corporationId : undefined;
     if (!isPositiveInt(systemId) || profileId === ""
+      || (given(ownerRaw) && !isPositiveInt(ownerRaw))
+      || (given(corpRaw) && (!given(ownerRaw) || corpRaw !== ownerRaw))
       || (given(poseRaw) && (pose === null || !given(gateId) || undock))
       || (jumpInMs !== undefined && (!isPositiveInt(jumpInMs) || !given(gateId)))
       || (given(gateEventsRaw) && (typeof gateEventsRaw !== "boolean" || jumpInMs === undefined))
@@ -283,9 +316,12 @@ function createHighsecTrafficScene(deps) {
         return { ok: false, reason };
       }
       const radius = Number.isFinite(anchor.radiusMeters) && anchor.radiusMeters >= 0 ? anchor.radiusMeters : 0;
+      const owner = given(ownerRaw) ? ownerOutcomeOf(ownerRaw) : null;
+      const applied = owner !== null && owner.applied === true;
       const shot = spawn.spawnShip(systemId, { profileId, anchorDescriptor: anchor.anchorDescriptor,
         spawnDistanceMeters: radius + offset, purpose: "traffic",
-        ...(spawnState !== null ? { spawnState } : {}), ...(slimName !== null ? { slimName } : {}) });
+        ...(spawnState !== null ? { spawnState } : {}), ...(slimName !== null ? { slimName } : {}),
+        ...(applied ? { ownerId: ownerRaw } : {}) });
       if (!shot || shot.ok !== true || !isPositiveInt(shot.entityId)) {
         if (shot && shot.reason === "SCENE_NOT_LOADED") return { ok: false, reason: "SCENE_NOT_LOADED" };
         if (shot && shot.reason === "SCENE_NPC_BUDGET") return { ok: false, reason: "SCENE_NPC_BUDGET" };
@@ -293,20 +329,27 @@ function createHighsecTrafficScene(deps) {
           detail: String((shot && (shot.detail || shot.reason)) || "SPAWN_FAILED").slice(0, MAX_DETAIL) };
       }
       entityId = shot.entityId;
+      if (applied && given(corpRaw)) {
+        const entity = sc.scene.getEntityByID(entityId);
+        const corporation = Boolean(entity) && typeof entity === "object";
+        if (corporation) entity.corporationID = corpRaw;
+        owner.corporation = corporation;
+      }
       const pub = spawn.publish(systemId, [entityId]);
       if (!pub || pub.ok !== true) return refuseSpawned(spawn, systemId, entityId, "PUBLISH_FAILED");
       if (!(pub.published >= 1)) return refuseSpawned(spawn, systemId, entityId, "PUBLISH_PARTIAL");
+      const owned = owner !== null ? { owner } : {};
       let posed = {};
       if (pose !== null) {
         const rot = pose.rotate ? queueRotation(requireGame, sc.scene, entityId, pose.direction) : null;
         posed = { posed: true, rotated: rot !== null && rot.ok === true && rot.sent === true };
       }
-      if (jumpInMs === undefined) return { ok: true, entityId, ...posed };
+      if (jumpInMs === undefined) return { ok: true, entityId, ...posed, ...owned };
       const fx = broadcastJumpIn(sc.scene, entityId, jumpInOptionsOf(requireGame, jumpInMs));
       const jumpIn = fx.ok === true && fx.sent === true;
-      if (gateEventsRaw !== true) return { ok: true, entityId, jumpIn, ...posed };
+      if (gateEventsRaw !== true) return { ok: true, entityId, jumpIn, ...posed, ...owned };
       const ev = broadcastGateEvent(sc.scene, gateId, entityId, GATE_EVENT.ARRIVAL);
-      return { ok: true, entityId, jumpIn, arrival: ev.ok === true && ev.sent === true, ...posed };
+      return { ok: true, entityId, jumpIn, arrival: ev.ok === true && ev.sent === true, ...posed, ...owned };
     } catch (err) {
       return spawn ? refuseSpawned(spawn, systemId, entityId, messageOf(err))
         : { ok: false, reason: "SPAWN_FAILED", detail: messageOf(err) };
@@ -456,7 +499,8 @@ function createHighsecTrafficScene(deps) {
   const kindOf = (record) => (record && typeof record === "object" ? String(record.operatorKind || "").trim() : "");
   const overridesOf = (controller) => (controller.behaviorOverrides && typeof controller.behaviorOverrides === "object"
     ? controller.behaviorOverrides : {});
-  const distanceOf = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  const hasAllowKey = (controller) => Object.prototype.hasOwnProperty.call(overridesOf(controller), ALLOW_FRIENDLY_KEY);
+  const distanceOf =(a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
   const hasAttackOrder = (controller) => {
     const order = controller.manualOrder;
     return Boolean(order && typeof order === "object" && order.type === "attack" && toPositiveInt(order.targetID) > 0);
@@ -464,7 +508,7 @@ function createHighsecTrafficScene(deps) {
   const isIdleRat = (entity, controller, kind) => data.VENDOR_RAT_AGGRO_KINDS.includes(kind) && kindOf(entity) === kind
     && String(controller.runtimeKind || "").trim() === "nativeCombat"
     && (controller.manualOrder === null || controller.manualOrder === undefined)
-    && toPositiveInt(controller.currentTargetID) === 0;
+    && toPositiveInt(controller.currentTargetID) === 0 && !hasAllowKey(controller);
   const leashOf = (controller) => {
     const overrides = overridesOf(controller);
     const profile = controller.behaviorProfile && typeof controller.behaviorProfile === "object"
@@ -674,6 +718,9 @@ function createHighsecTrafficScene(deps) {
         return { ok: false, reason: "NOT_PILOT", detail: "NPC_NOT_FOUND" };
       }
       const current = kindOf(controller);
+      if (current === data.TRAFFIC_OPERATOR_KIND && hasAllowKey(controller)) {
+        return { ok: false, reason: "PILOT_ENGAGED" };
+      }
       if (current !== data.TRAFFIC_OPERATOR_KIND && current !== kind) return { ok: false, reason: "PILOT_BUSY" };
       for (const id of attackerIds) {
         if (kindOf(npc.getControllerByEntityID(id)) !== kind) {
@@ -759,6 +806,9 @@ function createHighsecTrafficScene(deps) {
         return { ok: false, reason: "NOT_PILOT", detail: "NPC_NOT_FOUND" };
       }
       const current = kindOf(controller);
+      if (current === data.TRAFFIC_OPERATOR_KIND && hasAllowKey(controller)) {
+        return { ok: false, reason: "PILOT_ENGAGED" };
+      }
       if (current !== data.TRAFFIC_OPERATOR_KIND && current !== kind) return { ok: false, reason: "PILOT_BUSY" };
       for (const id of ratIds) {
         if (!isRatCandidate(sc.scene.getEntityByID(id), npc.getControllerByEntityID(id), kind)) {
@@ -885,7 +935,8 @@ function createHighsecTrafficScene(deps) {
   };
 
   const validOrbit = (opts) => Boolean(opts) && typeof opts === "object" && Number.isFinite(opts.meters)
-    && opts.meters > 0 && Number.isFinite(opts.speedFraction) && opts.speedFraction > 0 && opts.speedFraction <= 1;
+    && opts.meters > 0 && Number.isFinite(opts.speedFraction) && opts.speedFraction > 0 && opts.speedFraction <= 1
+    && (opts.allowAggressed === undefined || typeof opts.allowAggressed === "boolean");
 
   const presentPatrolOrbit = (systemId, entityId, targetId, opts) => {
     if (!isPositiveInt(systemId) || !isPositiveInt(entityId) || !isPositiveInt(targetId) || !validOrbit(opts)) {
@@ -900,7 +951,8 @@ function createHighsecTrafficScene(deps) {
       if (!motion) return { ok: false, reason: "SEAM_UNAVAILABLE" };
       const ship = scene.getEntityByID(entityId);
       if (!ship || !scene.getEntityByID(targetId)) return { ok: true, orbiting: false, reason: "FAILED" };
-      const scripted = motion.script(entityId);
+      const scripted = opts.allowAggressed === true ? motion.script(entityId, { allowAggressed: true })
+        : motion.script(entityId);
       if (scripted.ok !== true) return { ok: true, orbiting: false, reason: scripted.reason };
       const accepted = scene.orbitShipEntity(ship, targetId, opts.meters,
         { speedFraction: opts.speedFraction, ...ORBIT_OPTIONS }) === true;
@@ -936,13 +988,72 @@ function createHighsecTrafficScene(deps) {
     }
   };
 
+  const readBeltRocks = (systemId, beltId, opts) => {
+    const maxRocks = opts && typeof opts === "object" ? opts.maxRocks : undefined;
+    if (!isPositiveInt(systemId) || !isPositiveInt(beltId) || !isPositiveInt(maxRocks) || maxRocks > MAX_BELT_ROCKS) {
+      return { ok: false, reason: "INVALID_INPUT" };
+    }
+    try {
+      const sc = sceneOf(systemId);
+      if (!sc.ok) return sc;
+      return { ok: true, rocks: beltRocksOf(sc.scene, beltId, maxRocks) };
+    } catch (err) {
+      return { ok: false, reason: "READ_FAILED", detail: messageOf(err) };
+    }
+  };
+
+  const readMiningSites = (systemId, opts) => {
+    if (!isPositiveInt(systemId)) return { ok: false, reason: "INVALID_INPUT" };
+    try {
+      const sc = sceneOf(systemId);
+      if (!sc.ok) return sc;
+      const read = requireGame(miningSites.MINING_SITES_PATH);
+      return miningSites.readMiningSites(read && read.ok === true ? read.exports : null, sc.scene, systemId, opts);
+    } catch (err) {
+      return { ok: false, reason: "READ_FAILED", detail: messageOf(err) };
+    }
+  };
+
+  const readSiteRocks = (systemId, siteId, opts) => {
+    const maxRocks = opts && typeof opts === "object" ? opts.maxRocks : undefined;
+    if (!isPositiveInt(systemId) || !isPositiveInt(siteId) || !isPositiveInt(maxRocks) || maxRocks > MAX_BELT_ROCKS) {
+      return { ok: false, reason: "INVALID_INPUT" };
+    }
+    try {
+      const sc = sceneOf(systemId);
+      if (!sc.ok) return sc;
+      return { ok: true, rocks: siteRocksOf(sc.scene, siteId, maxRocks) };
+    } catch (err) {
+      return { ok: false, reason: "READ_FAILED", detail: messageOf(err) };
+    }
+  };
+
+  const escortSceneOf = (systemId) => {
+    const npc = aggroNpcOf();
+    if (!npc || typeof npc.issueManualOrder !== "function" || typeof npc.wakeNpcController !== "function") {
+      return { ok: false, reason: "SEAM_UNAVAILABLE" };
+    }
+    const sc = sceneOf(systemId);
+    return sc.ok ? { ok: true, scene: sc.scene, npc } : sc;
+  };
+
+  const readFleetThreats = (systemId, opts) => fleetEscort.readFleetThreats(systemId, opts, escortSceneOf);
+
+  const orderEscortAttack = (systemId, orders, opts) => fleetEscort.orderEscortAttack(systemId, orders, opts,
+    escortSceneOf, PATROL_MARKER);
+
+  const releaseEscort = (systemId, releases) => fleetEscort.releaseEscort(systemId, releases, escortSceneOf);
+
   return Object.freeze({ readNodes, readPlayers, spawnCivilian, warpTo, readShips, despawn, listTrafficIds,
     dockPointOf, readThreats, armPilotTarget, disarmPilotTarget, armPilotRatTarget, releaseEngagedRats,
     presentGateJumpOut, presentMiningBeams, presentGateDeparture, presentPatrolOrbit, releasePatrolMotion,
-    readExplorerSites });
+    readExplorerSites, readBeltRocks, readMiningSites, readSiteRocks, readFleetThreats, orderEscortAttack,
+    releaseEscort, readTrafficOwner });
 }
 
 module.exports = { PATHS, FUNCTIONS, UNDOCK_PATHS, UNDOCK_FUNCTIONS, SEAM_METHODS, AGGRO_PATHS, AGGRO_FUNCTIONS,
-  AGGRO_METHODS, RAT_AGGRO_METHODS, FX_METHODS, PATROL_METHODS, EXPLORER_METHODS, isTrafficVictim,
+  AGGRO_METHODS, RAT_AGGRO_METHODS, FX_METHODS, PATROL_METHODS, EXPLORER_METHODS, FLEET_METHODS, MINING_SITE_METHODS,
+  ESCORT_METHODS, OWNER_METHODS, OWNER_PATHS,
+  isTrafficVictim,
   createHighsecTrafficScene,
   checkHighsecTrafficSceneFrom };

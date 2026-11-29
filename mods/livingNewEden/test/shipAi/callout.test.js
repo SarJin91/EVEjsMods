@@ -355,7 +355,8 @@ module.exports = ({ test, skip }) => {
     + "no shipAi consumer; a DRIFT of the grid read refuses only gridNpcs, the telemetry still reads", () => {
     const { GAME_MODULES } = require("../../lib/adapter/gameModules");
     const symOf = (rel, name) => GAME_MODULES.find((e) => e.path === rel).symbols.find((s) => s.name === name);
-    assert.deepStrictEqual(symOf("space/npc/npcRegistry", "listControllersBySystem").consumers, ["shipAiCallout"]);
+    assert.deepStrictEqual(symOf("space/npc/npcRegistry", "listControllersBySystem").consumers,
+      ["shipAiCallout", "corpGrudgeAggro"]);
     assert.ok(!symOf("services/character/factionKillStandingRuntime", "resolveVictimFactionID").consumers
       .some((c) => /^shipAi/.test(c)));
 
@@ -372,7 +373,8 @@ module.exports = ({ test, skip }) => {
     const adapter = createAdapter({ moduleApi: { _cache: cache }, logger: { log() {} }, gameModules: table });
     adapter.setServerSrc(SRC);
     const report = adapter.runProbe();
-    assert.deepStrictEqual(Object.keys(report.disabledModules), ["shipAiCallout", "shipAiDscan", "sentryDefend"],
+    assert.deepStrictEqual(Object.keys(report.disabledModules), ["shipAiCallout", "corpGrudgeAggro", "shipAiDscan",
+      "sentryDefend"],
       JSON.stringify(report.disabledModules));
     const sensors = adapter.shipAiSeams().seam.sensors;
     assert.deepStrictEqual(sensors.gridNpcs(JITA, { maxScan: 3 }), { ok: false, reason: "SEAM_UNAVAILABLE" });

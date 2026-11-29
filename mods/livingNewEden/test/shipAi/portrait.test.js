@@ -223,7 +223,8 @@ module.exports = ({ test, skip }) => {
     assert.ok(charMgr.includes("return charData.description || \"\";"), "GetCharacterDescription");
     const entry = GAME_MODULES.find((e) => e.path === "services/character/portraitImageStore");
     assert.deepStrictEqual(entry.symbols.map((s) => [s.name, s.kind, [...s.consumers], s.wrap]),
-      [["storeCharacterPortrait", "export", ["shipAiPortrait"], undefined],
-        ["clearCharacterPortraits", "export", ["shipAiPortrait"], undefined]]);
+      [["storeCharacterPortrait", "export", ["shipAiPortrait", "bountyPortraits"], undefined],
+        ["clearCharacterPortraits", "export", ["shipAiPortrait"], undefined],
+        ["findCharacterPortraitPath", "export", ["bountyPortraits"], undefined]]);
   });
 };

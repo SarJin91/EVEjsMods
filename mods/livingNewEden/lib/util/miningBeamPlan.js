@@ -30,8 +30,22 @@ function stopsOf(shown, keep) {
   return out;
 }
 
+function rockIdOf(m) {
+  return Number.isSafeInteger(m.rockId) && m.rockId > 0 ? m.rockId : null;
+}
+
 function startOf(m) {
-  return { entityId: m.entityId, beltId: Number.isSafeInteger(m.beltId) ? m.beltId : null };
+  const rockId = rockIdOf(m);
+  return { entityId: m.entityId, beltId: Number.isSafeInteger(m.beltId) ? m.beltId : null,
+    ...(rockId !== null ? { rockId } : {}) };
+}
+
+function isStale(m, shown, approaching) {
+  const rockId = rockIdOf(m);
+  if (rockId === null) return false;
+  if (shown.has(m.entityId)) return shown.get(m.entityId) !== rockId;
+  const target = approaching.get(m.entityId);
+  return approaching.has(m.entityId) && target !== 0 && target !== rockId;
 }
 
 function approachingOf(state) {
@@ -71,9 +85,12 @@ function planBeams(input) {
       nextAt: now + input.refreshMs, now, retryMs, retryAt: retryMs === null ? -Infinity : now + retryMs };
   }
   const retryDue = retryMs !== null && now >= retryAt;
-  const start = miners.filter((m) => !shown.has(m.entityId)
-    && (retryMs === null || retryDue || !approaching.has(m.entityId))).map(startOf);
-  return { start, stop: stopsOf(shown, mining), release, viewers, full: false, nextAt, now, retryMs,
+  const stale = new Set(miners.filter((m) => isStale(m, shown, approaching)).map((m) => m.entityId));
+  const start = miners.filter((m) => stale.has(m.entityId) || (!shown.has(m.entityId)
+    && (retryMs === null || retryDue || !approaching.has(m.entityId)))).map(startOf);
+  const stop = stopsOf(shown, mining);
+  for (const id of stale) if (shown.has(id)) stop.push({ entityId: id, rockId: shown.get(id) });
+  return { start, stop, release, viewers, full: false, nextAt, now, retryMs,
     retryAt: retryDue ? now + retryMs : retryAt };
 }
 

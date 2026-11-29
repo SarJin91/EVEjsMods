@@ -11,6 +11,9 @@ const { decideHuntStep, PHASES } = require("../playerHunt/phases");
 const { watchedBy } = require("../playerHunt/exit");
 const { deriveSeed } = require("../util/rng");
 const { isFameWantedId } = require("../fame/schema");
+const { assignHuntTargets, CLS_NPC } = require("../npcHostility/assign");
+const { splitHostiles } = require("../npcHostility/owner");
+const { createGangMembers } = require("./gangMembers");
 
 const REVENGE_COUNTER_NAMES = Object.freeze(["revengeCreated", "revengeSkippedOpen", "revengeCreateFailed",
   "revengeExpired", "revengeReady", "revengeWaitNotLocated", "revengeWaitNotInSpace", "revengeWaitSecClass",
@@ -22,7 +25,9 @@ const REVENGE_COUNTER_NAMES = Object.freeze(["revengeCreated", "revengeSkippedOp
   "revengeSceneGone",
   "revengeNemesisOff", "revengeNemesisNoSquad",
   "highsecStarted", "highsecSecurity", "highsecGateConcord", "highsecFull", "concordTimers", "concordSpawned",
-  "concordSpawnRefused", "concordNoSpawn", "concordEnded"]);
+  "concordSpawnRefused", "concordNoSpawn", "concordEnded", "revengeNpcSynced", "revengeNpcAssigned",
+  "revengeNpcFailed"]);
+const HOSTILITY_READY = "ready";
 const WAIT_COUNTERS = Object.freeze({ NOT_LOCATED: "revengeWaitNotLocated", NOT_IN_SPACE: "revengeWaitNotInSpace",
   SEC_CLASS: "revengeWaitSecClass", EXCLUDED_REGION: "revengeWaitRegion", GRAPH_NOT_READY: "revengeWaitGraph",
   TOO_FAR: "revengeWaitTooFar", CAPSULE: "revengeWaitCapsule" });
@@ -39,7 +44,6 @@ const CONTACT_ENDS = Object.freeze(["WIPED", "RETREATED"]);
 const END_DISABLED = "DISABLED";
 const END_IDLE = "IDLE";
 const END_SEAM_GONE = "SEAM_GONE";
-const LINKED = "LINKED";
 const GANG_FALLBACK = "the gang";
 const REVENGE_HUNT_METHODS = Object.freeze(["readPlayerShips", "readShips", "readAggressors", "setSearch",
   "warpShips", "attackTargets"]);
@@ -94,6 +98,13 @@ function createRevengeStep(deps) {
   const highsecOn = Boolean(H && H.enabled === true);
   const readyHighsec = new Set();
   let concordRefusedLogged = false;
+  const getNpcHostility = typeof deps.getNpcHostility === "function" ? deps.getNpcHostility : () => null;
+  const hostilityFlag = P.revengeNpcHostilityEnabled === true;
+  let passHostility;
+  let hostilityLogged = false;
+  const gangRosterOf = typeof deps.gangRosterOf === "function" ? deps.gangRosterOf
+    : createGangMembers({ registryMembers: false, outlawKind: S.OUTLAW_OWNER_KIND,
+      getVirtualCorps: typeof deps.getVirtualCorps === "function" ? deps.getVirtualCorps : () => null }).rosterOf;
 
   function forget(revengeId) {
     open.delete(revengeId);
@@ -437,7 +448,81 @@ function createRevengeStep(deps) {
     return false;
   }
 
+  function noteHostilityFailure(sq, what, r) {
+    if (r && r.reason === "SCENE_NOT_LOADED") return;
+    bump("revengeNpcFailed");
+    if (hostilityLogged) return;
+    hostilityLogged = true;
+    log(`revenge ${sq.revengeId} npcHostility ${what} refused - ${(r && (r.detail || r.reason)) || "no_result"}; `
+      + "further failures only counted");
+  }
+
+  function readyHostility() {
+    if (!hostilityFlag) return null;
+    if (passHostility !== undefined) return passHostility;
+    const h = safeCall(getNpcHostility, null);
+    const status = h && typeof h.getStatus === "function" ? safeCall(() => h.getStatus(), null) : null;
+    passHostility = status && status.state === HOSTILITY_READY && typeof h.scan === "function"
+      && typeof h.sync === "function" ? h : null;
+    return passHostility;
+  }
+
+  function releaseOwnerOf(sq) {
+    sq.npcShips = null;
+    if (!hostilityFlag || sq.hostilitySynced !== true) return;
+    sq.hostilitySynced = false;
+    const h = safeCall(getNpcHostility, null);
+    if (!h || typeof h.releaseOwner !== "function") return;
+    const r = safeCall(() => h.releaseOwner(`revenge:${sq.revengeId}`), null);
+    if (!r || r.ok !== true) noteHostilityFailure(sq, "release", r);
+  }
+
+  function scanHostiles(sq, hostility, lead, rangeMeters) {
+    const r = safeCall(() => hostility.scan({ systemId: sq.systemId, selfFactionId: sq.factionId,
+      center: lead.position, rangeMeters, probeEntityId: lead.entityId,
+      excludeIds: sq.allIds.slice() }), null);
+    if (r && r.ok === true && Array.isArray(r.hostiles)) return splitHostiles(r.hostiles);
+    noteHostilityFailure(sq, "scan", r);
+    return splitHostiles([]);
+  }
+
+  function syncRevenge(sq, d, facts) {
+    const hf = sq.hostilityFacts;
+    const alive = facts.ownAlive.map((s) => s.entityId);
+    const moving = d.actions.some((a) => a.type === "warp" || a.type === "search");
+    let assigned = new Map();
+    if (!moving) {
+      const attack = d.actions.find((a) => a.type === "attack");
+      const npcIds = facts.npcIds || new Set();
+      const playerTargets = (attack ? attack.targets : facts.hostilesOnGrid).filter((id) => !npcIds.has(id));
+      assigned = assignHuntTargets({ shipIds: alive, playerTargets, legacyAggressorOf: sq.aggressorOf,
+        npcAttackerOf: hf.npcAttackerOf, npcHostiles: hf.npcHostiles, mode: P.revengeNpcHostilityMode,
+        keepShare: P.revengeNpcQuarryKeepShare });
+    }
+    const npcShips = new Set();
+    const attackers = alive.map((id) => {
+      const a = assigned.get(id);
+      if (!a || a.cls !== CLS_NPC || !(a.targetId > 0)) return { entityId: id, targetId: 0 };
+      npcShips.add(id);
+      return { entityId: id, targetId: a.targetId };
+    });
+    sq.hostilitySynced = true;
+    sq.npcShips = null;
+    const r = safeCall(() => hf.hostility.sync({ ownerKey: `revenge:${sq.revengeId}`, systemId: sq.systemId,
+      factionId: sq.factionId, profileFlag: true, replaceOrders: true, counterPriority: "attackerFirst", attackers }),
+    null);
+    if (!r || r.ok !== true) {
+      noteHostilityFailure(sq, "sync", r);
+      return;
+    }
+    for (const x of Array.isArray(r.refused) ? r.refused : []) if (x) npcShips.delete(x.entityId);
+    bump("revengeNpcSynced");
+    bump("revengeNpcAssigned", npcShips.size);
+    sq.npcShips = npcShips.size > 0 ? npcShips : null;
+  }
+
   function release(scene, sq) {
+    releaseOwnerOf(sq);
     const all = Array.isArray(sq.concordIds) && sq.concordIds.length > 0 ? [...sq.allIds, ...sq.concordIds] : sq.allIds;
     if (scene && all.length > 0) safeCall(() => scene.despawn(sq.systemId, all), null);
     if (scene) safeCall(() => scene.forgetShips(sq.allIds), null);
@@ -464,9 +549,11 @@ function createRevengeStep(deps) {
   }
 
   function squadFacts(sq, hunt, params, now) {
+    sq.hostilityFacts = null;
     const players = safeCall(() => hunt.readPlayerShips(sq.systemId), null);
     if (!players || players.ok !== true || !Array.isArray(players.ships)) {
       if (players && players.reason === "SCENE_NOT_LOADED") {
+        releaseOwnerOf(sq);
         return { now, sceneLoaded: false, quarry: ABSENT, ownAlive: [], hostilesOnGrid: [] };
       }
       return null;
@@ -478,12 +565,23 @@ function createRevengeStep(deps) {
     const aliveIds = new Set(ownAlive.map((s) => s.entityId));
     for (const id of aliveIds) sq.seenAlive.add(id);
     if (aliveIds.size > 0) sq.spawnConfirmed = true;
+    sq.aggressorOf = new Map();
+    sq.hostilityFacts = null;
     if (ownAlive.length > 0) {
       const ag = safeCall(() => hunt.readAggressors(sq.systemId, ownAlive.map((s) => s.entityId)), null);
       if (ag && ag.ok === true && Array.isArray(ag.aggressors)) {
         const playerIds = new Set(players.ships.map((p) => p.entityId));
-        for (const a of ag.aggressors) if (playerIds.has(a.aggressorId)) sq.aggressors.add(a.aggressorId);
+        for (const a of ag.aggressors) {
+          if (!playerIds.has(a.aggressorId)) continue;
+          sq.aggressors.add(a.aggressorId);
+          sq.aggressorOf.set(a.entityId, a.aggressorId);
+        }
       }
+    }
+    const hostility = hostilityFlag && players.ships.length > 0 && ownAlive.length > 0 ? readyHostility() : null;
+    if (hostility === null && sq.hostilitySynced === true) releaseOwnerOf(sq);
+    if (hostility !== null) {
+      sq.hostilityFacts = { ...scanHostiles(sq, hostility, ownAlive[0], params.gridRadiusMeters), hostility };
     }
     const grid = params.gridRadiusMeters;
     const gridSq = grid * grid;
@@ -497,9 +595,11 @@ function createRevengeStep(deps) {
     }
     const hostilesOnGrid = players.ships.filter((p) => p.capsule !== true
       && (p.characterId === sq.characterId || sq.aggressors.has(p.entityId)) && onGrid(p)).map((p) => p.entityId);
+    const npcIds = sq.hostilityFacts ? sq.hostilityFacts.npcIds : null;
+    if (npcIds) for (const id of npcIds) if (!hostilesOnGrid.includes(id)) hostilesOnGrid.push(id);
     const lead = ownAlive[0];
     return { now, sceneLoaded: true, quarry: quarryShip ? { state: "space", ship: quarryShip } : ABSENT, ownAlive,
-      hostilesOnGrid, members: sq.allIds.length,
+      hostilesOnGrid, ...(npcIds ? { npcIds } : {}), members: sq.allIds.length,
       lost: sq.allIds.filter((id) => sq.seenAlive.has(id) && !aliveIds.has(id)).length,
       watched: watchedBy(ownAlive, players.ships, grid), exitPoint: sq.gate ? { ...sq.gate } : null,
       exitOnGrid: Boolean(sq.gate && lead && isPoint(lead.position) && distSq(lead.position, sq.gate) <= gridSq),
@@ -510,11 +610,18 @@ function createRevengeStep(deps) {
     const alive = facts.ownAlive.map((s) => s.entityId);
     if (alive.length === 0) return;
     let attacked = false;
+    const npcIds = facts.npcIds || null;
+    const npcShips = sq.npcShips instanceof Set ? sq.npcShips : null;
+    const legacy = npcShips ? alive.filter((id) => !npcShips.has(id)) : alive;
+    const playersOf = (targets) => (npcIds ? targets.filter((id) => !npcIds.has(id)) : targets);
+    const keyOf = (players) => (hostilityFlag ? `${players.join(",")}|${legacy.join(",")}` : players.join(","));
     const attack = (targets) => {
       attacked = true;
-      const r = safeCall(() => hunt.attackTargets(sq.systemId, alive, targets), null);
+      const players = playersOf(targets);
+      if (hostilityFlag && (players.length === 0 || legacy.length === 0)) return;
+      const r = safeCall(() => hunt.attackTargets(sq.systemId, legacy, players), null);
       if (r && r.ok === true) {
-        sq.targetKey = targets.join(",");
+        sq.targetKey = keyOf(players);
         if (sq.highsec === true && sq.concordState === CONCORD.NONE) startConcordTimer(sq, facts.now);
       }
     };
@@ -529,7 +636,7 @@ function createRevengeStep(deps) {
       }
     }
     if (!attacked && d.phase === PHASES.ENGAGED && facts.hostilesOnGrid.length > 0
-      && facts.hostilesOnGrid.join(",") !== sq.targetKey) {
+      && keyOf(playersOf(facts.hostilesOnGrid)) !== sq.targetKey) {
       attack(facts.hostilesOnGrid);
     }
   }
@@ -545,6 +652,7 @@ function createRevengeStep(deps) {
   }
 
   function toLeave(sq, hunt, alive, now) {
+    releaseOwnerOf(sq);
     if (sq.gate && alive.length > 0) safeCall(() => hunt.warpShips(sq.systemId, alive, { ...sq.gate }), null);
     sq.concordState = CONCORD.LEAVE;
     sq.leaveAt = now + H.leaveMs;
@@ -614,6 +722,7 @@ function createRevengeStep(deps) {
     const hunt = seamOf(deps.getHuntScene, REVENGE_HUNT_METHODS);
     const scene = seamOf(deps.getScene, REVENGE_SCENE_METHODS);
     const params = paramsOf();
+    passHostility = undefined;
     for (const sq of [...squads.values()]) {
       if (keepWithoutScene(scene, sq)) continue;
       const row = open.get(sq.revengeId);
@@ -646,33 +755,34 @@ function createRevengeStep(deps) {
       sq.scanCycle = d.scanCycle;
       sq.warpSeen = d.warpSeen;
       sq.exitReason = d.exitReason;
-      if (d.phase === PHASES.ENGAGED && !sq.engaged) {
+      const npcIds = facts.npcIds || null;
+      if (d.phase === PHASES.ENGAGED && !sq.engaged
+        && (npcIds === null || facts.hostilesOnGrid.some((id) => !npcIds.has(id)))) {
         sq.engaged = true;
         bump("revengeEngaged");
       }
+      if (sq.hostilityFacts) syncRevenge(sq, d, facts);
       applyDecision(sq, d, facts, hunt, params);
       if (d.end) finish(scene, sq, d.end.reason, now);
     }
   }
 
   function gangOf(row) {
-    const vc = safeCall(() => (typeof deps.getVirtualCorps === "function" ? deps.getVirtualCorps() : null), null);
-    const idn = vc && typeof vc.getOwnerIdentity === "function"
-      ? safeCall(() => vc.getOwnerIdentity(S.OUTLAW_OWNER_KIND, row.gangId), null) : null;
-    const linked = Boolean(idn && idn.ok === true && idn.state === LINKED && Array.isArray(idn.characterIds));
-    const corpName = linked && typeof idn.name === "string" ? idn.name : null;
+    const r = safeCall(() => gangRosterOf(row.gangId), null);
+    const linked = Boolean(r && r.linked === true && Array.isArray(r.characterIds));
+    const corpName = linked && typeof r.corpName === "string" ? r.corpName : null;
     if (!linked) return { commanderId: null, slimName: null, corpName };
     const taken = new Set();
     for (const s of squads.values()) if (s.commanderId !== null) taken.add(s.commanderId);
     const busy = (id) => typeof deps.isCharacterBusy === "function" && safeCall(() => deps.isCharacterBusy(id), true);
     const pool = [];
-    idn.characterIds.forEach((id, i) => {
+    r.characterIds.forEach((id, i) => {
       if (isId(id) && id !== row.bossCharacterId && !taken.has(id) && !busy(id)) pool.push(i);
     });
     if (pool.length === 0) return { commanderId: null, slimName: null, corpName };
     const at = pool[(row.seed >>> 0) % pool.length];
-    const commanderId = idn.characterIds[at];
-    const member = Array.isArray(idn.memberNames) ? idn.memberNames[at] : null;
+    const commanderId = r.characterIds[at];
+    const member = Array.isArray(r.names) ? r.names[at] : null;
     const name = typeof member === "string" && member !== "" ? member
       : typeof deps.characterNameOf === "function" ? safeCall(() => deps.characterNameOf(commanderId), null) : null;
     return { commanderId, slimName: slimNameOf(name), corpName };

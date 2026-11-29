@@ -38,6 +38,7 @@ let killWrapMountedOn = false;
 let bounty = null;
 let situations = null;
 let seasons = null;
+let corpMemory = null;
 
 const listenerOf = (l) => (l && typeof l.onNpcKill === "function" ? l : null);
 
@@ -95,6 +96,14 @@ function setSeasons(s) {
 
 function getSeasons() {
   return seasons;
+}
+
+function setCorpMemory(c) {
+  corpMemory = listenerOf(c);
+}
+
+function getCorpMemory() {
+  return corpMemory;
 }
 
 function setNavyKillsLiberate(on) {
@@ -276,6 +285,71 @@ function observeShipAiKill(result, victimEntity, killerCharacterID, options, dep
   }
 }
 
+function safeCall(fn, arg, fallback) {
+  try {
+    return typeof fn === "function" ? fn(arg) : fallback;
+  } catch (_err) {
+    return fallback;
+  }
+}
+
+function corpKillKindOf(victimEntity, deps, convoyOwner) {
+  if (safeCall(deps.bountyShipOf, victimEntity, null)) return "bounty";
+  if (safeCall(deps.situationShipOf, victimEntity, null) || safeCall(deps.isSituationShip, victimEntity, false) === true) {
+    return "situation";
+  }
+  if (safeCall(deps.isAmbientVictim, victimEntity, false) === true) return "ambient";
+  if (safeCall(deps.isHeavyEventVictim, victimEntity, false) === true) return "heavyEvent";
+  if (safeCall(deps.isTrafficVictim, victimEntity, false) === true) return "traffic";
+  if (convoyOwner > 0) return "convoy";
+  if (safeCall(deps.isNavyVictim, victimEntity, false) === true) return "navy";
+  if (victimEntity && String(victimEntity.npcEntityType || "").trim() === "concord") return "concord";
+  return "npc";
+}
+
+function corpKillFactsOf(victimEntity, deps) {
+  const d = deps && typeof deps === "object" ? deps : {};
+  const entity = victimEntity && typeof victimEntity === "object" ? victimEntity : {};
+  const convoyOwner = toPositiveInt(safeCall(d.convoyOwnerOf, victimEntity, 0));
+  const victimFactionId = convoyOwner || toPositiveInt(safeCall(d.resolveVictimFactionID, victimEntity, 0)) || null;
+  let ownerId = toPositiveInt(entity.ownerID);
+  let ownerSource = "owner";
+  if (!ownerId) {
+    ownerId = toPositiveInt(entity.corporationID);
+    ownerSource = "corporation";
+  }
+  if (!ownerId && victimFactionId) {
+    ownerId = victimFactionId;
+    ownerSource = "faction";
+  }
+  if (!ownerId) return { skipped: "NO_OWNER" };
+  return { ownerId, ownerSource, victimFactionId, kind: corpKillKindOf(victimEntity, d, convoyOwner) };
+}
+
+function observeCorpMemoryKill(result, victimEntity, killerCharacterID, options, deps, facts) {
+  if (result && result.suppressed === true) return { skipped: "SUPPRESSED" };
+  const listener = lookup(deps && deps.getCorpMemory);
+  if (!listener) return { skipped: "NO_HANDLER" };
+  const characterId = toPositiveInt(killerCharacterID);
+  if (!characterId) return { skipped: "NO_KILLER" };
+  const opts = options && typeof options === "object" ? options : {};
+  const systemId = toPositiveInt(opts.systemID) || toPositiveInt(victimEntity && victimEntity.systemID);
+  if (!systemId) return { skipped: "NO_SYSTEM" };
+  const atMs = Number.isFinite(Number(opts.nowMs)) ? Math.trunc(Number(opts.nowMs)) : null;
+  if (atMs === null || atMs < 0) return { skipped: "NO_TIME" };
+  const f = facts && typeof facts === "object" ? facts : corpKillFactsOf(victimEntity, deps);
+  if (f.skipped) return { skipped: f.skipped };
+  const victimId = toPositiveInt(victimEntity && victimEntity.itemID) || null;
+  const victimTypeId = toPositiveInt(victimEntity && victimEntity.typeID) || null;
+  try {
+    listener.onNpcKill({ characterId, ownerId: f.ownerId, ownerSource: f.ownerSource,
+      victimFactionId: f.victimFactionId, victimId, victimTypeId, systemId, atMs, kind: f.kind });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, reason: "LISTENER_THREW", detail: String((err && err.message) || err).slice(0, MAX_DETAIL) };
+  }
+}
+
 function wrapNpcKillStandingLoss(originalFn, opts = {}) {
   if (typeof originalFn !== "function") return { ok: false, reason: "NOT_A_FUNCTION" };
   if (originalFn[WRAPPED] === true) return { ok: true, wrapped: originalFn, noop: true };
@@ -299,15 +373,26 @@ function wrapNpcKillStandingLoss(originalFn, opts = {}) {
     isSituationShip: typeof opts.isSituationShip === "function" ? opts.isSituationShip : isSituationShip,
     getSituations: typeof opts.getSituations === "function" ? opts.getSituations : getSituations,
     getSeasons: typeof opts.getSeasons === "function" ? opts.getSeasons : getSeasons,
+    getCorpMemory: typeof opts.getCorpMemory === "function" ? opts.getCorpMemory : getCorpMemory,
   };
   const wrapped = function livingNewEdenObservedNpcKill(victimEntity, killerCharacterID, options) {
     const result = originalFn.apply(this, arguments);
+    let corpFacts = null;
+    try {
+      if (lookup(deps.getCorpMemory)) corpFacts = corpKillFactsOf(victimEntity, deps);
+    } catch (_err) {
+      corpFacts = null;
+    }
     try {
       observeKill(result, victimEntity, killerCharacterID, options, deps);
     } catch (_err) {
     }
     try {
       observeShipAiKill(result, victimEntity, killerCharacterID, options, deps);
+    } catch (_err) {
+    }
+    try {
+      if (corpFacts) observeCorpMemoryKill(result, victimEntity, killerCharacterID, options, deps, corpFacts);
     } catch (_err) {
     }
     return result;
@@ -319,4 +404,5 @@ function wrapNpcKillStandingLoss(originalFn, opts = {}) {
 module.exports = { wrapNpcKillStandingLoss, observeKill, setLiberation, getLiberation, setStandings, getStandings,
   setPlayerActivity, getPlayerActivity, setFrontJobs, getFrontJobs, setNavyKillsLiberate, navyKillsLiberate, WRAPPED,
   killObservationCounters, observeShipAiKill, setShipAiKills, getShipAiKills, setKillWrapMounted, killWrapMounted,
-  setBounty, getBounty, setSituations, getSituations, isSituationShip, setSeasons, getSeasons };
+  setBounty, getBounty, setSituations, getSituations, isSituationShip, setSeasons, getSeasons, setCorpMemory,
+  getCorpMemory, corpKillFactsOf, observeCorpMemoryKill };

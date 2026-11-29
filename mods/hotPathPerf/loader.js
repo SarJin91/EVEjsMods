@@ -3,7 +3,7 @@
 const Module = require("module");
 const { isMainThread } = require("worker_threads");
 
-const MOD_VERSION = "0.24.2";
+const MOD_VERSION = "0.24.3";
 const LOG_PREFIX = "[hotPathPerf]";
 const INSTALL_FLAG = "__hotPathPerfLoaderInstalled";
 const NO_INSTALL_ENV = "HOTPATH_NO_INSTALL";
@@ -481,6 +481,13 @@ function createState(config, recorder, options = {}) {
     ...sovEchoPoints, ...cynoPoints, ...incursionPoints,
     ...careerStandingPoints, ...receiptRetirePoints, ...points];
   all.unshift(...instanceRefPoints);
+  const expected = new Set(all.map((p) => p.symbol));
+  const symbolsByTarget = new Map();
+  for (const point of all) {
+    const symbols = symbolsByTarget.get(point.target);
+    if (symbols === undefined) symbolsByTarget.set(point.target, [point.symbol]);
+    else if (!symbols.includes(point.symbol)) symbols.push(point.symbol);
+  }
   return {
     config,
     recorder,
@@ -522,8 +529,10 @@ function createState(config, recorder, options = {}) {
       bounty: Boolean(bounty),
       careerStanding: Boolean(careerStandingMemo), receiptRetire: Boolean(receiptRetire) }),
     gameSeen: false,
-    expected: new Set(all.map((p) => p.symbol)),
+    expected,
     patched: new Set(),
+    symbolsByTarget,
+    settledExports: new Map(),
     cacheTargets: null,
     pendingCacheTargets: new Set(all.map((p) => p.target)),
   };
@@ -1826,33 +1835,68 @@ function patchTarget(key, exportsValue, state, filename, via) {
   return count;
 }
 
+function createRequestMemo() {
+  const byParent = new WeakMap();
+  return {
+    get(parent, request) {
+      const byRequest = byParent.get(parent);
+      return byRequest === undefined ? undefined : byRequest.get(request);
+    },
+    set(parent, request, value) {
+      let byRequest = byParent.get(parent);
+      if (byRequest === undefined) {
+        byRequest = new Map();
+        byParent.set(parent, byRequest);
+      }
+      byRequest.set(request, value);
+    },
+  };
+}
+
+function targetComplete(state, key) {
+  const symbols = state.symbolsByTarget.get(key);
+  if (!symbols || symbols.length === 0) return false;
+  for (const symbol of symbols) {
+    if (!state.patched.has(symbol)) return false;
+  }
+  return true;
+}
+
 function installHook(state) {
   const previousLoad = Module._load;
-  const resolved = new Map();
+  const memo = createRequestMemo();
   Module._load = function hotPathPerfLoad(request, parent, isMain) {
     const result = previousLoad.apply(this, arguments);
     try {
       if (state.stallWatchPending) maybeStartStallWatch(state);
       if (!state.gameSeen && parent && isGameModuleFile(parent.filename)) state.gameSeen = true;
+      const memoOk = typeof request === "string" && parent !== null && typeof parent === "object" && !isMain;
+      const known = memoOk ? memo.get(parent, request) : undefined;
+      if (known === null) return result;
+      if (known && state.settledExports.get(known.key) === result) return result;
       if (allPatched(state)) return result;
       patchFromCache(state, parent);
-      if (typeof request !== "string" || Module.isBuiltin(request)) return result;
-      if (!state.requestPattern.test(request)) return result;
-      const cacheKey = request + "\u0000" + (parent && parent.filename);
-      let filename = resolved.get(cacheKey);
+      if (typeof request !== "string" || Module.isBuiltin(request) || !state.requestPattern.test(request)) {
+        if (memoOk) memo.set(parent, request, null);
+        return result;
+      }
+      let filename = known ? known.filename : undefined;
       if (filename === undefined) {
         try {
           filename = Module._resolveFilename(request, parent, isMain);
         } catch (_error) {
           filename = null;
         }
-        resolved.set(cacheKey, filename);
       }
       const key = targetOf(filename);
-      if (key) {
-        if (marksGame(key)) state.gameSeen = true;
-        patchTarget(key, result, state, filename);
+      if (!key) {
+        if (memoOk && filename !== null) memo.set(parent, request, null);
+        return result;
       }
+      if (memoOk && !known) memo.set(parent, request, { key, filename });
+      if (marksGame(key)) state.gameSeen = true;
+      patchTarget(key, result, state, filename);
+      if (targetComplete(state, key)) state.settledExports.set(key, result);
     } catch (error) {
       console.error(`${LOG_PREFIX} hook error: ${error && error.stack || error}`);
     }
@@ -2385,7 +2429,7 @@ const installedState = install();
 
 module.exports = {
   MOD_VERSION, TARGETS, POINTS, CACHE_MGR_HANDLERS, NO_INSTALL_ENV, INSTALL_FLAG,
-  targetOf, isGameModuleFile, GAME_TARGETS, createState, holderOf, patchTarget, installHook, sweepModuleCache,
+  targetOf, isGameModuleFile, GAME_TARGETS, createState, holderOf, patchTarget, installHook, sweepModuleCache, targetComplete,
   serverSrcRootOf, patchFromCache,
   INDEX_POINTS, MOON_OVERLAY_MARKER, missingSymbols, checkIndexDrift,
   RETENTION_POINTS, checkRetentionDrift,

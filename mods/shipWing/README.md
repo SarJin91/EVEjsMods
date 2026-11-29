@@ -2,7 +2,7 @@
 
 A pilot launches "copies" of the fitted ships in their current ship's Ship Maintenance Bay. Any hull works: the mod has no host or wing-ship type limit. A ship only needs to be assembled and flyable with your skills. A copy follows the pilot, can mine, fight NPCs, salvage and repair, and comes back on command. The real ship stays in the bay and is locked while its copy is in space. If an NPC destroys the copy, the real ship is lost: wreck, killmail, and the ship leaves the bay.
 
-Version 0.2.2 is a test version. The mod is off by default (`enabled=false`), and every feature has its own switch.
+Version 0.3.0 is a test version. The mod is off by default (`enabled=false`), and every feature has its own switch.
 
 ## Warning: test servers first
 
@@ -16,7 +16,8 @@ Turn the mod on for players only after you have tried it on a test server.
 
 - The ship must be the pilot's own, assembled (not packaged), and the pilot must have the skills for the hull.
 - While a copy is out, its real ship cannot be boarded, launched, refitted or moved (`Ship is deployed as a wing copy. Use !wing return first.`).
-- A copy returns to the bay by itself when the pilot docks, jumps, warps, logs off or changes ship, when the host ship disappears, or when the copy stays further than `controlRangeMeters` for longer than `outOfRangeGraceMs`. Damage on the copy is written back to the real ship.
+- Idle copies warp with the pilot and land in formation around the pilot (see [Warping with the pilot](#warping-with-the-pilot)); a copy that cannot join the warp returns to the bay.
+- A copy returns to the bay by itself when the pilot docks, jumps, logs off or changes ship, when the host ship disappears, or when the copy stays further than `controlRangeMeters` for longer than `outOfRangeGraceMs`. Damage on the copy is written back to the real ship.
 - A server restart ends every copy (copies are transient).
 - Do not launch copies in a dungeon or in the Abyss: the copy's wreck has no dungeon scope and can end up out of reach.
 
@@ -45,6 +46,7 @@ The reply goes only to the pilot as a system line. Other players do not see the 
 | `!wing store [name\|off]` | Sets the hauler: a ship in the bay that takes ore when the copies' own ships are full. Memory only. | `miningRealCargoEnabled`, `miningRealCargoStoreEnabled` |
 | `!wing cargo [name\|host]` | Holds of the pilot's ship and of the ships in its bay: hold kind, used/capacity m3, items. | `cargoPanelEnabled` |
 | `!wing move <from> to <to\|host> [type]` | Moves stacks between those holds (ore hold, then cargo, then the pilot's Fleet Hangar), as much as fits. | `cargoPanelEnabled` |
+| `!wing move all to host [type]` | Collects the ore holds and cargo holds of every ship in the bay into the pilot's ship, stack by stack, until it is full. | `cargoPanelEnabled`, `cargoCollectAllEnabled` |
 
 Common refusals: `no target - shoot or lock an NPC first`, `copies attack only NPC ships and NPC site structures`, `the target is too far from your ship`, `no module of the copy can be used on that target`, `no mining module online`, `no turret online`, `out of ammo - return it to reload`, `this order is not available now` (the feature is on but its hook is missing), `unknown order` (the feature is off or its probe failed).
 
@@ -56,6 +58,7 @@ Each feature has its own flag (all keys are in `.env.example`). A feature whose 
 - **Overflow jetcans** (`miningOverflowCanEnabled`, on). Ore the pilot cannot take goes into the pilot's jetcan next to the copy, at most `miningOverflowMaxCansPerOwner` cans, each living `miningOverflowCanLifetimeMs`. With `miningOverflowOnEnd`, a copy that ends (warp, dock, logoff, out of range) drops its hold into a jetcan instead of losing it.
 - **Ore in the real ship** (`miningRealCargoEnabled`). Every `miningRealCargoIntervalMs` the copy's ore moves into its real ship in the bay (ore hold, then cargo with `miningRealCargoUseCargoHold`), then into the hauler set with `!wing store`. A ship with ore inside can be launched and boarded, but cannot go back into the bay until it is empty (server rule).
 - **Cargo panel** (`cargoPanelEnabled`). `!wing cargo`, `!wing move` and a separate "Ship Wing Cargo" window (button `Crg`). Each move is one server write: an item moves fully or not at all. The mod checks owners, locations and free space, and never moves ships, fitted modules, drones or other players' items.
+- **Collect all** (`cargoCollectAllEnabled`, needs `cargoPanelEnabled`). The `Collect` button of the Cargo window and `!wing move all to host [type]` move the ore holds and cargo holds of every ship in the bay to the pilot's ship, in the order of `!wing move` (ore hold, cargo, Fleet Hangar). Fleet Hangars, drone bays and special holds of the bay ships stay as they are; the hauler set with `!wing store` is collected too. Ships whose copy is out or lost and ships of other players are skipped and named in the report. One collect makes at most `cargoCollectMaxMoves` moves within `cargoCollectBudgetMs` and stops when the ship is full; the report says what is left, and the next collect (after `cargoCollectMinIntervalMs`) goes on. The button needs a second click within `cargoCollectConfirmMs`.
 - **Combat** (`combatEnabled`). Copies shoot NPC ships (and NPC site structures with `combatAllowNpcStructureTargets`) within `combatEngageRangeMeters` of the pilot, never players, other copies, drones, player structures or CONCORD; Drifters only with `combatAllowDrifterTargets`. With `combatAssistOnLaunch` a copy assists: it takes the pilot's weapon target, and with `combatDefendWhenAttacked` the nearest NPC that locks it or the pilot. Copies lock before they fire, fly into range of their shortest-range weapon with ammo, and give up an unreachable target after `combatApproachTimeoutMs`. Bounty, killmail, standing and SP go to the pilot. Each shot uses one charge of the copy; the used ammo is taken from the real stack when the copy comes back without a loss (`combatAmmoWriteBack`). No overheat, no reload from cargo, no capacitor use.
 - **Auto target** (`combatAutoTargetEnabled`, on). An explicit Attack with no pilot target lets the copy pick NPCs itself (pilot's locks first, then NPCs locking the pilot or copies, nearest first) within `combatAutoTargetRangeMeters`.
 - **More weapons**, each needing `combatEnabled`: missiles (`combatMissilesEnabled`), Entropic Disintegrators with spool (`combatPrecursorEnabled`), Vorton Projectors with arcs to allowed NPCs only (`combatVortonEnabled`, `combatVortonArcsEnabled`), smartbombs and point defense hitting allowed NPCs only (`combatAreaEnabled`; not in highsec unless `combatAreaAllowHighsec`; `combatAreaHoldWhenBystander` holds the wave near other players), breacher pods (`combatBreacherEnabled`) and bombs (`combatBombsEnabled`, not in empire space, within `combatBombMaxAngleDeg` of the flight direction). The `ready` log line lists the active weapon kinds in `weapons=`.
@@ -64,7 +67,7 @@ Each feature has its own flag (all keys are in `.env.example`). A feature whose 
 - **AB/MWD** (`activePropEnabled`, needs `activeModulesEnabled`). The propulsion module runs while the copy flies to a target further than `activePropMinDistanceMeters`.
 - **EWAR** (`ewarEnabled`, needs `activeModulesEnabled` and `combatEnabled`). Nosferatu, neutralizer, web, scrambler and disruptor work on the combat target. `activeCapNosCreditPct` counts Nosferatu income in the launch balance.
 - **Combat drones** (`dronesEnabled`, works with `combatEnabled`). Copies launch real drones from their ship's drone bay at their target, up to `droneMaxPerCopy`, the pilot's drone skills and the hull bandwidth (`droneMaxPerPilot` > 0 adds a per-pilot cap). Idle drones return after `droneIdleRecallMs`. Drones come back before the copy ends; on a copy loss they are abandoned. Repair drones (`droneRepairEnabled`), mining drones (`droneMiningEnabled`, needs `miningEnabled`) and salvage drones (`droneSalvageEnabled`, needs `salvageEnabled`). Drones left in space by a restart return to their bay at the next start (`droneReclaimOnBoot`, journal `wingDrones.json`).
-- **Salvage** (`salvageEnabled`). Copies salvage the wreck targeted or locked by the pilot, otherwise the nearest free wreck within `salvageSearchRangeMeters`. Loot goes to the pilot's cargo hold; with less than `salvageMinFreeCargoM3` free, modules stop and retry every `salvageFullRetryMs`.
+- **Salvage** (`salvageEnabled`). Copies salvage the wreck targeted or locked by the pilot, otherwise the nearest free wreck within `salvageSearchRangeMeters`. Loot goes to the pilot's cargo hold; with less than `salvageMinFreeCargoM3` free, modules stop and retry every `salvageFullRetryMs`. Wrecks salvaged by copies count toward the pilot's salvage achievement without a synchronous save per wreck (`salvageAchievementMode`).
 - **Command mirror** (`commandMirrorEnabled`). The pilot's drone orders reach the copies: Engage (to copies whose F switch is on, `commandMirrorEngageEnabled`, new copies start with `commandMirrorEngageCopyDefault`), Mine repeatedly, and with `commandMirrorReturnEnabled` Return to drone bay and Return and orbit (only when the order covers all of the pilot's drones in space). Fighter abilities with a target and fighter recall work the same way.
 - **Command bursts** (`burstEnabled`). The pilot's bursts reach the copies; with `burstShipStatsEnabled` (on) they also change the copies' HP, resists, signature, agility and targeting.
 - **NPC aggression** (`npcAggroEnabled`). NPCs lock and shoot copies like player ships and answer their fire. Copies die more often, and a lost copy is a lost real ship. No crimewatch flags for the pilot. Read at server start.
@@ -95,6 +98,7 @@ Copies do not get: homefront weather, season bonuses, Abyssal effects, NPC EWAR 
 | `F:1` / `F:0` | row | Listens to the pilot's F / ignores it |
 | `Crg` / `Crg-` | bar | Cargo window (`-` = open, click closes) |
 | `Mv` | Cargo window | Move to the target ship |
+| `Collect` / `Collect?` | Cargo window | Collect the cargo of all bay ships into your ship (`?` = armed, click again) |
 
 `Attack` and `Mine` use the player's active target. If button colors show as raw tags in your client, set `clientWindowButtonColors=false`.
 
@@ -119,8 +123,20 @@ To turn the window off: `clientWindowEnabled=false` and a restart.
 A formation places one pilot's copies around the flying host ship: `none` (default, plain follow), `wedge`, `line`, `column`, `sphere`. The choice is per pilot and is saved in `${EVEJS_DATA_ROOT}/mods/shipWing/wingFormations.json`; if the file cannot be written, the choice lasts until a restart (`(until restart, not saved)`). Set it in the window (`Formation:` row) or with `!wing formation <name>`.
 
 - In combat and remote repair a copy holds its slot and acts only on targets in range. When mining, a copy mines from its slot while the rock is within module range minus `formationMineMarginMeters`, otherwise it flies to the rock.
-- With a formation other than `none`, copies that end on a warp or gate jump launch again after landing or after the jump cloak drops (`formationRelaunchEnabled`, at most `formationRelaunchPerTick` per tick, given up after `formationRelaunchTimeoutMs`). Docking and logoff cancel the relaunch.
+- With a formation other than `none`, copies that end on a gate jump, or on a warp they could not fly with the pilot, launch again after landing or after the jump cloak drops (`formationRelaunchEnabled`, at most `formationRelaunchPerTick` per tick, given up after `formationRelaunchTimeoutMs`). Docking and logoff cancel the relaunch.
 - Spacing `formationSpacingMeters`, farthest slot `formationMaxDistanceMeters` (keep it below `controlRangeMeters`).
+
+### Warping with the pilot
+
+With `wingWarpEnabled` (on), idle copies align together with the pilot, enter warp right after the pilot to the same place and land in their formation slots around the pilot's landing point (`none` lands in a `sphere`). After landing they follow or take their formation again. Idle means a follow or hold order, no drones in space, no active EWAR and the prop module off.
+
+- `wingWarpJoinRangeMeters`: a copy farther from the pilot when the warp starts does not join.
+- `wingWarpSpeedMode`: `host` (the pilot's warp speed, they land together) or `own`.
+- `wingWarpCatchUpMs`: a heavy copy still aligning this long after the pilot entered warp is put into warp at once (0 = never).
+- `wingWarpStartTimeoutMs`, `wingWarpMaxMs`: a copy that does not start its warp in time ends; after the longest warp the usual range checks apply again.
+- `wingWarpOrdersPerTick`: most align, warp and catch-up orders per tick for all copies.
+
+A copy ends as before (back to the bay, relaunch with a formation) when it is returning, busy (task, drones, EWAR, prop), too far, scrambled, refused by the server (bubble, too close), stopped while aligning, late to start, or when the pilot warps into a dungeon or mission pocket. Docking, jumps and logoff end copies during their warp as usual. The `ready` line ends with `wingWarp=<status>` (`ok`, `off`, `probe_wingWarp_unavailable`, `no_goto`).
 
 ## Boarding a copy
 
@@ -155,14 +171,26 @@ Main keys:
 | `tickIntervalMs` | 500 | Mod tick (reaction to dock, jump, warp, logoff). |
 | `guardMaxScannedIds` | 4096 | Item limit of one guarded move (see the warning). |
 | `telemetryIntervalMs` | 600000 | `telemetry` log line, only when something changed, and at shutdown. |
+| `perfStatsEnabled` | `false` | Adds `perf.<name>.calls`, `.perMin`, `.p95Ms`, `.maxMs` and `.slow` per window RPC, push and tick phase to the `telemetry` line; the window resets after every line. |
+| `perfSampleWindow` | 512 | Samples kept per name for `p95Ms` (32..8192). |
+| `perfSlowMs` | 200 | A call at least this long counts in `.slow` and logs `SHIPWING_PERF slow name=… ms=… at=<ISO>`. |
+| `perfSlowLogMinIntervalMs` | 10000 | At most one `SHIPWING_PERF slow` line per name in this interval. |
+| `cargoListCacheMaxAgeMs` | 0 | `0` = off. Reuses a pilot's last cargo list while no item or skill changed on the server and the list is younger than this (0..60000); `!wing move` and a stow drop it. |
+| `cargoCapacityCacheMs` | 0 | `0` = off. Reuses the hold capacities of a ship for this long (0..600000) instead of recomputing its fitting; a refit can show the old capacity until then. |
+| `cargoCacheMaxEntries` | 64 | Pilots kept in the cargo list cache (1..4096); the capacity cache keeps 8 ships per pilot. |
+| `cargoCollectMaxMoves` | 50 | Server moves of one collect at most (1..500). |
+| `cargoCollectMinIntervalMs` | 5000 | One collect per pilot per this time (0..600000). |
+| `cargoCollectBudgetMs` | 20 | Time one collect may take (1..1000); checked before each stack after the first move. |
+| `cargoCollectConfirmMs` | 4000 | The `Collect` button needs a second click within this time (0..30000); `0` = one click. |
 | `chatTrigger` | `!wing` | Chat command prefix. |
 | `clientWindowEnabled` | `false` | Client window. |
 | `clientWindowMaxCommandsPerSecond` | 5 | Window calls per pilot per second. |
 | `clientWindowMaxShipsPerCommand` | 20 | Ships in one window command. |
 | `clientWindowMaxRows` | 30 | Rows in the window; copies in space are always listed. |
 | `conditionWriteBack` | `true` | Copy damage goes back to the real ship. |
+| `salvageAchievementMode` | `deferred` | Wrecks salvaged by copies and copy drones: `deferred` = count toward the owner's salvage achievement with a debounced save, `off` = do not count, `vendor` = the game's path with a synchronous save per wreck. |
 | `lossSettleRetryMs` / `lossSettleMaxAttempts` | 5000 / 20 | Loss settle retries. |
-| `miningEnabled`, `combatEnabled`, `activeModulesEnabled`, `logiEnabled`, `activePropEnabled`, `ewarEnabled`, `dronesEnabled`, `salvageEnabled`, `commandMirrorEnabled`, `burstEnabled`, `npcAggroEnabled`, `cargoPanelEnabled`, `miningRealCargoEnabled`, `boardEnabled` | `false` | Feature switches (see Features). |
+| `miningEnabled`, `combatEnabled`, `activeModulesEnabled`, `logiEnabled`, `activePropEnabled`, `ewarEnabled`, `dronesEnabled`, `salvageEnabled`, `commandMirrorEnabled`, `burstEnabled`, `npcAggroEnabled`, `cargoPanelEnabled`, `cargoCollectAllEnabled`, `miningRealCargoEnabled`, `boardEnabled` | `false` | Feature switches (see Features). |
 | `formationEnabled`, `miningOverflowCanEnabled`, `combatAutoTargetEnabled` | `true` | Feature switches that are on by default. |
 
 State: `${EVEJS_DATA_ROOT}/mods/shipWing/wings.json` (Docker: volume `/var/lib/evejs`), never in the mod folder. A damaged file is moved aside as `wings.json.corrupt-<time>`.

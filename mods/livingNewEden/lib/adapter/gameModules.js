@@ -89,6 +89,7 @@ const MINING_ENCOUNTERS = "miningEncounters";
 const OFFICER_SPAWNS = "officerSpawns";
 const BOUNTY = "bounty";
 const BOUNTY_REVENGE = "bountyRevenge";
+const BOUNTY_PORTRAITS = "bountyPortraits";
 const NEMESIS_EWAR = "nemesisEwar";
 const PLAYER_SOV = "playerSov";
 const PLAYER_SOV_GATE = "playerSovGate";
@@ -98,8 +99,12 @@ const AMBIENT_RATS_HIGHSEC = "ambientRatsHighsec";
 const HEAVY_EVENTS = "heavyEvents";
 const HIGHSEC_TRAFFIC = "highsecTraffic";
 const HIGHSEC_TRAFFIC_EXPLORER = "highsecTraffic.explorer";
+const HIGHSEC_TRAFFIC_MINING_SITES = "highsecTraffic.miningSites";
+const HIGHSEC_TRAFFIC_OWNER = "highsecTraffic.owner";
 const SITUATIONS = "situations";
 const SEASON_REWARDS = "seasonRewards";
+const CORP_MEMORY = "corpMemory";
+const CORP_GRUDGE_AGGRO = "corpGrudgeAggro";
 const GRID_ANCHORS = "gridAnchors";
 const CAPSULE_SWEEP = "capsuleSweep";
 const CONVOY_CARGO = "convoyCargo";
@@ -115,6 +120,7 @@ const EXTRACTION = "extraction";
 const POP_STANDING_AGGRO = "populationStandingAggro";
 const BOOKMARK_SITE_WARP = "bookmarkSiteWarp";
 const CAPSULE_FX = "capsuleFx";
+const NPC_HOSTILITY = "npcHostility";
 
 const GAME_MODULES = Object.freeze([
   mod("services/ship/beyonceService", [
@@ -263,9 +269,11 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("space/runtime", [
     sym("scenes", "property", [MATERIALIZATION, SALVAGE, AMBIENT_RATS, HEAVY_EVENTS, HIGHSEC_TRAFFIC, SHIP_AI_WING,
-      OFFICER_SPAWNS, BOUNTY, TRIG_BRIDGE, SITUATIONS, FACTION_INCURSION_EFFECTS, CAPSULE_FX], "scene read without"
+      OFFICER_SPAWNS, BOUNTY, TRIG_BRIDGE, SITUATIONS, FACTION_INCURSION_EFFECTS, CAPSULE_FX, CORP_GRUDGE_AGGRO],
+    "scene read without"
       + " loading readGrid; ambient rats; heavy events; highsec traffic; ship-ai wing; officer spawns; bounty scene;"
-      + " trig bridge look; situation anchors; faction incursion effects refresh; capsule effect scene fallback"),
+      + " trig bridge look; situation anchors; faction incursion effects refresh; capsule effect scene fallback;"
+      + " corporation grudge aggro"),
     ...["spawnDynamicShip", "getSceneByDescriptor"].map((name) => sym(name, "prototypeMethod", [CAPSULE_FX],
       "capsule effect spawn; scene by descriptor without loading")),
     sym("droneInterop", "export", [CAPITAL_FIGHTERS, CAPITAL_FAX], "fighter strike; FAX repair",
@@ -282,11 +290,11 @@ const GAME_MODULES = Object.freeze([
       "sentry faction sentry entity (dynamicEntities.js), only after isSolarSystemSceneLoaded"),
     sym("isSolarSystemSceneLoaded", "prototypeMethod", [SALVAGE, MATERIALIZATION, SENTRIES, SENTRY_FACTION,
       AMBIENT_RATS, HEAVY_EVENTS, HIGHSEC_TRAFFIC, SHIP_AI_WING, OFFICER_SPAWNS, BOUNTY, TRIG_BRIDGE, SITUATIONS,
-      FAME_CONCORD],
+      FAME_CONCORD, CORP_GRUDGE_AGGRO],
     "vendor fact; scene"
       + " guard; spawn guard; sentry heal guard; sentry faction guard; faction ambient rats scene guard"
       + " heavy events scene guard; highsec traffic scene guard; ship-ai wing scene guard; officer spawns scene guard;"
-      + " bounty scene guard"),
+      + " bounty scene guard; corporation grudge aggro scene guard"),
     sym("getStationUndockSpawnState", "prototypeMethod", [HIGHSEC_TRAFFIC],
       "highsec traffic undock spawn state and dock point"),
     sym("syncStructureSceneState", "prototypeMethod", [TRIG_BRIDGE], "trig bridge Jump in the menu after a link"),
@@ -319,18 +327,21 @@ const GAME_MODULES = Object.freeze([
     sym("readPersisted", "export", [ESS_REPOSITORY_FAST], "ess fast read: parity"),
   ]),
   mod("space/npc/npcService", [
-    sym("setBehaviorOverrides", "export", [MATERIALIZATION, AMBIENT_RATS, BOUNTY_REVENGE, POP_STANDING_AGGRO],
-      "ambient rats setAggro; bounty revenge search / attack; population standing aggro"),
+    sym("setBehaviorOverrides", "export", [MATERIALIZATION, AMBIENT_RATS, BOUNTY_REVENGE, POP_STANDING_AGGRO,
+      NPC_HOSTILITY], "ambient rats setAggro; bounty revenge search / attack; population standing aggro;"
+        + " npcHostility friendly-target flag"),
     ...["issueManualOrder", "wakeNpcController"]
       .map((name) => sym(name, "export", [MATERIALIZATION, BELT_NAVY_AGGRO, MINING_ENCOUNTERS, BOUNTY,
-        POP_STANDING_AGGRO],
-      "belt navy; mining encounters hauler warp-off; bounty runner warp-off; population standing aggro")),
+        POP_STANDING_AGGRO, CORP_GRUDGE_AGGRO, NPC_HOSTILITY],
+      "belt navy; mining encounters hauler warp-off; bounty runner warp-off; population standing aggro;"
+        + " corporation grudge aggro; npcHostility attack and resume")),
     sym("destroyNpcControllerByEntityID", "export", [MATERIALIZATION, BELT_NAVY_AGGRO, HEAVY_EVENTS, HIGHSEC_TRAFFIC,
       BOUNTY], "belt navy; heavy events despawn; highsec traffic despawn; bounty despawn"),
     sym("noteNpcIncomingAggression", "export", [], "vendor fact; not used"),
     sym("getControllerByEntityID", "export", [PLAYER_HUNT, BELT_NAVY_AGGRO, AMBIENT_RATS, MINING_ENCOUNTERS, BOUNTY,
-      POP_STANDING_AGGRO], "hunt retaliation; belt navy; ambient rats setAggro state; mining encounters"
-      + " hauler warp-off; bounty aggression; population standing aggro"),
+      POP_STANDING_AGGRO, CORP_GRUDGE_AGGRO, NPC_HOSTILITY], "hunt retaliation; belt navy; ambient rats setAggro"
+      + " state; mining encounters hauler warp-off; bounty aggression; population standing aggro; corporation"
+      + " grudge aggro; npcHostility live controller kind"),
     sym("spawnNpcGroupInSystem", "export", [], "vendor fact; spawns single ships"),
   ]),
   mod("space/npc/npcRuntime", [
@@ -342,6 +353,9 @@ const GAME_MODULES = Object.freeze([
     sym("canDematerializeDormantCombatController", "export", [DORMANCY_GUARD],
       "First-load wrap", { firstLoad: true }),
     sym("isCombatDormantControllerRecord", "export", [], "vendor fact; operatorKind qualifies for dormancy"),
+    sym("dematerializeDormantCombatControllersForScene", "export", [NPC_HOSTILITY],
+      "First-load wrap; npcHostility releases the engagements of a scene without pilots before the dormancy loop",
+      { firstLoad: true, wrap: true }),
   ]),
   mod("space/npc/nativeNpcStore", [
     sym("allocateEntityID", "export", [CAPSULE_FX], "capsule effect transient entity id"),
@@ -349,6 +363,8 @@ const GAME_MODULES = Object.freeze([
     sym("getNativeEntity", "export", [HIGHSEC_TRAFFIC, CONVOY_CARGO, BOUNTY],
       "highsec traffic hauler bounty 0 in the store record; cargo owner; bounty loot"),
     sym("upsertNativeEntity", "export", [HIGHSEC_TRAFFIC], "highsec traffic hauler bounty 0 in the store record"),
+    sym("upsertNativeController", "export", [NPC_HOSTILITY],
+      "npcHostility drops its borrowed friendly-target flag from the stored controller record", { wrap: true }),
     ...["allocateCargoID", "upsertNativeCargo"]
       .map((name) => sym(name, "export", [CONVOY_CARGO, BOUNTY],
         "convoy carrier cargo hold; boss loot")),
@@ -400,6 +416,7 @@ const GAME_MODULES = Object.freeze([
       "completion listener; hack wins"),
     sym("unregisterInstanceChangeListener", "export", [ESCALATIONS, ARCHAEOLOGY],
       "completion listener; hack wins"),
+    sym("listActiveInstancesBySystem", "export", [HIGHSEC_TRAFFIC_MINING_SITES], "mining fleet public ore anomaly read"),
   ]),
   mod("services/dungeon/dungeonAuthority", [
     sym("getTemplateByID", "export", ["sites"], "site template"),
@@ -582,8 +599,9 @@ const GAME_MODULES = Object.freeze([
     sym("isWarping", "export", [CAPITAL_FIGHTERS], "movement"),
   ]),
   mod("space/destiny/identity/interactionScope", [
-    sym("canEntitiesInteractLocally", "export", [CAPITAL_FIGHTERS, CAPITAL_FAX, CAPSULE_FX],
-      "scope (dungeon, abyss, AIR); FAX repair; capsule effect player sees the victim scope"),
+    sym("canEntitiesInteractLocally", "export", [CAPITAL_FIGHTERS, CAPITAL_FAX, CAPSULE_FX, NPC_HOSTILITY],
+      "scope (dungeon, abyss, AIR); FAX repair; capsule effect player sees the victim scope;"
+        + " npcHostility candidate scope"),
     sym("buildChildEntityScopeMetadata", "export", [CAPSULE_FX], "capsule effect inherits the victim scope"),
   ]),
   mod("space/FireShow/showIdentity", [
@@ -637,24 +655,30 @@ const GAME_MODULES = Object.freeze([
   mod("gameStore/storeRoot", [sym("resolveStoreRoot", "export", [], "sdeBuild of the seed")]),
   mod("services/character/factionKillStandingRuntime", [
     sym("recordNpcFactionStandingLoss", "export", ["liberation", "standings", "playerActivity", "frontJobs",
-      SHIP_AI_KILLS, BOUNTY], "NPC kill standing loss hook", { firstLoad: true, wrap: true }),
-    sym("resolveVictimFactionID", "export", ["liberation", "standings", PLAYER_HUNT, POP_STANDING_AGGRO],
-      "hunt NPC aggressor faction; ship-ai hostile-callout grid NPC faction (optional read);"
-      + " population standing aggro attacker faction", { firstLoad: true }),
+      SHIP_AI_KILLS, BOUNTY, CORP_MEMORY], "NPC kill standing loss hook", { firstLoad: true, wrap: true }),
+    sym("resolveVictimFactionID", "export", ["liberation", "standings", PLAYER_HUNT, POP_STANDING_AGGRO,
+      NPC_HOSTILITY], "hunt NPC aggressor faction; ship-ai hostile-callout grid NPC faction (optional read);"
+      + " population standing aggro attacker faction; npcHostility candidate faction", { firstLoad: true }),
   ]),
   mod("space/npc/npcRegistry", [
-    sym("listControllersBySystem", "export", [SHIP_AI_CALLOUT], "ship-ai hostile-callout grid NPCs"),
+    sym("listControllersBySystem", "export", [SHIP_AI_CALLOUT, CORP_GRUDGE_AGGRO],
+      "ship-ai hostile-callout grid NPCs; corporation grudge aggro scene NPCs"),
     sym("getControllerByEntityID", "export", [SHIP_AI_DSCAN, SENTRY_DEFEND],
       "ship-ai d-scan NPC / player; sentry defend-owner NPC aggressors"),
   ]),
   mod("services/character/portraitImageStore", [
-    sym("storeCharacterPortrait", "export", [SHIP_AI_PORTRAIT], "portrait of the ship AI"),
+    sym("storeCharacterPortrait", "export", [SHIP_AI_PORTRAIT, BOUNTY_PORTRAITS],
+      "portrait of the ship AI; bounty boss portrait from the pool"),
     sym("clearCharacterPortraits", "export", [SHIP_AI_PORTRAIT], "Clear before store"),
+    sym("findCharacterPortraitPath", "export", [BOUNTY_PORTRAITS], "bounty boss already has a portrait"),
   ]),
   mod("services/character/standingRuntime", [
     sym("applyStandingChanges", "export", ["standings", "trade"], "write seam (idempotencyKey receipts); trade delivery standing"),
     sym("getCharacterRawStandingFromRecord", "export", ["trade"], "standing read (no clone)"),
-    sym("getOwnerFactionID", "export", [SHIP_AI_CALLOUT], "ship-ai callout owner faction of a dungeon NPC"),
+    sym("getOwnerFactionID", "export", [SHIP_AI_CALLOUT, CORP_MEMORY],
+      "ship-ai callout owner faction of a dungeon NPC; corporation grudge faction spill"),
+    sym("isNpcOwner", "export", [CORP_MEMORY], "corporation grudge standing only for vendor NPC owners"),
+    sym("listNpcStandings", "export", [NPC_HOSTILITY], "npcHostility faction to faction standing rows"),
   ]),
   mod("services/character/characterState", [
     sym("peekCharacterRecord", "export", ["standings", "trade", PLAYER_SIEGE, LOCAL_CONTACTS],
@@ -663,12 +687,12 @@ const GAME_MODULES = Object.freeze([
     sym("updateCharacterRecord", "export", ["standings", LOCAL_CONTACTS],
       "prune own lne: receipts; Local standing colors CAS write of the LNE personal contacts"),
     sym("peekCharacterRecord", "export", ["virtualCorps", LOCAL_PILOTS, FREE_CORPS_RECYCLE, FREE_SAGA_LEAN, SHIP_AI,
-      SHIP_AI_DB, SHIP_AI_TRIGGERS, NPC_VOICES_TALK, KILLBOARD_NAMES, SEASON_REWARDS],
+      SHIP_AI_DB, SHIP_AI_TRIGGERS, NPC_VOICES_TALK, KILLBOARD_NAMES, SEASON_REWARDS, HIGHSEC_TRAFFIC_OWNER],
     "peek character record (join); pilot corporation/alliance; "
       + "the corporation before a move; free saga lean the CEO before its join; "
       + "the AI record of the room presence; pilot_info; "
       + "standings / wallet journal fallback; ship-ai security status; "
-      + "the name of a Local speaker"),
+      + "the name of a Local speaker; a traffic ship owner is never a character"),
     sym("writeCharacterRecord", "export", ["virtualCorps"],
       "write character record (definer); rename of the suffixed LNE characters"),
     sym("getActiveShipRecord", "export", [CAPSULE_SWEEP, TRIG_BRIDGE],
@@ -849,11 +873,11 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("services/corporation/corporationState", [
     sym("getCorporationRecord", "export", ["trade", "virtualCorps", PLAYER_SIEGE, SENTRIES, PLAYER_SOV_NAMES,
-      FREE_CORPS_RECYCLE, KILLBOARD_NAMES],
+      FREE_CORPS_RECYCLE, KILLBOARD_NAMES, HIGHSEC_TRAFFIC_OWNER],
       "issuer; get corporation record; player siege CEO; sentry panel owner name (optional); "
-      + "corporation names (mail, panel player-sov); target / description"),
-    sym("isNpcCorporationID", "export", [PLAYER_SIEGE, SENTRIES],
-      "player siege NPC owner filter; sentry player corporation"),
+      + "corporation names (mail, panel player-sov); target / description; traffic ship owner corporation"),
+    sym("isNpcCorporationID", "export", [PLAYER_SIEGE, SENTRIES, CORP_MEMORY],
+      "player siege NPC owner filter; sentry player corporation; corporation grudge NPC corp range"),
     sym("getOwnerLookupRecord", "export", [SHIP_AI_DB],
       "own corporation name; NPC owner names"),
     sym("findCorporationByFoundingOperationID", "export", ["virtualCorps"], "idempotent corporation"),

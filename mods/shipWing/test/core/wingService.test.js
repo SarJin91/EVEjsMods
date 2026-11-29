@@ -115,6 +115,7 @@ function setup(opts = {}) {
     tasks: opts.tasks, formations: opts.formations, formationReady: opts.formationReady,
     boardReady: opts.boardReady,
     cargo: opts.cargo,
+    perf: opts.perf,
   });
   const changes = [];
   svc.onWingChanged((id) => changes.push(id));
@@ -1464,6 +1465,71 @@ module.exports = ({ test }) => {
     }
   });
 
+  test("WS-CC collectCargo: flag off or no collectToHost -> DISABLED and no collectOn; on: maxMoves/budgetMs from "
+    + "the config, skipShip LOST_UNSETTLED/ALREADY_DEPLOYED, COOLDOWN per pilot, NOTHING_TO_COLLECT, NO_ROOM, counters",
+  () => {
+    const calls = [];
+    let answer = null;
+    const base = {
+      listBayCargo: (_owner, host) => ({ ok: true, hostShipId: host, ships: [], truncated: 0 }),
+      moveCargo: () => ({ ok: false, reason: "TEST" }),
+    };
+    const cargo = { ...base, collectToHost: (o) => {
+      calls.push({ ...o, skip: [501, 502, 503].map((id) => o.skipShip(id)), lock: o.isLocked(501) });
+      return answer;
+    } };
+    const on = { cargoPanelEnabled: true, cargoCollectAllEnabled: true, cargoCollectMaxMoves: 7,
+      cargoCollectBudgetMs: 11, cargoCollectMinIntervalMs: 5000 };
+    for (const [opts, label] of [[{ cargo, config: { cargoPanelEnabled: true } }, "flag off"],
+      [{ cargo: base, config: on }, "no collectToHost"]]) {
+      const off = setup(opts);
+      try {
+        assert.strictEqual(off.svc.collectOn, false, label);
+        const out = off.svc.collectCargo(CHAR, {});
+        assert.deepStrictEqual([out.ok, out.reason, out.movedStacks, out.ships], [false, "DISABLED", 0, []], label);
+      } finally {
+        cleanup(off.dir);
+      }
+    }
+    const t = setup({ cargo, config: on });
+    try {
+      assert.strictEqual(t.svc.collectOn, true);
+      t.svc.orderCopy(CHAR, 501, "launch");
+      t.clock.t += 2000;
+      t.svc.orderCopy(CHAR, 502, "launch");
+      t.w.scene.entities.delete(twinOf(t, 501));
+      t.clock.t += 500;
+      t.svc.tick(t.clock.t);
+      const left = { NO_ROOM: { stacks: 0, m3: 0 }, TYPE_NOT_ALLOWED: { stacks: 0, m3: 0 }, NOT_OWNER: { stacks: 0 },
+        MOVE_FAILED: { stacks: 0 } };
+      answer = { ok: true, hostShipId: HOST, movedStacks: 2, movedQty: 20, movedM3: 200, stop: "LIMIT",
+        pendingStacks: 3, left, ships: [], changes: [] };
+      const out = t.svc.collectCargo(CHAR, { typeText: "ore" });
+      assert.deepStrictEqual([out.ok, out.reason, out.movedStacks, out.stop, out.pendingStacks], [true, null, 2, "LIMIT",
+        3]);
+      assert.deepStrictEqual([calls[0].ownerCharacterId, calls[0].hostShipId, calls[0].typeText, calls[0].maxMoves,
+        calls[0].budgetMs, calls[0].skip, calls[0].lock], [CHAR, HOST, "ore", 7, 11,
+        ["LOST_UNSETTLED", "ALREADY_DEPLOYED", null], true]);
+      assert.strictEqual(t.svc.collectCargo(CHAR, {}).reason, "COOLDOWN");
+      t.clock.t += 5000;
+      answer = { ...answer, movedStacks: 0, movedQty: 0, movedM3: 0, stop: null, pendingStacks: 0 };
+      assert.deepStrictEqual([t.svc.collectCargo(CHAR, {}).reason, calls[1].typeText], ["NOTHING_TO_COLLECT", null]);
+      t.clock.t += 5000;
+      answer = { ...answer, stop: "HOST_FULL", left: { ...left, NO_ROOM: { stacks: 1, m3: 50 } } };
+      assert.deepStrictEqual([t.svc.collectCargo(CHAR, {}).ok, t.svc.stats().counters["cargo.collect.stop.HOST_FULL"]],
+        [false, 1]);
+      t.clock.t += 5000;
+      answer = { ok: true, hostShipId: HOST, movedStacks: 0, movedQty: 0, movedM3: 0, stop: null, pendingStacks: 0,
+        left: { ...left, NO_ROOM: { stacks: 1, m3: 50 } }, ships: [], changes: [] };
+      assert.strictEqual(t.svc.collectCargo(CHAR, {}).reason, "NO_ROOM");
+      const c = t.svc.stats().counters;
+      assert.deepStrictEqual([c["cargo.collect.runs"], c["cargo.collect.moved"], c["cargo.collect.refused"],
+        c["cargo.collect.stop.LIMIT"]], [4, 2, 4, 1]);
+    } finally {
+      cleanup(t.dir);
+    }
+  });
+
   test("WSV-D1 docked: listWing lists the active ship's bay read-only (IN_BAY, not eligible, NOT_IN_SPACE), "
     + "no host ship in the view, nothing spawned", () => {
     const t = setup();
@@ -1527,7 +1593,135 @@ module.exports = ({ test }) => {
       cleanup(t.dir);
     }
   });
+
+  const startWarp = (host) => {
+    host.mode = "WARP";
+    host.effectStamp = -1;
+    host.warpDestination = { targetPoint: { x: 1e9, y: 0, z: 0 }, requestedAtMs: 100, warpSpeedAU: 3,
+      activatedAtMs: null };
+  };
+
+  test("WS-WW1 idle copy warps with the pilot: one gotoPoint while the pilot aligns, one warpTwin when the pilot "
+    + "is in warp, no OUT_OF_RANGE while warping, LANDED -> follow again; record ACTIVE, no end and no relaunch; "
+    + "a bubble refusal ends WARP with a relaunch", () => {
+    const t = setup({ formationReady: () => true, adapterExtra: warpAdapter });
+    try {
+      assert.strictEqual(t.svc.wingWarpOn, true);
+      assert.strictEqual(t.svc.orderCopy(CHAR, 501, "launch", { commandId: "c" }).ok, true);
+      t.clock.t += 500;
+      t.svc.tick(t.clock.t);
+      const twinId = twinOf(t, 501);
+      const twin = t.w.scene.entities.get(twinId);
+      const host = t.w.scene.entities.get(HOST);
+      const names = () => t.w.calls.map((call) => call[0]);
+      startWarp(host);
+      t.w.calls.length = 0;
+      t.clock.t += 500;
+      t.svc.tick(t.clock.t);
+      assert.deepStrictEqual(names(), ["gotoPoint"], "align: one goto to the landing slot");
+      assert.ok(t.w.calls[0][2].x > 1e9 - 20000, "slot around the pilot's landing point");
+      t.w.calls.length = 0;
+      t.clock.t += 500;
+      t.svc.tick(t.clock.t);
+      assert.deepStrictEqual(names(), [], "same key: no second order");
+      host.effectStamp = 5;
+      host.warpDestination.activatedAtMs = 200;
+      t.clock.t += 500;
+      t.svc.tick(t.clock.t);
+      assert.deepStrictEqual(t.w.calls.map((call) => [call[0], call[3]]), [["warpTwin", { warpSpeedAU: 3 }]]);
+      twin.effectStamp = 5;
+      t.w.distance.set(twinId, 1e9);
+      t.w.calls.length = 0;
+      for (let i = 0; i < 3; i += 1) {
+        t.clock.t += config().outOfRangeGraceMs;
+        t.svc.tick(t.clock.t);
+      }
+      assert.strictEqual(t.store.get(501).state, "ACTIVE", "no OUT_OF_RANGE in the WARP phase");
+      assert.deepStrictEqual(names(), []);
+      host.mode = "STOP";
+      twin.mode = "STOP";
+      t.w.distance.delete(twinId);
+      t.clock.t += 500;
+      t.svc.tick(t.clock.t);
+      assert.deepStrictEqual(names(), ["follow"], "landed: follow again");
+      const c = t.svc.stats().counters;
+      assert.deepStrictEqual([c["wingWarp.align"], c["wingWarp.release"], c["wingWarp.landed"], c["end.WARP"],
+        c["end.OUT_OF_RANGE"], c["formation.relaunch.noted"]], [1, 1, 1, 0, 0, 0]);
+      assert.deepStrictEqual([t.store.get(501).state, t.store.get(501).twinEntityId], ["ACTIVE", twinId]);
+    } finally {
+      cleanup(t.dir);
+    }
+
+    const b = setup({ formationReady: () => true, adapterExtra: (w) => ({ ...warpAdapter(w),
+      warpTwin: () => ({ ok: false, reason: "WARP_DISRUPTED_BY_BUBBLE" }) }) });
+    try {
+      assert.strictEqual(b.svc.orderCopy(CHAR, 501, "launch", { commandId: "c" }).ok, true);
+      assert.strictEqual(b.svc.setFormation(CHAR, "wedge").ok, true);
+      const host = b.w.scene.entities.get(HOST);
+      startWarp(host);
+      b.clock.t += 500;
+      b.svc.tick(b.clock.t);
+      host.effectStamp = 5;
+      b.clock.t += 500;
+      b.svc.tick(b.clock.t);
+      const c = b.svc.stats().counters;
+      assert.deepStrictEqual([c["wingWarp.refused.WARP_DISRUPTED_BY_BUBBLE"], c["wingWarp.fallback.REFUSED"],
+        c["end.WARP"], c["formation.relaunch.noted"]], [1, 1, 1, 1]);
+      assert.strictEqual(b.store.get(501), null);
+    } finally {
+      cleanup(b.dir);
+    }
+  });
+
+  test("WS-WW2 wingWarpEnabled=false or an adapter without warpTwin: the first align tick ends the copy WARP as "
+    + "before, no goto", () => {
+    const variants = [{ config: { wingWarpEnabled: false }, adapterExtra: warpAdapter },
+      { adapterExtra: (w) => ({ ...warpAdapter(w), warpTwin: undefined }) }];
+    for (const extra of variants) {
+      const t = setup({ ...extra, formationReady: () => true });
+      try {
+        assert.strictEqual(t.svc.wingWarpOn, false);
+        assert.strictEqual(t.svc.orderCopy(CHAR, 501, "launch", { commandId: "c" }).ok, true);
+        startWarp(t.w.scene.entities.get(HOST));
+        t.w.calls.length = 0;
+        t.clock.t += 500;
+        t.svc.tick(t.clock.t);
+        const c = t.svc.stats().counters;
+        assert.deepStrictEqual([c["end.WARP"], c["wingWarp.align"]], [1, 0]);
+        assert.ok(!t.w.calls.some((call) => call[0] === "gotoPoint"));
+      } finally {
+        cleanup(t.dir);
+      }
+    }
+  });
 };
+
+function warpAdapter(w) {
+  return {
+    ...formationAdapter(w),
+    warpStateOf: (e) => {
+      const warpish = e.mode === "WARP";
+      const inWarp = warpish && e.effectStamp >= 0;
+      const d = e.warpDestination || {};
+      return { warpish, aligning: warpish && !inWarp, inWarp,
+        key: d.requestedAtMs === undefined ? null : `k${d.requestedAtMs}`, targetPoint: d.targetPoint || null,
+        warpSpeedAU: d.warpSpeedAU === undefined ? null : d.warpSpeedAU,
+        activatedAtMs: d.activatedAtMs === undefined ? null : d.activatedAtMs, dungeon: false };
+    },
+    warpTwin: (_scene, e, point, opts) => {
+      w.calls.push(["warpTwin", e.itemID, point, opts]);
+      e.mode = "WARP";
+      e.effectStamp = -1;
+      return { ok: true, queued: false, redundant: false };
+    },
+    forceStartWarp: (_scene, e) => {
+      w.calls.push(["forceStartWarp", e.itemID]);
+      return { ok: true };
+    },
+    isWarpScrambled: () => false,
+    simNowOf: () => 0,
+  };
+}
 
 function formationAdapter(w) {
   return {

@@ -28,13 +28,18 @@ function substateOf(p, nowMs, S) {
   return SUBSTATE.IN_SPACE;
 }
 
-function displayNameOf(worldSeed, pilotId) {
+function pilotNameOf(worldSeed, pilotId, isTaken, maxAttempts) {
   const rng = createRng(deriveSeed(worldSeed, "pop-name", pilotId));
   const style = NAME_STYLES[Math.floor(rng.nextFloat() * NAME_STYLES.length)];
   const gender = GENDERS[Math.floor(rng.nextFloat() * GENDERS.length)];
-  const r = pickName({ worldSeed, entityKey: `pop:${pilotId}`, style, nicknames: false, gender,
-    isTaken: () => false, maxAttempts: 1 });
-  return r.ok ? r.name : null;
+  const r = pickName({ worldSeed, entityKey: `pop:${pilotId}`, style, nicknames: false, gender, startAttempt: 0,
+    isTaken, maxAttempts });
+  return r.ok ? { name: r.name, attempt: r.attempt } : null;
+}
+
+function displayNameOf(worldSeed, pilotId) {
+  const r = pilotNameOf(worldSeed, pilotId, () => false, 1);
+  return r ? r.name : null;
 }
 
 function createNearLayer(deps) {
@@ -118,9 +123,14 @@ function createNearLayer(deps) {
   }
 
   const identityOf = typeof deps.identityOf === "function" ? deps.identityOf : (id) => id;
+  const registryNameOf = typeof deps.registryNameOf === "function" ? deps.registryNameOf : null;
 
   function nameOf(id) {
     const key = identityOf(id);
+    if (registryNameOf !== null) {
+      const reg = safeCall(() => registryNameOf(key));
+      if (typeof reg === "string" && reg !== "") return reg;
+    }
     if (names.has(key)) {
       const name = names.get(key);
       names.delete(key);
@@ -311,9 +321,16 @@ function createNearLayer(deps) {
       prewarmed: prewarmedTotal, arrivals: ringCount, activities: actCount, names: names.size });
   }
 
+  const presentationOf = typeof deps.presentationOf === "function" ? deps.presentationOf : null;
+
   function viewOf(id, flags) {
     if (!(flags & FLAG_NEAR)) return null;
-    return Object.freeze({ substate: S_.SUBSTATE_NAMES[(flags & SUBSTATE_MASK) >> SUBSTATE_SHIFT], name: nameOf(id) });
+    const substate = S_.SUBSTATE_NAMES[(flags & SUBSTATE_MASK) >> SUBSTATE_SHIFT];
+    if (presentationOf === null) return Object.freeze({ substate, name: nameOf(id) });
+    const r = safeCall(() => presentationOf(identityOf(id)));
+    const answered = Boolean(r) && r.ok === true;
+    return Object.freeze({ substate, name: answered && typeof r.name === "string" ? r.name : nameOf(id),
+      listed: answered && r.leased === true });
   }
 
   function approxBytes() {
@@ -329,4 +346,4 @@ function createNearLayer(deps) {
     ringSize, activityRingSize, approxBytes });
 }
 
-module.exports = { createNearLayer, substateOf, displayNameOf, NAME_STYLES };
+module.exports = { createNearLayer, substateOf, displayNameOf, pilotNameOf, NAME_STYLES };

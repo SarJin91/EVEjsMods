@@ -420,4 +420,95 @@ module.exports = ({ test, skip }) => {
       { ok: true, duplicate: true, lost: 0 });
     s.crews.stop("test");
   }));
+
+  const OTHER_FACTION = 500020;
+  const OTHER_CORP = 98000002;
+  const CAPS_CORP = 98000003;
+  const regCandidates = [candidate(11, CORP), candidate(12, OTHER_CORP, "faction", OTHER_FACTION),
+    { characterId: 13, ownerKind: "capsuleer", ownerId: 77, name: "P13", corporationId: CAPS_CORP, allianceId: null }];
+  const chainFrom = (overrides = {}) => (id) => {
+    if (Object.prototype.hasOwnProperty.call(overrides, id)) return overrides[id];
+    const c = regCandidates.find((x) => x.characterId === id);
+    if (!c) return { ok: true, found: false };
+    return { ok: true, found: true, pilot: { name: c.name }, corp: { evejsId: c.corporationId,
+      origin: c.ownerKind === "faction" ? "faction" : "capsuleer" },
+    alliance: c.allianceId ? { evejsId: c.allianceId } : null, factionId: c.ownerKind === "faction" ? c.ownerId : 0,
+    relation: c.ownerKind === "faction" ? "MEMBER" : "NONE" };
+  };
+  const shape = (p) => ({ byCorp: [...p.byCorp], byFaction: [...p.byFaction], info: [...p.info] });
+
+  test("CRR4 registry crew pool: equal for matching data, registry corporation wins, miss keeps the old rule", () => {
+    const { buildRegistryCrewPool } = require("../../lib/crews/pool");
+    const legacy = buildCrewPool(regCandidates, 10, 3);
+    const same = buildRegistryCrewPool(regCandidates, 10, 3, chainFrom());
+    assert.deepStrictEqual(shape(same), shape(legacy));
+    assert.deepStrictEqual([legacy.source, same.source, same.hits, same.misses], ["legacy", "registry", 3, 0]);
+    assert.deepStrictEqual([...same.byFaction.keys()].sort(), [FACTION, OTHER_FACTION], "the capsuleer is no faction pilot");
+
+    const moved = buildRegistryCrewPool(regCandidates, 10, 3, chainFrom({ 11: { ok: true, found: true,
+      pilot: { name: "P11" }, corp: { evejsId: OTHER_CORP, origin: "faction" }, alliance: null,
+      factionId: OTHER_FACTION, relation: "MEMBER" } }));
+    assert.deepStrictEqual(moved.byCorp.get(OTHER_CORP), [11, 12]);
+    assert.strictEqual(moved.byCorp.has(CORP), false);
+    assert.deepStrictEqual([moved.info.get(11).corporationId, moved.info.get(11).allianceId], [OTHER_CORP, null]);
+    assert.deepStrictEqual(moved.byFaction.get(OTHER_FACTION), [11, 12]);
+
+    const missed = buildRegistryCrewPool(regCandidates, 10, 3, chainFrom({ 12: { ok: true, found: false } }));
+    assert.deepStrictEqual([missed.hits, missed.misses], [2, 1]);
+    assert.deepStrictEqual(missed.info.get(12), legacy.info.get(12));
+    assert.deepStrictEqual(shape(missed), shape(legacy));
+  });
+
+  needsDriver("CRR4 refreshPool: registry not ready = legacy pool, ready at the same version = registry rebuild",
+    () => withTmp((open) => {
+      const clock = createManualClock(T0);
+      const w = world(regCandidates);
+      let ready = false;
+      const chainCalls = [];
+      const affiliation = { importReady: () => ({ virtualCorps: ready, population: false }),
+        chainOf: (ref) => {
+          chainCalls.push(ref.characterId);
+          return chainFrom()(ref.characterId);
+        } };
+      const s = boot(open(driver, "world.sqlite"), w, clock, { registryPool: true }, { ctx: { affiliation } });
+      assert.deepStrictEqual(s.crews.runPassNow(), { ok: true });
+      assert.deepStrictEqual([s.crews.getStatus().poolSource, s.crews.getStatus().poolVersion], ["legacy", 1]);
+      assert.deepStrictEqual(chainCalls, []);
+      ready = true;
+      clock.advance(1000);
+      assert.deepStrictEqual(s.crews.runPassNow(), { ok: true });
+      const st = s.crews.getStatus();
+      assert.deepStrictEqual([st.poolSource, st.poolVersion, st.poolRegistryHits, st.poolRegistryMisses],
+        ["registry", 1, 3, 0]);
+      assert.deepStrictEqual(chainCalls, [11, 12, 13]);
+      clock.advance(1000);
+      s.crews.runPassNow();
+      assert.strictEqual(chainCalls.length, 3, "same version and source = no rebuild");
+      s.crews.stop("test");
+    }));
+
+  needsDriver("FW6 refreshPool: a registry assignment of a character rebuilds the pool at the same candidate version",
+    () => withTmp((open) => {
+      const { createRegistry } = require("../../lib/affiliation/registry");
+      const clock = createManualClock(T0);
+      const opened = open(driver, "world.sqlite");
+      const registry = createRegistry({ store: opened.store, settings: { maxOrgs: 10, maxPilots: 10 }, clock });
+      assert.strictEqual(registry.load().ok, true);
+      const corp = (n, evejsId) => registry.createOrg({ orgKey: `vc:i:${n}:corp:0`, kind: "corporation",
+        origin: "free", name: `Free ${n}`, evejsId, durable: true });
+      const a = corp(1, CORP);
+      const b = corp(2, OTHER_CORP);
+      assert.strictEqual(registry.createPilot({ identityKey: "vc:i:1:corp:0:char:0", origin: "character",
+        name: "P11", orgId: a.orgId, evejsCharacterId: 11, durable: true }).ok, true);
+      const affiliation = { importReady: () => ({ virtualCorps: true, population: false }),
+        chainOf: (ref) => registry.chainOf(ref), revision: () => registry.revision() };
+      const s = boot(opened, world(regCandidates), clock, { registryPool: true }, { ctx: { affiliation } });
+      assert.strictEqual(s.crews.describe(11).corporationId, CORP);
+      const moved = registry.withStage((st) => opened.store.transaction("test.assign",
+        (tx) => st.assignInTx(tx, { characterId: 11 }, { orgId: b.orgId })));
+      assert.strictEqual(moved.ok, true, JSON.stringify(moved));
+      assert.strictEqual(s.crews.getStatus().poolVersion, 1);
+      assert.strictEqual(s.crews.describe(11).corporationId, OTHER_CORP, "new corporation after the assignment");
+      s.crews.stop("test");
+    }));
 };

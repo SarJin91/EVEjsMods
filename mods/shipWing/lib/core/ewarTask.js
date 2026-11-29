@@ -236,7 +236,12 @@ function createEwarSidecar(deps) {
     return { counters: { ...counters, ...(fromAccess && fromAccess.counters ? fromAccess.counters : {}) } };
   }
 
-  return { name: "ewar", step, suspend, beforeEnd, dispose, release, view, stats };
+  function warpBlocker(rt) {
+    const a = rt && rt.ewar ? rt.ewar : null;
+    return a && Array.isArray(a.mods) && a.mods.some((m) => m && m.effectState) ? "EWAR" : null;
+  }
+
+  return { name: "ewar", step, suspend, beforeEnd, dispose, release, view, stats, warpBlocker };
 }
 
 module.exports = { EWAR_STOP, EWAR_COUNTER_NAMES, createEwarSidecar };

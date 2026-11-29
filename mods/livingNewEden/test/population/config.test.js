@@ -48,7 +48,7 @@ module.exports = ({ test }) => {
     assert.strictEqual(stub.countIn(1), 0);
 
     const rows = config.SCHEMA.filter((row) => row.key.startsWith("population."));
-    assert.strictEqual(rows.length, 130, `population.* SCHEMA rows: ${rows.length}`);
+    assert.strictEqual(rows.length, 132, `population.* SCHEMA rows: ${rows.length}`);
     const envText = fs.readFileSync(path.join(MOD_DIR, ".env.example"), "utf8");
     const noEnv = rows.filter((row) => !envText.includes(`# ${row.env}=`)).map((row) => row.env);
     assert.deepStrictEqual(noEnv, [], `missing in .env.example: ${noEnv.join(", ")}`);

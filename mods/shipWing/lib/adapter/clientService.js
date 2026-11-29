@@ -238,6 +238,37 @@ function createShipWingServiceClass(BaseService, channel, deps = {}) {
       },
     });
   }
+  if (typeof channel.collectCargo === "function") {
+    Object.defineProperty(ShipWingService.prototype, "Handle_CollectCargo", {
+      configurable: true, writable: true,
+      value: function Handle_CollectCargo(args, session) {
+        try {
+          const result = channel.collectCargo(characterIdOf(session), { typeText: value(arg(args, 0), Number.NaN) });
+          if (result && result.ok) return toWire(result.result);
+          return refusalWire({ reason: (result && result.reason) || "INTERNAL", results: [] });
+        } catch (err) {
+          debug("CollectCargo", err);
+          return refusalWire({ reason: "INTERNAL", results: [] });
+        }
+      },
+    });
+  }
+
+  const perf = isObj(deps.perf) && typeof deps.perf.time === "function" ? deps.perf : null;
+  if (perf) {
+    const proto = ShipWingService.prototype;
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      if (!key.startsWith("Handle_") || typeof proto[key] !== "function") continue;
+      const original = proto[key];
+      const name = `rpc.${key.slice("Handle_".length)}`;
+      const timed = {
+        [key]: function (...args) {
+          return perf.time(name, () => original.apply(this, args));
+        },
+      }[key];
+      Object.defineProperty(proto, key, { configurable: true, writable: true, value: timed });
+    }
+  }
 
   return ShipWingService;
 }

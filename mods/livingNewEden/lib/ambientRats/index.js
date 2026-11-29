@@ -28,6 +28,8 @@ const METRIC_PASS_MS = "world.ambientRats.passMs";
 const SCENE_NOT_LOADED = "SCENE_NOT_LOADED";
 const SEAM_UNAVAILABLE = "SEAM_UNAVAILABLE";
 const READ_FAILED = "READ_FAILED";
+const HOSTILITY_READY = "ready";
+const CLS_NPC = "npc";
 const MS_DECIMALS = 10;
 const MAX_DETAIL = 160;
 
@@ -107,6 +109,8 @@ function startAmbientRats(deps) {
   const getWorld = typeof deps.getWorld === "function" ? deps.getWorld : () => null;
   const getFactionKind = typeof deps.getFactionKind === "function" ? deps.getFactionKind : () => null;
   const getGraphFacade = typeof deps.getGraph === "function" ? deps.getGraph : () => null;
+  const getNpcHostility = typeof deps.getNpcHostility === "function" ? deps.getNpcHostility : () => null;
+  const hostilityFlag = S.npcHostilityEnabled === true;
   const baseTables = deps.tables && typeof deps.tables === "object" ? deps.tables : {};
   const highsecNavy = S.highsecNavy === true;
   const concordGateAggro = highsecNavy ? readConcordGateFlag(parts.readConcordGateAggro) : null;
@@ -340,7 +344,63 @@ function startAmbientRats(deps) {
     };
   }
 
+  function readyHostility(pass) {
+    if (!hostilityFlag) return null;
+    if (pass.hostility !== undefined) return pass.hostility;
+    let h = null;
+    try {
+      h = getNpcHostility();
+      const status = h && typeof h.getStatus === "function" ? h.getStatus() : null;
+      h = status && status.state === HOSTILITY_READY && typeof h.scan === "function" && typeof h.sync === "function"
+        ? h : null;
+    } catch (err) {
+      fail("npcHostility", messageOf(err));
+      h = null;
+    }
+    pass.hostility = h;
+    return h;
+  }
+
+  function releaseOwnerOf(group) {
+    if (!hostilityFlag || group.hostilitySynced !== true) return;
+    group.hostilitySynced = false;
+    let h = null;
+    try {
+      h = getNpcHostility();
+    } catch (_err) {
+      h = null;
+    }
+    if (!h || typeof h.releaseOwner !== "function") return;
+    const res = call(() => h.releaseOwner(`ambient:${group.groupKey}`));
+    if (!res || res.ok !== true) fail("npcHostility", res && res.reason);
+  }
+
+  function scanNpcs(hostility, group, ships, players) {
+    if (hostility === null || players.length === 0 || ships.length === 0) return [];
+    const read = call(() => hostility.scan({ systemId: group.systemId, selfFactionId: group.factionId,
+      center: ships[0].position, rangeMeters: S.aggroRangeMeters, probeEntityId: ships[0].entityId,
+      excludeIds: group.entityIds }));
+    if (read && read.ok === true && Array.isArray(read.hostiles)) return read.hostiles;
+    if (!read || read.reason !== SCENE_NOT_LOADED) fail("npcHostility", read && read.reason);
+    return [];
+  }
+
+  function syncNpcs(hostility, group, assign) {
+    const attackers = assign.map((a) => ({ entityId: a.entityId, targetId: a.cls === CLS_NPC ? a.targetId : 0 }));
+    const done = call(() => hostility.sync({ ownerKey: `ambient:${group.groupKey}`, systemId: group.systemId,
+      factionId: group.factionId, replaceOrders: true, attackers }));
+    group.hostilitySynced = true;
+    if (!done || done.ok !== true) {
+      fail("npcHostility", done && (done.detail || done.reason));
+      return;
+    }
+    const refused = new Set((Array.isArray(done.refused) ? done.refused : []).map((r) => r && r.entityId));
+    bump("npcSynced");
+    bump("npcAssigned", attackers.filter((a) => a.targetId > 0 && !refused.has(a.entityId)).length);
+  }
+
   function despawnGroup(group, counter) {
+    releaseOwnerOf(group);
     const res = call(() => spawn.despawn(group.systemId, group.entityIds));
     if (!res || res.ok !== true) {
       fail("despawn", res && res.reason);
@@ -385,10 +445,12 @@ function startAmbientRats(deps) {
     if (!cls || cls.ok !== true) {
       fail("read", `classify ${(cls && cls.reason) || "NO_RESULT"}`);
       disarm(group, group.entityIds);
+      releaseOwnerOf(group);
       return;
     }
     const kept = [...cls.live, ...cls.dormant];
     if (kept.length === 0) {
+      releaseOwnerOf(group);
       groups.delete(group.groupKey);
       stateOf(group.systemId).cooldownUntil = now + S.respawnCooldownMs;
       bump("wiped");
@@ -399,19 +461,27 @@ function startAmbientRats(deps) {
     const players = playersOf(group.systemId, pass);
     if (players === null) {
       disarm(group, cls.live);
+      releaseOwnerOf(group);
       return;
     }
     const read = call(() => scene.readGroup(group.systemId, group.entityIds));
     if (!read || read.ok !== true) {
       fail("read", `group ${(read && read.reason) || "NO_RESULT"}`);
       disarm(group, cls.live);
+      releaseOwnerOf(group);
       return;
     }
     const ships = Array.isArray(read.ships) ? read.ships : [];
     const pilots = pilotsOf(group.systemId, players, pass);
     const passive = highsecNavy && group.band === "highsec";
-    const plan = planAmbientGroup(group, { ships, players, pilots }, relationReader(group.factionId, pass),
+    const hostility = readyHostility(pass);
+    const npcs = scanNpcs(hostility, group, ships, players);
+    const plan = planAmbientGroup(group, { ships, players, pilots, npcs }, relationReader(group.factionId, pass),
       passive ? S_PASSIVE : S, now);
+    if (!plan.expire && hostility !== null) syncNpcs(hostility, group, plan.assign);
+    else if (hostility === null) releaseOwnerOf(group);
+    const npcIds = new Set(npcs.map((n) => n && n.entityId));
+    const orders = npcIds.size === 0 ? plan.orders : plan.orders.filter((o) => !npcIds.has(o.targetId));
     for (const [entityId, stamp] of plan.seen) group.seenAggressedAt.set(entityId, stamp);
     for (const characterId of plan.attacks) group.provoked.add(characterId);
     bump("attacks", plan.attacks.length);
@@ -426,11 +496,11 @@ function startAmbientRats(deps) {
         fail("aggro", set && set.reason);
       }
     }
-    if (plan.orders.length > 0) {
-      const done = call(() => scene.orderGroup(group.systemId, plan.orders));
+    if (orders.length > 0) {
+      const done = call(() => scene.orderGroup(group.systemId, orders));
       if (done && done.ok === true) {
         const failed = Array.isArray(done.failed) ? done.failed.length : 0;
-        bump("orders", plan.orders.length - failed);
+        bump("orders", orders.length - failed);
         if (failed > 0) fail("order", done.detail || "ORDER_FAILED");
       } else if (!done || done.reason !== SCENE_NOT_LOADED) {
         fail("order", done && done.reason);
@@ -625,7 +695,7 @@ function startAmbientRats(deps) {
     if (stopped) return { ok: false, reason: "STOPPED" };
     const t0 = nowMs();
     const pass = { players: new Map(), pilots: new Map(), presenceIds: new Map(), relations: new Map(),
-      standingReads: 0, repaintBudget: S.maxRepaintsPerPass };
+      standingReads: 0, repaintBudget: S.maxRepaintsPerPass, hostility: undefined };
     try {
       const now = clock.now();
       const list = [...groups.values()];
@@ -714,6 +784,7 @@ function startAmbientRats(deps) {
       }
     }
     for (const group of [...groups.values()]) {
+      releaseOwnerOf(group);
       const res = call(() => spawn.despawn(group.systemId, group.entityIds));
       if (!res || res.ok !== true) fail("despawn", res && res.reason);
     }

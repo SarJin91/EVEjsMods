@@ -77,6 +77,8 @@ const { upSeasons } = require("../seasons/schema");
 const { upNemesis } = require("../nemesis/schema");
 const { upWorldBosses } = require("../worldBosses/schema");
 const { upVendorTags } = require("./vendorTags");
+const { upCorpMemory } = require("../corpMemory/schema");
+const { upAffiliationRegistry } = require("../affiliation/schema");
 
 const MAX_UINT32 = 0xFFFFFFFF;
 const META_TABLE = "lne_meta";
@@ -761,6 +763,16 @@ const MIGRATIONS = Object.freeze([
     version: 128,
     name: "vendor-record-tags",
     up: upVendorTags,
+  }),
+  Object.freeze({
+    version: 129,
+    name: "corp-memory",
+    up: upCorpMemory,
+  }),
+  Object.freeze({
+    version: 130,
+    name: "affiliation-registry",
+    up: upAffiliationRegistry,
   }),
 ]);
 

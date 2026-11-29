@@ -48,6 +48,11 @@ try:
   _LNE_FRAME_COLOR = (1.0, 1.0, 1.0, 0.85)
   _LNE_EDGE_COLOR = (0.55, 0.6, 0.7, 0.5)
   _LNE_DIM_COLOR = (0.85, 0.7, 0.45, 0.8)
+  _LNE_CHARACTER_TYPE = 1373
+  _LNE_PORTRAIT = 64
+  _LNE_ROW_HEIGHT = 68
+  _LNE_LAYER_BOUNTY = 1
+  _LNE_CHECK_WIDTH = 70
 
   _LNE_WINDOW_CLASSES = (
     ('eve', 'eve.client.script.ui.control.eveWindow', 'Window'),
@@ -69,7 +74,11 @@ try:
   _LNE_CONST_MODULES = ('carbonui.uiconst', 'carbonui.const')
   _LNE_NODE_LADDER = (('fill', _LNE_FILL_CLASSES), ('label', _LNE_LABEL_CLASSES), ('none', None))
   _LNE_EDGE_LADDER = (('vectorline', _LNE_LINE_CLASSES), ('none', None))
-  _LNE_ACTIONS = (('route', 'starmap', 'SetWaypoint'), ('info', 'info', 'ShowInfo'))
+  _LNE_PORTRAIT_LADDER = (('ownericon', (('eve', 'eve.client.script.ui.control.eveIcon', 'OwnerIcon'),)),
+                          ('photo', (('sprite', 'carbonui.primitives.sprite', 'Sprite'),)), ('none', None))
+  _LNE_CHECK_LADDER = (('checkbox', (('eve', 'eve.client.script.ui.control.checkbox', 'Checkbox'),
+                                     ('carbon', 'carbonui.control.checkbox', 'Checkbox'))), ('button', None))
+  _LNE_ACTIONS = (('route', 'starmap', 'SetWaypoint'), ('info', 'info', 'ShowInfo'), ('photo', 'photo', 'GetPortrait'))
 
   def _lne_item(key, error):
     text = key + '=1' if error is None else key + '=0:' + error
@@ -121,6 +130,16 @@ try:
       elif table is None or _lne_pick(table)[1] is not None:
         out.append(rung)
     return out
+
+  def _lne_first(ladder, after, skip=()):
+    return ([r for r in _lne_rungs(ladder, after) if r not in skip] or [ladder[-1][0]])[0]
+
+  def _lne_age(seconds):
+    if seconds < 3600:
+      return '%dm' % max(1, seconds // 60)
+    if seconds < 86400:
+      return '%dh' % (seconds // 3600)
+    return '%dd' % (seconds // 86400)
 
   def _lne_uiconst():
     for module in _LNE_CONST_MODULES:
@@ -177,6 +196,10 @@ try:
       self.owner = owner
       self.win = self.cls = self.const = None
       self.body = self.mid = self.canvas = self.list = self.panel = self.status = None
+      self.bar = self.wlist = None
+      self.bar_bounty = False
+      self.portrait_rung = 'none'
+      self.check_rung = 'button'
       self.classes = {}
       self.generation = 0
       self.build_no = 0
@@ -199,6 +222,11 @@ try:
       self.view = ('here', 0)
       self.current = self.drawn = self.sel = None
       self.trunc = {}
+      self.tab = 'map'
+      self.layers = 0
+      self.wanted = self.wsig = None
+      self.wk = ''
+      self.wat = 0
 
     def make(self, kind, candidates):
       found = self.classes.get(kind)
@@ -280,6 +308,7 @@ try:
       if self.win is not None and not self.player_closed():
         return True
       self.close('reopen')
+      self.tab = 'map'
       generation = self.generation
       self.step = 'class'
       try:
@@ -315,8 +344,9 @@ try:
       self.generation += 1
       self.win = None
       self.body = self.mid = self.canvas = self.list = self.panel = self.status = None
+      self.bar = self.wlist = None
       self.busy = False
-      self.drawn = None
+      self.drawn = self.wsig = None
       if win is None or where == 'player':
         return
       try:
@@ -394,12 +424,30 @@ try:
       return key, missing
 
     def ask(self, scope, ident, known_static, known_state):
+      args = (PROTO, scope, ident, known_static, known_state)
+      if self.ui.get('bounty'):
+        args += (self.layers,)
       try:
-        return self.owner.sm.RemoteSvc(SVC).GetMap(PROTO, scope, ident, known_static, known_state)
+        return self.owner.sm.RemoteSvc(SVC).GetMap(*args)
       except Exception as error:
         self.note = 'server unreachable'
         self.owner.report([_lne_item('m.ui.get', _lne_error_name(error))])
         return None
+
+    def ask_wanted(self):
+      try:
+        return self.owner.sm.RemoteSvc(SVC).GetWanted(PROTO, self.wk)
+      except Exception as error:
+        self.note = 'server unreachable'
+        self.owner.report([_lne_item('m.ui.wanted', _lne_error_name(error))])
+        return None
+
+    def take_wanted(self, data):
+      self.wk = '%s' % data.get('k')
+      self.wat = _lne_int(data.get('at'))
+      if 's' in data:
+        self.wanted = data
+      self.note = ''
 
     def refresh(self, generation=None):
       if generation is None:
@@ -411,10 +459,14 @@ try:
       self.pending = False
       try:
         view = self.view
-        data = self.ask(view[0], view[1], *self.known(view[0], view[1]))
+        tab = self.tab
+        if tab == 'bounty':
+          data = self.ask_wanted()
+        else:
+          data = self.ask(view[0], view[1], *self.known(view[0], view[1]))
         if not self.alive(generation):
           return
-        if self.view != view:
+        if self.view != view or self.tab != tab:
           self.pending = True
         elif isinstance(data, dict):
           if data.get('ok') is False:
@@ -427,8 +479,12 @@ try:
           elif data.get('v') != WIRE:
             self.note = 'other version'
             self.owner.report([_lne_item('m.ui.wire', 'Mismatch')])
+          elif tab == 'bounty':
+            self.take_wanted(data)
           else:
             key, missing = self.take(data)
+            if bool(self.ui.get('bounty')) != self.bar_bounty:
+              self.fill_bar()
             self.view = key
             self.note = 'no data' if True in missing else ''
             if True in missing:
@@ -445,8 +501,43 @@ try:
       def handler(*args, **kw):
         self.view = (scope, ident)
         self.sel = None
-        _lne_uthread.new(self.refresh, self.generation)
+        _lne_uthread.new(self.switch, 'map', self.generation)
       return handler
+
+    def tab_handler(self, tab):
+      return lambda *a, **k: _lne_uthread.new(self.switch, tab, self.generation)
+
+    def toggle_handler(self):
+      def handler(*args, **kw):
+        self.layers ^= _LNE_LAYER_BOUNTY
+        _lne_uthread.new(self.switch, self.tab, self.generation, self.check_rung == 'button')
+      return handler
+
+    def wanted_map_handler(self, region_id):
+      def handler(*args, **kw):
+        self.layers |= _LNE_LAYER_BOUNTY
+        self.view = ('region', region_id)
+        self.sel = None
+        _lne_uthread.new(self.switch, 'map', self.generation, True)
+      return handler
+
+    def switch(self, tab, generation, bar=False):
+      if not self.alive(generation):
+        return
+      try:
+        self.step = 'tab'
+        if bar:
+          self.fill_bar()
+        if tab != self.tab:
+          self.tab = tab
+          self.build_no += 1
+          self.build_mid()
+          self.drawn = self.wsig = None
+          if tab == 'bounty' and self.panel is not None:
+            self.empty(self.panel)
+        self.refresh(generation)
+      except Exception as error:
+        self.fail(error, generation)
 
     def action(self, key, service, method, *args, **kw):
       try:
@@ -475,15 +566,68 @@ try:
       label = self.make('label', _LNE_LABEL_CLASSES)
       self.step = 'layout'
       self.body = cont(parent=parent, align=const.TOALL)
-      bar = self.place(cont, {'padBottom': _LNE_GAP}, parent=self.body, align=const.TOTOP, height=_LNE_BAR_HEIGHT)
-      for text, func in (('Galaxy', self.go('galaxy', 0)), ('Here', self.go('here', 0)),
-                         ('Refresh', lambda *a, **k: _lne_uthread.new(self.refresh, self.generation))):
-        self.place(button, {'padRight': _LNE_GAP}, parent=bar, label=text, func=func, align=const.TOLEFT)
-      box = self.place(cont, {'clipChildren': True}, parent=bar, align=const.TOALL)
-      self.status = label(parent=box, text='Loading...', align=const.TOLEFT)
+      self.bar = self.place(cont, {'padBottom': _LNE_GAP}, parent=self.body, align=const.TOTOP,
+                            height=_LNE_BAR_HEIGHT)
+      self.fill_bar()
       self.panel = self.place(cont, {'padTop': _LNE_GAP}, parent=self.body, align=const.TOBOTTOM,
                               height=_LNE_LINE_HEIGHT + _LNE_BAR_HEIGHT)
       self.mid = cont(parent=self.body, align=const.TOALL)
+      self.build_mid()
+
+    def fill_bar(self):
+      const = self.const
+      cont = self.make('cont', _LNE_CONT_CLASSES)
+      button = self.make('button', _LNE_BUTTON_CLASSES)
+      label = self.make('label', _LNE_LABEL_CLASSES)
+      bar = self.bar
+      self.empty(bar)
+      self.bar_bounty = bool(self.ui.get('bounty'))
+      entries = [('Galaxy', self.go('galaxy', 0)), ('Here', self.go('here', 0)),
+                 ('Refresh', lambda *a, **k: _lne_uthread.new(self.refresh, self.generation))]
+      if self.bar_bounty:
+        entries += [('Map', self.tab_handler('map')), ('Bounty', self.tab_handler('bounty'))]
+      for text, func in entries:
+        self.place(button, {'padRight': _LNE_GAP}, parent=bar, label=text, func=func, align=const.TOLEFT)
+      if self.bar_bounty:
+        self.check(bar, button)
+      box = self.place(cont, {'clipChildren': True}, parent=bar, align=const.TOALL)
+      self.status = label(parent=box, text='Loading...', align=const.TOLEFT)
+      self.show_status()
+
+    def check(self, bar, button):
+      on = bool(self.layers & _LNE_LAYER_BOUNTY)
+      func = self.toggle_handler()
+      while self.check_rung != 'button':
+        try:
+          self.place(self.make(self.check_rung, dict(_LNE_CHECK_LADDER)[self.check_rung]), {'padRight': _LNE_GAP},
+                     parent=bar, align=self.const.TOLEFT, width=_LNE_CHECK_WIDTH, text='Bounty', checked=on,
+                     callback=func)
+          return
+        except Exception as error:
+          self.drop('check_rung', _LNE_CHECK_LADDER, 'check', error)
+      self.place(button, {'padRight': _LNE_GAP}, parent=bar, align=self.const.TOLEFT, func=func,
+                 label='Bounty: on' if on else 'Bounty: off')
+
+    def drop(self, attr, ladder, key, error, skip=()):
+      old = getattr(self, attr)
+      new = _lne_first(ladder, old, skip)
+      setattr(self, attr, new)
+      self.owner.report([_lne_item('m.%s.%s' % (key, old), _lne_error_name(error)), 'm.%s=%s' % (key, new)])
+
+    def build_mid(self):
+      const = self.const
+      cont = self.make('cont', _LNE_CONT_CLASSES)
+      self.empty(self.mid)
+      self.canvas = self.list = self.wlist = None
+      if self.tab == 'bounty':
+        scroll = _lne_pick(_LNE_SCROLL_CLASSES)[1]
+        try:
+          self.wlist = scroll(parent=self.mid, align=const.TOALL) if scroll else None
+        except Exception:
+          self.wlist = None
+        if self.wlist is None:
+          self.wlist = cont(parent=self.mid, align=const.TOALL)
+        return
       if self.click_rung == 'list' or self.node_rung == 'none':
         scroll = _lne_pick(_LNE_SCROLL_CLASSES)[1]
         try:
@@ -526,7 +670,10 @@ try:
       if not self.alive(generation):
         return
       try:
-        if self.current is not None and self.current != self.drawn:
+        if self.tab == 'bounty':
+          if self.wanted is not None and self.wlist is not None:
+            self.draw_wanted(generation)
+        elif self.current is not None and self.current != self.drawn:
           self.draw(generation)
         self.show_status()
       except Stale:
@@ -544,13 +691,17 @@ try:
       if self.status is None:
         return
       text = 'Loading...'
-      if self.current is not None:
+      if self.tab == 'bounty':
+        text = 'Wanted' if self.wanted is not None else text
+      elif self.current is not None:
         key, static, state = self.data()
         text = '%s, %d nodes' % (self.scope_name(key), len(_lne_list(static, 'ids')))
         if _lne_int(self.trunc.get('sys')) > 0:
           text += ', trunc %d' % _lne_int(self.trunc.get('sys'))
         if _lne_list(state, 'miss'):
           text += ', partial'
+        if isinstance(state, dict) and _lne_int(state.get('bz')) > 0:
+          text += ', wanted in region: %d' % _lne_int(state.get('bz'))
       if self.note:
         text += ' - %s' % self.note
       try:
@@ -708,6 +859,111 @@ try:
           label(parent=self.canvas, align=const.TOPLEFT, left=left, top=top + _LNE_MARK, text='%d' % _lne_int(row[2]))
         self.tick(generation, build_no)
 
+    def wanted_lines(self):
+      data = self.wanted
+      s = [_lne_int(v) for v in _lne_list(data, 's')]
+      parts = ['L%d %d' % (i, s[i]) for i in range(1, len(s)) if s[i] > 0]
+      head = '%d wanted' % (s[0] if s else 0) + (' (%s)' % ', '.join(parts) if parts else '')
+      sections = []
+      for title, key in (('Near you', 'n'), ('Most wanted', 't')):
+        rows = [self.wanted_text(r) for r in _lne_list(data, key) if isinstance(r, dict)]
+        if rows:
+          sections.append((title, rows))
+      return head, tuple(sections), _lne_int(data.get('m'))
+
+    def wanted_text(self, row):
+      top = '%s  L%d  %s' % (_lne_text(row.get('nick'), _LNE_NAME_CHARS + 6), _lne_int(row.get('lv')),
+                             _lne_text(row.get('rw'), _LNE_NAME_CHARS))
+      if row.get('sm'):
+        top += '  smuggler'
+      seen = 'not seen yet'
+      if row.get('seen'):
+        seen = 'seen %s %s' % (_lne_text(row.get('kind'), 16), _lne_text(row.get('seen'), _LNE_NAME_CHARS + 8))
+        ts = _lne_int(row.get('ts'))
+        if ts >= 0 and self.wat > 0:
+          seen += ', %s ago' % _lne_age(max(0, self.wat - ts))
+        if _lne_int(row.get('j')) >= 0:
+          seen += ', %d j' % _lne_int(row.get('j'))
+      return top, seen, _lne_int(row.get('cid')), _lne_int(row.get('sid')), _lne_int(row.get('rid'))
+
+    def line(self, parent, text, dim=False):
+      const = self.const
+      holder = self.make('cont', _LNE_CONT_CLASSES)(parent=parent, align=const.TOTOP, height=_LNE_LINE_HEIGHT)
+      self.place(self.make('label', _LNE_LABEL_CLASSES), {'color': _LNE_DIM_COLOR} if dim else None, parent=holder,
+                 align=const.TOLEFT, text=text)
+
+    def draw_wanted(self, generation):
+      sig = self.wanted_lines()
+      if sig == self.wsig:
+        return
+      self.build_no += 1
+      build_no = self.build_no
+      self.made = 0
+      self.wsig = None
+      self.step = 'wanted'
+      head, sections, more = sig
+      holder = self.wlist
+      position = None
+      try:
+        position = holder.GetPositionVertical()
+      except Exception:
+        pass
+      self.empty(holder)
+      self.line(holder, head)
+      for title, rows in sections:
+        self.line(holder, title, True)
+        for row in rows:
+          self.wanted_row(holder, row)
+          self.tick(generation, build_no)
+      if more > 0:
+        self.line(holder, '+%d more' % more, True)
+      if not sections:
+        self.line(holder, 'Nobody is wanted', True)
+      if position is not None:
+        try:
+          holder.ScrollToVertical(position)
+        except Exception:
+          pass
+      self.wsig = sig
+
+    def wanted_row(self, parent, row):
+      const = self.const
+      cont = self.make('cont', _LNE_CONT_CLASSES)
+      button = self.make('button', _LNE_BUTTON_CLASSES)
+      top, seen, cid, sid, rid = row
+      box = self.place(cont, {'padBottom': _LNE_GAP}, parent=parent, align=const.TOTOP, height=_LNE_ROW_HEIGHT)
+      if cid > 0:
+        self.portrait(box, cid)
+      text = self.place(cont, {'padLeft': _LNE_GAP}, parent=box, align=const.TOALL)
+      self.line(text, top)
+      self.line(text, seen, True)
+      bottom = cont(parent=text, align=const.TOTOP, height=_LNE_BAR_HEIGHT)
+      available = self.owner.available
+      buttons = []
+      if cid > 0 and available.get('info'):
+        buttons.append(('Info', lambda *a, **k: self.action('info', 'info', 'ShowInfo', _LNE_CHARACTER_TYPE, cid)))
+      if sid > 0 and available.get('route'):
+        buttons.append(('Route', self.route_handler(sid)))
+      if rid > 0:
+        buttons.append(('Map', self.wanted_map_handler(rid)))
+      for label, func in buttons:
+        self.place(button, {'padRight': _LNE_GAP}, parent=bottom, align=const.TOLEFT, label=label, func=func)
+
+    def portrait(self, parent, cid):
+      skip = () if self.owner.available.get('photo') else ('photo',)
+      while self.portrait_rung != 'none':
+        try:
+          cls = self.make(self.portrait_rung, dict(_LNE_PORTRAIT_LADDER)[self.portrait_rung])
+          size = _LNE_PORTRAIT
+          if self.portrait_rung == 'ownericon':
+            cls(parent=parent, align=self.const.TOLEFT, ownerID=cid, size=size, width=size, height=size)
+          else:
+            sprite = cls(parent=parent, align=self.const.TOLEFT, width=size, height=size)
+            self.owner.sm.GetService('photo').GetPortrait(cid, size, sprite)
+          return
+        except Exception as error:
+          self.drop('portrait_rung', _LNE_PORTRAIT_LADDER, 'portrait', error, skip)
+
     def select(self, index, generation):
       if not self.alive(generation):
         return
@@ -720,7 +976,7 @@ try:
 
     def show_panel(self):
       const = self.const
-      if self.panel is None or self.current is None:
+      if self.panel is None or self.current is None or self.tab == 'bounty':
         return
       cont = self.make('cont', _LNE_CONT_CLASSES)
       button = self.make('button', _LNE_BUTTON_CLASSES)
@@ -915,6 +1171,9 @@ try:
         available[key] = error is None
         items.append(_lne_item('m.act.' + key, error))
       self.available = available
+      window.portrait_rung = _lne_first(_LNE_PORTRAIT_LADDER, None, () if available.get('photo') else ('photo',))
+      window.check_rung = _lne_first(_LNE_CHECK_LADDER, None)
+      items += ['m.portrait=' + window.portrait_rung, 'm.check=' + window.check_rung]
       return items
 
     def OnLneMapOpen(self, payload=None, *args):

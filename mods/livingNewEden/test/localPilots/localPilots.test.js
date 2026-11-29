@@ -456,7 +456,8 @@ module.exports = ({ test }) => {
       deferRetryMs: 3000,
       maxSystemsPerPass: 8, maxFleetsPerSystem: 64, shipsPerPilot: 1, maxPilotsPerFactionPerSystem: 100,
       maxPilotsPerSystem: 200, maxRepushPerPass: 8, maxPoolCharacters: 2048,
-      xmppEnabled: true, xmppMaxBatchBytes: 32768, xmppReassertMs: 60000, xmppMaxReassertStanzasPerPass: 512 });
+      xmppEnabled: true, xmppMaxBatchBytes: 32768, xmppReassertMs: 60000, xmppMaxReassertStanzasPerPass: 512,
+      population: { registryLease: false } });
     const hi = resolveConfig({ modDir: MOD_DIR, env: { EVEJS_LNE_LOCAL_PILOTS_MAX_PILOTS_PER_SYSTEM: "9999",
       EVEJS_LNE_LOCAL_PILOTS_MAX_PILOTS_PER_FACTION_PER_SYSTEM: "9999", EVEJS_LNE_VIRTUAL_CORPS_MEMBERS_PER_CORP: "50",
       EVEJS_LNE_VIRTUAL_CORPS_MAX_CHARACTERS: "100" } });

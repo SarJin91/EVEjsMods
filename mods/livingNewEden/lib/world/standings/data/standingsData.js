@@ -13,7 +13,8 @@ const STANDINGS_DATA_V1 = Object.freeze({
     NAVY_AGGRESSION: "Aggression against the belt navy (Living New Eden)",
     PIRATE_ALLEGIANCE: "Fighting for the pirates (Living New Eden)",
     CONVOY_AGGRESSION: "Attack on a faction convoy (Living New Eden)",
-    PIRATE_KILL: "Killing pirates of this faction (Living New Eden)" }),
+    PIRATE_KILL: "Killing pirates of this faction (Living New Eden)",
+    CORP_GRUDGE: "Killing ships of this corporation (Living New Eden)" }),
 });
 
 module.exports = { STANDINGS_DATA_VERSION, STANDINGS_DATA_V1 };

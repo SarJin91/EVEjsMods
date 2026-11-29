@@ -445,6 +445,8 @@ module.exports = ({ test, skip, bench }) => {
         "services/mining/miningLedgerState.recordMiningLedgerEvent",
         "services/mining/miningRuntime.executeMiningCycle",
         "utils/tidiAutoscaler.observeRuntimeTickSample",
+        "space/npc/npcCombatDormancy.dematerializeDormantCombatControllersForScene",
+        "space/npc/nativeNpcStore.upsertNativeController",
         "services/exploration/signatures/providers/sceneAnomalySiteProvider.listAnomalySites",
         "services/exploration/probes/probeScanRuntime.buildSignatureScanResults",
         "_secondary/chat/chatRuntime.broadcastLocalMessage",

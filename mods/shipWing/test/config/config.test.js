@@ -179,6 +179,18 @@ module.exports = ({ test }) => {
     assert.ok(hyst.warnings.some((w) => w.startsWith("activeLocalRepStopPct (80) is not above")), hyst.warnings);
   });
 
+  test("C-SA1 salvageAchievementMode defaults to deferred; vendor from the environment; bogus -> warning + "
+    + "deferred", () => {
+    const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
+    assert.strictEqual(load({}).config.salvageAchievementMode, "deferred");
+    assert.strictEqual(load({ EVEJS_SHIPWING_SALVAGE_ACHIEVEMENT_MODE: "vendor" }).config.salvageAchievementMode,
+      "vendor");
+    const bad = load({ EVEJS_SHIPWING_SALVAGE_ACHIEVEMENT_MODE: "bogus" });
+    assert.strictEqual(bad.config.salvageAchievementMode, "deferred");
+    assert.deepStrictEqual(bad.warnings, ["environment: EVEJS_SHIPWING_SALVAGE_ACHIEVEMENT_MODE must be one of "
+      + "deferred|off|vendor - keeping \"deferred\""]);
+  });
+
   test("C6 () activeCapIncludeWeapons default false (env 1 -> true); stop <= start -> "
     + "both keys back to the defaults 70/95 (source default), one warning that says so", () => {
     const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
@@ -411,6 +423,21 @@ module.exports = ({ test }) => {
     const on = load({ EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_COMBAT_ENABLED: "1",
       EVEJS_SHIPWING_COMBAT_ALLOW_NPC_STRUCTURE_TARGETS: "1" });
     assert.deepStrictEqual(on.warnings, []);
+  });
+
+  test("CFG-CC collect keys: defaults, env names; collect on without cargoPanelEnabled -> warning", () => {
+    const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
+    const keys = ["cargoCollectAllEnabled", "cargoCollectMaxMoves", "cargoCollectMinIntervalMs", "cargoCollectBudgetMs",
+      "cargoCollectConfirmMs"];
+    const def = load({});
+    assert.deepStrictEqual([keys.map((k) => def.config[k]), def.warnings], [[false, 50, 5000, 20, 4000], []]);
+    assert.strictEqual(SCHEMA.find((s) => s.key === "cargoCollectAllEnabled").env,
+      "EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED");
+    const alone = load({ EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED: "1" });
+    assert.deepStrictEqual(alone.warnings, ["cargoCollectAllEnabled has no effect while cargoPanelEnabled is off"]);
+    const on = load({ EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_CARGO_PANEL_ENABLED: "1",
+      EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED: "1", EVEJS_SHIPWING_CARGO_COLLECT_MAX_MOVES: "501" });
+    assert.deepStrictEqual([on.config.cargoCollectMaxMoves, on.warnings.length], [50, 1]);
   });
 
   test("COV1 settings.override.json beats EVEJS_SHIPWING_*; bad or unknown key -> warning, the "

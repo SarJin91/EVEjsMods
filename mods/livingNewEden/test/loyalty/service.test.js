@@ -53,7 +53,8 @@ module.exports = ({ test }) => {
     world.getControllerMemo = () => { throw new Error("boom"); };
     assert.deepStrictEqual(c.loyalty.decide(q), { deny: false });
     assert.deepStrictEqual(c.loyalty.getStatus().counters, { dockChecked: 4, dockDenied: 1, dockCapsuleExempt: 1,
-      dockFailOpen: 2, dockNoController: 0, fameDockDenied: 0, fameDockFailOpen: 0 });
+      dockFailOpen: 2, dockNoController: 0, fameDockDenied: 0, fameDockFailOpen: 0, corpDockDenied: 0,
+      corpDockFailOpen: 0, corpDockPirateExempt: 0 });
     assert.ok(lines.includes("loyalty: dock denied char=90000001 station=60008494 faction=500003 standing=-6.5"),
       lines.join("\n"));
     c.loyalty.stop("test");

@@ -52,7 +52,9 @@ function rockOf(entity) {
   const position = pointOf(entity.position);
   if (!isPositiveInt(itemId) || position === null) return null;
   const beltId = Number(entity.beltID);
-  return { itemId, position, beltId: isPositiveInt(beltId) ? beltId : null, radius: radiusOf(entity) };
+  const siteId = entity.dungeonMaterializedMiningRock === true ? Number(entity.dungeonSiteInstanceID) : 0;
+  return { itemId, position, beltId: isPositiveInt(beltId) ? beltId : null,
+    siteId: isPositiveInt(siteId) ? siteId : null, radius: radiusOf(entity) };
 }
 
 function radiusOf(entity) {
@@ -63,6 +65,7 @@ function radiusOf(entity) {
 function buildRocks(scene) {
   const list = Array.isArray(scene.staticEntities) ? scene.staticEntities : [];
   const byBelt = new Map();
+  const bySite = new Map();
   const byId = new Map();
   const all = [];
   for (const entity of list) {
@@ -70,11 +73,15 @@ function buildRocks(scene) {
     if (rock === null) continue;
     all.push(rock);
     byId.set(rock.itemId, rock);
+    if (rock.siteId !== null) {
+      if (!bySite.has(rock.siteId)) bySite.set(rock.siteId, []);
+      bySite.get(rock.siteId).push(rock);
+    }
     if (rock.beltId === null) continue;
     if (!byBelt.has(rock.beltId)) byBelt.set(rock.beltId, []);
     byBelt.get(rock.beltId).push(rock);
   }
-  const built = { list, count: list.length, byBelt, byId, all };
+  const built = { list, count: list.length, byBelt, bySite, byId, all };
   cache.set(scene, built);
   return built;
 }
@@ -131,7 +138,7 @@ function stopPayload(entityId, rockId) {
 
 function validStart(s) {
   return Boolean(s) && isPositiveInt(s.entityId) && (s.beltId === null || s.beltId === undefined
-    || isPositiveInt(s.beltId));
+    || isPositiveInt(s.beltId)) && (s.rockId === undefined || isPositiveInt(s.rockId));
 }
 
 function validStop(s) {
@@ -171,12 +178,13 @@ function motionOf(npc, marker = APPROACH_MARKER) {
       && order[marker] === true;
   };
   const ours = (id) => isOurs(controllerOf(id));
-  const script = (id) => {
+  const script = (id, opts) => {
     const controller = controllerOf(id);
     if (!controller) return SCRIPT_REFUSAL.FAILED;
     if (isOurs(controller)) return SCRIPT_OK;
     if (controller.manualOrder) return SCRIPT_REFUSAL.BUSY;
-    if (Number(controller.lastAggressedAtMs) > 0) return SCRIPT_REFUSAL.AGGRESSED;
+    const aggressedOk = Boolean(opts) && opts.allowAggressed === true;
+    if (!aggressedOk && Number(controller.lastAggressedAtMs) > 0) return SCRIPT_REFUSAL.AGGRESSED;
     try {
       const r = npc.issueManualOrder(id, { ...scriptOrder });
       return r && r.success === true ? SCRIPT_OK : SCRIPT_REFUSAL.FAILED;
@@ -196,6 +204,27 @@ function motionOf(npc, marker = APPROACH_MARKER) {
     }
   };
   return Object.freeze({ script, release, ours });
+}
+
+function groupRocksOf(scene, group, max) {
+  return group.filter((rock) => stillThere(scene, rock)).sort((a, b) => a.itemId - b.itemId).slice(0, max)
+    .map((rock) => ({ itemId: rock.itemId, position: { ...rock.position }, radius: rock.radius }));
+}
+
+function beltRocksOf(scene, beltId, max) {
+  if (!scene || !isPositiveInt(beltId) || !isPositiveInt(max)) return [];
+  return groupRocksOf(scene, rocksOf(scene, false).byBelt.get(beltId) || [], max);
+}
+
+function siteRocksOf(scene, siteId, max) {
+  if (!scene || !isPositiveInt(siteId) || !isPositiveInt(max)) return [];
+  return groupRocksOf(scene, rocksOf(scene, false).bySite.get(siteId) || [], max);
+}
+
+function preferredRock(scene, rockId) {
+  if (!isPositiveInt(rockId)) return null;
+  const rock = rocksOf(scene, false).byId.get(rockId);
+  return rock && stillThere(scene, rock) ? rock : null;
 }
 
 function isMode(ship, mode) {
@@ -231,6 +260,8 @@ function presentBeams(scene, req, motion) {
   const busy = [];
   const noRock = [];
   const skipped = [];
+  const preferredMissed = [];
+  const preferring = req.start.some((s) => s.rockId !== undefined);
   let stopped = 0;
   let fxSent = 0;
   let ordersSent = 0;
@@ -271,7 +302,9 @@ function presentBeams(scene, req, motion) {
         budgetCut += 1;
         continue;
       }
-      const rock = followedRock(scene, ship)
+      const preferred = s.rockId !== undefined ? preferredRock(scene, s.rockId) : null;
+      if (s.rockId !== undefined && preferred === null) preferredMissed.push(s.rockId);
+      const rock = preferred || followedRock(scene, ship)
         || pickRock(scene, from, isPositiveInt(s.beltId) ? s.beltId : null, rangeSq, call);
       if (rock === null) {
         noRock.push(s.entityId);
@@ -305,7 +338,8 @@ function presentBeams(scene, req, motion) {
     return { ok: false, reason: "FX_FAILED", detail: messageOf(err) };
   }
   return { ok: true, started, approaching, released, stopped, noRock, skipped, busy, fxSent, ordersSent, budgetCut,
-    refused };
+    refused, ...(preferring ? { preferredMissed } : {}) };
 }
 
-module.exports = { MINING_FX, MINING_REPEAT, MOTION_FUNCTIONS, APPROACH_ORDER, presentBeams, motionOf, rocksOf };
+module.exports = { MINING_FX, MINING_REPEAT, MOTION_FUNCTIONS, APPROACH_ORDER, presentBeams, motionOf, rocksOf,
+  beltRocksOf, siteRocksOf };

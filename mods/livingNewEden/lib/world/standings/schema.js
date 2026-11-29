@@ -9,6 +9,7 @@ const ATTACK_SLOT_MARK = "a";
 const CONVOY_KILL_SLOT_MARK = "ck";
 const CONVOY_ATTACK_SLOT_MARK = "ca";
 const PIRATE_KILL_SLOT_MARK = "pk";
+const CORP_GRUDGE_SLOT_MARK = "cm";
 
 const STANDINGS_ROWS = 3;
 
@@ -19,6 +20,7 @@ const REASON_NAVY = "NAVY_AGGRESSION";
 const REASON_PIRATE_SIDE = "PIRATE_ALLEGIANCE";
 const REASON_CONVOY = "CONVOY_AGGRESSION";
 const REASON_PIRATE_KILL = "PIRATE_KILL";
+const REASON_CORP_GRUDGE = "CORP_GRUDGE";
 
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
 const isTime = (v) => Number.isSafeInteger(v) && v >= 0;
@@ -56,6 +58,15 @@ function pirateKillKey(g) {
 
 const isPirateKillSlot = (slot) => typeof slot === "string" && slot.startsWith(PIRATE_KILL_SLOT_MARK);
 
+function corpGrudgeKey(g) {
+  const victim = isId(g.victimId) ? `.${g.victimId}` : "";
+  return `${dayPrefix(g.characterId, g.day)}${g.factionId}:${g.systemId}:${CORP_GRUDGE_SLOT_MARK}${g.atMs}${victim}`;
+}
+
+const isCorpGrudgeSlot = (slot) => typeof slot === "string" && slot.startsWith(CORP_GRUDGE_SLOT_MARK);
+
+const ownerDayPrefix = (characterId, day, ownerId) => `${dayPrefix(characterId, day)}${ownerId}:`;
+
 const isConvoySlot = (slot) => typeof slot === "string"
   && (slot.startsWith(CONVOY_KILL_SLOT_MARK) || slot.startsWith(CONVOY_ATTACK_SLOT_MARK));
 
@@ -72,7 +83,7 @@ const KEY_RANGE_END = `${KEY_PREFIX.slice(0, -1)}${RANGE_END_CHAR}`;
 const PRUNE_CHAIN_PURGE = 2;
 const PRUNE_ROWS_FIXED = 4;
 
-const GRANT_KEY_RE = /^lne:std:(\d+):(\d+):(\d+):(\d+):(k\d+(?:\.\d+)?|a\d+|ck\d+(?:\.\d+)?|ca\d+|pk\d+(?:\.\d+)?|\d+)$/;
+const GRANT_KEY_RE = /^lne:std:(\d+):(\d+):(\d+):(\d+):(k\d+(?:\.\d+)?|a\d+|ck\d+(?:\.\d+)?|ca\d+|pk\d+(?:\.\d+)?|cm\d+(?:\.\d+)?|\d+)$/;
 
 const pruneKey = (intervalMs, bucket) => `${PRUNE_KEY_PREFIX}${intervalMs}:${bucket}`;
 const dayEndMs = (day) => (day + 1) * DAY_MS;
@@ -112,4 +123,5 @@ module.exports = { EVENT_TYPE, DAY_MS, KEY_PREFIX, STANDINGS_ROWS, BASIS, SOURCE
   isConvoySlot, parsePayload, PAYLOAD_KEYS,
   STALE_KILL_MS, PRUNE_EVENT_TYPE, PRUNE_KEY_PREFIX, PRUNE_KEY_RANGE_END, KEY_RANGE_END, PRUNE_CHAIN_PURGE,
   PRUNE_ROWS_FIXED, pruneKey, dayEndMs, charRange, parseGrantKey, characterOfKey,
-  REASON_PIRATE_KILL, PIRATE_KILL_SLOT_MARK, pirateKillKey, isPirateKillSlot };
+  REASON_PIRATE_KILL, PIRATE_KILL_SLOT_MARK, pirateKillKey, isPirateKillSlot,
+  REASON_CORP_GRUDGE, CORP_GRUDGE_SLOT_MARK, corpGrudgeKey, isCorpGrudgeSlot, ownerDayPrefix };

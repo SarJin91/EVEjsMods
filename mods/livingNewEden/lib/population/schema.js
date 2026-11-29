@@ -36,7 +36,8 @@ const COUNTER_NAMES = Object.freeze(["deferred.GOVERNOR", "deferred.ROUTE_BUDGET
   "lifecycle.reborn", "lifecycle.rookieFallback", "lifecycle.wakeFailed",
   "lifecycle.promoted", "lifecycle.homeMoved", "lifecycle.careerSeeded",
   "corps.dissolvedInactive", "corps.skippedInactive",
-  "near.activityEvents", "near.activitySkipped", "live.activityCandidates"]);
+  "near.activityEvents", "near.activitySkipped", "live.activityCandidates",
+  "registry.written", "registry.trimmed", "registry.refused", "registry.detached", "registry.nameRetry"]);
 const LIVE_OUTCOMES = Object.freeze(["JUMPED", "DOCKED", "LEFT", "EXPIRED", "STUCK", "REFUSED", "KILLED"]);
 const TRAFFIC_MODES = Object.freeze(["replace", "mix"]);
 

@@ -25,7 +25,7 @@ const { readWormholePairsFrom } = require("./wormholePairs");
 const { applyStandingGrantFrom, readPirateFactionIdsFrom } = require("./standingWrite");
 const { listReceiptKeysFrom, pruneReceiptsFrom } = require("./receiptPrune");
 const { readPersonalContactsFrom, applyPersonalContactsFrom } = require("./personalContacts");
-const { readCharacterStandingFrom } = require("./standingRead");
+const { readCharacterStandingFrom, readOwnerFactsFrom } = require("./standingRead");
 const { readBuildInputsFrom } = require("./buildInputs");
 const {
   ensureSiteFrom,
@@ -84,11 +84,14 @@ const { createNpcSpawn, checkNpcSpawnFrom } = require("./npcSpawn");
 const { createSceneNpcBudget } = require("./sceneNpcBudget");
 const { createHuntScene, checkHuntSceneFrom } = require("./huntScene");
 const { createBeltNavyScene, checkBeltNavySceneFrom } = require("./beltNavyScene");
+const { createNpcHostilityScene, checkNpcHostilitySceneFrom, readNpcStandingRowsFrom } = require("./npcHostilityScene");
+const { createGrudgeScene, checkGrudgeSceneFrom } = require("./grudgeScene");
 const { attackLockOf } = require("./attackLock");
 const miningEncounterSeams = require("./miningEncounters");
 const ambientRatSeams = require("./ambientRats");
 const officerSpawnSeams = require("./officerSpawn");
 const bountySceneSeams = require("./bountyScene");
+const portraitSeams = require("./portraits");
 const nemesisEwarSeams = require("./nemesisEwar");
 const concordResponseSeams = require("./concordResponse");
 const heavyEventSeams = require("./heavyEventScene");
@@ -579,6 +582,14 @@ function createAdapter(deps = {}) {
     const runtimeLoaded = requireGame(STANDING_RUNTIME);
     if (!runtimeLoaded.ok) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: runtimeLoaded.reason };
     return readCharacterStandingFrom(stateLoaded.exports, runtimeLoaded.exports, characterId, ownerId);
+  }
+
+  function readOwnerFacts(ownerId) {
+    const runtimeLoaded = requireGame(STANDING_RUNTIME);
+    if (!runtimeLoaded.ok) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: runtimeLoaded.reason };
+    const corpLoaded = requireGame("services/corporation/corporationState");
+    if (!corpLoaded.ok) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: corpLoaded.reason };
+    return readOwnerFactsFrom(runtimeLoaded.exports, ownerId, corpLoaded.exports);
   }
 
   function checkStandingRead() {
@@ -1286,6 +1297,35 @@ function createAdapter(deps = {}) {
     return checkBeltNavySceneFrom(requireGame);
   }
 
+  let npcHostilityScene = null;
+  function getNpcHostilityScene() {
+    if (npcHostilityScene === null) {
+      npcHostilityScene = createNpcHostilityScene({ requireGame, attackLock: () => attackLockOf(deps.config, "scene"),
+        dormancyGuard });
+    }
+    return npcHostilityScene;
+  }
+
+  function checkNpcHostilityScene() {
+    return checkNpcHostilitySceneFrom(requireGame);
+  }
+
+  function readNpcStandingRows() {
+    return readNpcStandingRowsFrom(requireGame);
+  }
+
+  let grudgeScene = null;
+  function getGrudgeScene() {
+    if (grudgeScene === null) {
+      grudgeScene = createGrudgeScene({ requireGame, attackLock: () => attackLockOf(deps.config, "scene") });
+    }
+    return grudgeScene;
+  }
+
+  function checkGrudgeScene() {
+    return checkGrudgeSceneFrom(requireGame);
+  }
+
   let miningEncounterSeam = null;
   function getMiningEncounterTools() {
     const check = miningEncounterSeams.checkMiningEncounterSeamsFrom(requireGame);
@@ -1356,6 +1396,11 @@ function createAdapter(deps = {}) {
     }
     return { ok: true, seam: bountyScene };
   };
+  const bountyPortraits = portraitSeams.createPortraitSeams(requireGame, () => {
+    const d = state.report ? state.report.disabledModules : null;
+    return d && hasOwn(d, "bountyPortraits") ? d.bountyPortraits : null;
+  });
+  const bountyPortraitSeams = () => bountyPortraits;
   const ewarProfilesOf = (factionId, hullClass, family) => nemesisEwar.ewarProfilesOf(factionId, hullClass, family);
 
   function readConcordGateNpcAggro() {
@@ -3365,7 +3410,7 @@ function createAdapter(deps = {}) {
       if (!seams.ok) return seams;
       const hook = createDockGateHook({ ...seams.seam,
         stationFactionOf: opts.stationFaction === true ? seams.seam.stationFactionOf : null,
-        decide: opts.decide, logger: { log: logAdapter } });
+        stationCorporation: opts.stationCorporation === true, decide: opts.decide, logger: { log: logAdapter } });
       const installed = hook.install();
       if (!installed.ok) return installed;
       dockGate = hook;
@@ -3598,6 +3643,7 @@ function createAdapter(deps = {}) {
     pruneStandingReceipts,
     checkReceiptPrune,
     readCharacterStanding,
+    readOwnerFacts,
     checkStandingRead,
     readPirateFactionIds,
     getSovClaims,
@@ -3655,12 +3701,18 @@ function createAdapter(deps = {}) {
     checkHuntScene,
     getBeltNavyScene,
     checkBeltNavyScene,
+    getNpcHostilityScene,
+    checkNpcHostilityScene,
+    readNpcStandingRows,
+    getGrudgeScene,
+    checkGrudgeScene,
     getMiningEncounterTools,
     checkMiningEncounterSeams,
     getAmbientRatTools,
     checkAmbientRatSeams,
     getOfficerSpawn,
     getBountyScene,
+    bountyPortraitSeams,
     ewarProfilesOf,
     readConcordGateNpcAggro,
     concordResponseDelayMs,

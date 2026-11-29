@@ -6,7 +6,7 @@ const path = require("node:path");
 const { isMainThread } = require("node:worker_threads");
 const { createMirrorSkip } = require("./lib/mirrorSkip");
 
-const MOD_VERSION = "1.2.0";
+const MOD_VERSION = "1.2.1";
 const MOD_DIR = __dirname;
 const RUNTIME_ROOT = path.resolve(MOD_DIR, "../..");
 const LOG_PREFIX = "[sharedStorePerfFix]";
@@ -226,6 +226,24 @@ function createRuntime({
   return { state, stats, afterInit, wrapInit };
 }
 
+function createRequestMemo() {
+  const byParent = new WeakMap();
+  return {
+    get(parent, request) {
+      const byRequest = byParent.get(parent);
+      return byRequest === undefined ? undefined : byRequest.get(request);
+    },
+    set(parent, request, value) {
+      let byRequest = byParent.get(parent);
+      if (byRequest === undefined) {
+        byRequest = new Map();
+        byParent.set(parent, byRequest);
+      }
+      byRequest.set(request, value);
+    },
+  };
+}
+
 function installModuleHook(runtime, runtimeRoot, logErrorFn = logError, mirror = null) {
   const targets = [{ file: canonicalize(vendorPath(runtimeRoot, TARGET)), owner: runtime, wrap: runtime.wrapInit }];
   if (mirror) targets.push({ file: canonicalize(vendorPath(runtimeRoot, MIRROR_TARGET)), owner: mirror, wrap: mirror.wrapExports });
@@ -245,13 +263,20 @@ function installModuleHook(runtime, runtimeRoot, logErrorFn = logError, mirror =
   }
 
   const previousLoad = Module._load;
+  const memo = createRequestMemo();
   function hookedLoad(request, parent, isMain) {
     const exports = previousLoad.apply(this, arguments);
     if (targets.every(settled)) return exports;
     try {
       if (typeof request !== "string" || Module.isBuiltin(request)) return exports;
+      const memoOk = parent !== null && typeof parent === "object" && !isMain;
+      if (memoOk && memo.get(parent, request) === null) return exports;
       const target = targetOf(Module._resolveFilename(request, parent, isMain));
-      if (target && !settled(target)) target.wrap(exports);
+      if (!target) {
+        if (memoOk) memo.set(parent, request, null);
+        return exports;
+      }
+      if (!settled(target)) target.wrap(exports);
     } catch (error) {
       logErrorFn(`hook error on ${String(request)} - ignored`, error);
     }

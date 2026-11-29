@@ -69,16 +69,16 @@ function fakeAdapter(over = {}) {
 }
 
 module.exports = ({ test }) => {
-  test("IGC1 client/map.py: ASCII, spaces, <= 40960 B raw, payload in budget, anchors; composite of 3 real parts", () => {
+  test("IGC1 client/map.py: ASCII, spaces, <= 57344 B raw, payload in budget, anchors; composite of 3 real parts", () => {
     const source = lfText(MAP_SOURCE);
-    assert.ok(source.length <= 40960, `map.py ${source.length} B > 40960`);
+    assert.ok(source.length <= 57344, `map.py ${source.length} B > 57344`);
     assert.ok(/^[\x00-\x7f]*$/.test(source), "ASCII");
     assert.ok(!source.includes("\t"), "spaces only");
     const cfg = resolve(WINDOW).config;
     const payload = D.buildPayload(source, cfg.inGameMap.maxClientPayloadBytes, S.MAP_NAMES);
     assert.strictEqual(payload.ok, true, JSON.stringify(payload));
     for (const anchor of ["'m.ready=1'", "'OnLneMapOpen'", "GetMap(", "BUILDS = (3396210, 3724492)", "'__lne_map_instance'",
-      "'lneMapSvc'", "'m.build=0:UNSUPPORTED_BUILD'", "'lneMapWindow1'"]) {
+      "'lneMapSvc'", "'m.build=0:UNSUPPORTED_BUILD'", "'lneMapWindow1'", "GetWanted(", "'m.portrait='", "'m.check='"]) {
       assert.ok(source.includes(anchor), anchor);
     }
     for (const banned of ["exec(", "eval(", "compile("]) assert.ok(!source.includes(banned), banned);

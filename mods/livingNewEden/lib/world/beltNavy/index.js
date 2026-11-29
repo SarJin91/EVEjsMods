@@ -75,7 +75,7 @@ function startBeltNavy(deps) {
     return { ok: true, beltNavy: createAggroService({ hunt: adapter.getHuntScene(), scene: adapter.getBeltNavyScene(),
       spawn: adapter.getNpcSpawn(), readStanding: (c, f) => adapter.readCharacterStanding(c, f),
       getStandings: deps.getStandings, clock, settings, telemetry: deps.telemetry || null, logger: deps.logger,
-      setTimer: deps.setTimer, nowMs: deps.nowMs }) };
+      setTimer: deps.setTimer, nowMs: deps.nowMs, getNpcHostility: deps.getNpcHostility }) };
   } catch (err) {
     return { ok: false, reason: "BELT_NAVY_START_FAILED", detail: String((err && err.message) || err) };
   }

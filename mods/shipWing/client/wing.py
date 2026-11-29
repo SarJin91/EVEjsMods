@@ -82,9 +82,12 @@ try:
         'engage.off': 'Ignores F',
         'cargo': 'Cargo window',
         'cargo.move': 'Move to the target ship',
+        'cargo.collect': 'Collect the cargo of all bay ships into your ship',
     }
     _SW_CARGO_BAR_LABELS = {'closed': 'Crg', 'open': 'Crg-'}
     _SW_CARGO_MOVE_LABEL = 'Mv'
+    _SW_CARGO_COLLECT_LABEL = 'Collect'
+    _SW_CARGO_COLLECT_ARMED = 'Collect?'
     _SW_BUTTON_COLORS = {
         'all': None,
         'launch': '0xFF55DD55',
@@ -130,7 +133,7 @@ try:
         'HOST_INVALID': 'your ship?', 'ITEM_NOT_FOUND': 'item gone', 'ITEM_INVALID': 'not movable',
         'SOURCE_INVALID': 'not in a hold', 'FLAG_INVALID': 'no such hold', 'SAME_HOLD': 'already there',
         'TYPE_NOT_ALLOWED': 'no hold takes it', 'NO_ROOM': 'no room', 'QUANTITY_INVALID': 'nothing to move',
-        'MOVE_FAILED': 'move failed',
+        'MOVE_FAILED': 'move failed', 'NOTHING_TO_COLLECT': 'nothing to collect',
     }
     _SW_MAX_REPORTED = 64
     _SW_DEFAULT_SIZE = (460, 300)
@@ -1318,6 +1321,7 @@ try:
             self.trailing = False
             self.holder = None
             self.scroll_ok = True
+            self.collect_until = 0
 
         def forget(self):
             self.cargo_data = None
@@ -1333,12 +1337,14 @@ try:
             self.again = False
             self.trailing = False
             self.holder = None
+            self.collect_until = 0
 
         def signature(self):
             data = self.cargo_data if isinstance(self.cargo_data, dict) else None
             frozen = None if data is None else _sw_frozen([data.get('ships'), data.get('truncated'),
-                                                           data.get('hostShipID')])
-            return (frozen, self.cargo_to, tuple(sorted(self.cargo_fold.items())), tuple(sorted(self.cargo_all)))
+                                                           data.get('hostShipID'), data.get('collect')])
+            return (frozen, self.cargo_to, tuple(sorted(self.cargo_fold.items())), tuple(sorted(self.cargo_all)),
+                    self.collect_armed())
 
         def scroll_position(self):
             holder = self.holder
@@ -1466,13 +1472,17 @@ try:
             header = self.place(cont, {'clipChildren': True}, parent=self.body, align=const.TOTOP,
                                 height=_SW_LINE_HEIGHT)
             self.header_label = label(parent=header, text=self.header_text(snapshot), align=const.TOLEFT)
-            specs = [('Refresh', lambda *a, **k: self.cargo_refresh())]
+            specs = [('Refresh', lambda *a, **k: self.cargo_refresh(), None)]
+            if self.collect_shown():
+                label_text = _SW_CARGO_COLLECT_ARMED if self.collect_armed() else _SW_CARGO_COLLECT_LABEL
+                specs.insert(0, (label_text, lambda *a, **k: self.cargo_collect(), _SW_BUTTON_HINTS['cargo.collect']))
             if self.cargo_ships():
-                specs.insert(0, ('To: %s' % self.cargo_name(self.cargo_to), lambda *a, **k: self.cargo_cycle()))
+                specs.insert(0, ('To: %s' % self.cargo_name(self.cargo_to), lambda *a, **k: self.cargo_cycle(),
+                                 None))
             line = self.place(cont, {'padTop': _SW_BUTTON_GAP, 'padBottom': _SW_GAP, 'clipChildren': True},
                               parent=self.body, align=const.TOTOP, height=_SW_BUTTON_HEIGHT)
-            made = [self.place(button, {'padRight': _SW_BUTTON_GAP}, parent=line, label=text, func=func,
-                               align=const.TOLEFT) for text, func in specs]
+            made = [self.with_hint(self.place(button, {'padRight': _SW_BUTTON_GAP}, parent=line, label=text, func=func,
+                                              align=const.TOLEFT), hint) for text, func, hint in specs]
             self.fit(line, made, _SW_BUTTON_HEIGHT)
             self.step = 'rows'
             holder = self.add_holder()
@@ -1737,6 +1747,9 @@ try:
                         self.emit([_sw_item('ui.cargo', 'move.Absent')])
             except Exception as error:
                 self.emit([_sw_item('ui.cargo', 'move.' + _sw_error_name(error))])
+            self.after_rpc(generation)
+
+        def after_rpc(self, generation):
             if generation == self.generation:
                 self.busy = False
                 if self.fetching:
@@ -1746,6 +1759,61 @@ try:
                 self.fetch_generation = generation
                 self.fetched_at = _sw_now()
                 self.fetch_cargo(generation)
+
+        def collect_shown(self):
+            data = self.cargo_data if isinstance(self.cargo_data, dict) else {}
+            return data.get('collect') is True and any([ship.get('host') is not True for ship in self.cargo_ships()])
+
+        def collect_armed(self):
+            return getattr(self, 'collect_until', 0) > _sw_now()
+
+        def cargo_collect(self):
+            try:
+                if self.busy:
+                    self.set_note('busy')
+                    return
+                data = self.cargo_data if isinstance(self.cargo_data, dict) else {}
+                confirm = max(0, _sw_int(data.get('collectConfirmMs')))
+                if confirm > 0 and not self.collect_armed():
+                    self.collect_until = _sw_now() + confirm
+                    self.set_note('click Collect again')
+                    self.request_render()
+                    _sw_uthread.new(self.collect_disarm, self.generation, confirm)
+                    return
+                self.collect_until = 0
+                self.busy = True
+                self.set_note('Collect...')
+                self.request_render()
+                _sw_uthread.new(self.collect_cargo, self.generation)
+            except Exception as error:
+                self.busy = False
+                self.emit([_sw_item('ui.cargo', 'collect.' + _sw_error_name(error))])
+
+        def collect_disarm(self, generation, wait):
+            try:
+                _sw_blue.pyos.synchro.SleepWallclock(wait)
+            except Exception:
+                pass
+            if generation == self.generation:
+                self.request_render()
+
+        def collect_cargo(self, generation):
+            try:
+                result = self.owner.sm.RemoteSvc(SVC).CollectCargo(None)
+                if generation == self.generation:
+                    if isinstance(result, dict) and result.get('v') == WIRE:
+                        if result.get('ok'):
+                            self.note = 'collected %d stacks (%d m3)' % (_sw_int(result.get('movedStacks')),
+                                                                         _sw_int(result.get('movedM3')))
+                            if _sw_int(result.get('pendingStacks')) > 0:
+                                self.note += ', %d left' % _sw_int(result.get('pendingStacks'))
+                        else:
+                            self.note = _sw_words(result.get('reason') or 'REFUSED', _SW_REASON_TEXT)
+                    else:
+                        self.emit([_sw_item('ui.cargo', 'collect.Absent')])
+            except Exception as error:
+                self.emit([_sw_item('ui.cargo', 'collect.' + _sw_error_name(error))])
+            self.after_rpc(generation)
 
     class _ShipWingClient(object):
         __notifyevents__ = [NOTIFY_STATE, NOTIFY_OPEN, 'OnSessionChanged', 'OnDisconnect']

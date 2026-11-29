@@ -13,6 +13,13 @@ const { leaseCharacters } = require("../../lib/localPilots/lease");
 const { resolveConfig } = require("../../config");
 const { mask } = require("../_support/sourceScan");
 const LP = require("./localPilots.test").harness;
+const { createRegistry } = require("../../lib/affiliation/registry");
+const { createPresenter } = require("../../lib/affiliation/present");
+const { buildRegionFactions } = require("../../lib/affiliation/rules");
+const { MIGRATIONS } = require("../../lib/persistence/migrations");
+const { openStore } = require("../../lib/persistence/store");
+const { seedDbFile } = require("../_support/dbTemplate");
+const { loadDriver } = require("../notices/storeHelper");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const S1 = 30000142;
@@ -36,7 +43,8 @@ function fakePopulation(store, state = "running") {
       p.calls.localIdsIn += 1;
       p.limits.push([systemId, limit]);
       return Object.freeze(store.localIdsIn(systemId, limit));
-    } };
+    },
+    identityKeyOf: (pilotId) => (store.has(pilotId) ? pilotId : 0) };
   return p;
 }
 
@@ -68,7 +76,8 @@ function scene(opts) {
   const pool = opts.pool || civIds(10);
   const w = LP.world();
   for (const id of pool) if (!w.records.has(id)) w.records.set(id, { corporationID: 98700001, allianceID: 0 });
-  const env = LP.boot({ world: w, telemetry, settings: { maxPilotsPerSystem: opts.maxPilots || 40 },
+  const env = LP.boot({ world: w, telemetry, settings: { maxPilotsPerSystem: opts.maxPilots || 40,
+    ...(opts.lpSettings || {}) },
     presenceState: { observed: opts.observed || [S1] },
     fleets: new Map([[S1, [LP.fleet(LP.FACTION, null, 1)]]]),
     virtualCorps: { listCivilianCandidates: () => ({ ok: true, version: 1, characterIds: pool.slice() }) },
@@ -90,7 +99,66 @@ function leaseOf(lp, pilotIds) {
   return pilotIds.map((id) => lp.populationLeaseOf(id).characterId);
 }
 
-module.exports = ({ test }) => {
+const AMARR = 500003;
+const CALDARI = 500001;
+const REGION_A = 10000043;
+const REGION_B = 10000002;
+
+function registryAffiliation(driver, file) {
+  seedDbFile(driver, file, { migrations: MIGRATIONS, seed: 1 });
+  const opened = openStore({ filePath: file, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+    busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5, randomSeed: () => 1,
+    migrations: MIGRATIONS });
+  assert.ok(opened.ok, JSON.stringify(opened));
+  const clock = { now: () => 0 };
+  const reg = createRegistry({ store: opened.store, settings: { maxOrgs: 100, maxPilots: 1000 }, clock,
+    regionFaction: buildRegionFactions([{ factionId: CALDARI, homeRegionIds: [REGION_B] },
+      { factionId: AMARR, homeRegionIds: [REGION_A] }]) });
+  assert.ok(reg.load().ok);
+  const ok = (r) => {
+    assert.strictEqual(r.ok, true, JSON.stringify(r));
+    return r.orgId || r.pilotId;
+  };
+  [[1, REGION_A, civIds(3)], [2, REGION_B, civIds(6).slice(3)]].forEach(([n, regionId, chars]) => {
+    const orgId = ok(reg.createOrg({ orgKey: `vc:v:${n}:corp:0`, kind: "corporation", origin: "civilian",
+      name: `Civic ${n}`, homeRegionId: regionId, evejsId: 98000100 + n, durable: true }));
+    chars.forEach((c, k) => ok(reg.createPilot({ identityKey: `vc:v:${n}:corp:0:char:${k}`, origin: "character",
+      name: `Civ ${n} Pilot ${k}`, orgId, evejsCharacterId: c, durable: true })));
+  });
+  for (const key of [1, 2, 3]) {
+    ok(reg.createPilot({ identityKey: `pop:${key}`, origin: "population", name: `Pop ${key}`,
+      homeRegionId: REGION_A, durable: false }));
+  }
+  const h = { ready: { virtualCorps: true, population: true }, calls: 0 };
+  const presenter = createPresenter({ reader: reg.presentReader(), ready: () => h.ready, clock,
+    settings: { presentTtlMs: 60000, presentMemory: 16 } });
+  h.affiliation = {
+    presentPilots: (input) => {
+      h.calls += 1;
+      return presenter.presentPilots(input);
+    },
+    presentPilot: (ref) => {
+      h.calls += 1;
+      return presenter.presentPilot(ref);
+    },
+  };
+  h.close = () => opened.store.close("test_cleanup");
+  return h;
+}
+
+function withTmp(fn) {
+  const tmp = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "lne-poplane-"));
+  try {
+    return fn(path.join(tmp, "world.sqlite"));
+  } finally {
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch (_err) {
+    }
+  }
+}
+
+module.exports = ({ test, skip }) => {
   test("PL1 flag off / population failed: the civilian pass bit for bit, zero calls into the population", () => {
     const run = (opts) => {
       try {
@@ -284,4 +352,64 @@ module.exports = ({ test }) => {
         EVEJS_LNE_POPULATION_ENABLED: "1" } });
       assert.ok(noCiv.warnings.some((w) => /civilian character pool may be empty/.test(w)));
     });
+
+  const driver = loadDriver();
+  const PL6 = "PL6 registry lease: characters of the pilot faction from the registry; NOT_READY = the old lease; "
+    + "flag off = no registry call";
+  if (!driver.ok) {
+    skip(PL6, `no SQLite driver: ${driver.detail}`);
+    return;
+  }
+  test(PL6, () => withTmp((file) => {
+    const reg = registryAffiliation(driver, file);
+    const run = (flag, affiliation, ids = [1, 2, 3]) => {
+      try {
+        const store = createPilotStore(20);
+        for (const id of ids) store.put(popRow(id, S1));
+        const env = scene({ population: fakePopulation(store), populationConfig: LIVE_ON(),
+          ...(flag ? { lpSettings: { population: { registryLease: true } } } : {}) });
+        if (affiliation) env.ctx.affiliation = affiliation;
+        assert.deepStrictEqual(env.lp.runPassNow(), { ok: true });
+        const out = { roster: lastRoster(env.vendor.log).get(S1), leases: leaseOf(env.lp, [1, 2, 3]),
+          population: env.lp.getStatus().lastPass.population, status: env.lp.getStatus() };
+        env.lp.stop("test");
+        return out;
+      } finally {
+        seamModule._resetForTest();
+      }
+    };
+    try {
+      const on = run(true, reg.affiliation);
+      assert.strictEqual(on.population.leaseSource, "registry");
+      assert.ok(on.leases.every((c) => civIds(3).includes(c)), `Amarr characters: ${on.leases}`);
+      assert.deepStrictEqual(on.roster, [BASE_ID, ...on.leases]);
+      assert.deepStrictEqual([on.population.faction, on.population.fallback, on.status.populationRegistry], [3, 0, 1]);
+
+      const off = run(false, null);
+      reg.ready = { virtualCorps: false, population: true };
+      const notReady = run(true, reg.affiliation);
+      const { leaseSource, leaseReason, ...legacyPopulation } = notReady.population;
+      assert.deepStrictEqual([leaseSource, leaseReason], ["legacy", "NOT_READY"]);
+      assert.deepStrictEqual([notReady.roster, notReady.leases, legacyPopulation],
+        [off.roster, off.leases, off.population], "NOT_READY = the flag off pass");
+      assert.deepStrictEqual([notReady.status.populationLegacy, off.status.populationLegacy], [1, 0]);
+
+      const calls = reg.calls;
+      run(false, reg.affiliation);
+      assert.strictEqual(reg.calls, calls, "flag off: zero calls into the registry");
+
+      reg.ready = { virtualCorps: true, population: true };
+      const inputs = [];
+      const spy = { presentPilot: reg.affiliation.presentPilot, presentPilots: (input) => {
+        inputs.push(input);
+        return reg.affiliation.presentPilots(input);
+      } };
+      const idle = run(true, spy, []);
+      assert.deepStrictEqual([idle.status.populationIdle, idle.status.populationLegacy,
+        idle.status.populationRegistry, idle.population.leaseSource], [1, 0, 0, "registry"]);
+      assert.ok(inputs.length >= 1 && inputs[0].demand.length === 0, "empty demand reaches the registry");
+    } finally {
+      reg.close();
+    }
+  }));
 };

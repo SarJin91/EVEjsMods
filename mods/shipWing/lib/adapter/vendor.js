@@ -391,7 +391,76 @@ function createWingAdapterCore(game, hooks = {}) {
       return movement.dispatchGotoPointEntity(scene, entity, copyVec(point), {}) === true;
     };
   }
+  if (game.warp === true) Object.assign(core, warpMethods());
   return core;
+}
+
+function finiteOrNull(value) {
+  if (value === null || value === undefined) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function warpResult(result) {
+  if (isObj(result) && result.success === true) {
+    return { ok: true, queued: Boolean(result.queued), redundant: Boolean(result.redundant) };
+  }
+  return { ok: false, reason: String((isObj(result) && result.errorMsg) || "WARP_FAILED") };
+}
+
+function warpMethods() {
+  return {
+    warpStateOf(entity) {
+      if (!isObj(entity)) return null;
+      const warpish = entity.mode === "WARP";
+      const inWarp = warpish && Number(entity.effectStamp) >= 0;
+      const d = isObj(entity.warpDestination) ? entity.warpDestination : {};
+      const targetPoint = finiteVec(d.targetPoint) ? copyVec(d.targetPoint) : null;
+      const requestedAtMs = finiteOrNull(d.requestedAtMs);
+      const key = requestedAtMs !== null && targetPoint
+        ? `${requestedAtMs}:${Math.round(targetPoint.x)}:${Math.round(targetPoint.y)}:${Math.round(targetPoint.z)}`
+        : null;
+      return { warpish, aligning: warpish && !inWarp, inWarp, key, targetPoint,
+        warpSpeedAU: finiteOrNull(d.warpSpeedAU), requestedAtMs, activatedAtMs: finiteOrNull(d.activatedAtMs),
+        dungeon: d.destinationStaticInstanceID != null || d.destinationDungeonSiteID != null
+          || Boolean(d.destinationDungeonRoomKey) };
+    },
+    warpTwin(scene, entity, point, { warpSpeedAU } = {}) {
+      if (!isObj(scene) || !isObj(entity) || !finiteVec(point)) return { ok: false, reason: "WARP_FAILED" };
+      const opts = {};
+      const speed = Number(warpSpeedAU);
+      if (warpSpeedAU !== null && warpSpeedAU !== undefined && Number.isFinite(speed) && speed > 0) {
+        opts.warpSpeedAU = speed;
+      }
+      try {
+        return warpResult(scene.warpDynamicEntityToPoint(entity, copyVec(point), opts));
+      } catch (_err) {
+        return { ok: false, reason: "THREW" };
+      }
+    },
+    forceStartWarp(scene, entity) {
+      try {
+        return warpResult(scene.forceStartPendingWarp(entity));
+      } catch (_err) {
+        return { ok: false, reason: "THREW" };
+      }
+    },
+    isWarpScrambled(scene, entity) {
+      try {
+        return scene.isShipWarpScrambled(entity) === true;
+      } catch (_err) {
+        return false;
+      }
+    },
+    simNowOf(scene) {
+      try {
+        const n = Number(scene.getCurrentSimTimeMs());
+        return Number.isFinite(n) ? n : null;
+      } catch (_err) {
+        return null;
+      }
+    },
+  };
 }
 
 function finiteVec(v) {
@@ -447,6 +516,9 @@ function createLiveAdapter(adapter, hooks = {}) {
   } else {
     formationReason = "probe_formation_unavailable";
   }
+  let wingWarpReason = null;
+  if (adapter.isConsumerAvailable("wingWarp")) game.warp = true;
+  else wingWarpReason = "probe_wingWarp_unavailable";
   let boardReason = null;
   if (adapter.isConsumerAvailable("board")) {
     const loaded = {};
@@ -511,7 +583,8 @@ function createLiveAdapter(adapter, hooks = {}) {
   }
   const scoopReturnReason = boardReason !== null ? "board_unavailable"
     : (adapter.isConsumerAvailable("scoopReturn") ? null : "probe_scoopReturn_unavailable");
-  return { ok: true, adapter: createWingAdapterCore(game, hooks), lossReason, formationReason, boardReason,
+  return { ok: true, adapter: createWingAdapterCore(game, hooks), lossReason, formationReason, wingWarpReason,
+    boardReason,
     boardServerReason, boardGhostReason, boardStowReason, scoopReturnReason };
 }
 

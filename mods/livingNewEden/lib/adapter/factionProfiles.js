@@ -102,15 +102,18 @@ function bountyFreighterRows(data) {
   return out;
 }
 
-const CIVILIAN_ROLES = Object.freeze(["HAULER", "MINER", "UNDOCK", "GATE_IDLE", "RATTER", "EXPLORER", "POD", "PILOT"]);
+const CIVILIAN_ROLES = Object.freeze(["HAULER", "MINER", "UNDOCK", "GATE_IDLE", "RATTER", "EXPLORER", "POD", "PILOT",
+  "FLEET_BOOST", "FLEET_ESCORT"]);
 const CIVILIAN_KEY_RE = /^[a-z0-9_]{1,24}$/;
 const posInt = (value) => Number.isSafeInteger(value) && value > 0;
 
 function validCivilianHull(entry) {
   return isObject(entry) && typeof entry.key === "string" && CIVILIAN_KEY_RE.test(entry.key) && nonEmpty(entry.label)
     && posInt(entry.shipTypeId) && posInt(entry.presentationTypeId)
-    && entry.presentationTypeId !== entry.shipTypeId
+    && (entry.selfPresented === undefined || typeof entry.selfPresented === "boolean")
+    && (entry.presentationTypeId !== entry.shipTypeId || entry.selfPresented === true)
     && nonEmpty(entry.loadoutId) && nonEmpty(entry.behaviorProfileId)
+    && (entry.hardwareFamily === undefined || nonEmpty(entry.hardwareFamily))
     && Array.isArray(entry.roles) && entry.roles.length > 0 && entry.roles.every((r) => CIVILIAN_ROLES.includes(r))
     && Number.isFinite(entry.weight) && entry.weight > 0;
 }
@@ -127,10 +130,12 @@ function civilianRowsOf(civ, data) {
   for (const entry of civ.CIVILIAN_HULLS) {
     if (!validCivilianHull(entry) || keys.has(entry.key)) return null;
     keys.add(entry.key);
+    const armed = entry.hardwareFamily !== undefined;
     out.push(Object.freeze({
       profileID: civ.civilianProfileId(entry.key),
       name: entry.label,
-      description: `Living New Eden civilian ${entry.label} (hull ${entry.shipTypeId}, no weapons).`,
+      description: `Living New Eden civilian ${entry.label} (hull ${entry.shipTypeId}, `
+        + `${armed ? "armed escort" : "no weapons"}).`,
       aliases: Object.freeze([]),
       entityType: data.NPC_ENTITY_TYPE,
       shipTypeID: entry.shipTypeId,
@@ -141,7 +146,7 @@ function civilianRowsOf(civ, data) {
       factionID: civ.CIVILIAN_FACTION_ID,
       behaviorProfileID: entry.behaviorProfileId,
       loadoutID: entry.loadoutId,
-      hardwareFamily: civ.CIVILIAN_HARDWARE_FAMILY,
+      hardwareFamily: armed ? entry.hardwareFamily : civ.CIVILIAN_HARDWARE_FAMILY,
       lootTableID: data.PLACEHOLDER_LOOT_TABLE_ID,
       shipNameTemplate: entry.label,
       securityStatus: civ.CIVILIAN_SECURITY_STATUS,

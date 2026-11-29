@@ -9,12 +9,14 @@ const TRADE = require("../economy/trade/schema");
 const SALVAGE_ANOMALY = require("../events/salvage/schema");
 const { TABLE_NAME: IDENTITIES_TABLE } = require("../virtualCorps/schema");
 const { TABLE_NAME: SCHEDULER_TABLE } = require("../scheduler/schema");
+const { ORGS_TABLE: AFF_ORGS_TABLE, PILOTS_TABLE: AFF_PILOTS_TABLE } = require("../affiliation/schema");
 
 const ACTION = Object.freeze({
   KEEP: "KEEP",
   WIPE: "WIPE",
   PARTIAL_JOURNAL: "PARTIAL_JOURNAL",
   PARTIAL_SCHEDULER: "PARTIAL_SCHEDULER",
+  PARTIAL_AFFILIATION: "PARTIAL_AFFILIATION",
   TRANSITION_SITES: "TRANSITION_SITES",
 });
 
@@ -160,8 +162,11 @@ const TABLE_POLICY = Object.freeze({
   world_bosses: ACTION.WIPE,
   world_boss_participants: ACTION.WIPE,
   world_boss_payouts: ACTION.KEEP,
+  world_corp_memory: ACTION.WIPE,
   lne_market_escrow_tags: ACTION.KEEP,
   lne_native_wreck_tags: ACTION.KEEP,
+  [AFF_ORGS_TABLE]: ACTION.PARTIAL_AFFILIATION,
+  [AFF_PILOTS_TABLE]: ACTION.PARTIAL_AFFILIATION,
 });
 
 const FUTURE_TABLES = Object.freeze([]);
@@ -205,6 +210,8 @@ function plannedOf(db, name, action) {
     case ACTION.PARTIAL_SCHEDULER:
       return { toDelete: countOf(db, `SELECT COUNT(*) FROM ${t} WHERE NOT (${SCHEDULER_KEEP_SQL})`,
         STANDING_EVENT_TYPES), toTransition: 0 };
+    case ACTION.PARTIAL_AFFILIATION:
+      return { toDelete: countOf(db, `SELECT COUNT(*) FROM ${t} WHERE durable = 0`), toTransition: 0 };
     case ACTION.TRANSITION_SITES:
       return {
         toDelete: countOf(db, `SELECT COUNT(*) FROM ${t} WHERE state IN (${marks(SITE_DELETE_STATES)})`,
@@ -300,6 +307,17 @@ function expectChanges(info, expected, what) {
   if (info.changes !== expected) throw new PlanDrift(`${what}: changed ${info.changes}, plan ${expected}`);
 }
 
+function clearAffiliationOrphans(db, present, now) {
+  if (!present.has(AFF_ORGS_TABLE)) return;
+  const orgs = quote(AFF_ORGS_TABLE);
+  if (present.has(AFF_PILOTS_TABLE)) {
+    db.prepare(`UPDATE ${quote(AFF_PILOTS_TABLE)} SET org_id = NULL, updated_at = ?, version = version + 1 `
+      + `WHERE org_id IS NOT NULL AND org_id NOT IN (SELECT org_id FROM ${orgs})`).run(now);
+  }
+  db.prepare(`UPDATE ${orgs} SET alliance_org_id = NULL, updated_at = ?, version = version + 1 `
+    + `WHERE alliance_org_id IS NOT NULL AND alliance_org_id NOT IN (SELECT org_id FROM ${orgs})`).run(now);
+}
+
 function applyReset(db, plan, opts) {
   const now = opts && opts.now;
   if (!plan || plan.ok !== true || !Array.isArray(plan.tables)) {
@@ -327,6 +345,9 @@ function applyReset(db, plan, opts) {
           case ACTION.PARTIAL_SCHEDULER:
             info = db.prepare(`DELETE FROM ${q} WHERE NOT (${SCHEDULER_KEEP_SQL})`).run(...STANDING_EVENT_TYPES);
             break;
+          case ACTION.PARTIAL_AFFILIATION:
+            info = db.prepare(`DELETE FROM ${q} WHERE durable = 0`).run();
+            break;
           case ACTION.TRANSITION_SITES: {
             const moved = db.prepare(`UPDATE ${q} SET state = ?, fail_reason = COALESCE(fail_reason, ?), `
               + "next_attempt_at = 0, attempts = 0, updated_at = ?, version = version + 1 "
@@ -343,6 +364,7 @@ function applyReset(db, plan, opts) {
         expectChanges(info, t.toDelete, t.name);
         deleted[t.name] = info.changes;
       }
+      clearAffiliationOrphans(db, new Set(plan.tables.map((t) => t.name)), now);
     }).immediate();
   } catch (err) {
     if (err instanceof PlanDrift) return { ok: false, reason: "PLAN_DRIFT", detail: err.message };

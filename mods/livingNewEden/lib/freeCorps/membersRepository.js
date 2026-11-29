@@ -55,6 +55,8 @@ function createFreeCorpMembersRepository() {
       stats: db.prepare("SELECT state, COUNT(*) AS n FROM world_free_corp_members GROUP BY state ORDER BY state"),
       recent: db.prepare(`SELECT ${COLUMNS} FROM world_free_corp_members ORDER BY updated_at DESC, character_id DESC `
         + "LIMIT ?"),
+      ids: db.prepare("SELECT character_id FROM world_free_corp_members WHERE character_id > ? "
+        + "ORDER BY character_id LIMIT ?"),
     };
     cache.set(db, s);
     return s;
@@ -182,8 +184,16 @@ function createFreeCorpMembersRepository() {
     return { ok: true, rows: stmts(tx).recent.all(toBind(limit)).map(rowOf) };
   }
 
+  function listCharacterIdsInTx(tx, { afterId, limit } = {}) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!Number.isSafeInteger(afterId) || afterId < 0 || !isId(limit)) return invalid("afterId/limit");
+    const ids = stmts(tx).ids.all(toBind(afterId), toBind(limit)).map((r) => num(r.character_id));
+    return { ok: true, ids, done: ids.length < limit };
+  }
+
   return Object.freeze({ getInTx, countFreeInTx, countAnyInTx, listFreeInTx, listByCorpInTx, listMembersOfCorpsInTx,
-    insertInTx, moveInTx, settleInTx, noteVendorCorporationInTx, deleteInTx, statsInTx, recentInTx });
+    insertInTx, moveInTx, settleInTx, noteVendorCorporationInTx, deleteInTx, statsInTx, recentInTx,
+    listCharacterIdsInTx });
 }
 
 module.exports = { createFreeCorpMembersRepository };

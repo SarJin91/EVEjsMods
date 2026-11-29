@@ -8,7 +8,7 @@ const VIEW = require("./view");
 
 const POPULATION_METHODS = Object.freeze(["getStatus", "countIn", "listIn", "pilot", "runPass", "whenReady", "stop",
   "tierOf", "arrivalsInto", "onTierChange", "localIdsIn", "liveCandidatesIn", "claimLive", "releaseLive",
-  "liveGroupOf", "releaseGroupMember"]);
+  "liveGroupOf", "releaseGroupMember", "listAffiliations", "listAffiliationCorps", "identityKeyOf"]);
 
 const messageOf = (err) => String((err && err.message) || err);
 const EMPTY = Object.freeze([]);
@@ -23,7 +23,8 @@ function createUnavailablePopulation(reason, detail) {
     onTierChange: () => refusal, localIdsIn: () => EMPTY,
     liveCandidatesIn: () => EMPTY, claimLive: () => refusal,
     releaseLive: () => Object.freeze({ ok: true, applied: false }),
-    liveGroupOf: () => refusal, releaseGroupMember: () => Object.freeze({ ok: true, applied: false }) });
+    liveGroupOf: () => refusal, releaseGroupMember: () => Object.freeze({ ok: true, applied: false }),
+    listAffiliations: () => refusal, listAffiliationCorps: () => refusal, identityKeyOf: () => 0 });
 }
 
 function registerViews(deps, service, S, log) {
@@ -74,7 +75,8 @@ function startPopulation(deps) {
       listStations: deps.listStations, buildHubDistance: deps.buildHubDistance, yieldTurn: deps.yieldTurn,
       nowMs: deps.nowMs, slowOpMs: T.slowOpMs, slowOpLogPerMin: T.slowOpLogPerMin, getPresence: deps.getPresence,
       liveMaxOwned: deps.liveMaxOwned, contextSources: deps.contextSources, standingFactions: deps.standingFactions,
-      generateName: deps.generateName, activityIntents: deps.activityIntents });
+      generateName: deps.generateName, activityIntents: deps.activityIntents, presentationOf: deps.presentationOf,
+      getAffiliation: deps.getAffiliation });
     const unregisterViews = registerViews(deps, service, S, (line) => logger.log(line));
     const poller = createPoller({
       runPass: () => service.runPass(clock.now()),
@@ -105,6 +107,9 @@ function startPopulation(deps) {
       releaseLive: (pilotId, token, outcome, now) => service.releaseLive(pilotId, token, outcome, now),
       liveGroupOf: (leaderId, systemId, now) => service.liveGroupOf(leaderId, systemId, now),
       releaseGroupMember: (memberId, leaderId, token, now) => service.releaseGroupMember(memberId, leaderId, token, now),
+      listAffiliations: (afterPilotId, limit, needName) => service.listAffiliations(afterPilotId, limit, needName),
+      listAffiliationCorps: (afterCorpId, limit) => service.listAffiliationCorps(afterCorpId, limit),
+      identityKeyOf: (pilotId) => service.identityKeyOf(pilotId),
       stop() {
         poller.stop();
         for (const unregister of unregisterViews) {

@@ -160,7 +160,8 @@ function createLiveOwnership(deps) {
     const e = owned.get(id);
     if (!e || e.systemId !== Number(systemId)) return { ok: false, reason: "NOT_OWNED" };
     const ids = typeof deps.membersOf === "function" ? deps.membersOf(id) : null;
-    if (!ids || ids.length === 0) return { ok: true, members: EMPTY };
+    const kind = typeof deps.kindOf === "function" ? deps.kindOf(id) : null;
+    if (!ids || ids.length === 0) return { ok: true, members: EMPTY, kind };
     const max = S.groups && Number.isSafeInteger(S.groups.maxSize) ? S.groups.maxSize : ids.length;
     const out = [];
     for (const m of ids) {
@@ -170,7 +171,7 @@ function createLiveOwnership(deps) {
       used.set(m, now);
       out.push(Object.freeze({ pilotId: m, shipTypeId: p.shipTypeId }));
     }
-    return { ok: true, members: out.length > 0 ? Object.freeze(out) : EMPTY };
+    return { ok: true, members: out.length > 0 ? Object.freeze(out) : EMPTY, kind };
   }
 
   function releaseMember(memberId, leaderId, token, now) {

@@ -6,7 +6,7 @@ const path = require("node:path");
 
 const config = require("../../config");
 const { createBountyService } = require("../../lib/bounty/service");
-const { escortsOf } = require("../../lib/bounty/live");
+const { escortsOf, formatLiveStatusLine, LIVE_STATUS_COUNTERS } = require("../../lib/bounty/live");
 const { createJournal } = require("../../lib/persistence/journal");
 const R = require("../../lib/bounty/repository");
 const { LEVELS } = require("../../lib/bounty/data/levels");
@@ -21,13 +21,18 @@ const AGGRESSOR = 140000001;
 const HIGHSEC = 13;
 
 let base = null;
-function settings(over = {}) {
+const PLAIN_GATE_AMBUSH = Object.freeze({ gateJumpMinGridMs: 0, gateReapproachMeters: 0, ambushThreatEnabled: false,
+  ambushAtAggressor: false });
+function defaults(over = {}) {
   if (!base) {
     const r = config.resolveConfig({ modDir: MOD_DIR, env: { EVEJS_DATA_ROOT: os.tmpdir() } });
     assert.deepStrictEqual(r.errors || [], []);
     base = r.config.bountyHunters;
   }
   return { ...base, enabled: true, liveEnabled: true, ...over };
+}
+function settings(over = {}) {
+  return defaults({ ...PLAIN_GATE_AMBUSH, ...over });
 }
 
 function grid() {
@@ -121,6 +126,22 @@ function addGates(s) {
   s.jumpAtGate = (sys, id, gateId, o) => {
     s.calls.push(["jumpAtGate", sys, id, gateId, o]);
     return s.jumpReady ? { ok: true, jumped: true, fx: true } : { ok: true, jumped: false, distanceMeters: 50000 };
+  };
+  return s;
+}
+
+function addThreat(s) {
+  addGates(s);
+  s.readAggression = (_sys, ids) => ({ ok: true, ships: ids.map((entityId) => {
+    const a = s.alive.get(entityId);
+    return a ? { entityId, alive: true, aggressorId: a.aggressorId, inWarp: a.inWarp,
+      targetedByPlayer: a.targeted === true, nearestPlayerMeters: a.nearest === undefined ? 900000 : a.nearest }
+      : { entityId, alive: false, aggressorId: null, inWarp: false, targetedByPlayer: false,
+        nearestPlayerMeters: null };
+  }) });
+  s.alignToGate = (sys, id, to, o) => {
+    s.calls.push(["alignToGate", sys, id, to, o]);
+    return s.noGate ? { ok: false, reason: "NO_GATE" } : { ok: true, gateId: GATE_BASE + to, mode: "aligned" };
   };
   return s;
 }
@@ -601,7 +622,7 @@ module.exports = ({ test, skip }) => {
       const lines = [];
       const f = fleeing(opened, P, { logger: { log: (l) => lines.push(l) } });
       let t = f.t;
-      assert.ok([2, 4].includes(f.x), String(f.x));
+      assert.ok(grid().getNeighbors(3).includes(f.x), String(f.x));
       assert.deepStrictEqual(f.scene.of("fleeToGate")[0], ["fleeToGate", 3, f.bossId, f.x,
         { landingMeters: P.gateLandingMeters, jumpRangeMeters: P.gateJumpRangeMeters }]);
       assert.strictEqual(f.scene.of("warpOff").length, 0, "no vendor warp-off");
@@ -785,4 +806,597 @@ module.exports = ({ test, skip }) => {
       f.svc.stop();
     });
   });
+
+  function threatened(opened, P, row) {
+    const [id] = seed(opened, [{ systemId: 3, archetype: "RUNNER", ...row }]);
+    const r = rig(opened, P);
+    addThreat(r.scene);
+    r.presence.space.set(3, 1);
+    const t = T0 + 10000;
+    r.pass(t);
+    return { ...r, id, t, bossId: r.scene.of("mark")[0][1][0] };
+  }
+
+  test("BTA6: a lock without aggression starts the RUNNER escape at once; a pilot in threatRangeMeters starts "
+    + "the SMUGGLER escape after smugglerThreatDelayMs", () => {
+    withStore(driver, (opened) => {
+      const P = settings({ preAlignEnabled: false });
+      const f = threatened(opened, P, {});
+      let t = f.t;
+      f.pass((t += 5000));
+      assert.strictEqual(f.scene.of("fleeToGate").length, 0, "no threat yet");
+      f.scene.alive.get(f.bossId).targeted = true;
+      f.pass((t += 5000));
+      const flee = f.scene.of("fleeToGate");
+      assert.deepStrictEqual([flee.length, flee[0][2], f.scene.of("warpOff").length], [1, f.bossId, 0]);
+      assert.strictEqual(f.svc.getStatus().live.live[0].phase, "gate");
+      const c = f.svc.getStatus().counters;
+      assert.deepStrictEqual([c.threat, c.fleeGate, c.runnerFightBack], [1, 1, 0]);
+      f.svc.stop();
+    });
+    withStore(driver, (opened) => {
+      const P = settings({ preAlignEnabled: false, smugglerEnabled: true });
+      const f = threatened(opened, P, { smuggler: 1 });
+      assert.strictEqual(f.scene.of("spawnGroup")[0][1].archetype, "SMUGGLER");
+      let t = f.t;
+      f.scene.alive.get(f.bossId).nearest = P.threatRangeMeters + 1;
+      f.pass((t += 5000));
+      f.scene.alive.get(f.bossId).nearest = P.threatRangeMeters - 1;
+      f.pass((t += 5000));
+      const t1 = t;
+      assert.strictEqual(f.svc.getStatus().counters.threat, 1);
+      f.pass((t = t1 + P.smugglerThreatDelayMs - 1000));
+      assert.strictEqual(f.scene.of("fleeToGate").length, 0, "not before smugglerThreatDelayMs");
+      f.pass((t = t1 + P.smugglerThreatDelayMs));
+      assert.strictEqual(f.scene.of("fleeToGate").length, 1);
+      assert.ok(P.smugglerThreatDelayMs < P.smugglerWarpOffDelayMs, "the threat delay is shorter by default");
+      f.svc.stop();
+    });
+  });
+
+  test("BTA7: pre-align at the spawn -> alignToGate to the escape neighbour, phase aligned; the flee warps to the "
+    + "same neighbour; renewed after fleeRetryMs while a pilot is in the scene", () => {
+    withStore(driver, (opened) => {
+      const P = settings();
+      const f = threatened(opened, P, {});
+      let t = f.t;
+      const align = f.scene.of("alignToGate");
+      assert.strictEqual(align.length, 1, "aligned at the spawn");
+      const x = align[0][3];
+      assert.ok(grid().getNeighbors(3).includes(x), String(x));
+      assert.deepStrictEqual(align[0], ["alignToGate", 3, f.bossId, x,
+        { landingMeters: P.gateLandingMeters, jumpRangeMeters: P.gateJumpRangeMeters }]);
+      assert.strictEqual(f.svc.getStatus().live.live[0].phase, "aligned");
+      f.pass((t += 5000));
+      assert.strictEqual(f.scene.of("alignToGate").length, 1, "no renew before fleeRetryMs");
+      f.pass((t = f.t + P.fleeRetryMs));
+      assert.strictEqual(f.scene.of("alignToGate").length, 2, "renewed");
+      f.scene.alive.get(f.bossId).aggressorId = AGGRESSOR;
+      f.pass((t += 5000));
+      const flee = f.scene.of("fleeToGate");
+      assert.deepStrictEqual([flee.length, flee[0][3]], [1, x], "the flee follows the aligned course");
+      assert.strictEqual(f.svc.getStatus().live.live[0].phase, "gate");
+      f.scene.jumpReady = true;
+      f.pass((t += 5000));
+      f.pass((t += P.gateJumpDespawnMs));
+      const row = rowOf(opened, f.id);
+      assert.deepStrictEqual([row.state, row.system_id], ["ROAMING", x]);
+      const c = f.svc.getStatus().counters;
+      assert.deepStrictEqual([c.preAlign, c.fleeGate, c.gateJump], [1, 1, 1]);
+      f.svc.stop();
+    });
+  });
+
+  test("BTA8: threatEnabled and preAlignEnabled off -> no align at the spawn, a lock does nothing, the first "
+    + "aggression flees as before", () => {
+    withStore(driver, (opened) => {
+      const P = settings({ threatEnabled: false, preAlignEnabled: false });
+      const f = threatened(opened, P, {});
+      let t = f.t;
+      f.scene.alive.get(f.bossId).targeted = true;
+      f.scene.alive.get(f.bossId).nearest = 100;
+      f.pass((t += 5000));
+      f.pass((t += P.fleeRetryMs));
+      assert.deepStrictEqual([f.scene.of("alignToGate").length, f.scene.of("fleeToGate").length], [0, 0]);
+      assert.strictEqual(f.svc.getStatus().live.live[0].phase, "idle");
+      f.scene.alive.get(f.bossId).aggressorId = AGGRESSOR;
+      f.pass((t += 5000));
+      assert.strictEqual(f.scene.of("fleeToGate").length, 1);
+      const c = f.svc.getStatus().counters;
+      assert.deepStrictEqual([c.threat, c.preAlign, c.fleeGate], [0, 0, 1]);
+      f.svc.stop();
+    });
+  });
+
+  test("BTA11: a cloaked pursuer (no nearest pilot from the seam) does not start the RUNNER escape; "
+    + "its lock does", () => {
+    withStore(driver, (opened) => {
+      const P = settings({ preAlignEnabled: false });
+      const f = threatened(opened, P, {});
+      let t = f.t;
+      f.scene.alive.get(f.bossId).nearest = null;
+      f.pass((t += 5000));
+      f.pass((t += P.fleeRetryMs));
+      assert.strictEqual(f.scene.of("fleeToGate").length, 0, "a cloaked pilot is no threat");
+      assert.strictEqual(f.svc.getStatus().counters.threat, 0);
+      f.scene.alive.get(f.bossId).targeted = true;
+      f.pass((t += 5000));
+      assert.strictEqual(f.scene.of("fleeToGate").length, 1, "the lock decloaks and counts");
+      assert.strictEqual(f.svc.getStatus().counters.threat, 1);
+      f.svc.stop();
+    });
+  });
+
+  const A2 = 140000002;
+  const COVER_SYSTEM = 63;
+
+  function addCover(s) {
+    addThreat(s);
+    Object.assign(s, { coverTargets: [AGGRESSOR], jumpReadyIds: new Set() });
+    s.readCoverTargets = (sys, bossId, max) => {
+      s.calls.push(["readCoverTargets", sys, bossId, max]);
+      return { ok: true, targetIds: s.coverTargets.slice(0, max) };
+    };
+    const read = s.readAggression;
+    s.readAggression = (sys, ids) => {
+      const r = read(sys, ids);
+      for (const ship of r.ships) {
+        const a = s.alive.get(ship.entityId);
+        ship.combatTargetId = a && a.combat ? a.combat : null;
+        ship.combatTargetMeters = a && a.combat ? a.combatMeters : null;
+      }
+      return r;
+    };
+    s.jumpAtGate = (sys, id, gateId, o) => {
+      s.calls.push(["jumpAtGate", sys, id, gateId, o]);
+      return s.jumpReadyIds.has(id) ? { ok: true, jumped: true, fx: true }
+        : { ok: true, jumped: false, distanceMeters: 50000 };
+    };
+    return s;
+  }
+
+  function covered(opened, P, targets) {
+    const [id] = seed(opened, [{ systemId: COVER_SYSTEM, archetype: "RUNNER", level: 3 }]);
+    const r = rig(opened, P);
+    addCover(r.scene);
+    r.scene.coverTargets = targets;
+    r.presence.space.set(COVER_SYSTEM, 1);
+    const t = T0 + 10000;
+    r.pass(t);
+    const marks = r.scene.of("mark");
+    const escorts = marks[1][1].slice().sort((a, b) => a - b);
+    assert.ok(escorts.length >= 2 && escorts.length <= 3, String(escorts.length));
+    return { ...r, id, t, bossId: marks[0][1][0], version: marks[0][3], escorts };
+  }
+
+  const escortAttacks = (f) => f.scene.of("orderAttack").filter((c) => f.escorts.includes(c[1]))
+    .map((c) => [c[1], c[2]]);
+
+  function escapeJump(f, P, t0) {
+    let t = t0;
+    f.scene.jumpReadyIds.add(f.bossId);
+    f.pass((t += 5000));
+    assert.strictEqual(f.svc.getStatus().live.live[0].phase, "jumping");
+    f.pass((t += P.gateJumpDespawnMs));
+    return t;
+  }
+
+  test("BTA12: the escape start orders every escort to attack the pilots holding the boss, round robin, "
+    + "once; escortCoverTargets caps the targets; no target yet -> retried every pass", () => {
+    withStore(driver, (opened) => {
+      const P = settings();
+      const f = covered(opened, P, [AGGRESSOR, A2]);
+      let t = f.t;
+      f.scene.alive.get(f.bossId).aggressorId = AGGRESSOR;
+      f.pass((t += 5000));
+      assert.deepStrictEqual(escortAttacks(f), f.escorts.map((id, i) => [id, [AGGRESSOR, A2][i % 2]]));
+      assert.deepStrictEqual(f.scene.of("readCoverTargets"), [["readCoverTargets", COVER_SYSTEM, f.bossId,
+        P.escortCoverTargets]]);
+      assert.strictEqual(f.svc.getStatus().counters.escortCover, f.escorts.length);
+      f.pass((t += 5000));
+      assert.strictEqual(escortAttacks(f).length, f.escorts.length, "the cover is given once");
+      assert.strictEqual(f.scene.of("readCoverTargets").length, 1);
+      f.svc.stop();
+    });
+    withStore(driver, (opened) => {
+      const P = settings({ escortCoverTargets: 1 });
+      const f = covered(opened, P, [AGGRESSOR, A2]);
+      f.scene.alive.get(f.bossId).aggressorId = AGGRESSOR;
+      f.pass(f.t + 5000);
+      assert.deepStrictEqual(escortAttacks(f), f.escorts.map((id) => [id, AGGRESSOR]));
+      assert.strictEqual(f.scene.of("readCoverTargets")[0][3], 1);
+      f.svc.stop();
+    });
+    withStore(driver, (opened) => {
+      const P = settings();
+      const f = covered(opened, P, []);
+      let t = f.t;
+      f.scene.alive.get(f.bossId).aggressorId = AGGRESSOR;
+      f.pass((t += 5000));
+      f.pass((t += 5000));
+      assert.deepStrictEqual([escortAttacks(f).length, f.scene.of("readCoverTargets").length], [0, 2],
+        "no target: pending, read again in the next pass");
+      f.scene.coverTargets = [A2];
+      f.pass((t += 5000));
+      assert.deepStrictEqual(escortAttacks(f), f.escorts.map((id) => [id, A2]));
+      f.pass((t += 5000));
+      assert.strictEqual(f.scene.of("readCoverTargets").length, 3);
+      assert.strictEqual(f.svc.getStatus().counters.escortCover, f.escorts.length);
+      f.svc.stop();
+    });
+  });
+
+  test("BTA13: after the jump of the boss only the boss despawns; a free escort flies to the same gate, jumps and "
+    + "despawns after gateJumpDespawnMs; a fighting escort stays until escortTailMs", () => {
+    withStore(driver, (opened) => {
+      const P = settings();
+      const f = covered(opened, P, [AGGRESSOR]);
+      let t = f.t;
+      f.scene.alive.get(f.bossId).aggressorId = AGGRESSOR;
+      f.pass((t += 5000));
+      const x = f.scene.of("fleeToGate")[0][3];
+      assert.ok(grid().getNeighbors(COVER_SYSTEM).includes(x), String(x));
+      const [engaged, ...free] = f.escorts;
+      Object.assign(f.scene.alive.get(engaged), { combat: AGGRESSOR, combatMeters: 5000 });
+      t = escapeJump(f, P, t);
+      const tj = t;
+      const row = rowOf(opened, f.id);
+      assert.deepStrictEqual([row.state, row.system_id], ["ROAMING", x]);
+      assert.deepStrictEqual(f.scene.of("despawn"), [["despawn", [f.bossId]]]);
+      assert.ok(f.scene.of("forget").every((c) => f.escorts.every((id) => !c[1].includes(id))), "escorts kept");
+      assert.deepStrictEqual([f.svc.getStatus().counters.escortTail, f.svc.getStatus().live.tails], [1, 1]);
+
+      f.pass((t += 5000));
+      const flee = f.scene.of("fleeToGate").filter((c) => f.escorts.includes(c[2]));
+      assert.deepStrictEqual(flee, free.map((id) => ["fleeToGate", COVER_SYSTEM, id, x,
+        { landingMeters: P.gateLandingMeters, jumpRangeMeters: P.gateJumpRangeMeters }]));
+      assert.strictEqual(f.svc.getStatus().counters.escortFlee, free.length);
+      for (const id of free) f.scene.jumpReadyIds.add(id);
+      f.pass((t += 5000));
+      assert.deepStrictEqual(f.scene.of("jumpAtGate").filter((c) => free.includes(c[2])).map((c) => c[3]),
+        free.map(() => GATE_BASE + x), "the gate of the boss");
+      assert.strictEqual(f.svc.getStatus().counters.escortJump, free.length);
+      f.pass((t += P.gateJumpDespawnMs));
+      assert.deepStrictEqual(f.scene.of("despawn").slice(1), free.map((id) => ["despawn", [id]]));
+      assert.ok(f.scene.of("despawn").every((c) => !c[1].includes(engaged)), "the fighting escort stays");
+      f.pass(tj + P.escortTailMs - 1000);
+      assert.strictEqual(f.svc.getStatus().live.tails, 1);
+      f.pass(tj + P.escortTailMs);
+      assert.deepStrictEqual(f.scene.of("despawn").pop(), ["despawn", [engaged]]);
+      assert.ok(f.scene.of("forget").some((c) => c[1].includes(engaged)));
+      assert.strictEqual(f.svc.getStatus().live.tails, 0);
+      f.svc.stop();
+    });
+  });
+
+  test("BTA14: a kill of a tail escort is a NOOP without a write or resync; escortCoverEnabled off -> no cover, "
+    + "the whole group despawns with the boss", () => {
+    withStore(driver, (opened) => {
+      const P = settings();
+      const f = covered(opened, P, [AGGRESSOR]);
+      let t = f.t;
+      f.scene.alive.get(f.bossId).aggressorId = AGGRESSOR;
+      f.pass((t += 5000));
+      t = escapeJump(f, P, t);
+      const before = rowOf(opened, f.id);
+      const resyncs = f.svc.getStatus().counters.resync;
+      const obs = { characterId: 42, victimId: f.escorts[0], wantedId: f.id, version: f.version, role: "escort",
+        systemId: COVER_SYSTEM, atMs: t };
+      assert.deepStrictEqual(f.svc.onNpcKill(obs, t), { ok: true, outcome: "NOOP" });
+      const after = rowOf(opened, f.id);
+      assert.deepStrictEqual([after.escorts_lost, after.version], [before.escorts_lost, before.version]);
+      f.pass((t += 5000));
+      const c = f.svc.getStatus().counters;
+      assert.deepStrictEqual([c.escortTailKilled, c.liveEndFailed, c.killLate, c.resync], [1, 0, 0, resyncs]);
+      f.svc.stop();
+    });
+    withStore(driver, (opened) => {
+      const P = settings({ escortCoverEnabled: false });
+      const f = covered(opened, P, [AGGRESSOR]);
+      let t = f.t;
+      f.scene.alive.get(f.bossId).aggressorId = AGGRESSOR;
+      f.pass((t += 5000));
+      f.pass((t += 5000));
+      assert.deepStrictEqual([f.scene.of("readCoverTargets").length, escortAttacks(f).length], [0, 0]);
+      escapeJump(f, P, t);
+      assert.deepStrictEqual(f.scene.of("despawn").map((c) => c[1].slice().sort((a, b) => a - b)),
+        [[f.bossId, ...f.escorts].sort((a, b) => a - b)]);
+      const c = f.svc.getStatus().counters;
+      assert.deepStrictEqual([c.escortTail, f.svc.getStatus().live.tails], [0, 0]);
+      f.svc.stop();
+    });
+  });
+
+  const P1 = 140000005;
+
+  function addCombat(s) {
+    addCover(s);
+    Object.assign(s, { fleeModes: [], jumpDistance: 50000, anchorGateTo: null, noAnchorIds: new Set() });
+    const read = s.readAggression;
+    s.readAggression = (sys, ids) => {
+      const r = read(sys, ids);
+      for (const ship of r.ships) {
+        const a = s.alive.get(ship.entityId);
+        if (!a) continue;
+        ship.hpPermille = a.hp === undefined ? null : a.hp;
+        ship.scrambled = a.scram === undefined ? null : a.scram;
+        ship.nearestPlayerId = a.nearestId === undefined ? null : a.nearestId;
+      }
+      return r;
+    };
+    const flee = s.fleeToGate;
+    s.fleeToGate = (sys, id, to, o) => {
+      const r = flee(sys, id, to, o);
+      return r.ok === true && s.fleeModes.length > 0 ? { ...r, mode: s.fleeModes.shift() } : r;
+    };
+    s.jumpAtGate = (sys, id, gateId, o) => {
+      s.calls.push(["jumpAtGate", sys, id, gateId, o]);
+      return s.jumpReadyIds.has(id) ? { ok: true, jumped: true, fx: true }
+        : { ok: true, jumped: false, distanceMeters: s.jumpDistance };
+    };
+    const spawnGroup = s.spawnGroup;
+    s.spawnGroup = (spec) => {
+      if (spec.anchor.kind === "entity" && s.noAnchorIds.has(spec.anchor.entityId)) {
+        s.calls.push(["spawnGroup", spec]);
+        return { ok: false, reason: "NO_ANCHOR" };
+      }
+      return { ...spawnGroup(spec), anchorGateTo: s.anchorGateTo };
+    };
+    return s;
+  }
+
+  function spawned(opened, P, row, extra = {}) {
+    const [id] = seed(opened, [row]);
+    const r = rig(opened, P, extra);
+    addCombat(r.scene);
+    if (extra.anchorGateTo !== undefined) r.scene.anchorGateTo = extra.anchorGateTo;
+    r.presence.space.set(row.systemId, 1);
+    const t = T0 + 10000;
+    r.pass(t);
+    const bossId = r.scene.of("mark")[0][1][0];
+    return { ...r, id, t, bossId, boss: r.scene.alive.get(bossId) };
+  }
+
+  const bossFlees = (f) => f.scene.of("fleeToGate").filter((c) => c[2] === f.bossId);
+
+  test("BTA16: a BRAWLER below brawlerFleePermille flees through the gate (latched), escapes to a neighbour; "
+    + "flag off -> it fights on", () => {
+    withStore(driver, (opened) => {
+      const P = defaults({ gateJumpMinGridMs: 0, gateReapproachMeters: 0 });
+      const lines = [];
+      const f = spawned(opened, P, { systemId: 3, archetype: "BRAWLER" }, { logger: { log: (l) => lines.push(l) } });
+      let t = f.t;
+      f.boss.hp = 300;
+      f.pass((t += 5000));
+      assert.strictEqual(bossFlees(f).length, 0, "300 per mille: no flee");
+      f.boss.hp = 200;
+      f.pass((t += 5000));
+      const flee = bossFlees(f);
+      assert.strictEqual(flee.length, 1);
+      const x = flee[0][3];
+      assert.ok(grid().getNeighbors(3).includes(x), String(x));
+      assert.strictEqual(f.svc.getStatus().counters.brawlerFlee, 1);
+      f.boss.hp = 900;
+      f.pass((t += 5000));
+      assert.strictEqual(f.svc.getStatus().live.live[0].phase, "gate", "a shield regen does not stop the escape");
+      f.scene.jumpReadyIds.add(f.bossId);
+      f.pass((t += 5000));
+      assert.strictEqual(f.svc.getStatus().live.live[0].phase, "jumping");
+      f.pass((t += P.gateJumpDespawnMs));
+      const row = rowOf(opened, f.id);
+      assert.deepStrictEqual([row.state, row.system_id], ["ROAMING", x]);
+      const c = f.svc.getStatus().counters;
+      assert.deepStrictEqual([c.escaped, c.brawlerFlee, c.kiterFlee], [1, 1, 0]);
+      assert.ok(lines.some((l) => l.includes(`live escape ${f.id} BRAWLER (hp) 3->${x}`)), lines.join("\n"));
+      f.svc.stop();
+    });
+    withStore(driver, (opened) => {
+      const P = defaults({ brawlerFleeEnabled: false });
+      const f = spawned(opened, P, { systemId: 3, archetype: "BRAWLER" });
+      f.boss.hp = 100;
+      f.pass(f.t + 5000);
+      f.pass(f.t + 10000);
+      assert.deepStrictEqual([bossFlees(f).length, f.svc.getStatus().counters.brawlerFlee], [0, 0]);
+      f.svc.stop();
+    });
+  });
+
+  test("BTA17: a KITER scrambled by a pilot within kiterMinRangeMeters flees; unscrambled or far -> nothing; "
+    + "flag off -> nothing", () => {
+    withStore(driver, (opened) => {
+      const P = defaults({ gateJumpMinGridMs: 0, gateReapproachMeters: 0 });
+      const f = spawned(opened, P, { systemId: 3, archetype: "KITER" });
+      let t = f.t;
+      Object.assign(f.boss, { nearest: 12000, scram: false });
+      f.pass((t += 5000));
+      Object.assign(f.boss, { nearest: 20000, scram: true });
+      f.pass((t += 5000));
+      assert.strictEqual(bossFlees(f).length, 0, "not scrambled or too far");
+      Object.assign(f.boss, { nearest: 12000, scram: true });
+      f.pass((t += 5000));
+      assert.strictEqual(bossFlees(f).length, 1);
+      assert.ok(grid().getNeighbors(3).includes(bossFlees(f)[0][3]));
+      assert.deepStrictEqual([f.svc.getStatus().counters.kiterFlee, f.svc.getStatus().counters.brawlerFlee], [1, 0]);
+      f.svc.stop();
+    });
+    withStore(driver, (opened) => {
+      const P = defaults({ kiterFleeEnabled: false });
+      const f = spawned(opened, P, { systemId: 3, archetype: "KITER" });
+      Object.assign(f.boss, { nearest: 5000, scram: true });
+      f.pass(f.t + 5000);
+      f.pass(f.t + 10000);
+      assert.deepStrictEqual([bossFlees(f).length, f.svc.getStatus().counters.kiterFlee], [0, 0]);
+      f.svc.stop();
+    });
+  });
+
+  test("BTA18: the AMBUSH escort starts after a threat, at the aggressor, then the nearest pilot (NO_ANCHOR), "
+    + "flags off -> after the aggression at the boss", () => {
+    const ambush = { systemId: 63, level: 3, archetype: "AMBUSH" };
+    const lateOf = (f) => f.scene.of("spawnGroup").slice(1).map((c) => c[1].anchor.entityId);
+    withStore(driver, (opened) => {
+      const P = defaults();
+      const f = spawned(opened, P, ambush);
+      Object.assign(f.boss, { nearest: 20000, nearestId: P1 });
+      const threatAt = f.t + 5000;
+      f.pass(threatAt);
+      f.pass(threatAt + P.ambushDelayMs - 1000);
+      assert.deepStrictEqual(lateOf(f), [], "ambushDelayMs not over");
+      f.pass(threatAt + P.ambushDelayMs);
+      assert.deepStrictEqual(lateOf(f), [P1]);
+      const c = f.svc.getStatus().counters;
+      assert.deepStrictEqual([c.threat, c.ambushThreat, c.ambushAtAggressor, c.ambush], [1, 1, 1, 1]);
+      f.svc.stop();
+    });
+    withStore(driver, (opened) => {
+      const P = defaults();
+      const f = spawned(opened, P, ambush);
+      Object.assign(f.boss, { aggressorId: AGGRESSOR, nearestId: P1 });
+      f.pass(f.t + 5000);
+      f.pass(f.t + 5000 + P.ambushDelayMs);
+      assert.deepStrictEqual(lateOf(f), [AGGRESSOR]);
+      const c = f.svc.getStatus().counters;
+      assert.deepStrictEqual([c.ambushThreat, c.ambushAtAggressor], [0, 1]);
+      f.svc.stop();
+    });
+    withStore(driver, (opened) => {
+      const P = defaults();
+      const f = spawned(opened, P, ambush);
+      f.scene.noAnchorIds.add(AGGRESSOR);
+      Object.assign(f.boss, { aggressorId: AGGRESSOR, nearestId: P1 });
+      f.pass(f.t + 5000);
+      f.pass(f.t + 5000 + P.ambushDelayMs);
+      assert.deepStrictEqual(lateOf(f), [AGGRESSOR, P1], "NO_ANCHOR -> the next candidate");
+      f.pass(f.t + 10000 + P.ambushDelayMs);
+      assert.strictEqual(lateOf(f).length, 2, "once per group");
+      f.svc.stop();
+    });
+    withStore(driver, (opened) => {
+      const P = defaults({ ambushThreatEnabled: false, ambushAtAggressor: false });
+      const f = spawned(opened, P, ambush);
+      Object.assign(f.boss, { nearest: 20000, nearestId: P1 });
+      let t = f.t;
+      f.pass((t += 5000));
+      f.pass((t += P.ambushDelayMs));
+      assert.deepStrictEqual(lateOf(f), [], "a threat alone starts nothing");
+      f.boss.aggressorId = AGGRESSOR;
+      f.pass((t += 5000));
+      const aggrAt = t;
+      f.pass(aggrAt + P.ambushDelayMs);
+      assert.deepStrictEqual(lateOf(f), [f.bossId]);
+      const c = f.svc.getStatus().counters;
+      assert.deepStrictEqual([c.threat, c.ambushThreat, c.ambushAtAggressor], [0, 0, 0]);
+      f.svc.stop();
+    });
+  });
+
+  test("BTA19: the escape avoids the spawn gate (fallback when it is the only neighbour), the jump waits "
+    + "gateJumpMinGridMs, a flee warp landing short of the jump range flies at the gate at once; flags off -> "
+    + "as before", () => {
+    const corner = { systemId: 1, archetype: "RUNNER" };
+    const aggress = (f, t) => {
+      f.boss.aggressorId = AGGRESSOR;
+      f.pass(t);
+    };
+    withStore(driver, (opened) => {
+      assert.deepStrictEqual(grid().getNeighbors(1).sort((a, b) => a - b), [2, 31]);
+      const f = spawned(opened, defaults({ gateJumpMinGridMs: 0 }), corner, { anchorGateTo: 31 });
+      aggress(f, f.t + 5000);
+      assert.strictEqual(bossFlees(f)[0][3], 2, "not back through the spawn gate");
+      assert.strictEqual(f.svc.getStatus().counters.escapeAvoidFallback, 0);
+      f.svc.stop();
+    });
+    withStore(driver, (opened) => {
+      seed(opened, [{ systemId: 2 }]);
+      const f = spawned(opened, defaults({ gateJumpMinGridMs: 0 }), corner, { anchorGateTo: 31 });
+      aggress(f, f.t + 5000);
+      assert.strictEqual(bossFlees(f)[0][3], 31, "the only free neighbour");
+      assert.ok(f.svc.getStatus().counters.escapeAvoidFallback >= 1);
+      f.svc.stop();
+    });
+    withStore(driver, (opened) => {
+      const P = defaults({ gateReapproachMeters: 0 });
+      const f = spawned(opened, P, corner);
+      f.scene.jumpReadyIds.add(f.bossId);
+      aggress(f, f.t + 5000);
+      f.pass(f.t + 10000);
+      const jumps = () => f.scene.of("jumpAtGate").filter((c) => c[2] === f.bossId).length;
+      assert.deepStrictEqual([jumps(), f.svc.getStatus().counters.gateJumpHeld], [0, 1], "held once");
+      f.pass(f.t + P.gateJumpMinGridMs);
+      assert.deepStrictEqual([jumps(), f.svc.getStatus().live.live[0].phase], [1, "jumping"]);
+      f.svc.stop();
+    });
+    withStore(driver, (opened) => {
+      const P = defaults({ gateJumpMinGridMs: 0 });
+      const f = spawned(opened, P, corner);
+      f.scene.jumpDistance = 4000;
+      f.scene.fleeModes.push("warp", "approach");
+      f.boss.inWarp = true;
+      aggress(f, f.t + 5000);
+      assert.strictEqual(bossFlees(f).length, 1);
+      f.boss.inWarp = false;
+      f.pass(f.t + 10000);
+      assert.deepStrictEqual([bossFlees(f).length, f.svc.getStatus().counters.gateReapproach], [2, 1],
+        "out of the warp: at the gate at once");
+      f.pass(f.t + 15000);
+      assert.strictEqual(bossFlees(f).length, 2, "approach: no third order");
+      f.svc.stop();
+    });
+    withStore(driver, (opened) => {
+      const P = settings({ escapeAvoidSpawnGate: false });
+      const f = spawned(opened, P, corner, { anchorGateTo: 31 });
+      f.scene.jumpDistance = 4000;
+      aggress(f, f.t + 5000);
+      f.pass(f.t + 10000);
+      assert.strictEqual(bossFlees(f).length, 1, "no re-approach");
+      f.scene.jumpReadyIds.add(f.bossId);
+      f.pass(f.t + 15000);
+      assert.strictEqual(f.svc.getStatus().live.live[0].phase, "jumping", "no min grid time");
+      f.pass(f.t + 15000 + P.gateJumpDespawnMs);
+      const c = f.svc.getStatus().counters;
+      assert.deepStrictEqual([rowOf(opened, f.id).state, c.escaped, c.gateJumpHeld, c.gateReapproach,
+        c.escapeAvoidFallback], ["ROAMING", 1, 0, 0, 0]);
+      f.svc.stop();
+    });
+  });
+
+  test("BTA20: formatLiveStatusLine exact text; the service logs it every liveStatusLogMs, skips an idle repeat, "
+    + "0 = off", () => {
+    const status = { groups: 2, tails: 1, live: [
+      { wantedId: "bnt:2:1", systemId: 7, archetype: "RUNNER", phase: "gate" },
+      { wantedId: "bnt:1:1", systemId: 3, archetype: "KITER", phase: "idle" }] };
+    const counters = { live: 5, escaped: 2, killed: 1, fleeGate: 3, gateJump: 2, kiterFlee: 1, ambushAtAggressor: 9 };
+    assert.strictEqual(formatLiveStatusLine(status, counters), "live status groups=2 tails=1 phases=gate:1,idle:1 "
+      + "archetypes=KITER:1,RUNNER:1 live=5 escaped=2 killed=1 despawned=0 lostScene=0 spawnFailed=0 fleeGate=3 "
+      + "fleeRetry=0 fleeNoGate=0 fleeApproach=0 gateJump=2 gateReapproach=0 gateJumpHeld=0 brawlerFlee=0 "
+      + "kiterFlee=1 ambush=0 ambushThreat=0 escortTail=0 lostToNpc=0 list=bnt:2:1:RUNNER:gate@7,bnt:1:1:KITER:idle@3");
+    const idle = "live status groups=0 tails=0 phases=- archetypes=- "
+      + LIVE_STATUS_COUNTERS.map((n) => `${n}=0`).join(" ");
+    assert.strictEqual(formatLiveStatusLine({ groups: 0, tails: 0, live: [] }, {}), idle);
+
+    withStore(driver, (opened) => {
+      const P = defaults({ liveStatusLogMs: 60000 });
+      const lines = [];
+      const r = rig(opened, P, { logger: { log: (l) => lines.push(l) } });
+      const statusLines = () => lines.filter((l) => l.startsWith("bounty: live status "));
+      const t = T0 + 5000;
+      r.pass(t);
+      r.pass(t + P.liveStatusLogMs - 1000);
+      assert.strictEqual(statusLines().length, 0, "not before liveStatusLogMs");
+      r.pass(t + P.liveStatusLogMs);
+      assert.deepStrictEqual(statusLines(), [`bounty: ${idle}`]);
+      r.pass(t + 2 * P.liveStatusLogMs);
+      assert.strictEqual(statusLines().length, 1, "idle and unchanged: skipped");
+      r.svc.stop();
+    });
+    withStore(driver, (opened) => {
+      const lines = [];
+      const r = rig(opened, defaults({ liveStatusLogMs: 0 }), { logger: { log: (l) => lines.push(l) } });
+      for (let i = 1; i <= 4; i += 1) r.pass(T0 + i * 400000);
+      assert.strictEqual(lines.filter((l) => l.includes("live status")).length, 0);
+      r.svc.stop();
+    });
+  });
 };
+
+module.exports.harness = { settings, seed, rowOf, rig, loadDriver, withStore, T0, AGGRESSOR };

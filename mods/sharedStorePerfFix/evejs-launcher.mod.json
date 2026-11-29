@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "sharedStorePerfFix",
   "displayName": "Shared Store Performance Fix",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Saving the structures table got slower with the square of the structure count (about 3 minutes for 819 structures), so the server lost its database lease at startup. After each game database open this mod stores one SQLite planner statistic that makes the save linear (about 4 s for 819). It also skips sovereignty mirror saves that change nothing, which the startup sovereignty repair otherwise repeats hundreds of times. It changes no data and no schema. Workaround for EveJS bugs; it removes its statistic by itself once EveJS fixes the query plan.",
   "kind": "loader",
   "supportedBackends": [

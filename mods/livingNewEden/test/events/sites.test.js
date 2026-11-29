@@ -357,4 +357,26 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual(h.world.calls.create, ["lne:ev1:0", "lne:ev2:0", "lne:ev2:0"]);
     assert.deepStrictEqual(h.world.calls.purge, [idA]);
   }));
+
+  needsDriver("B6 facade: running and unavailable facades expose the same methods; countLive returns "
+    + "{ ok, count } from the live facade and the refusal from the stub", () => withStore(driver, (store) => {
+    const world = fakeWorld();
+    const config = configOf();
+    const clock = { t: T0, now() { return this.t; } };
+    const started = startSites({ config, persistence: { ok: true, store }, clock, adapter: world.adapter,
+      setTimer: () => ({ cancel() {}, hasRef: () => false }), logger: { log() {} } });
+    assert.ok(started.ok, JSON.stringify(started));
+    const facade = started.sites;
+    try {
+      const stub = unavailableSites("SITES_DISABLED");
+      assert.deepStrictEqual(Object.keys(facade).sort(), Object.keys(stub).sort());
+      assert.deepStrictEqual(facade.countLive(), { ok: true, count: 0 });
+      const r = store.transaction("test", (db) => facade.createSiteInTx(db, req("ev1", 0, SYS[0])));
+      assert.ok(r.ok && r.value.ok, JSON.stringify(r));
+      assert.deepStrictEqual(facade.countLive(), { ok: true, count: 1 });
+      assert.deepStrictEqual(stub.countLive(), { ok: false, reason: "SITES_DISABLED" });
+    } finally {
+      facade.stop();
+    }
+  }));
 };

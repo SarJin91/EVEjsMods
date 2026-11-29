@@ -40,6 +40,7 @@ function createSalvageHook(input) {
   const target = input && input.salvagerRuntime;
   const deps = (input && input.deps) || {};
   const wing = input && input.wing;
+  const credit = input && isObj(input.credit) && typeof input.credit.wrap === "function" ? input.credit : null;
   const counters = Object.fromEntries(COUNTER_NAMES.map((name) => [name, 0]));
   const originals = new Map();
   const wrappers = new Map();
@@ -117,7 +118,7 @@ function createSalvageHook(input) {
     const out = base.call(self, {
       ...args,
       callbacks: {
-        ...cb,
+        ...(credit ? credit.wrap(cb) : cb),
         resolveCharacterID: () => owner.ownerCharacterId,
         getEntityRuntimeShipItem: () => call("getEntityRuntimeShipItem"),
         getEntityRuntimeFittedItems: () => call("getEntityRuntimeFittedItems") || [],
@@ -261,7 +262,7 @@ function wrapBoundaryExports(exportsObject, getHook) {
 
 function installSalvageHook(salvagerRuntimeExports, input) {
   const hook = createSalvageHook({ salvagerRuntime: salvagerRuntimeExports, deps: input && input.deps,
-    wing: input && input.wing });
+    wing: input && input.wing, credit: input && input.credit });
   const out = hook.install();
   return out.ok ? { ...out, hook } : out;
 }
@@ -287,7 +288,7 @@ function installSalvageHookFromGame(gameAdapter, input) {
   const deps = {
     buildRuntimeShipItemFromEntity: (...args) => game.entityDogmaView.buildRuntimeShipItemFromEntity(...args),
   };
-  return installSalvageHook(game.salvagerRuntime, { wing: input && input.wing, deps });
+  return installSalvageHook(game.salvagerRuntime, { wing: input && input.wing, deps, credit: input && input.credit });
 }
 
 module.exports = {

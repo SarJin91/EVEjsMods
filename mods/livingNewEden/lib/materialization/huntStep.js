@@ -18,6 +18,7 @@ const { ONE_AU_M } = require("../fleets/data/travelProfiles");
 const { NO_CAPITAL_RULES } = require("./capitalRules");
 const { createSpawnBackoff, failureReasonOf } = require("./spawnBackoff");
 const { sceneRefusalOf, isSceneRefusal } = require("./sceneBudget");
+const { assignHuntTargets, CLS_NPC } = require("../npcHostility/assign");
 
 const SCENE_SOURCE = "npcSpawn";
 
@@ -43,7 +44,8 @@ const COUNTER_NAMES = Object.freeze(["started", "refusedBudget", "refusedStandin
   "detachmentOversize",
   "escalationHeatReads", "escalationHeated", "escalationReadFailed", "detachmentMatched",
   "officerSpawned", "officerRefused",
-  "refusedBackoff"]);
+  "refusedBackoff",
+  "npcHostilitySynced", "npcHostilityAssigned", "npcHostilityFailed"]);
 const { QUIET_REASONS: OFFICER_QUIET } = require("../officers/schema");
 
 const WORK_CLASS_NEW = "OPERATIONAL";
@@ -66,6 +68,8 @@ const MAX_DETAIL = 120;
 const MINUTE_MS = 60000;
 const LOG_LINES_PER_MIN = 10;
 const MS_DECIMALS = 1000;
+const HOSTILITY_READY = "ready";
+const HOSTILITY_OWNER_PREFIX = "hunt:";
 
 class StepError extends Error {
   constructor(reason, detail) {
@@ -128,6 +132,8 @@ function createHuntStep(deps) {
     : createSpawnBackoff(null);
   const getLneGroups = typeof deps.getLneGroups === "function" ? deps.getLneGroups : null;
   const isFactionEnemy = typeof deps.isFactionEnemy === "function" ? deps.isFactionEnemy : null;
+  const getNpcHostility = typeof deps.getNpcHostility === "function" ? deps.getNpcHostility : () => null;
+  const hostilityFlag = S.npcHostilityEnabled === true;
   const lneOn = S.lneRetaliationEnabled === true && getLneGroups !== null && isFactionEnemy !== null;
   const lneArmMax = Number.isSafeInteger(S.lneArmMaxPerPass) ? S.lneArmMaxPerPass : 0;
   const attackLockOn = deps.attackLockOn === true;
@@ -169,7 +175,7 @@ function createHuntStep(deps) {
 
   function newPass(at) {
     return { at, standing: new Map(), reads: 0, players: new Map(), routes: new Map(), lneShips: null,
-      warned: 0, lneFaction: null, arms: 0, heat: new Map() };
+      warned: 0, lneFaction: null, arms: 0, heat: new Map(), hostility: undefined };
   }
 
   function bump(name, n = 1) {
@@ -325,8 +331,110 @@ function createHuntStep(deps) {
     bump("lossFailed", r.failed);
   }
 
+  const ownerKeyOf = (e) => `${HOSTILITY_OWNER_PREFIX}${e.huntId}`;
+
+  function noteHostilityFailure(e, what, r, now) {
+    if (r && r.reason === "SCENE_NOT_LOADED") return;
+    bump("npcHostilityFailed");
+    logLimited(now, `playerHunt: ${e.huntId} npcHostility ${what} refused - `
+      + `${(r && (r.detail || r.reason)) || "no result"}`);
+  }
+
+  function readyHostility() {
+    if (!hostilityFlag) return null;
+    if (pass.hostility !== undefined) return pass.hostility;
+    const h = safeCall(getNpcHostility);
+    const status = h && typeof h.getStatus === "function" ? safeCall(() => h.getStatus()) : null;
+    pass.hostility = status && status.state === HOSTILITY_READY && typeof h.scan === "function"
+      && typeof h.sync === "function" ? h : null;
+    return pass.hostility;
+  }
+
+  function releaseHostilityOf(e) {
+    e.npcShips = null;
+    if (!hostilityFlag || e.hostilitySynced !== true) return;
+    e.hostilitySynced = false;
+    const h = safeCall(getNpcHostility);
+    if (!h || typeof h.releaseOwner !== "function") return;
+    let r;
+    try {
+      r = h.releaseOwner(ownerKeyOf(e));
+    } catch (err) {
+      r = { ok: false, reason: "RELEASE_THREW", detail: messageOf(err) };
+    }
+    if (!r || r.ok !== true) noteHostilityFailure(e, "release", r, clock.now());
+  }
+
+  function scanHostiles(e, hostility, ownAlive, now) {
+    const lead = ownAlive[0];
+    const out = { hostility, npcAttackerOf: new Map(), npcHostiles: [], ledgerNpc: new Set() };
+    let r;
+    try {
+      r = hostility.scan({ systemId: e.systemId, selfFactionId: e.factionId, center: lead.position,
+        rangeMeters: S.gridRadiusMeters, probeEntityId: lead.entityId, excludeIds: idsOf(e) });
+    } catch (err) {
+      r = { ok: false, reason: "SCAN_THREW", detail: messageOf(err) };
+    }
+    if (!r || r.ok !== true || !Array.isArray(r.hostiles)) {
+      noteHostilityFailure(e, "scan", r, now);
+      return out;
+    }
+    for (const h of r.hostiles) {
+      if (Number.isSafeInteger(h.attackingId) && h.attackingId > 0) {
+        if (!out.npcAttackerOf.has(h.attackingId)) out.npcAttackerOf.set(h.attackingId, h.entityId);
+        out.ledgerNpc.add(h.entityId);
+      } else out.npcHostiles.push(h.entityId);
+    }
+    return out;
+  }
+
+  function syncHostility(e, d, facts, now) {
+    const hf = e.hostilityFacts;
+    const alive = facts.ownAlive.map((s) => s.entityId);
+    const moving = d.actions.some((a) => a.type === "warp" || a.type === "search");
+    let assigned = new Map();
+    if (!moving) {
+      const attack = d.actions.find((a) => a.type === "attack");
+      const npcIds = facts.npcIds || new Set();
+      const playerTargets = (attack ? attack.targets : facts.hostilesOnGrid).filter((id) => !npcIds.has(id));
+      assigned = assignHuntTargets({ shipIds: alive, playerTargets, legacyAggressorOf: e.aggressorOf,
+        npcAttackerOf: hf.npcAttackerOf, npcHostiles: hf.npcHostiles, mode: S.npcHostilityMode,
+        keepShare: S.npcQuarryKeepShare });
+    }
+    const npcShips = new Set();
+    const attackers = alive.map((id) => {
+      const a = assigned.get(id);
+      if (!a || a.cls !== CLS_NPC || !(a.targetId > 0)) return { entityId: id, targetId: 0 };
+      npcShips.add(id);
+      return { entityId: id, targetId: a.targetId };
+    });
+    e.hostilitySynced = true;
+    e.npcShips = null;
+    let r;
+    try {
+      r = hf.hostility.sync({ ownerKey: ownerKeyOf(e), systemId: e.systemId, factionId: e.factionId,
+        profileFlag: true, replaceOrders: true, counterPriority: "attackerFirst", attackers });
+    } catch (err) {
+      r = { ok: false, reason: "SYNC_THREW", detail: messageOf(err) };
+    }
+    if (!r || r.ok !== true) {
+      noteHostilityFailure(e, "sync", r, now);
+      return;
+    }
+    for (const x of Array.isArray(r.refused) ? r.refused : []) if (x) npcShips.delete(x.entityId);
+    bump("npcHostilitySynced");
+    bump("npcHostilityAssigned", npcShips.size);
+    for (const id of npcShips) e.targetOf.delete(id);
+    e.npcShips = npcShips.size > 0 ? npcShips : null;
+  }
+
+  function releaseHostility() {
+    for (const e of entries.values()) releaseHostilityOf(e);
+  }
+
   function despawnAndRelease(e) {
     if (e.despawned) return;
+    releaseHostilityOf(e);
     despawnAll(e.systemId, idsOf(e));
     budget.release(e.reservationId);
     e.despawned = true;
@@ -489,6 +597,10 @@ function createHuntStep(deps) {
     }
     if (npc) {
       for (const [id, a] of npc) {
+        if (a.onGrid === true && !out.includes(id)) {
+          out.push(id);
+          continue;
+        }
         if (a.inWarp === true || !a.position || out.includes(id)) continue;
         if (own.some((s) => !s.inWarp && distanceSq(s.position, a.position) <= gridSq)) out.push(id);
       }
@@ -508,6 +620,7 @@ function createHuntStep(deps) {
 
   function isNpcAggressorOf(e, a) {
     if (S.npcAggressorsEnabled !== true || a.aggressorKind !== "npc") return false;
+    if (readyHostility() !== null) return false;
     const factionId = a.aggressorFactionId;
     if (!Number.isSafeInteger(factionId) || factionId <= 0 || factionId === e.factionId) return false;
     return !lneShipsOfPass().has(a.aggressorId);
@@ -583,9 +696,11 @@ function createHuntStep(deps) {
   }
 
   function factsOf(e, now, seam, presence) {
+    e.hostilityFacts = null;
     const players = playersOf(e.systemId, seam);
     if (!players || players.ok !== true) {
       if (players && players.reason === "SCENE_NOT_LOADED") {
+        if (e.hostilitySynced === true) releaseHostilityOf(e);
         return { now, sceneLoaded: false, quarry: { state: "absent", ship: null }, ownAlive: [], hostilesOnGrid: [] };
       }
       bump("readFailed");
@@ -601,6 +716,13 @@ function createHuntStep(deps) {
     e.aggressorOf.clear();
     const npc = new Map();
     const lneIds = new Set();
+    const hostility = hostilityFlag && ownAlive.length > 0 && players.ships.length > 0 ? readyHostility() : null;
+    if (hostility === null && e.hostilitySynced === true) releaseHostilityOf(e);
+    if (hostility !== null) {
+      e.hostilityFacts = scanHostiles(e, hostility, ownAlive, now);
+      for (const id of e.hostilityFacts.ledgerNpc) npc.set(id, { position: null, inWarp: false, onGrid: true });
+    }
+    const ledgerNpc = e.hostilityFacts ? e.hostilityFacts.ledgerNpc : null;
     if (ownAlive.length > 0) {
       const ag = seam.readAggressors(e.systemId, ownAlive.map((s) => s.entityId));
       if (ag && ag.ok === true) {
@@ -609,6 +731,8 @@ function createHuntStep(deps) {
           if (playerIds.has(a.aggressorId)) {
             e.aggressors.add(a.aggressorId);
             e.aggressorOf.set(a.entityId, a.aggressorId);
+          } else if (ledgerNpc !== null && ledgerNpc.has(a.aggressorId)) {
+            continue;
           } else if (isLneEnemyAggressorOf(e, a)) {
             npc.set(a.aggressorId, { position: a.aggressorPosition || null, inWarp: a.aggressorInWarp === true });
             lneIds.add(a.aggressorId);
@@ -629,6 +753,7 @@ function createHuntStep(deps) {
       const kept = new Set(facts.hostilesOnGrid);
       for (const id of lneIds) if (!kept.has(id)) npc.delete(id);
     }
+    if (e.hostilityFacts) facts.npcIds = new Set(npc.keys());
     e.npcNow = npc.size === 0 ? null : new Set(facts.hostilesOnGrid.filter((id) => npc.has(id)));
     if (e.npcNow) for (const id of e.npcNow) {
       const lne = lneIds.has(id);
@@ -989,11 +1114,19 @@ function createHuntStep(deps) {
     return current.has(now) ? now : targets[i % targets.length];
   }
 
-  function orderTargets(e, alive, targets, seam, now, limit) {
+  function orderTargets(e, alive, all, seam, now, limit) {
+    const ledgerNpc = e.hostilityFacts ? e.hostilityFacts.ledgerNpc : null;
+    const targets = ledgerNpc && ledgerNpc.size > 0 ? all.filter((id) => !ledgerNpc.has(id)) : all;
+    const skip = e.npcShips instanceof Set ? e.npcShips : null;
     const current = new Set(targets);
     let used = 0;
     for (let i = 0; i < alive.length; i += 1) {
       const ship = alive[i];
+      if (skip !== null && skip.has(ship)) {
+        e.targetOf.delete(ship);
+        continue;
+      }
+      if (targets.length === 0) continue;
       const target = desiredTarget(e, ship, i, targets, current);
       if (e.targetOf.get(ship) === target) continue;
       if (used >= limit) break;
@@ -1154,6 +1287,7 @@ function createHuntStep(deps) {
         else endHunt(e, d.end.reason, now, out);
         continue;
       }
+      if (e.hostilityFacts) syncHostility(e, d, facts, now);
       const n = applyDecision(e, d, facts, seam, now, retargetsLeft);
       used += n;
       retargetsLeft -= n;
@@ -1887,7 +2021,8 @@ function createHuntStep(deps) {
     return out;
   }
 
-  return Object.freeze({ stepPending, stepHunts, stepNewHunts, step, getStatus, addLiveLosses, relationGroups });
+  return Object.freeze({ stepPending, stepHunts, stepNewHunts, step, getStatus, addLiveLosses, relationGroups,
+    releaseHostility });
 }
 
 module.exports = { createHuntStep, COUNTER_NAMES };
