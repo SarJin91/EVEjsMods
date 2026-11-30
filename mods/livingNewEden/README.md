@@ -131,6 +131,7 @@ Run with the server stopped, from the EveJS folder:
 
 More documentation:
 
+- `docs/guide.html`: tutorial, recommended settings, FAQ and every setting with its env name (open in a browser; rebuild with `node mods/livingNewEden/tools/buildGuide.js`). Online: https://sarjin91.github.io/EVEjsMods/mods/livingNewEden/docs/guide.html
 - `docs/player-guide.md`: what a player sees in the world.
 - `docs/operator-runbook.md`: start, switches, backups, restart guard, alerts, status page.
 - `docs/evejs-update.md`: checklist for an EveJS update.

@@ -48,6 +48,7 @@ const TEST_FILES = [
   "./fleets/operationTypes.test.js",
   "./docs/readme.test.js",
   "./docs/credits.test.js",
+  "./docs/guide.test.js",
   "./adapter/adapter.test.js",
   "./adapter/projection.test.js",
   "./adapter/siteProjection.test.js",
