@@ -3,6 +3,7 @@
 const { createRng } = require("../util/rng");
 const { CORP_STATES, WAR_STATES, warIdOf } = require("./schema");
 const { COMPETITOR_WEIGHT } = require("./data/skirmish");
+const { scaledThreshold } = require("../rhythm/curve");
 
 const PERMILLE = 1000;
 const living = (state) => state === CORP_STATES.ACTIVE || state === CORP_STATES.STRUGGLING;
@@ -58,13 +59,16 @@ function pickWeighted(items, weightOf, rng) {
 }
 
 function planDeclaration(input) {
-  const { corp, regionOf, candidates, belligerents, openWars, hunting, seed, S } = input;
+  const { corp, regionOf, candidates, belligerents, openWars, hunting, seed, S, rhythmPermille } = input;
   const W = S.wars;
   if (!(corp.isk >= W.declareMinIsk + W.declareCostIsk)) return { ok: false, reason: "POOR" };
   if (belligerents.has(corp.corp_id)) return { ok: false, reason: "AT_WAR" };
   if (openWars >= W.maxOpenWars) return { ok: false, reason: "LIMIT" };
   const rng = createRng(seed);
-  if (rng.nextInt(1, PERMILLE) > W.declareChancePermille) return { ok: false, reason: "ROLL" };
+  const p = typeof rhythmPermille === "function" ? rhythmPermille(corp.corp_id) : null;
+  if (rng.nextInt(1, PERMILLE) > scaledThreshold(W.declareChancePermille, p, S.rhythmWeightPermille)) {
+    return { ok: false, reason: "ROLL" };
+  }
   const region = regionOf(corp.home_system_id);
   if (region === null || region === undefined) return { ok: false, reason: "NO_REGION" };
   const free = (c) => c.corp_id !== corp.corp_id && living(c.state) && !belligerents.has(c.corp_id)

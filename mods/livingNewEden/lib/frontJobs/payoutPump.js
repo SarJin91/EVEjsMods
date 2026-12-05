@@ -43,6 +43,7 @@ function createPayoutPump(deps) {
   const adapter = deps.adapter || null;
   const getGovernor = typeof deps.getGovernor === "function" ? deps.getGovernor : () => null;
   const log = typeof deps.log === "function" ? deps.log : () => {};
+  const onPaid = typeof deps.onPaid === "function" ? deps.onPaid : null;
   const { labels: L, invalid: labelsInvalid } = labelsOf(deps.labels);
   if (labelsInvalid) {
     try {
@@ -257,6 +258,13 @@ function createPayoutPump(deps) {
       if (m.state === ROW.PAID) {
         summary.paid += 1;
         bump("payoutsPaid");
+        if (onPaid) {
+          try {
+            onPaid(row, now);
+          } catch (_err) {
+            bump("helpEmitFailed");
+          }
+        }
       } else if (m.state === ROW.FAILED) {
         summary.failed += 1;
         bump("payoutsFailed");

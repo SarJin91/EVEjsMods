@@ -13,7 +13,7 @@ const MINE_RANGE_GRACE_M = 1;
 const SALVAGE_REFUSAL = Object.freeze(["NO_SNAPSHOT", "NO_TARGET", "RANGE", "NO_HOST", "CARGO", "ERROR"]);
 const SALVAGE_DONE_REFUSAL = Object.freeze(["NO_TARGET", "CARGO"]);
 const DRONE_COUNTER_NAMES = Object.freeze([
-  "drone.launch.refused.LIMIT", "drone.recall.instant", "drone.cycle.deferred", "drone.lost", "drone.abandoned",
+  "drone.launch.refused.LIMIT", "drone.recall.instant", "drone.recall.warp", "drone.cycle.deferred", "drone.lost", "drone.abandoned",
   ...DRONE_MODE.map((mode) => `drone.mode.${mode}`), "drone.error",
   "drone.repair.cycle", ...CYCLE_REASON.map((reason) => `drone.repair.refused.${reason}`),
   "drone.stranded", "drone.reclaim.skipped.lost", "drone.reclaim.skipped.disabled",
@@ -676,8 +676,26 @@ function createDroneSidecar(deps) {
   }
 
   function beforeEnd(rt, reason, ctx = {}) {
+    if (reason === "SCENE_GONE") return;
+    recallNow(rt, ctx, "drone.recall.instant");
+  }
+
+  function pause(rt, _reason, ctx = {}) {
+    recallNow(rt, ctx || {}, "drone.recall.warp");
     const d = rt && rt.drones;
-    if (!d || d.out.size === 0 || reason === "SCENE_GONE") return;
+    if (!d || d.out.size === 0) return;
+    const p = priv.get(rt) || null;
+    for (const id of [...d.out.keys()]) {
+      d.out.delete(id);
+      if (p) note(p.owner, -1);
+      count("drone.abandoned");
+    }
+    settle(d);
+  }
+
+  function recallNow(rt, ctx, counter) {
+    const d = rt && rt.drones;
+    if (!d || d.out.size === 0) return;
     const p = priv.get(rt) || null;
     const record = ctx.record || null;
     const ship = p ? p.shipItemId : toInt(record && record.shipItemId, 0);
@@ -689,7 +707,7 @@ function createDroneSidecar(deps) {
       else removeOut(d, p, id, "drone.lost");
     }
     if (drones.length > 0) {
-      count("drone.recall.instant");
+      count(counter);
       if (!recallInto(d, p, scene, ship, drones) && drones.length > 1) {
         for (const drone of drones) recallInto(d, p, scene, ship, [drone]);
       }
@@ -827,12 +845,8 @@ function createDroneSidecar(deps) {
       ...(fromJournal && fromJournal.counters ? fromJournal.counters : {}) }, pilots: perPilot.size };
   }
 
-  function warpBlocker(rt) {
-    return rt && rt.drones && rt.drones.out instanceof Map && rt.drones.out.size > 0 ? "DRONES" : null;
-  }
-
-  return { name: "drones", step, suspend, beforeEnd, dispose, view, stats, hasCombatDrones, setMode, clearAll, flush,
-    reclaimBoot, hasSalvageDrones, salvageProgress, warpBlocker };
+  return { name: "drones", step, suspend, pause, beforeEnd, dispose, view, stats, hasCombatDrones, setMode, clearAll,
+    flush, reclaimBoot, hasSalvageDrones, salvageProgress };
 }
 
 module.exports = { DRONE_MODE, DRONE_PHASE, DRONE_COUNTER_NAMES, SCOOP_DISTANCE_M, SALVAGE_REFUSAL, createDroneSidecar,

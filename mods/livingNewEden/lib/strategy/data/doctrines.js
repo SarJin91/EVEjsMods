@@ -1,6 +1,6 @@
 "use strict";
 
-const DOCTRINES_VERSION = 25;
+const DOCTRINES_VERSION = 27;
 
 const OWN_SPACE_SEC_CLASSES = Object.freeze(["highsec", "lowsec"]);
 const OWN_SPACE_SOVEREIGNTY = Object.freeze(["self", "any", "friendly"]);
@@ -340,6 +340,53 @@ const DOCTRINES_V1 = Object.freeze([
     fieldsDefense: false,
     origin: "Drifters invader doctrine - the fields of "
       + "deathless-invader-v1 (recon + invasion, reach 3, no stations, no build, no capture), no battleships; hypothesis",
+  }),
+  Object.freeze({
+    doctrineId: "alliance-territorial-v1",
+    kind: "alliance",
+    canOccupy: true,
+    expandsBeyondTheatre: true,
+    operationTypes: Object.freeze(["invasion", "patrol", "defense", "reinforce", "recon", "counter"]),
+    reachJumps: 6,
+    templates: Object.freeze({
+      invasion: Object.freeze([t("cruiser", 6), t("battlecruiser", 2), t("destroyer", 2), t("battleship", 1)]),
+      patrol: Object.freeze([t("frigate", 3), t("destroyer", 2)]),
+      scout: Object.freeze([t("frigate", 1)]),
+      garrison: Object.freeze([t("cruiser", 3), t("battlecruiser", 1)]),
+    }),
+    captureTargets: Object.freeze(["free", "hostile", "home"]),
+    targetSecClasses: Object.freeze(["nullsec"]),
+    borderTargets: false,
+    borderCaptures: false,
+    ownSpace: null,
+    buildsStations: false,
+    capturesStations: false,
+    origin: "population alliance territorial doctrine; combat hulls only (frigate to battleship); hypothesis",
+  }),
+  Object.freeze({
+    doctrineId: "alliance-territorial-v2",
+    kind: "alliance",
+    canOccupy: true,
+    expandsBeyondTheatre: true,
+    operationTypes: Object.freeze(["invasion", "patrol", "defense", "reinforce", "recon", "counter", "logistics"]),
+    reachJumps: 6,
+    templates: Object.freeze({
+      invasion: Object.freeze([t("cruiser", 6), t("battlecruiser", 2), t("destroyer", 2), t("battleship", 1)]),
+      patrol: Object.freeze([t("frigate", 3), t("destroyer", 2)]),
+      scout: Object.freeze([t("frigate", 1)]),
+      garrison: Object.freeze([t("cruiser", 3), t("battlecruiser", 1)]),
+      logistics: Object.freeze([t("industrial", 2), t("frigate", 2)]),
+      mining: Object.freeze([t("mining_frigate", 3)]),
+    }),
+    captureTargets: Object.freeze(["free", "hostile", "home"]),
+    targetSecClasses: Object.freeze(["nullsec"]),
+    borderTargets: false,
+    borderCaptures: false,
+    ownSpace: null,
+    hullsRequired: true,
+    buildsStations: true,
+    capturesStations: false,
+    origin: "population alliance territorial doctrine with station building, logistics and mining; hypothesis",
   }),
 ]);
 

@@ -63,6 +63,7 @@ function createExtractionService(deps) {
   const celestials = new Map();
   const p0ByPlanetType = new Map();
   const lastCycleByFaction = new Map();
+  const noDonorByFaction = new Map();
   const systemUnits = new Map();
   let cursor = 0;
   let state = "ready";
@@ -261,7 +262,7 @@ function createExtractionService(deps) {
     return { ok: true, bySystem, records };
   }
 
-  function deliveryMap(graph, own, wanted) {
+  function deliveryMap(graph, own, wanted, maxJumps) {
     const out = new Map();
     if (own.size === 0 || wanted.size === 0) return out;
     const home = new Map();
@@ -271,7 +272,7 @@ function createExtractionService(deps) {
       home.set(id, id);
       if (wanted.has(id)) covered += 1;
     }
-    for (let jump = 1; jump <= X.maxDeliveryJumps && frontier.length > 0 && covered < wanted.size; jump += 1) {
+    for (let jump = 1; jump <= maxJumps && frontier.length > 0 && covered < wanted.size; jump += 1) {
       frontier.sort((a, b) => home.get(a) - home.get(b) || a - b);
       const next = [];
       for (const id of frontier) {
@@ -346,7 +347,7 @@ function createExtractionService(deps) {
       if (units <= 0) continue;
       yields.push({ systemId: sys.systemId, claimed, moon, pi, units });
     }
-    const homes = deliveryMap(graph, own.bySystem, new Set(yields.map((y) => y.systemId)));
+    const homes = deliveryMap(graph, own.bySystem, new Set(yields.map((y) => y.systemId)), X.maxDeliveryJumps);
     const perStation = new Map();
     for (const { systemId, claimed, moon, pi, units } of yields) {
       plan.yielding += 1;
@@ -413,11 +414,12 @@ function createExtractionService(deps) {
           recipientSystems.add(s.systemId);
         }
       }
-      const homes = deliveryMap(graph, npcBySystem, recipientSystems);
+      const homes = deliveryMap(graph, npcBySystem, recipientSystems, X.maxTransferJumps);
       for (const s of stations) {
         if (s.kind === UPWELL && homes.has(s.systemId)) donorOf.set(s.stationId, homes.get(s.systemId));
       }
     }
+    noDonorByFaction.set(f, stations.filter((s) => s.kind === UPWELL && !donorOf.has(s.stationId)).length);
     plan.demand.donorOf = donorOf;
     plan.demand.rows += S.transferRowBound({ pairs: Math.min(maxTransferPairs, donorOf.size), types: transferTypes });
   }
@@ -915,7 +917,7 @@ function createExtractionService(deps) {
   function getStatus() {
     return Object.freeze({ mode: getMode(), state, seq, lastRefusal, counters: Object.freeze({ ...counters }),
       lastCycleByFaction: [...lastCycleByFaction.values()].sort((a, b) => a.factionId - b.factionId),
-      cachedSystems: celestials.size });
+      cachedSystems: celestials.size, noDonorByFaction: Object.freeze(Object.fromEntries(noDonorByFaction)) });
   }
 
   function topSystems(n) {

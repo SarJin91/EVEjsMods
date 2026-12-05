@@ -40,8 +40,8 @@ module.exports = ({ test }) => {
     assert.ok(fail.slice(0, 1500).includes("if (!actorIsAcceptor && !(actorIsIssuer && currentFileTime() > deadline)) {"),
       "the issuer fails only after the deadline");
     assert.ok(fail.slice(0, 1500).includes('"The issuer cannot fail this courier contract before its deadline."'));
-    assert.ok(/legID: "fail:collateral-payment",\n {8}ref: contract\.issuerWallet,/.test(fail), "collateral -> issuer");
-    assert.ok(/legID: "delete:reward-refund",\n {6}ref: contract\.issuerWallet,/.test(src), "delete refund -> issuer");
+    assert.ok(/legID: "fail:collateral-payment", entryTypeID: JOURNAL_ENTRY_TYPE\.CONTRACT_COLLATERAL_PAYOUT,\n {8}ref: contract\.issuerWallet,/.test(fail), "collateral -> issuer");
+    assert.ok(/legID: "delete:reward-refund", entryTypeID: JOURNAL_ENTRY_TYPE\.CONTRACT_REWARD_REFUND,\n {6}ref: contract\.issuerWallet,/.test(src), "delete refund -> issuer");
     assert.ok(/\} else if \(normalizedStatus === CONTRACT_STATUS\.FAILED\) \{\n {4}operation = "fail-courier";/.test(src),
       "completeContract FAILED -> fail-courier");
     const exportsAt = src.lastIndexOf("module.exports = {");

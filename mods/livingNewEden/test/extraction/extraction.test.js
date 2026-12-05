@@ -164,7 +164,8 @@ module.exports = ({ test, skip }) => {
       fuelEnabled: false, fuelBlocksPerUpwellPerPeriod: 60, unfueledLinesPermille: 500, fuelReservePeriods: 4,
       maxConversionsPerFaction: 8, maxNeedsPerFaction: 32, advancedReserveRuns: 2,
       advancedReserveGroups: "battleship",
-      upwellTransferEnabled: false, maxTransfersPerFaction: 4, maxTransferTypesPerPair: 8 });
+      upwellTransferEnabled: false, maxTransfersPerFaction: 4, maxTransferJumps: 10,
+      maxTransferTypesPerPair: 8 });
     const r = resolveConfig({ modDir: MOD_DIR, env: { EVEJS_LNE_EXTRACTION_MAX_MOONS_PER_SYSTEM: "999",
       EVEJS_LNE_EXTRACTION_MAX_PLANETS_PER_SYSTEM: "-3", EVEJS_LNE_EXTRACTION_NULLSEC_YIELD_PERMILLE: "5000",
       EVEJS_LNE_EXTRACTION_PI_P1_UNITS_PER_PLANET_PER_PERIOD: "2000000" } });

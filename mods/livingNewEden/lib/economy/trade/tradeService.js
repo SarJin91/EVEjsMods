@@ -132,6 +132,61 @@ function createTradeService(deps) {
     return { ok: true, fundedIsk: r.fundedIsk, capped: r.capped };
   }
 
+  function corpMemoryForTrade() {
+    const cm = config.corpMemory;
+    if (!cm || cm.enabled !== true || !cm.trade || cm.trade.enabled !== true
+      || typeof deps.getCorpMemory !== "function") return null;
+    let memory = null;
+    try {
+      memory = deps.getCorpMemory();
+    } catch (_err) {
+      return null;
+    }
+    return memory && typeof memory.tradeStanceOf === "function" && typeof memory.favoredSuppliersOf === "function"
+      ? memory : null;
+  }
+
+  function stanceOf(memory, factionId, characterId) {
+    try {
+      const stance = memory.tradeStanceOf(factionId, characterId);
+      return stance && typeof stance === "object" ? stance : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function standingMilliFor(characterId, factionId) {
+    const r = readStanding(characterId, factionId);
+    return r && r.ok && r.found ? standingMilliOf(r.standing) : 0;
+  }
+
+  function addFavoredSuppliers(db, memory, factionId, list, supplierOpts) {
+    let favored = null;
+    try {
+      favored = memory.favoredSuppliersOf(factionId, config.corpMemory.trade.maxFavoredPerReview);
+    } catch (_err) {
+      return;
+    }
+    if (!Array.isArray(favored)) return;
+    const seen = new Set(list.map((s) => s.characterId));
+    for (const f of favored) {
+      const characterId = f && f.characterId;
+      const bonus = f && f.bonusPermille;
+      if (!isId(characterId) || seen.has(characterId) || !Number.isSafeInteger(bonus) || bonus <= 0) continue;
+      const stance = stanceOf(memory, factionId, characterId);
+      if (stance && stance.refuse) continue;
+      const supplier = { characterId, standingMilli: standingMilliFor(characterId, factionId),
+        bonusPermille: Math.min(PERMILLE, bonus) };
+      if (supplierOpts.cooldownMs > 0) {
+        const rejected = offers.lastRejectedAt(db, factionId, characterId, supplierOpts.rejectedSince);
+        if (!rejected || !rejected.ok) continue;
+        if (rejected.at !== null && rejected.at !== undefined) supplier.rejectedAt = rejected.at;
+      }
+      seen.add(characterId);
+      list.push(supplier);
+    }
+  }
+
   function readForReview(db, factionId, opts) {
     if (state !== READY) return { ok: true, trade: { mode: "off", budget: null } };
     if (!opts || !isId(factionId) || !Array.isArray(opts.stations) || !Number.isSafeInteger(opts.at) || !Number.isSafeInteger(opts.limit)) {
@@ -223,8 +278,11 @@ function createTradeService(deps) {
       } else {
         bump(counters, telemetry, "suppliersSeen", supplierResult.suppliers.length);
 
+        const memory = corpMemoryForTrade();
         const enrichedSuppliers = [];
         for (const s of supplierResult.suppliers) {
+          const stance = memory ? stanceOf(memory, factionId, s.characterId) : null;
+          if (stance && stance.refuse) continue;
           const standingResult = readStanding(s.characterId, factionId);
           if (!standingResult.ok) {
             bump(counters, telemetry, "standingReadFailed", 1);
@@ -234,7 +292,8 @@ function createTradeService(deps) {
             continue;
           }
           const standingMilli = standingMilliOf(standingResult.standing);
-          const bonus = bonusFor(standingMilli, standingTiersResult.tiers);
+          const bonus = Math.max(bonusFor(standingMilli, standingTiersResult.tiers),
+            stance && stance.favored ? stance.bonusPermille : 0);
           if (bonus <= 0) continue;
 
           const supplierData = {
@@ -247,6 +306,7 @@ function createTradeService(deps) {
           }
           enrichedSuppliers.push(supplierData);
         }
+        if (memory) addFavoredSuppliers(db, memory, factionId, enrichedSuppliers, supplierOpts);
 
         enrichedSuppliers.sort((a, b) =>
           b.bonusPermille - a.bonusPermille ||

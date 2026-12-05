@@ -161,30 +161,28 @@ function register(ctx) {
     assert.strictEqual(fresh.status().disabledReason, "drift");
   });
 
-  test("hotpathCareerReprocessing CR3 261115.2 = obsolete: vendor standingEvidence (3 calls), flag on = no wrappers and no DRIFT, WARN once", () => {
-    const real = src("services/career/careerStandingSources.js");
-    assert.strictEqual(fixedUpstream(real), true);
+  test("hotpathCareerReprocessing CR3 261130.2 = obsolete: careerStandingSources.js removed, flag on = no wrappers and no DRIFT, WARN once", () => {
+    assert.ok(!fs.existsSync(path.join(SERVER_SRC, "services", "career", "careerStandingSources.js")), "careerStandingSources.js removed");
+    assert.strictEqual(fixedUpstream(""), false);
     assert.strictEqual(fixedUpstream(LEGACY_CAREER_STANDING), false);
-    assert.strictEqual(sha1Lf(LEGACY_CAREER_STANDING), CORP_FP.careerStanding, "fikstura = tekst 261108.1");
-    const run = (flag) => withTree(careerTree(src), (tree) => {
+    assert.strictEqual(sha1Lf(LEGACY_CAREER_STANDING), CORP_FP.careerStanding, "fixture = 261108.1 text");
+    const run = (flag) => withTree(careerTree(src, { standingText: LEGACY_CAREER_STANDING }), (tree) => {
+      fs.rmSync(path.join(tree.services, "career"), { recursive: true, force: true });
       const lines = [];
       const state = loader.createState({ ...base, careerStandingCorpMemo: flag }, null, { log: (l) => lines.push(l) });
       loader.installHook(state);
       const corps = require(path.join(tree.services, "corporation", "corporationState.js"));
-      const standing = require(path.join(tree.services, "career", "careerStandingSources.js"));
-      const result = standing.observe(CHARACTER_ID, {}, definition, {});
-      return { state, lines, standing, corps, result, inScope: corps.counter.ensure };
+      const record = corps.getCorporationRecord(CORP_IDS[0]);
+      return { state, lines, corps, record, calls: corps.counter.ensure };
     });
     const off = run(false);
-    assert.strictEqual(off.inScope, 3, "vendor 261115.2 alone: one call per unique corporation");
     const on = run(true);
-    assert.deepStrictEqual(on.result, off.result);
-    assert.strictEqual(on.inScope, 3);
-    assert.strictEqual(on.standing.observe.__hotPathPerfCareerStanding, undefined, "observe not wrapped");
+    assert.deepStrictEqual(on.record, off.record);
+    assert.strictEqual(on.calls, off.calls);
     assert.strictEqual(on.corps.getCorporationRecord.__hotPathPerfCorpMemo, undefined, "getCorporationRecord not wrapped");
     assert.strictEqual(loader.careerStandingStateText(on.state), "disabled:obsolete");
     assert.deepStrictEqual(on.lines.filter((l) => l.includes("careerStandingCorpMemo")),
-      ["WARN careerStandingCorpMemo disabled: obsolete (EveJS reads it itself: careerStandingSources.standingEvidence)"]);
+      ["WARN careerStandingCorpMemo disabled: obsolete (EveJS removed services/career/careerStandingSources.js)"]);
     on.state.gameSeen = true;
     assert.strictEqual(loader.checkCareerReprocessingDrift(on.state), false);
     assert.ok(!/DRIFT/.test(loader.probeMessage(on.state)), loader.probeMessage(on.state));
@@ -275,11 +273,9 @@ function register(ctx) {
     assert.deepStrictEqual(calls, [101, 2, 1, "not-an-array".length]);
   });
 
-  test("hotpathCareerReprocessing VF vendor facts: consumers through the module object, one retire call, boot prune, fingerprints, compose", () => {
-    const owner = src("services/career/careerOwnerSources.js");
-    assert.ok(owner.includes("require(\"./careerStandingSources\").observe("), "careerOwnerSources through the module object");
-    const standing = src("services/career/careerStandingSources.js");
-    assert.ok(standing.includes("corps.getCorporationRecord("), "getCorporationRecord through the module object");
+  test("hotpathCareerReprocessing VF vendor facts: no career standing source left, one retire call, boot prune, fingerprints, compose", () => {
+    const standingUsers = listJs(SERVER_SRC).filter((f) => /careerStandingSources|careerOwnerSources/.test(fs.readFileSync(f, "utf8")));
+    assert.deepStrictEqual(standingUsers, [], "nothing loads the career standing sources");
     const settlement = src("services/reprocessing/reprocessingSettlementState.js").replace(/\r\n/g, "\n");
     assert.strictEqual(settlement.split("reprocessingItemCustody.retireReceipts(").length - 1, 1, "one retire call");
     const reconcile = functionBody(settlement.replace(/^async function reconcileDurable/m, "function reconcileDurable"),
@@ -290,8 +286,6 @@ function register(ctx) {
       .map((f) => path.relative(SERVER_SRC, f).replace(/\\/g, "/")).sort();
     assert.deepStrictEqual(users, ["services/inventory/reprocessingItemCustody.js", "services/reprocessing/reprocessingSettlementState.js"]);
     for (const f of files) assert.ok(!fs.readFileSync(f, "utf8").includes("{ retireReceipts"), f);
-    assert.notStrictEqual(sha1Lf(standing), CORP_FP.careerStanding);
-    assert.strictEqual(fixedUpstream(standing), true);
     assert.strictEqual(fingerprintFunctions(src("services/corporation/corporationState.js"), ["getCorporationRecord"])
       .get("getCorporationRecord"), CORP_FP.corporationState.getCorporationRecord);
     assert.strictEqual(fingerprintFunctions(src("services/inventory/reprocessingItemCustody.js"), ["retireReceipts"])

@@ -8,7 +8,7 @@ const { CALIBRATION_METHOD } = require("./method");
 const { evaluate } = require("./metrics");
 const { search } = require("./search");
 const { resolveConfig } = require("../../config");
-const { createStrengthCatalog } = require("../../lib/battle/strength");
+const { createStrengthCatalog, applyTypeOverlay, OVERLAY_FIELDS } = require("../../lib/battle/strength");
 const resolver = require("../../lib/battle/resolverInternalV1");
 const { BUILDERS } = require("../efsCompare");
 const scenarios = require("../../test/battle/scenarios");
@@ -25,11 +25,21 @@ const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 const r4 = (v) => (v === null || v === undefined ? v : Number(v.toFixed(4)));
 
 function parseArgs(argv) {
-  const args = { ...DEFAULTS, report: false, result: DEFAULTS.out };
+  const args = { ...DEFAULTS, report: false, result: DEFAULTS.out, fitStrength: false,
+    fitStrengthFields: [...OVERLAY_FIELDS] };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     const v = argv[i + 1];
     if (a === "--report") args.report = true;
+    else if (a === "--fit-strength") args.fitStrength = true;
+    else if (a === "--fit-strength-fields" && v) {
+      const fields = v.split(",").map((f) => f.trim()).filter(Boolean);
+      if (!fields.length || fields.some((f) => !OVERLAY_FIELDS.includes(f))) {
+        throw new Error(`--fit-strength-fields ${v}: expected a subset of ${OVERLAY_FIELDS.join(",")}`);
+      }
+      args.fitStrengthFields = fields;
+      i += 1;
+    }
     else if (["--dataset", "--efs", "--out", "--result"].includes(a) && v) { args[a.slice(2)] = path.resolve(v); i += 1; }
     else throw new Error(`unknown argument ${a}`);
   }
@@ -38,7 +48,14 @@ function parseArgs(argv) {
 
 function setup(args) {
   const config = resolveConfig({ modDir: MOD_DIR, env: {} }).config;
-  const made = createStrengthCatalog(undefined, { groupConfidence: config.battle.strengthGroupConfidence,
+  let data;
+  if (args.fitStrength) {
+    const merged = applyTypeOverlay(require("../../lib/battle/data/strengthCatalog"),
+      require("../../lib/battle/data/fitStrengthTypes"), { fields: args.fitStrengthFields });
+    if (!merged.ok) throw new Error(`fit strength overlay ${merged.reason}: ${merged.detail}`);
+    data = merged.data;
+  }
+  const made = createStrengthCatalog(data, { groupConfidence: config.battle.strengthGroupConfidence,
     unknownTypeConfidence: config.battle.strengthUnknownTypeConfidence });
   if (!made.ok) throw new Error(`strength catalog ${made.reason}`);
   const datasetBytes = fs.readFileSync(args.dataset);
@@ -103,6 +120,8 @@ function main(argv) {
     const result = JSON.parse(fs.readFileSync(args.result, "utf8"));
     const before = summary(evaluate(s.validation, s.efs, result.before.knobs, s.ctx));
     const after = summary(evaluate(s.validation, s.efs, result.after.knobs, s.ctx));
+    process.stdout.write(`strength catalogue ${s.ctx.catalog.header.methodVersion} `
+      + `(sourceHash ${s.ctx.catalog.header.sourceHash.slice(0, 16)})\n`);
     process.stdout.write(`${table("Validation (split validation)", before, after)}\n`);
     return 0;
   }
@@ -118,6 +137,7 @@ function main(argv) {
     datasetSha256: s.datasetSha256,
     efsResultsSha256: s.efsResultsSha256,
     strengthSourceHash: s.ctx.catalog.header.sourceHash,
+    strengthMethod: s.ctx.catalog.header.methodVersion,
     counts: { train: s.train.battles.length, validation: s.validation.battles.length },
     before: { knobs: s.start, ...summary(r.before) },
     after: { knobs: r.best, ...summary(r.after) },

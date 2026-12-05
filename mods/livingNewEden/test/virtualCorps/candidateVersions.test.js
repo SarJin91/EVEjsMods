@@ -34,7 +34,7 @@ module.exports = ({ test }) => {
       const m1 = virtualCorps.getMapVersion();
       assert.ok(p1.version > 0 && c1.version > 0, "versions after the first build");
       assert.deepStrictEqual(virtualCorps.countOwnerCharacters(),
-        { ok: true, ready: false, total: 2, byKind: { capsuleer: 1, civilian: 1, free: 0, outlaw: 0 } });
+        { ok: true, ready: false, total: 2, byKind: { capsuleer: 1, civilian: 1, free: 0, outlaw: 0, ganker: 0, population: 0 } });
 
       linked.push(row("corporation", "free", 7, 98000007, "i:7:corp:0"),
         row("character", "free", 7, 91000070, "i:7:corp:0:char:0"),

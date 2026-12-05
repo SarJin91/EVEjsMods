@@ -22,14 +22,23 @@ function isBusyError(error) {
   return code === "SQLITE_BUSY" || code.startsWith("SQLITE_BUSY_") || code === "SQLITE_LOCKED";
 }
 
+function tableExists(db, name) {
+  return Boolean(db.prepare("SELECT 1 AS present FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name));
+}
+
 function statTableExists(db) {
-  return Boolean(db.prepare("SELECT 1 AS present FROM sqlite_schema WHERE type = 'table' AND name = 'sqlite_stat1'").get());
+  return tableExists(db, "sqlite_stat1");
 }
 
 function readStat(db, table, indexName) {
   if (!statTableExists(db)) return null;
   const row = db.prepare("SELECT stat FROM sqlite_stat1 WHERE tbl = ? AND idx = ?").get(table, indexName);
   return row ? String(row.stat) : null;
+}
+
+function countSamples(db, table, indexName) {
+  if (!tableExists(db, "sqlite_stat4")) return 0;
+  return Number(db.prepare("SELECT count(*) AS n FROM sqlite_stat4 WHERE tbl = ? AND idx = ?").get(table, indexName).n);
 }
 
 function reloadStats(db) {
@@ -47,14 +56,33 @@ function inWriteTransaction(db, operation) {
   }
 }
 
+function replaceStatRows(db, table, indexName, stat) {
+  // SQLite refuses CREATE TABLE sqlite_stat1; analyzing the one small index creates it.
+  if (!statTableExists(db)) db.exec(`ANALYZE ${quoteIdentifier(indexName)}`);
+  db.prepare("DELETE FROM sqlite_stat1 WHERE tbl = ? AND idx = ?").run(table, indexName);
+  // With SQLITE_ENABLE_STAT4 the ANALYZE above also stores key samples of the index.
+  if (tableExists(db, "sqlite_stat4")) db.prepare("DELETE FROM sqlite_stat4 WHERE tbl = ? AND idx = ?").run(table, indexName);
+  if (stat !== null) db.prepare("INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES (?, ?, ?)").run(table, indexName, stat);
+}
+
 function writeStat(db, table, indexName, stat) {
-  inWriteTransaction(db, () => {
-    // SQLite refuses CREATE TABLE sqlite_stat1; analyzing the one small index creates it.
-    if (!statTableExists(db)) db.exec(`ANALYZE ${quoteIdentifier(indexName)}`);
-    db.prepare("DELETE FROM sqlite_stat1 WHERE tbl = ? AND idx = ?").run(table, indexName);
-    if (stat !== null) db.prepare("INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES (?, ?, ?)").run(table, indexName, stat);
-  });
+  inWriteTransaction(db, () => replaceStatRows(db, table, indexName, stat));
   reloadStats(db);
+}
+
+function removePinIfPlanStaysGood(db, live) {
+  db.exec("BEGIN IMMEDIATE");
+  let probe = null;
+  try {
+    replaceStatRows(db, live.recordsTable, live.indexName, null);
+    reloadStats(db);
+    probe = probeTriggerPlan(db, live);
+    db.exec(probe.reason === "GOOD" ? "COMMIT" : "ROLLBACK");
+  } finally {
+    if (db.inTransaction) db.exec("ROLLBACK");
+    reloadStats(db);
+  }
+  return probe;
 }
 
 function probeVendorSchema(deps, liveTarget, openMemory) {
@@ -110,30 +138,35 @@ function applyPlannerPin(db, deps = {}) {
     if (db.inTransaction) return finish(false, "BUSY", { ...base, detail: "connection is inside a transaction" });
 
     const vendor = probeVendorSchema(deps, target, openMemory);
+    let liveBad = null;
     if (vendor.good && vendor.triggerSql === live.triggerSql) {
       const removed = readStat(db, live.recordsTable, live.indexName) === pinStat;
-      if (removed) writeStat(db, live.recordsTable, live.indexName, null);
-      return finish(true, "VENDOR_FIXED", { ...base, removed });
+      const withoutPin = removed ? removePinIfPlanStaysGood(db, live) : probeTriggerPlan(db, live);
+      if (withoutPin.reason === "GOOD") return finish(true, "VENDOR_FIXED", { ...base, removed });
+      liveBad = { detail: "vendor generator good, live plan bad" };
     }
 
     const previous = readStat(db, live.recordsTable, live.indexName);
     if (previous !== null) {
+      if (previous === pinStat && countSamples(db, live.recordsTable, live.indexName) > 0) {
+        writeStat(db, live.recordsTable, live.indexName, pinStat);
+      }
       reloadStats(db);
       const probe = probeTriggerPlan(db, live);
-      if (probe.reason === "GOOD") return finish(true, "ALREADY_PINNED", { ...base, probe });
+      if (probe.reason === "GOOD") return finish(true, liveBad ? "PINNED" : "ALREADY_PINNED", { ...base, probe, ...liveBad });
       if (probe.reason === "NO_PROBE") return finish(false, "DRIFT", { ...base, detail: probe.detail });
       if (previous === pinStat) {
         writeStat(db, live.recordsTable, live.indexName, null);
-        return finish(false, "PLAN_NOT_FIXED", { ...base, probe });
+        return finish(false, "PLAN_NOT_FIXED", { ...base, probe, ...liveBad });
       }
     }
 
     writeStat(db, live.recordsTable, live.indexName, pinStat);
     const probe = probeTriggerPlan(db, live);
-    if (probe.reason === "GOOD") return finish(true, "PINNED", { ...base, probe });
+    if (probe.reason === "GOOD") return finish(true, "PINNED", { ...base, probe, ...liveBad });
     writeStat(db, live.recordsTable, live.indexName, previous);
     if (probe.reason === "NO_PROBE") return finish(false, "DRIFT", { ...base, detail: probe.detail });
-    return finish(false, "PLAN_NOT_FIXED", { ...base, probe });
+    return finish(false, "PLAN_NOT_FIXED", { ...base, probe, ...liveBad });
   } catch (error) {
     if (isBusyError(error)) return finish(false, "BUSY", { detail: String(error.message) });
     throw error;
@@ -157,6 +190,7 @@ module.exports = {
   STRUCTURES_TARGET,
   applyPlannerPin,
   isBusyError,
+  countSamples,
   pinStatOf,
   probeVendorSchema,
   readStat,

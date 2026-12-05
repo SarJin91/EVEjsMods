@@ -82,6 +82,37 @@ function toTotals(r) {
     updatedAt: Number(r.updated_at) });
 }
 
+const GANK_COLUMNS = "gank_key, at, system_id, mode, outcome, gang_id, gang_name, victim_type_id, victim_class, "
+  + "escorts, gankers, value_isk, projected_at";
+
+function toGank(r) {
+  return Object.freeze({ gankKey: r.gank_key, at: Number(r.at), systemId: Number(r.system_id), mode: r.mode,
+    outcome: r.outcome, gangId: Number(r.gang_id), gangName: r.gang_name, victimTypeId: Number(r.victim_type_id),
+    victimClass: r.victim_class, escorts: Number(r.escorts), gankers: Number(r.gankers),
+    valueIsk: Number(r.value_isk), projectedAt: Number(r.projected_at) });
+}
+
+function checkGankRow(r) {
+  if (!r || typeof r !== "object") return "row";
+  if (typeof r.gankKey !== "string" || r.gankKey.length < 1 || r.gankKey.length > S.MAX_TEXT_KEY_LENGTH) {
+    return "row.gankKey";
+  }
+  if (!isTime(r.at)) return "row.at";
+  if (!isId(r.systemId)) return "row.systemId";
+  if (!S.GANK_MODES.includes(r.mode)) return "row.mode";
+  if (!S.GANK_OUTCOMES.includes(r.outcome)) return "row.outcome";
+  if (!isId(r.gangId)) return "row.gangId";
+  if (typeof r.gangName !== "string" || r.gangName.length < 1 || r.gangName.length > S.MAX_NAME_LENGTH) {
+    return "row.gangName";
+  }
+  if (!isId(r.victimTypeId)) return "row.victimTypeId";
+  if (!S.GANK_VICTIM_CLASSES.includes(r.victimClass)) return "row.victimClass";
+  if (!isCount(r.escorts)) return "row.escorts";
+  if (!isId(r.gankers)) return "row.gankers";
+  if (!isCount(r.valueIsk)) return "row.valueIsk";
+  return null;
+}
+
 function createKillboardRepository() {
   const perDb = new WeakMap();
   function stmts(db) {
@@ -641,7 +672,90 @@ function createKillboardRepository() {
     return { ok: true, max: Number(stmts(tx).maxKillId.get().n || 0) };
   }
 
-  return Object.freeze({ readCursor, writeCursor, knownBattleIds, readPrices, insertPrices, insertBattle, pruneBattles,
+  const gankPerDb = new WeakMap();
+  function gankStmts(db) {
+    let s = gankPerDb.get(db);
+    if (s) return s;
+    s = {
+      cursorOf: db.prepare(`SELECT at_ms, key_text FROM ${S.GANK_CURSOR_TABLE} WHERE id = 1`),
+      upsertCursor: db.prepare(`INSERT INTO ${S.GANK_CURSOR_TABLE} (id, at_ms, key_text, updated_at)
+        VALUES (1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET at_ms = excluded.at_ms, key_text = excluded.key_text,
+        updated_at = excluded.updated_at`),
+      insert: db.prepare(`INSERT OR IGNORE INTO ${S.GANKS_TABLE} (gank_key, at, system_id, mode, outcome, gang_id,
+        gang_name, victim_type_id, victim_class, escorts, gankers, value_isk, projected_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+      prune: db.prepare(`DELETE FROM ${S.GANKS_TABLE} WHERE gank_key IN (SELECT gank_key FROM ${S.GANKS_TABLE}
+        WHERE at < ? ORDER BY at, gank_key LIMIT ?)`),
+      listAll: db.prepare(`SELECT ${GANK_COLUMNS} FROM ${S.GANKS_TABLE} WHERE at < ? ORDER BY at DESC, gank_key DESC
+        LIMIT ?`),
+      listKilled: db.prepare(`SELECT ${GANK_COLUMNS} FROM ${S.GANKS_TABLE} WHERE at < ? AND outcome = 'VICTIM_KILLED'
+        ORDER BY at DESC, gank_key DESC LIMIT ?`),
+      listGangAll: db.prepare(`SELECT ${GANK_COLUMNS} FROM ${S.GANKS_TABLE} WHERE gang_id = ? AND at < ?
+        ORDER BY at DESC LIMIT ?`),
+      listGangKilled: db.prepare(`SELECT ${GANK_COLUMNS} FROM ${S.GANKS_TABLE} WHERE gang_id = ? AND at < ?
+        AND outcome = 'VICTIM_KILLED' ORDER BY at DESC LIMIT ?`),
+      count: db.prepare(`SELECT count(*) AS n FROM ${S.GANKS_TABLE}`),
+    };
+    gankPerDb.set(db, s);
+    return s;
+  }
+
+  function readGankCursor(tx) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    const r = gankStmts(tx).cursorOf.get();
+    return { ok: true, cursor: r ? Object.freeze({ atMs: Number(r.at_ms), keyText: r.key_text }) : null };
+  }
+
+  function writeGankCursor(tx, cursor, nowMs) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!cursor || !isTime(cursor.atMs) || typeof cursor.keyText !== "string"
+      || cursor.keyText.length > S.MAX_TEXT_KEY_LENGTH) return bad("cursor");
+    if (!isTime(nowMs)) return bad("nowMs");
+    gankStmts(tx).upsertCursor.run(toBind(cursor.atMs), cursor.keyText, toBind(nowMs));
+    return { ok: true };
+  }
+
+  function insertGankInTx(tx, row, nowMs) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    const why = checkGankRow(row);
+    if (why) return bad(why);
+    if (!isTime(nowMs)) return bad("nowMs");
+    const info = gankStmts(tx).insert.run(row.gankKey, toBind(row.at), toBind(row.systemId), row.mode, row.outcome,
+      toBind(row.gangId), row.gangName, toBind(row.victimTypeId), row.victimClass, toBind(row.escorts),
+      toBind(row.gankers), toBind(row.valueIsk), toBind(nowMs));
+    return { ok: true, inserted: Number(info.changes) > 0 };
+  }
+
+  function pruneGanksInTx(tx, olderThan, maxRows) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!Number.isSafeInteger(olderThan)) return bad("olderThan");
+    if (!isId(maxRows)) return bad("maxRows");
+    return { ok: true, deleted: Number(gankStmts(tx).prune.run(toBind(olderThan), toBind(maxRows)).changes) };
+  }
+
+  function listGanks(tx, opts) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!opts || typeof opts !== "object") return bad("opts");
+    const { gangId = null, before = null, killedOnly = true, limit } = opts;
+    if (gangId !== null && !isId(gangId)) return bad("opts.gangId");
+    if (before !== null && !isTime(before)) return bad("opts.before");
+    if (typeof killedOnly !== "boolean") return bad("opts.killedOnly");
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_LIST_LIMIT) return bad("opts.limit");
+    const s = gankStmts(tx);
+    const upper = toBind(before === null ? MAX_KILL_ID : before);
+    let rows;
+    if (gangId === null) rows = (killedOnly ? s.listKilled : s.listAll).all(upper, toBind(limit));
+    else rows = (killedOnly ? s.listGangKilled : s.listGangAll).all(toBind(gangId), upper, toBind(limit));
+    return { ok: true, rows: rows.map(toGank) };
+  }
+
+  function countGanks(tx) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    return { ok: true, count: Number(gankStmts(tx).count.get().n) };
+  }
+
+  return Object.freeze({ readGankCursor, writeGankCursor, insertGankInTx, pruneGanksInTx, listGanks, countGanks,
+    readCursor, writeCursor, knownBattleIds, readPrices, insertPrices, insertBattle, pruneBattles,
     listBattles, getBattleRow, readFactionTotals, listFactionTotals, knownNames, readNames, insertNames, insertKill,
     pruneKills, wipeKillsStep, deleteCursor, listKills, getKill, readCharTotals, listCharacterKills, listKillsInWindow,
     listBattlesCovering, listBattlesAfter, listPveKillsAfter, firstBattleNoAtOrAfter, firstKillIdAtOrAfter, maxBattleNo,

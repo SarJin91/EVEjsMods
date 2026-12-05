@@ -185,6 +185,40 @@ module.exports = ({ test, skip }) => {
     console.log(`     CK6 replenish return review bound: on=${bounds.review} off=${off.review}`);
   });
 
+  test(`CKR1 compose keys: hull rebalance passes through with 0 and fits the row limit ${COMPOSE_ROW_LIMIT} with `
+    + "phase A, fortress, transit, replenish return and moon/PI + trade", () => {
+    const { rowBoundsOfConfig, rowBoundOverflow } = require("../../lib/strategy/reviewBound");
+    const FLAG = "EVEJS_LNE_LOGISTICS_REBALANCE_ENABLED";
+    const KNOBS = ["EVEJS_LNE_LOGISTICS_REBALANCE_MAX_PER_REVIEW", "EVEJS_LNE_LOGISTICS_REBALANCE_MAX_DEMANDS",
+      "EVEJS_LNE_LOGISTICS_REBALANCE_MAX_SOURCE_JUMPS", "EVEJS_LNE_LOGISTICS_REBALANCE_KEEP_PERMILLE"];
+    const compose = readCompose(file);
+    assert.strictEqual(compose.env[FLAG], "0");
+    assert.deepStrictEqual(KNOBS.map((n) => compose.env[n]), ["", "", "", ""]);
+    const ON = ["EVEJS_LNE_STRATEGY_BLOCKADE_ENABLED", "EVEJS_LNE_STRATEGY_ATTACK_LOSS_MEMORY_ENABLED",
+      "EVEJS_LNE_STRATEGY_ATTACK_LOSS_ISK_GATE_ENABLED", "EVEJS_LNE_FORTRESS_CHECKPOINT_ENABLED",
+      "EVEJS_LNE_FORTRESS_ROUTE_AVERSION_ENABLED", "EVEJS_LNE_FORTRESS_HALT_MEMORY_ENABLED", "EVEJS_LNE_HUNT_ENABLED",
+      "EVEJS_LNE_GRID_ENABLED", "EVEJS_LNE_GRID_MOVES_ENABLED", "EVEJS_LNE_BATTLE_GRID_CONTACTS_ENABLED",
+      "EVEJS_LNE_GRID_DEFENSE_ENABLED", "EVEJS_LNE_GRID_CROSSINGS_ENABLED",
+      "EVEJS_LNE_GRID_CROSSINGS_BLOCKADE_GATE_ENABLED", "EVEJS_LNE_SIEGE_GRID_ENABLED",
+      "EVEJS_LNE_SENTRIES_BATTLE_GRID_ENABLED", "EVEJS_LNE_LOGISTICS_REPLENISH_RETURN_ENABLED",
+      "EVEJS_LNE_TRANSIT_ENABLED", "EVEJS_LNE_EXTRACTION_ENABLED", "EVEJS_LNE_EXTRACTION_FUEL_ENABLED",
+      "EVEJS_LNE_EXTRACTION_UPWELL_TRANSFER_ENABLED", "EVEJS_LNE_TRADE_COMMODITY_OFFERS_ENABLED",
+      "EVEJS_LNE_TRADE_COMMODITY_BUY_ORDERS_ENABLED", "EVEJS_LNE_TRADE_MARKET_SELL_ORDERS_ENABLED",
+      "EVEJS_LNE_PRODUCTION_ADVANCED_INPUTS_ENABLED", FLAG];
+    const env = { ...compose.env, EVEJS_LNE_TRANSIT_MODE: "on" };
+    for (const n of ON) env[n] = "1";
+    const r = config.resolveConfig({ env, modDir: MOD_DIR });
+    assert.deepStrictEqual(r.errors, [], `resolveConfig errors: ${r.errors.join("; ")}`);
+    assert.strictEqual(r.config.logistics.rebalanceEnabled, true);
+    const rowWarn = r.warnings.filter((w) => w.startsWith("one strategy review may write") || w.includes("rebalance"));
+    assert.deepStrictEqual(rowWarn, [], `row / rebalance warnings: ${rowWarn.join("; ")}`);
+    const bounds = rowBoundsOfConfig(r.config);
+    assert.strictEqual(rowBoundOverflow(bounds, COMPOSE_ROW_LIMIT), null);
+    const off = rowBoundsOfConfig(config.resolveConfig({ env: { ...env, [FLAG]: "0" }, modDir: MOD_DIR }).config);
+    assert.ok(off.review < bounds.review, `flag adds no review rows: off=${off.review} on=${bounds.review}`);
+    console.log(`     CKR1 hull rebalance review bound: on=${bounds.review} off=${off.review}`);
+  });
+
   test("CKH1 compose keys: the 5 highsec life flags and local pilots pass through compose with default 0", () => {
     const FLAGS = [
       "EVEJS_LNE_LOCAL_PILOTS_ENABLED",

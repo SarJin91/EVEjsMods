@@ -7,7 +7,9 @@ const { settingsOf, TIER } = require("../../lib/corpMemory/schema");
 
 const BASE = Object.freeze({ enabled: true, heatPerKill: 10, heatMax: 100, halfLifeMs: 1000, tierWary: 10,
   tierHostile: 30, tierVendetta: 60, forgetBelow: 1, maxRows: 100, maxOwnersPerCharacter: 4, pruneEveryMs: 60000,
-  pruneBatch: 10, excludeKinds: "" });
+  pruneBatch: 10, excludeKinds: "", heatPerTheft: 5, favorPerDefense: 3, favorPerJob: 15, favorMax: 100,
+  favorHalfLifeMs: 1000, favorTierGrateful: 10, favorTierTrusted: 30, favorTierHonored: 60,
+  favorLossOnKillPermille: 500 });
 
 function settings(extra = {}) {
   const r = settingsOf({ corpMemory: { ...BASE, ...extra } });
@@ -31,7 +33,8 @@ module.exports = ({ test }) => {
     assert.strictEqual(first.duplicate, false);
     assert.strictEqual(first.isNew, true);
     assert.deepStrictEqual({ ...first.row }, { ownerId: 1000125, characterId: 7, ownerKind: "npc_corp",
-      factionId: 500010, heat: 10, heatAt: 2000, kills: 1, firstKillAt: 5000, lastKillAt: 5000, lastVictimId: 900001,
+      factionId: 500010, heat: 10, heatAt: 2000, kills: 1, thefts: 0, helps: 0, firstAt: 5000, lastKillAt: 5000,
+      lastVictimId: 900001, lastTheftAt: 0, lastTheftKey: "", favor: 0, favorAt: 0, lastHelpAt: 0, lastHelpKey: "",
       lastSystemId: 30000142, lastKind: "npc", version: 1 });
     assert.deepStrictEqual([first.tierFrom, first.tierTo], [TIER.NONE, TIER.WARY]);
 
@@ -42,7 +45,7 @@ module.exports = ({ test }) => {
     assert.strictEqual(second.row.version, 2);
     assert.strictEqual(second.row.kills, 2);
     assert.strictEqual(second.row.factionId, 0, "a null faction is stored as 0");
-    assert.strictEqual(second.row.firstKillAt, 5000);
+    assert.strictEqual(second.row.firstAt, 5000);
 
     const hot = { ...first.row, heat: 95, heatAt: 3000 };
     assert.strictEqual(planKill(hot, { ...KILL, victimId: 3 }, 3000, s).row.heat, 100, "capped at heatMax");

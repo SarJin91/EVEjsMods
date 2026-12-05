@@ -6,7 +6,7 @@ const { normalizeComposition, normalizeLosses, subtractLosses } = require("../fl
 const { HASH_LIMITS, validateResult } = require("./contract");
 const { findRetreatTargets } = require("./retreatTargets");
 const {
-  DISPOSITION, settleKey, failKey, quarantineKey, isSupportedVersion, planSettlement,
+  DISPOSITION, settleKey, failKey, quarantineKey, isSupportedVersion, planSettlement, ledgerRowsLimitOf,
 } = require("./settlementPlan");
 
 const BATTLE_AGGREGATE = "battle";
@@ -127,6 +127,8 @@ function createSettlement(deps) {
   }
   const worldRepository = deps.worldRepository || null;
   const L = Object.freeze(Object.fromEntries(LIMIT_NAMES.map((n) => [n, limits[n]])));
+  const ledgerRowsPerFleet = ledgerRowsLimitOf(limits, "createSettlement");
+  const ledgerFixedRowsPerFleet = ledgerRowsLimitOf(limits, "createSettlement", "ledgerFixedRowsPerFleet");
   const counters = Object.fromEntries(COUNTER_NAMES.map((n) => [n, 0]));
   let lastRefusal = null;
   let lastQuarantine = null;
@@ -242,7 +244,7 @@ function createSettlement(deps) {
         }
       }
     }
-    const plan = planSettlement(battle.input, v.result);
+    const plan = planSettlement(battle.input, v.result, ledgerRowsPerFleet, ledgerFixedRowsPerFleet);
     if (!plan.ok) return cause(plan.reason, plan.detail);
     for (const f of plan.fleets) {
       if (f.losses.length === 0) continue;

@@ -39,6 +39,12 @@ const buildSchema = require("../../lib/stations/construction/schema");
 const bannSchema = require("../../lib/battleAnnounce/schema");
 const extractionSchema = require("../../lib/economy/extraction/schema");
 const { intelKey: reviewIntelKey } = require("../../lib/strategy/reviewService");
+const { v2Key: gankV2Key } = require("../../lib/highsecLife/gank/service");
+const { liveSettleKey: gankLiveKey } = require("../../lib/highsecLife/gank/live");
+const { gankRetentionMinAgeOf } = require("../../lib/highsecLife/gank/schema");
+const officerSchema = require("../../lib/officers/schema");
+const officerPolicy = require("../../lib/officers/policy");
+const { planClassBatch } = require("../../lib/retention/retentionRules");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const START_MS = 1760000000000;
@@ -340,7 +346,7 @@ module.exports = ({ test, skip }) => {
       return [key, hits.length === 0 ? null : hits.map((c) => c.id).join("+")];
     });
     assert.deepStrictEqual(got, expected);
-    assert.strictEqual(CLASSES.length, 50);
+    assert.strictEqual(CLASSES.length, 56);
     const base = CLASSES.find((c) => c.id === "lowsec-plan");
     assert.throws(() => validateClasses([{ ...base, id: "std", prefix: "lne:std:" }]), TypeError);
     const two = (p1, p2) => () => validateClasses([{ ...base, id: "a", prefix: p1 }, { ...base, id: "b", prefix: p2 }]);
@@ -610,6 +616,12 @@ module.exports = ({ test, skip }) => {
       ["strategy:review:500001:42:3:LAUNCH:fleet:x", null],
       [economySchema.nudgeKey(f, 4, "MINING"), "events:mining-nudge"],
       [economySchema.reconcileKey("trip_1", 2, 0), null],
+      [gankV2Key(30002187, 12), "journal:journal-hsgank2"],
+      [`${gankV2Key(30002187, 12)}:field`, "journal:journal-hsgank2"],
+      [gankLiveKey(30002187, 12), "journal:journal-hsgank2-live"],
+      ["hsgank:30002187:12", "journal:journal-hsgank"],
+      ["hsgank2:1:2:x", null],
+      ["hsgank2l:1:2:field", null],
     ];
     const got = expected.map(([key]) => {
       const hits = CLASSES.filter((c) => key >= c.prefix && key < R.rangeEndOf(c.prefix) && c.pattern.test(key));
@@ -630,6 +642,58 @@ module.exports = ({ test, skip }) => {
     assert.doesNotThrow(() => validateClasses([ebase, jbase]));
     assert.throws(() => validateClasses([jbase, { ...jbase, id: "j2" }]), TypeError);
   });
+
+  const GANK_IDS = Object.freeze(["journal-hsgank", "journal-hsgank2", "journal-hsgank2-live"]);
+  const classOf = (key) => CLASSES.filter((c) => c.table === "journal" && key >= c.prefix
+    && key < R.rangeEndOf(c.prefix) && c.pattern.test(key)).map((c) => c.id);
+
+  test("HGR1 retention gank: every gank journal key shape hits exactly one gank class, neighbours none", () => {
+    const [sys, b] = [30002187, 491234];
+    const v1 = `hsgank:${sys}:${b}`;
+    const v2 = gankV2Key(sys, b);
+    const expected = [
+      [v1, ["journal-hsgank"]], [`${v1}:field`, ["journal-hsgank"]], [`${v1}:evict:system`, ["journal-hsgank"]],
+      [`${v1}:evict:global`, ["journal-hsgank"]],
+      [v2, ["journal-hsgank2"]], [`${v2}:field`, ["journal-hsgank2"]], [`${v2}:evict:system`, ["journal-hsgank2"]],
+      [`${v2}:evict:global`, ["journal-hsgank2"]],
+      [gankLiveKey(sys, b), ["journal-hsgank2-live"]],
+      ["hsgank2:1:2:x", []], ["hsgank2l:1:2:field", []], ["hsgankX:1:2", []], [`${v2}:evict:other`, []],
+      ["hsgank2l:1", []],
+    ];
+    assert.deepStrictEqual(expected.map(([k]) => [k, classOf(k)]), expected);
+    const config = configOf(ON);
+    assert.deepStrictEqual(GANK_IDS.map((id) => CLASSES.find((c) => c.id === id).minAgeOf(config)),
+      GANK_IDS.map(() => gankRetentionMinAgeOf(config)));
+    assert.strictEqual(gankRetentionMinAgeOf(config), config.highsecLife.gank.eventRetentionMs);
+  });
+
+  needsDriver("HGR2 retention gank: a pass deletes only the hsgank2 row older than minAge; the gank event row stays",
+    async () => {
+      await withStore(driver, async (store) => {
+        const env = boot(store);
+        const sys = 30002187;
+        const oldKey = gankV2Key(sys, 10);
+        const oldField = `${oldKey}:field`;
+        const youngKey = gankV2Key(sys, 11);
+        applyRows(env, [oldKey, oldField, youngKey]);
+        ageJournal(env, [youngKey]);
+        env.tx((db) => db.prepare("INSERT INTO hs_gank_events (gank_key, system_id, bucket, at, gang_id, "
+          + "victim_pilot_id, victim_identity_key, victim_type_id, victim_class, escorts, gankers, value_isk, damage, "
+          + "effective_ehp, outcome, mode, field_id) VALUES (?, ?, 10, ?, 1, 1, 0, 648, 'INDUSTRIAL', 0, 3, 1000, "
+          + "10, 5, 'VICTIM_KILLED', 'VIRTUAL', NULL)").run(oldKey, sys, BigInt(OLD)));
+        const on = env.start(ON);
+        assert.ok(on.r.ok, JSON.stringify(on.r));
+        const st0 = on.r.retention.getStatus();
+        const minAge = gankRetentionMinAgeOf(configOf(ON));
+        assert.deepStrictEqual(GANK_IDS.map((id) => st0.params.classMinAgeMs[id]), GANK_IDS.map(() => minAge));
+        assert.ok(START_MS - OLD > minAge, "OLD is past the gank minAge");
+        await env.runChain();
+        assert.deepStrictEqual(journalKeys(env).filter((k) => k.startsWith("hsgank")), [youngKey]);
+        assert.strictEqual(on.r.retention.getStatus().classes["journal-hsgank2"].deleted, 2);
+        const events = env.tx((db) => db.prepare("SELECT gank_key AS k FROM hs_gank_events").all()).map((r) => r.k);
+        assert.deepStrictEqual(events, [oldKey]);
+      });
+    });
 
   const salvageBattleJob = salvageSchema.jobIdOf("wf:battle_1");
   const salvageSiegeJob = salvageSchema.jobIdOf("wf:st:60000001:2");
@@ -745,4 +809,29 @@ module.exports = ({ test, skip }) => {
     assert.throws(two("siege:", "siege:chk:"), TypeError);
     assert.throws(() => validateClasses([{ ...base, id: "inv", prefix: "invasion:" }]), TypeError);
   });
+
+  test("OFR1 retention officers: day keys older than the class age are planned, source and current-day keys stay",
+    () => {
+      const cls = CLASSES.find((c) => c.id === "journal-officer-day");
+      assert.ok(cls, "journal-officer-day class exists");
+      assert.strictEqual(validateClasses(CLASSES), CLASSES);
+      const minAge = cls.minAgeOf(configOf(ON));
+      assert.strictEqual(minAge, 2 * officerSchema.DAY_MS);
+      const now = 100 * officerSchema.DAY_MS + 3600000;
+      const today = officerPolicy.dayOf(now);
+      const oldAt = now - minAge - 1;
+      const oldDay = officerPolicy.dayOf(oldAt);
+      const oldHunt = officerPolicy.officerKeyOf(oldDay, 30000142, "hunt", "ph:fl_1_1_a:3");
+      const oldSalvage = officerPolicy.officerKeyOf(oldDay, 30000142, "salvage", "an-0123abcd");
+      const todayKey = officerPolicy.officerKeyOf(today, 30000142, "salvage", "an-4567ef01");
+      const srcKey = officerPolicy.sourceKeyOf("hunt", "ph:fl_1_1_a:3");
+      assert.deepStrictEqual([oldHunt, oldSalvage, todayKey, srcKey].map((k) => [k, classOf(k)]),
+        [[oldHunt, ["journal-officer-day"]], [oldSalvage, ["journal-officer-day"]],
+          [todayKey, ["journal-officer-day"]], [srcKey, []]]);
+      const row = (journalId, key, createdAt) => ({ journalId, key, createdAt, kind: "APPLY", state: "APPLIED" });
+      const rows = [row(1, oldHunt, oldAt), row(2, oldSalvage, oldAt), row(3, srcKey, oldAt), row(4, todayKey, now)];
+      const plan = planClassBatch({ rows, cls, cutoff: now - minAge, room: 10 });
+      assert.deepStrictEqual(plan.doomed, [{ journalId: 1, guardKey: oldHunt }, { journalId: 2, guardKey: oldSalvage }]);
+      assert.deepStrictEqual(plan.skipped, { young: 1, pattern: 1, state: 0 });
+    });
 };

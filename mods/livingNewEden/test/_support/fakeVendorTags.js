@@ -31,8 +31,10 @@ function createFakeVendorTags(opts = {}) {
     deleteEscrowTags: (ids) => del(escrows, ids),
     getWreckTag: (wreckId) => ({ ok: true, tag: wrecks.get(wreckId) || null }),
     listWreckTags: () => ({ ok: true, tags: [...wrecks.values()] }),
-    putWreckTag: ({ wreckId, anomalyId, slot, at }) => put(wrecks, wreckId, { wreckId, anomalyId, slot, createdAt: at },
-      (w) => w.anomalyId === anomalyId && w.slot === slot),
+    putWreckTag: ({ wreckId, anomalyId, slot, at, systemId = null, createdAtMs = null }) => put(wrecks, wreckId,
+      { wreckId, anomalyId, slot, createdAt: at, systemId, createdAtMs },
+      (w) => w.anomalyId === anomalyId && w.slot === slot
+        && [[w.systemId, systemId], [w.createdAtMs, createdAtMs]].every(([a, b]) => a == null || b == null || a === b)),
     deleteWreckTags: (ids) => del(wrecks, ids),
   };
 }

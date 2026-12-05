@@ -139,4 +139,76 @@ function expandStrengthGroups(groups, aliases, overlay) {
   return Object.freeze(out);
 }
 
-module.exports = { createStrengthCatalog, expandStrengthGroups, STRENGTH_FIELDS };
+const OVERLAY_VERSION = 1;
+const OVERLAY_FIELDS = Object.freeze(["dps", "alpha", "ehp"]);
+const FIT_STRENGTH_INVALID = "FIT_STRENGTH_INVALID";
+const FIT_STRENGTH_STALE = "FIT_STRENGTH_STALE";
+
+const overlayInvalid = (detail) => ({ ok: false, reason: FIT_STRENGTH_INVALID, detail });
+
+function checkOverlayFields(opts) {
+  const fields = opts && opts.fields;
+  if (!Array.isArray(fields) || fields.length === 0) return null;
+  if (new Set(fields).size !== fields.length || !fields.every((field) => OVERLAY_FIELDS.includes(field))) return null;
+  return fields;
+}
+
+function checkOverlayRow(key, row, baseRow, fields) {
+  if (!isObject(row) || String(row.typeId) !== key) return `TYPES.${key}.typeId does not match its key`;
+  if (!baseRow) return `TYPES.${key} is not a strength catalogue type`;
+  if (row.hullGroup !== baseRow.hullGroup) {
+    return `TYPES.${key}.hullGroup ${row.hullGroup}, catalogue ${baseRow.hullGroup}`;
+  }
+  for (const field of fields) {
+    const value = row[field];
+    if (typeof value !== "number" || !Number.isFinite(value)) return `TYPES.${key}.${field} not a finite number`;
+    if (field === "ehp" ? !(value > 0) : value < 0) return `TYPES.${key}.${field}=${value} out of range`;
+  }
+  return null;
+}
+
+/**
+ * @param {{HEADER:object, GROUPS:object, TYPES:object}} base
+ * @param {{HEADER:object, TYPES:object}} overlay
+ * @param {{fields:string[]}} opts non-empty subset of OVERLAY_FIELDS
+ * @returns {{ok:true, data:{HEADER:object, GROUPS:object, TYPES:object}, applied:number}
+ *   | {ok:false, reason:"FIT_STRENGTH_INVALID"|"FIT_STRENGTH_STALE", detail:string}}
+ */
+function applyTypeOverlay(base, overlay, opts) {
+  const fields = checkOverlayFields(opts);
+  if (!fields) return overlayInvalid(`fields must be a non-empty subset of ${OVERLAY_FIELDS.join(",")}`);
+  if (!isObject(base) || !isObject(base.HEADER) || !isObject(base.GROUPS) || !isObject(base.TYPES)) {
+    return overlayInvalid("base needs HEADER, GROUPS, TYPES");
+  }
+  if (!isObject(overlay) || !isObject(overlay.HEADER) || !isObject(overlay.TYPES)) {
+    return overlayInvalid("overlay needs HEADER, TYPES");
+  }
+  const header = overlay.HEADER;
+  if (header.overlayVersion !== OVERLAY_VERSION) return overlayInvalid(`overlayVersion ${header.overlayVersion}`);
+  if (typeof header.methodVersion !== "string" || typeof header.sourceHash !== "string") {
+    return overlayInvalid("overlay HEADER.methodVersion or sourceHash missing");
+  }
+  if (header.strengthSourceHash !== base.HEADER.sourceHash) {
+    return { ok: false, reason: FIT_STRENGTH_STALE,
+      detail: `overlay built on strength catalogue ${header.strengthSourceHash}, loaded ${base.HEADER.sourceHash}` };
+  }
+  const types = { ...base.TYPES };
+  let applied = 0;
+  for (const key of Object.keys(overlay.TYPES)) {
+    const row = overlay.TYPES[key];
+    const baseRow = hasOwn(base.TYPES, key) ? base.TYPES[key] : null;
+    const error = checkOverlayRow(key, row, baseRow, fields);
+    if (error) return overlayInvalid(error);
+    const picked = {};
+    for (const field of fields) picked[field] = row[field];
+    types[key] = { ...baseRow, ...picked };
+    applied += 1;
+  }
+  const suffix = fields.includes("ehp") ? header.methodVersion : `${header.methodVersion}-dps`;
+  const HEADER = { ...base.HEADER, methodVersion: `${base.HEADER.methodVersion}+${suffix}`,
+    sourceHash: header.sourceHash };
+  return { ok: true, data: { HEADER, GROUPS: base.GROUPS, TYPES: types }, applied };
+}
+
+module.exports = { createStrengthCatalog, expandStrengthGroups, applyTypeOverlay, STRENGTH_FIELDS, OVERLAY_FIELDS,
+  FIT_STRENGTH_INVALID, FIT_STRENGTH_STALE };

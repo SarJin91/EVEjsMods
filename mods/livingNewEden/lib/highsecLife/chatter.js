@@ -1,13 +1,14 @@
 "use strict";
 
 const { createRng, deriveSeed } = require("../util/rng");
-const { BACKGROUND, BACKGROUND_CATEGORIES, RUMOURS, ITEMS } = require("./data/chatterLines");
+const { BACKGROUND, BACKGROUND_CATEGORIES, RUMOURS, GANK_NAMED, ITEMS } = require("./data/chatterLines");
 
 const PERMILLE = 1000;
 const WINDOW_MS = 60000;
 const TRADE_MAX_HUB_JUMPS = 1;
 const PLACEHOLDERS = Object.freeze(["system", "region", "item", "attacker", "defender", "place", "placeRegion",
-  "losses"]);
+  "losses", "gang", "hull"]);
+const GANK_KIND = "GANK";
 const PLACEHOLDER_RE = /\{([A-Za-z]+)\}/g;
 const AI_ID_PREFIX = "ai-";
 
@@ -73,7 +74,12 @@ function pickLine(input) {
     if (templates.length > 0) {
       const rumourValues = { ...values, attacker: r.attackerName, defender: r.defenderName, place: r.systemName,
         placeRegion: r.regionName, losses: r.losses === null || r.losses === undefined ? null : String(r.losses) };
-      chosen = firstFitting(templates, templateIdx % templates.length, rumourValues, C.maxLineChars, null);
+      if (input.gankDetails === true && r.kind === GANK_KIND && r.gangName && r.hullName) {
+        rumourValues.gang = r.gangName;
+        rumourValues.hull = r.hullName;
+        chosen = firstFitting(GANK_NAMED, templateIdx % GANK_NAMED.length, rumourValues, C.maxLineChars, null);
+      }
+      if (!chosen) chosen = firstFitting(templates, templateIdx % templates.length, rumourValues, C.maxLineChars, null);
       if (chosen) {
         bucket = `hs.rumour.${r.kind}`;
         bucketValues = rumourValues;

@@ -338,4 +338,20 @@ function createFreeCorpRepository() {
     listCeoReleaseInTx, markCeoReleasedInTx, clearCeoInTx, listForViewInTx, countsForViewInTx });
 }
 
-module.exports = { createFreeCorpRepository };
+const bankruptCache = new WeakMap();
+
+function listBankruptInTx(tx, limit) {
+  let s = bankruptCache.get(tx);
+  if (!s) {
+    s = { count: tx.prepare("SELECT count(*) AS n FROM world_free_corps WHERE end_reason = 'BANKRUPT'"),
+      recent: tx.prepare("SELECT corp_id, name, home_system_id, ended_at FROM world_free_corps "
+        + "WHERE end_reason = 'BANKRUPT' ORDER BY ended_at DESC, corp_id DESC LIMIT ?") };
+    bankruptCache.set(tx, s);
+  }
+  const n = Number.isSafeInteger(limit) && limit > 0 ? limit : 1;
+  const recent = s.recent.all(n).map((r) => Object.freeze({ corpId: num(r.corp_id), name: String(r.name),
+    systemId: num(r.home_system_id), endedAt: num(r.ended_at) }));
+  return { count: num(s.count.get().n), recent };
+}
+
+module.exports = { createFreeCorpRepository, listBankruptInTx };

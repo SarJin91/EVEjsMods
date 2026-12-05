@@ -537,8 +537,69 @@
     return { root, update, error };
   }
 
+  function renderLossReplacement(data) {
+    const labels = data.labels && typeof data.labels === "object" ? data.labels : {};
+    const L = (key) => (typeof labels[key] === "string" ? labels[key] : key);
+    if (data.available !== true) {
+      return [el("div", { cls: data.state === "off" ? "note" : "card-error",
+        text: data.state === "off" ? L("off") : `${data.reason || "error"}` })];
+    }
+    const out = [];
+    const b = data.balance || {};
+    const balance = [[L("col.faucet"), b.faucet], [L("col.sink"), b.sink], [L("col.net"), b.net]];
+    if (typeof b.walletIncome === "number") balance.push([L("walletIncome"), b.walletIncome]);
+    out.push(el("h4", { text: L("balance") }), kvTable(balance), el("div", { cls: "note", text: L("balanceNote") }));
+    const days = (data.days || []).map((d) => ({ day: new Date(d.at).toISOString().slice(0, 10), ...d.total,
+      net: d.net }));
+    out.push(el("h4", { text: L("days") }));
+    out.push(days.length === 0 ? el("div", { cls: "note", text: L("empty") }) : table([
+      { label: L("col.day"), get: (r) => r.day },
+      { label: L("col.lost"), num: true, get: (r) => r.lost },
+      { label: L("col.lostIsk"), num: true, get: (r) => r.lostIsk },
+      { label: L("col.replaced"), num: true, get: (r) => r.replaced },
+      { label: L("col.downgraded"), num: true, get: (r) => r.downgraded },
+      { label: L("col.rookie"), num: true, get: (r) => r.rookie },
+      { label: L("col.unpaid"), num: true, get: (r) => r.unpaid },
+      { label: L("col.spentIsk"), num: true, get: (r) => r.spentIsk },
+      { label: L("col.premiums"), num: true, get: (r) => r.premiums },
+      { label: L("col.payouts"), num: true, get: (r) => r.payouts },
+      { label: L("col.bankrupt"), num: true, get: (r) => r.bankrupt },
+      { label: L("col.net"), num: true, get: (r) => r.net }], days));
+    out.push(el("h4", { text: L("pools") }), table([
+      { label: L("col.pool"), get: (r) => L(`actor.${r.pool}`) },
+      { label: L("col.balance"), num: true, get: (r) => (r.exists ? r.balance : null) },
+      { label: L("col.premiums"), num: true, get: (r) => r.premiums },
+      { label: L("col.payouts"), num: true, get: (r) => r.payouts },
+      { label: L("col.burned"), num: true, get: (r) => r.burned },
+      { label: L("col.unpaid"), num: true, get: (r) => r.unpaid }], data.pools || []));
+    const regions = data.regions || [];
+    out.push(el("h4", { text: L("regions") }));
+    out.push(regions.length === 0 ? el("div", { cls: "note", text: L("empty") }) : table([
+      { label: L("col.region"), get: (r) => r.name || (r.regionId > 0 ? `#${r.regionId}` : "-") },
+      { label: L("col.lost"), num: true, get: (r) => r.lost },
+      { label: L("col.lostIsk"), num: true, get: (r) => r.lostIsk },
+      { label: L("col.replaced"), num: true, get: (r) => r.replaced },
+      { label: L("col.rookie"), num: true, get: (r) => r.rookie },
+      { label: L("col.unpaid"), num: true, get: (r) => r.unpaid },
+      { label: L("col.spentIsk"), num: true, get: (r) => r.spentIsk }], regions));
+    const bk = data.bankruptcies || {};
+    const bank = [];
+    if (bk.population) bank.push([L("bank.population"), bk.population.count]);
+    if (bk.freeCorps) bank.push([L("bank.freeCorps"), bk.freeCorps.count]);
+    if (bk.capsuleers && typeof bk.capsuleers.brokeCorps === "number") {
+      bank.push([L("bank.brokeCorps"), bk.capsuleers.brokeCorps]);
+    }
+    out.push(el("h4", { text: L("bankruptcies") }), bank.length === 0
+      ? el("div", { cls: "note", text: L("empty") }) : kvTable(bank));
+    const link = el("a", { text: "Killboard" });
+    link.setAttribute("href", "/killboard.html#/replacement");
+    out.push(el("div", { cls: "note" }, [link]));
+    return out;
+  }
+
   const RENDERERS = { status: renderStatus, telemetry: renderTelemetry, journal: renderJournal,
-    activity: renderActivity, news: renderNews, "module-cost": renderModuleCost };
+    activity: renderActivity, news: renderNews, "module-cost": renderModuleCost,
+    "loss-replacement": renderLossReplacement };
   const STATEFUL = { control: createControlPanel };
   const WIDE = ["journal", "control", "galaxy", "activity", "faction-overview", "news", "module-cost"];
   if (window.LneGalaxy) STATEFUL.galaxy = () => window.LneGalaxy.createPanel({ el, clear, fmtNum, getJson });

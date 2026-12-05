@@ -114,6 +114,8 @@ module.exports = ({ test, skip }) => {
     assert.strictEqual(createNotesTap(tap.state()).drain().missedRounds, 3);
     assert.strictEqual(noteCode("NO_HULLS:battleship"), "NO_HULLS:battleship");
     assert.strictEqual(noteCode("NO_HULLS_IN_PRODUCTION:cruiser"), "NO_HULLS_IN_PRODUCTION:cruiser");
+    assert.strictEqual(noteCode("NO_HULLS_SCATTERED:cruiser"), "NO_HULLS_SCATTERED:cruiser");
+    assert.strictEqual(noteCode("NO_HULLS_SCATTERED"), "NO_HULLS_SCATTERED");
     assert.strictEqual(noteCode("DEFENSE_INSUFFICIENT:30000001"), "DEFENSE_INSUFFICIENT");
   });
 

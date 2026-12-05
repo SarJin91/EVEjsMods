@@ -15,7 +15,7 @@ const { MINERALS_ONLY } = require("./tradeCatalog");
 const { stepIssueSell, stepReturn, stepPollSell, stepProceeds, loseProceeds } = require("./sellSteps");
 const { buildSellIssuePayload } = require("./executorRules");
 const { METRIC_WTS_STOCK_LOST, METRIC_CONTRACT_LIMIT, TREASURY_NOT_READY } = require("./sellSteps");
-const { SCHEMA } = require("../../../config");
+const { SCHEMA, VENDOR_CONTRACT_LIMIT_CORP, VENDOR_CONTRACT_LIMIT_CHARACTER } = require("../../../config");
 const { chooseChannel, hullMarketFlag, marketIssueGate, buildMarketPlacePayload, buildMarketSellPayload,
   validateSellOrderConfig } = require("./marketRules");
 const { createMarketSteps } = require("./marketExecutor");
@@ -81,6 +81,7 @@ function createTradeExecutor(deps) {
     stationAskDrain = null,
     getTreasury = null,
     market = null,
+    regionOf = null,
   } = deps;
   const marketReady = Boolean(market && market.ready === true);
   const marketReason = market && typeof market.reason === "string" ? market.reason : (marketReady ? null : "not_configured");
@@ -128,6 +129,10 @@ function createTradeExecutor(deps) {
   const maxBuyOrderPollsPerPass = cfgInt(tradeCfg, "maxBuyOrderPollsPerPass");
   const maxBuyOrderClosesPerPass = cfgInt(tradeCfg, "maxBuyOrderClosesPerPass");
   const wtsEnabled = tradeCfg.wtsEnabled === true;
+  const maxOpenContractsPerIssuer = cfgInt(tradeCfg, "maxOpenContractsPerIssuer");
+  const contractSkillsEnabled = tradeCfg.contractSkillsEnabled !== false;
+  const skilledIssuers = new Set();
+  let passLimits = new Map();
   const wtsTtlMs = Math.max(WTS_TTL_ROW.min, Math.trunc(tradeCfg.wtsTtlMs || WTS_TTL_ROW.default));
   const isSell = (offer) => Boolean(offer) && offer.side === S.SIDE_SELL;
   const sellGateSeen = new Set();
@@ -180,7 +185,7 @@ function createTradeExecutor(deps) {
   const sweepState = { corpIndex: 0, blockedLogged: false };
   let escrowClonedThisPass = false;
   const marketSteps = createMarketSteps({ store, journal, offers, adapter, config, clock, telemetry, logger, mode,
-    lastPermanent, noteEscrowClone: () => { escrowClonedThisPass = true; } });
+    lastPermanent, noteEscrowClone: () => { escrowClonedThisPass = true; }, getTreasury, regionOf });
   const isMarket = (offer) => Boolean(offer) && offer.channel === S.CHANNEL_MARKET;
   const sweepMaxRows = (store && store.limits && Number.isSafeInteger(store.limits.maxRowsPerTransaction)
     && store.limits.maxRowsPerTransaction > 0) ? store.limits.maxRowsPerTransaction : 500;
@@ -209,6 +214,38 @@ function createTradeExecutor(deps) {
   }
 
   const characterSeamsOk = () => characterSeamsOkOf(adapter);
+
+  function readVendorLimits(characterId) {
+    const canEnsure = Boolean(adapter) && typeof adapter.ensureContractSkills === "function";
+    const canRead = Boolean(adapter) && typeof adapter.contractLimitsOf === "function";
+    if (!canEnsure && !canRead) return null;
+    let res = null;
+    try {
+      if (contractSkillsEnabled && canEnsure) {
+        res = adapter.ensureContractSkills(characterId);
+        if (res && res.ok === true) {
+          skilledIssuers.add(characterId);
+          if (res.changed > 0) metric(telemetry, "trade.contractSkillsGranted", 1);
+        } else {
+          metric(telemetry, "trade.contractSkillsFailed", 1);
+        }
+      }
+      if ((!res || res.ok !== true) && canRead) res = adapter.contractLimitsOf(characterId);
+    } catch (_err) {
+      res = null;
+    }
+    if (res && res.ok === true && Number.isSafeInteger(res.corpLimit) && Number.isSafeInteger(res.personalLimit)) {
+      return { corpLimit: res.corpLimit, personalLimit: res.personalLimit };
+    }
+    return { corpLimit: VENDOR_CONTRACT_LIMIT_CORP, personalLimit: VENDOR_CONTRACT_LIMIT_CHARACTER };
+  }
+
+  function issuerCap(characterId, side) {
+    if (!passLimits.has(characterId)) passLimits.set(characterId, readVendorLimits(characterId));
+    const limits = passLimits.get(characterId);
+    if (limits === null) return maxOpenContractsPerIssuer;
+    return Math.min(maxOpenContractsPerIssuer, side === "corp" ? limits.corpLimit : limits.personalLimit);
+  }
 
   async function chooseIssuer(offer, now, passCounts) {
     if (!virtualIssuersEnabled) {
@@ -246,7 +283,11 @@ function createTradeExecutor(deps) {
     }
     const mergedCounts = new Map(countsByFaction.get(offer.factionId) || new Map());
     for (const [cid, n] of passCounts) mergedCounts.set(cid, (mergedCounts.get(cid) || 0) + n);
-    const sorted = pickIssuer(candidates, mergedCounts);
+    const issuing = issuingByFaction.get(offer.factionId) || new Map();
+    const underCap = candidates.filter((c) => (issuing.get(c.characterId) || 0) + (passCounts.get(c.characterId) || 0)
+      < issuerCap(c.characterId, "personal"));
+    if (underCap.length === 0) return { wait: true, atLimit: true };
+    const sorted = pickIssuer(underCap, mergedCounts);
     for (const c of sorted) {
       let exists = { ok: true, exists: true };
       if (adapter && typeof adapter.tradeReadCharacter === "function") {
@@ -267,6 +308,7 @@ function createTradeExecutor(deps) {
   }
 
   let countsByFaction = new Map();
+  let issuingByFaction = new Map();
 
   function cancelTimer() {
     if (timer === null) return;
@@ -407,16 +449,36 @@ function createTradeExecutor(deps) {
       }
 
       countsByFaction = new Map();
+      issuingByFaction = new Map();
+      passLimits = new Map();
       const factionsInPlanned = [...new Set(plannedOffers.map(o => o.factionId))];
-      for (const fid of factionsInPlanned) {
-        const countsRes = offers.countOpenByIssuer(store, fid);
-        if (countsRes.ok) countsByFaction.set(fid, countsRes.counts);
+      let corpIssuing = new Map();
+      if (factionsInPlanned.length > 0) {
+        const countRead = store.transaction("trade.executor.issuerCounts", (db) => {
+          for (const fid of factionsInPlanned) {
+            const countsRes = offers.countOpenByIssuer(db, fid);
+            if (countsRes.ok) {
+              countsByFaction.set(fid, countsRes.counts);
+              issuingByFaction.set(fid, countsRes.issuing || new Map());
+            }
+          }
+          const corpRes = typeof offers.countContractIssuesByCorp === "function"
+            ? offers.countContractIssuesByCorp(db) : null;
+          return { ok: true, corp: corpRes && corpRes.ok ? corpRes.counts : new Map() };
+        });
+        if (countRead && countRead.ok && countRead.value) corpIssuing = countRead.value.corp;
       }
+      const corpIssuedInPass = new Map();
       const passCounts = new Map();
       let privateFee;
       const privateFeeOf = () => {
         if (privateFee === undefined) privateFee = resolvePrivateFee();
         return privateFee;
+      };
+      let publicFee;
+      const publicFeeOf = () => {
+        if (publicFee === undefined) publicFee = resolvePublicFee();
+        return publicFee;
       };
 
       for (const offer of plannedOffers) {
@@ -473,10 +535,16 @@ function createTradeExecutor(deps) {
             continue;
           }
           const privateBrokerFeeIsk = feeIsk === null ? undefined : feeIsk;
+          const publicBrokerFee = isPrivate ? false : publicFeeOf();
+          if (publicBrokerFee === null) {
+            metric(telemetry, "trade.privateFeeUnavailable", 1);
+            continue;
+          }
 
           const now = clock.now();
           const choice = await chooseIssuer(offer, now, passCounts);
           if (choice.wait) {
+            if (choice.atLimit) metric(telemetry, "trade.issuerAtLimit", 1);
             continue;
           }
           if (choice.kind === "npc") {
@@ -488,17 +556,22 @@ function createTradeExecutor(deps) {
               metric(telemetry, "trade.closed", 1);
               continue;
             }
+            const corpId = offer.issuerCorporationId;
+            if ((corpIssuing.get(corpId) || 0) + (corpIssuedInPass.get(corpId) || 0) >= issuerCap(issuer.ceoId, "corp")) {
+              metric(telemetry, "trade.issuerAtLimit", 1);
+              continue;
+            }
             const ttlMs = sell ? wtsTtlMs : contractTtlOf(offer, tradeCfg.contractTtlMs, tradeCfg.privateOfferTtlMs, tierCfg);
             const expiresAt = now + ttlMs;
             const transKey = transitionKey(offer.offerId, offer.stateSeq + 1, S.ISSUING);
             const payload = sell
               ? buildSellIssuePayload({ ...offer, expiresAt }, station, issuer,
-                { accountKey: tradeCfg.walletAccountKey, wtsTtlMs },
+                { accountKey: tradeCfg.walletAccountKey, wtsTtlMs, publicBrokerFee },
                 factionNames.get(offer.factionId) || null, typeNameOf(offer))
               : buildIssuePayload(
                 { ...offer, factionId: offer.factionId, typeId: offer.typeId, quantity: offer.quantity, rewardIsk: offer.iskTotal, expiresAt, assigneeCharacterId: offer.assigneeCharacterId },
                 station, issuer,
-                { accountKey: tradeCfg.walletAccountKey, contractTtlMs: tradeCfg.contractTtlMs, privateOfferTtlMs: tradeCfg.privateOfferTtlMs, tiers: tierCfg, privateBrokerFeeIsk },
+                { accountKey: tradeCfg.walletAccountKey, contractTtlMs: tradeCfg.contractTtlMs, privateOfferTtlMs: tradeCfg.privateOfferTtlMs, tiers: tierCfg, privateBrokerFeeIsk, publicBrokerFee },
                 factionNames.get(offer.factionId) || null
               );
             const outboxKey = issueOutboxKey(offer.offerId);
@@ -532,6 +605,7 @@ function createTradeExecutor(deps) {
               metric(telemetry, "trade.seamError", 1);
               continue;
             }
+            corpIssuedInPass.set(corpId, (corpIssuedInPass.get(corpId) || 0) + 1);
 
             const r = await issueStep({ ...offer, state: S.ISSUING, stateSeq: offer.stateSeq + 1, expiresAt }, station, offer.issuerCorporationId);
             if (r.action === "opened") { opened += 1; issued += 1; metric(telemetry, "trade.issued", 1); }
@@ -545,12 +619,12 @@ function createTradeExecutor(deps) {
             const transKey = transitionKey(offer.offerId, offer.stateSeq + 1, S.ISSUING);
             const payload = sell
               ? buildSellIssuePayload({ ...offer, expiresAt, issuerCharacterId: characterId, issuerCharacterCorpId: corporationId },
-                station, null, { accountKey: tradeCfg.walletAccountKey, wtsTtlMs },
+                station, null, { accountKey: tradeCfg.walletAccountKey, wtsTtlMs, publicBrokerFee },
                 factionNames.get(offer.factionId) || null, typeNameOf(offer))
               : buildIssuePayload(
                 { ...offer, factionId: offer.factionId, typeId: offer.typeId, quantity: offer.quantity, rewardIsk: offer.iskTotal, expiresAt, assigneeCharacterId: offer.assigneeCharacterId, issuerCharacterId: characterId, issuerCharacterCorpId: corporationId },
                 station, null,
-                { accountKey: tradeCfg.walletAccountKey, contractTtlMs: tradeCfg.contractTtlMs, privateOfferTtlMs: tradeCfg.privateOfferTtlMs, tiers: tierCfg, privateBrokerFeeIsk },
+                { accountKey: tradeCfg.walletAccountKey, contractTtlMs: tradeCfg.contractTtlMs, privateOfferTtlMs: tradeCfg.privateOfferTtlMs, tiers: tierCfg, privateBrokerFeeIsk, publicBrokerFee },
                 factionNames.get(offer.factionId) || null
               );
             const outboxKey = issueOutboxKey(offer.offerId);
@@ -920,6 +994,14 @@ function createTradeExecutor(deps) {
     let res;
     try { res = adapter.tradePrivateContractFee(); } catch (_err) { return null; }
     return res && res.ok === true && Number.isSafeInteger(res.feeIsk) && res.feeIsk >= 0 ? res.feeIsk : null;
+  }
+
+  function resolvePublicFee() {
+    if (!adapter || typeof adapter.tradePrivateContractFee !== "function") return false;
+    let res;
+    try { res = adapter.tradePrivateContractFee(); } catch (_err) { return null; }
+    if (!res || res.ok !== true) return null;
+    return res.publicFee === true;
   }
 
   function noteFeeCharged(value) {
@@ -1610,7 +1692,9 @@ function createTradeExecutor(deps) {
         executorPollMs, maxIssuesPerPass, maxPollsPerPass, maxClosesPerPass,
         issueTimeoutMs, priceRefreshMs, priceRetryMs, contractsEnabled,
         externalPriceEnabled: tradeCfg.externalPriceEnabled === true,
+        maxOpenContractsPerIssuer,
       },
+      contractSkills: Object.freeze({ enabled: contractSkillsEnabled, cached: skilledIssuers.size }),
       prices: Object.freeze({ ...priceStatus, failuresByReason: Object.freeze({ ...priceStatus.failuresByReason }) }),
       orphanScan: {
         done: orphanScanDone,

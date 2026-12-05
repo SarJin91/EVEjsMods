@@ -79,10 +79,10 @@ module.exports = ({ test, skip }) => {
     return;
   }
 
-  test("F0 vendor version 261126.2 (server/package.json:3) = manifest", () => {
+  test("F0 vendor version 261130.2 (server/package.json:3) = manifest", () => {
     const pkg = JSON.parse(read("package.json"));
     const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "evejs-launcher.mod.json"), "utf8"));
-    assert.strictEqual(pkg.version, "261126.2");
+    assert.strictEqual(pkg.version, "261130.2");
     assert.deepStrictEqual(manifest.compatibility.evejsVersions, [pkg.version]);
   });
 
@@ -457,7 +457,8 @@ module.exports = ({ test, skip }) => {
     has(character, "\nfunction emitItemsChangedBatchForSession(session, changes = [], options = {}) {", "S4-F34");
     has(src("space/shipDestruction.js"), "return emitItemsChangedBatchForSession(session, [change], {\n"
       + "    idType: \"charid\",", "S4-F34 pattern");
-    has(src("gameStore/index.js"), "const FLUSH_DELAY_MS = 2000;", "S4-F35");
+    has(src("gameStore/persistenceFlushTiming.js"), "const FLUSH_INTERVAL_MS = 2_000;", "S4-F35");
+    has(src("gameStore/index.js"), "Math.min(FLUSH_INTERVAL_MS, flushDeadlines[table] - now)", "S4-F35");
     has(src("services/station/repackagingService.js"), "    repackageItemsForSession(", "S4-F36");
     has(src("services/station/repairService.js"), "    repackageItemsForSession(", "S4-F36");
     has(src("space/worldData.js"), "\nfunction getSolarSystemByID(solarSystemID) {", "S4 hull in space");
@@ -1289,7 +1290,7 @@ module.exports = ({ test, skip }) => {
 
   test("S3E-F6/F6a/F7/F8/F9: resolve/execute of the assistance runtime (inputs, order of refusals, the lock "
     + "callback also at the end of a cycle), source character = characterID ?? pilotCharacterID (0 on a twin), "
-    + "career needs a ship item and two characters, no crimewatch in the assistance runtime, the callback fields", () => {
+    + "no career combat outcomes, no crimewatch in the assistance runtime, the callback fields", () => {
     const asr = src("space/modules/assistanceModuleRuntime.js");
     const fn = (header) => {
       const at = asr.indexOf(header);
@@ -1321,9 +1322,9 @@ module.exports = ({ test, skip }) => {
     }
     has(block(asr, "\nfunction resolveSourceCharacterID(entity) {", "S3E-F6a"),
       "      entity.characterID ??\n      entity.pilotCharacterID ??", "S3E-F6a");
-    const career = src("services/inventory/careerCombatOutcomes.js");
-    has(career, "other === characterID", "S3E-F7");
-    has(career, "items.findShipItemById(source.itemID)", "S3E-F7");
+    assert.ok(!fs.existsSync(path.join(SERVER_DIR, "src", "services", "inventory", "careerCombatOutcomes.js")),
+      "S3E-F7: careerCombatOutcomes.js removed");
+    assert.ok(!/career/i.test(asr), "S3E-F7: no career hook in the assistance runtime");
     has(resolve, "evaluateRemoteAssistance(scene, entity, targetEntity);\n"
       + "  if (!safety.success) return { ...safety, matched: true, stopReason: \"target\" };", "S3E-F8");
     has(exec, "crimewatch.evaluateRemoteAssistance(scene, entity, targetEntity);\n"
@@ -1888,7 +1889,7 @@ module.exports = ({ test, skip }) => {
 
   test("F-E1..F-E9 hostile runtime: the 5 ship module effects and their families; the 4 exports "
     + "buildHostileModuleRuntimeCallbacks; the records never expire (expiresAtMs twice); a range failure returns "
-    + "before the upsert; the record key reads only the source itemID; no crimewatch; career needs a ship item; "
+    + "before the upsert; the record key reads only the source itemID; no crimewatch; no career hook; "
     + "tackle: gateAligningWarps -> stopWarpScrambledAlign every destiny tick, beginNpcWarpToPoint refuses a "
     + "scrambled NPC, syncNpcWarpOff orders again after an interrupted align", () => {
     const hmr = src("space/modules/hostileModuleRuntime.js");
@@ -1930,9 +1931,7 @@ module.exports = ({ test, skip }) => {
     has(fn(hmr, "\nfunction removeHostileModuleState({", "F-E4"),
       "removeTargetHostileRecord(targetEntity, sourceEntity, effectState);", "F-E4");
     assert.ok(!/crimewatch/i.test(hmr), "F-E5: no crimewatch in hostileModuleRuntime.js");
-    has(block(src("services/inventory/careerCombatOutcomes.js"),
-      "\nfunction eligible(source, target, state, playerTarget = false) {", "F-E6"),
-    "items.findShipItemById(source.itemID)", "F-E6");
+    assert.ok(!/career/i.test(hmr), "F-E6: no career hook in the hostile runtime");
     const pilot = src("space/runtime/scene/pilotCommands.js");
     const scrambled = pilot.slice(pilot.indexOf("\nisShipWarpScrambled(entity) {"), pilot.indexOf("\n  },",
       pilot.indexOf("\nisShipWarpScrambled(entity) {")));

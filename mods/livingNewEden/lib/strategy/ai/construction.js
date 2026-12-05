@@ -14,9 +14,10 @@ const underLimit = (s, C) => (s.liveStations || 0) < C.maxPerSystem
   && (s.ownLiveStations || 0) < C.maxPerSystemPerFaction;
 
 const DEV_HARD_NOTES = Object.freeze(["CONSTRUCTION_OFF", "CONSTRUCTION_INACTIVE", "CONSTRUCTION_TRUNCATED",
-  "CONSTRUCTION_GLOBAL_CAP", "CONSTRUCTION_GAP", "CONSTRUCTION_BUSY", "CONSTRUCTION_NO_KIT",
+  "CONSTRUCTION_GLOBAL_CAP", "CONSTRUCTION_FACTION_CAP", "CONSTRUCTION_GAP", "CONSTRUCTION_BUSY", "CONSTRUCTION_NO_KIT",
   "CONSTRUCTION_NO_STOCK_DATA", "OUTPOST_CAP"]);
 const STABLE = "STABLE";
+const siteFilterOf = (sc) => (typeof sc.siteAllowed === "function" ? sc.siteAllowed : () => true);
 
 function planConstruction(snapshot, supply, params) {
   const base = planBaseConstruction(snapshot, supply, params);
@@ -51,8 +52,10 @@ function planDevStations(snapshot, supply, sc, C) {
   const stationSystems = new Set(supply.stationSystems || []);
   const building = new Set(open.map((b) => b.systemId));
   const indOf = (id) => numberOr(sc.devLevels.get(id).ind, 0);
+  const allowed = siteFilterOf(sc);
   const sites = snapshot.systems.filter((s) => s.controllerFactionId === f && (s.occupationState || STABLE) === STABLE
-    && !stationSystems.has(s.systemId) && !building.has(s.systemId) && underLimit(s, C) && qualifies(s.systemId))
+    && !stationSystems.has(s.systemId) && !building.has(s.systemId) && underLimit(s, C) && qualifies(s.systemId)
+    && allowed(s.systemId))
     .map((s) => s.systemId)
     .sort((a, b) => sumOf(b) - sumOf(a) || indOf(b) - indOf(a) || a - b);
   if (sites.length === 0) return { intents: [], notes: [] };
@@ -95,8 +98,9 @@ function planBaseConstruction(snapshot, supply, params) {
   const distOf = (id) => (supply.captureReach.has(id) ? supply.captureReach.get(id) : far);
   const stationSystems = new Set(supply.stationSystems || []);
   const building = new Set(open.map((b) => b.systemId));
+  const allowed = siteFilterOf(sc);
   const sites = snapshot.systems.filter((s) => s.controllerFactionId === f && !BUSY_STATES.includes(s.occupationState)
-    && !stationSystems.has(s.systemId) && !building.has(s.systemId) && underLimit(s, C))
+    && !stationSystems.has(s.systemId) && !building.has(s.systemId) && underLimit(s, C) && allowed(s.systemId))
     .map((s) => s.systemId)
     .sort((a, b) => distOf(b) - distOf(a) || a - b)
     .slice(0, C.maxSiteCandidates);
@@ -134,6 +138,7 @@ function planBaseConstruction(snapshot, supply, params) {
 }
 
 function sharedGateNote(sc, C) {
+  if (sc.factionCapped === true) return "CONSTRUCTION_FACTION_CAP";
   const openTotal = numberOr(sc.openTotal, 0);
   if (openTotal >= numberOr(C.maxOpenBuildsTotal, Infinity)
     || numberOr(sc.liveTotal, 0) >= numberOr(C.maxLiveStationsTotal, Infinity)) return "CONSTRUCTION_GLOBAL_CAP";
@@ -168,7 +173,9 @@ function planOutposts(snapshot, sc, C) {
   if (ownUpwell + open.length >= maxStations) return done("OUTPOST_CAP");
   const kitNote = kitShortNote(snapshot, sc, C);
   if (kitNote !== null) return done(kitNote);
-  const sites = (Array.isArray(sc.outposts.sites) ? sc.outposts.sites : []).filter((s) => underLimit(s, C))
+  const allowed = siteFilterOf(sc);
+  const sites = (Array.isArray(sc.outposts.sites) ? sc.outposts.sites : [])
+    .filter((s) => underLimit(s, C) && allowed(s.systemId))
     .sort((a, b) => b.borderNeighbours - a.borderNeighbours || a.systemId - b.systemId);
   if (sites.length === 0) return done("OUTPOST_NO_SITE");
   const room = Math.min(C.maxBuildsPerReview, maxOpen - open.length, maxStations - ownUpwell - open.length,

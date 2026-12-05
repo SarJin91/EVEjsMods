@@ -61,6 +61,7 @@ function startNotices(deps) {
   const persistence = ctx.persistence;
   const store = persistence && persistence.ok === true && persistence.store ? persistence.store : null;
   if (!store) return { ok: false, reason: "NOTICES_STORE_UNAVAILABLE" };
+  if (ctx.i18nRefusal) return { ok: false, reason: String(ctx.i18nRefusal) };
   if (!adapter || ADAPTER_METHODS.some((m) => typeof adapter[m] !== "function")) {
     return { ok: false, reason: "NOTICES_SEAM_UNAVAILABLE" };
   }
@@ -96,7 +97,7 @@ function startNotices(deps) {
 
   const repo = createNoticeRepository();
   const dispatcher = createDispatcher({ store, repo, adapter, settings, getGovernor: () => ctx.governor || null,
-    bump, observe, log, nowMs });
+    bump, observe, log, nowMs, i18n: ctx.i18n || null });
 
   const warListeners = [];
 
@@ -121,7 +122,7 @@ function startNotices(deps) {
     harvestSettings: config.harvestRaid ? { warningMs: config.harvestRaid.warningMs,
       raidMs: config.harvestRaid.raidMs } : null,
     ...nativeOf(config),
-    bump, observe, log, logger, nowMs });
+    bump, observe, log, logger, nowMs, i18n: ctx.i18n || null });
 
   function runPass() {
     const now = clock.now();

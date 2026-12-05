@@ -11,7 +11,11 @@ const { createFleetSortie } = require("./fleetSortie");
 const { createFleetHauler, HAULER_PHASE } = require("./fleetHauler");
 const { planGroupFleet } = require("./fleetGroup");
 const { grudgeTargetsOf } = require("./fleetGrudge");
+const { spawnThresholdOf } = require("./fleetRhythm");
 const { newYield, compositionOf, accrue, flushRecord } = require("./fleetYield");
+const { bargeShares, pickOreType, rollCarry, newBargeOre, syncGrant } = require("./fleetWreckOre");
+const { createCargoBudget } = require("./cargoBudget");
+const { WRECK_ORE_BY_BAND } = require("../data/fleetWreckOre");
 
 const FLEET_SLOT = Object.freeze({ BOOST: "BOOST", BARGE: "BARGE", ESCORT: "ESCORT", HAULER: "HAULER" });
 const FLEET_SCENE_METHODS = Object.freeze(["readNodes", "readPlayers", "spawnCivilian", "presentMiningBeams",
@@ -25,6 +29,7 @@ const ORIGIN_COUNTERS = Object.freeze({ population: "corpOriginPopulation", free
 const PERMILLE = 1000;
 const MAX_DETAIL = 160;
 const NO_SINK = "NO_SINK";
+const HOUR_MS = 3600000;
 
 function createFleetRunner(ctx) {
   const F = ctx && ctx.F;
@@ -101,8 +106,19 @@ function createFleetRunner(ctx) {
       warpMember: hooks.warpMember, ...(crewHook ? { crewName } : {}), ...(ownerHooks || {}) } })) : null;
   const haulerSvc = haulerMade ? haulerMade.hauler : null;
 
+  const activityOf = F.rhythm === true && typeof hooks.activityOf === "function" ? hooks.activityOf : null;
   const grudgeHook = F.grudge && F.escort && typeof hooks.grudgesOf === "function" ? hooks.grudgesOf : null;
   const yieldOn = Boolean(F.yield) && typeof hooks.yieldRateOf === "function" && typeof hooks.yieldGroupOf === "function";
+  const oreMissing = F.wreckOre ? [
+    ...["yieldRateOf", "yieldGroupOf"].filter((name) => typeof hooks[name] !== "function").map((name) => `hooks.${name}`),
+    ...["fillCargo", "clearCargo"].filter((name) => typeof scene[name] !== "function").map((name) => `scene.${name}`),
+  ] : [];
+  const W = F.wreckOre && oreMissing.length === 0 ? F.wreckOre : null;
+  const oreOn = W !== null;
+  if (F.wreckOre && !oreOn) hooks.log(`mining fleet wreck ore off - MISSING_DEPS:${oreMissing.join(",")}`);
+  const oreBudget = oreOn ? createCargoBudget({ windowMs: HOUR_MS, perKeyMax: W.maxM3PerSystemHour,
+    globalMax: W.maxM3PerHour }) : null;
+  const soloRates = new Map();
   let grudgeCache = null;
 
   function cachedGrudgesOf(characterId) {
@@ -259,14 +275,126 @@ function createFleetRunner(ctx) {
       const sent = fleet.yield.sent;
       fleet.yield = { ...newYield(stage, now), sent };
     }
+    const mined = minedRateOf(fleet, minerIds, live);
+    bump("yieldUnknownHull", mined.comp.reduce((n, c) => n + (c.hullGroup === null ? c.count : 0), 0));
+    accrue(fleet.yield, mined.rate, now, F.yield.maxStepMs);
+    return mined;
+  }
+
+  function groupOfShip(id) {
+    const s = id !== null ? ships.get(id) : null;
+    const group = s && typeof s.profileId === "string" ? hooks.yieldGroupOf(s.profileId) : null;
+    return typeof group === "string" && group !== "" ? group : null;
+  }
+
+  function minedRateOf(fleet, minerIds, live) {
     const boost = fleet.boostId !== null ? ships.get(fleet.boostId) : null;
     const boostSeen = fleet.boostId !== null ? live.get(fleet.boostId) : null;
     const boostMining = Boolean(boost && boost.state === SHIP_STATE.MINING && boostSeen && boostSeen.inWarp !== true);
     const comp = compositionOf(fleet, minerIds, ships, hooks.yieldGroupOf, boostMining);
     const known = comp.filter((c) => c.hullGroup !== null);
-    bump("yieldUnknownHull", comp.reduce((n, c) => n + (c.hullGroup === null ? c.count : 0), 0));
     const rate = known.length > 0 ? Number(call(() => hooks.yieldRateOf(known))) : 0;
-    accrue(fleet.yield, Number.isFinite(rate) ? rate : 0, now, F.yield.maxStepMs);
+    return { comp, known, rate: Number.isFinite(rate) ? rate : 0,
+      boostGroup: boostMining ? groupOfShip(fleet.boostId) : null };
+  }
+
+  function soloOf(group) {
+    if (soloRates.has(group)) return soloRates.get(group);
+    const raw = call(() => hooks.yieldRateOf([{ hullGroup: group, count: 1 }]));
+    if (raw !== null && typeof raw === "object") {
+      fail(`solo rate ${String(raw.reason || "NO_RESULT").slice(0, MAX_DETAIL)}`, raw.detail);
+      return 0;
+    }
+    const rate = Number(raw);
+    const solo = Number.isFinite(rate) && rate > 0 ? rate : 0;
+    soloRates.set(group, solo);
+    return solo;
+  }
+
+  function unloadsOf(fleet) {
+    return fleet.hauler && Number.isSafeInteger(fleet.hauler.cycles) ? fleet.hauler.cycles : 0;
+  }
+
+  function openOreCycle(band, id, seedAt, cycle) {
+    const b = newBargeOre(cycle, pickOreType(WRECK_ORE_BY_BAND, band, id, seedAt, cycle),
+      rollCarry(W.permille, id, seedAt, cycle));
+    b.seedAt = seedAt;
+    if (b.typeId === null) {
+      b.off = true;
+      bump("wreckOreNoBand");
+    } else if (!b.carry) {
+      bump("wreckOreSkipped");
+    }
+    return b;
+  }
+
+  function stepWreckOre(fleet, systemId, minerIds, live, mined, now) {
+    if (!fleet.ore) fleet.ore = { band: hooks.secClassOf(systemId), unloads: unloadsOf(fleet), barges: new Map() };
+    const ore = fleet.ore;
+    const unloads = unloadsOf(fleet);
+    if (unloads > ore.unloads) {
+      for (const [id, b] of ore.barges) {
+        if (b.off) continue;
+        if (b.sentM3 > 0 && !b.pendingClear) {
+          b.pendingClear = true;
+          b.clearTypeId = b.typeId;
+        }
+        const next = openOreCycle(ore.band, id, b.seedAt, b.cycle + 1);
+        ore.barges.set(id, { ...next, lastAt: b.lastAt, sentM3: b.sentM3, pendingClear: b.pendingClear,
+          clearTypeId: b.clearTypeId });
+      }
+      ore.unloads = unloads;
+      bump("wreckOreUnloads");
+    }
+    for (const [id, b] of ore.barges) {
+      if (b.off || !b.pendingClear) continue;
+      const r = call(() => scene.clearCargo(systemId, id, b.clearTypeId));
+      if (r && r.ok === true) {
+        b.sentM3 = 0;
+        b.pendingClear = false;
+        b.clearTypeId = null;
+        bump("wreckOreCleared");
+      } else if (!(r && r.reason === "SCENE_NOT_LOADED")) {
+        b.off = true;
+        bump("wreckOreClearFailed");
+        fail("wreck ore", r && r.reason);
+      }
+    }
+    const inFleet = new Set(fleet.bargeIds);
+    for (const id of [...ore.barges.keys()]) if (!inFleet.has(id)) ore.barges.delete(id);
+    for (const id of fleet.bargeIds) {
+      if (ore.barges.has(id)) continue;
+      const ship = ships.get(id);
+      const seedAt = ship && Number.isFinite(ship.spawnedAt) ? ship.spawnedAt : fleet.createdAt;
+      ore.barges.set(id, openOreCycle(ore.band, id, seedAt, 0));
+    }
+    const m = mined || minedRateOf(fleet, minerIds, live);
+    const bargeGroups = fleet.bargeIds.filter((id) => minerIds.has(id))
+      .map((id) => ({ entityId: id, group: groupOfShip(id) }));
+    const shares = bargeShares({ bargeGroups, fleetRate: m.rate, boostSolo: m.boostGroup ? soloOf(m.boostGroup) : 0,
+      soloOf });
+    for (const [id, b] of ore.barges) if (!b.off) accrue(b, shares.get(id) || 0, now, W.maxStepMs);
+    for (const [id, b] of ore.barges) {
+      if (!b.carry || b.off || b.pendingClear) continue;
+      const g = syncGrant(b, W, oreBudget.remaining(systemId, now));
+      if (g.grant <= 0) {
+        if (g.cut) bump("wreckOreBudgetEmpty");
+        continue;
+      }
+      const maxM3 = b.sentM3 + g.grant;
+      const r = call(() => scene.fillCargo(systemId, id, { typeId: b.typeId, maxM3 }));
+      if (r && r.ok === true) {
+        oreBudget.commit(systemId, g.grant, now);
+        b.sentM3 = maxM3;
+        bump("wreckOreFills");
+        bump("wreckOreM3", g.grant);
+        if (g.cut) bump("wreckOreBudgetCut");
+      } else if (!(r && r.reason === "SCENE_NOT_LOADED")) {
+        b.off = true;
+        bump("wreckOreRefused");
+        fail("wreck ore", r && r.reason);
+      }
+    }
   }
 
   function endFleet(fleet, now) {
@@ -535,6 +663,20 @@ function createFleetRunner(ctx) {
     return out;
   }
 
+  function rhythmOf(systemId, now) {
+    let value = null;
+    try {
+      value = activityOf(systemId, now);
+    } catch (_err) {
+      value = null;
+    }
+    if (value === null || value === undefined) {
+      bump("rhythmFallback");
+      return null;
+    }
+    return value;
+  }
+
   function spawnPass(now, presence) {
     sweep(now);
     if (!presence) return;
@@ -573,8 +715,11 @@ function createFleetRunner(ctx) {
       }
       const players = hooks.playersOf(systemId);
       if (!(players > 0)) continue;
-      if (rng() * PERMILLE >= F.spawnPermille) {
+      const threshold = activityOf ? spawnThresholdOf(F.spawnPermille, rhythmOf(systemId, now)) : F.spawnPermille;
+      const roll = rng() * PERMILLE;
+      if (roll >= threshold) {
         bump("rolledOut");
+        if (roll < F.spawnPermille) bump("rhythmCut");
         continue;
       }
       if (spawnFleet(systemId, now)) made += 1;
@@ -737,7 +882,8 @@ function createFleetRunner(ctx) {
       if (fleet.stages && s.beltId !== fleet.beltId) continue;
       miners.push({ entityId: id, position: seen.position });
     }
-    if (yieldOn) stepYield(fleet, new Set(miners.map((m) => m.entityId)), live, now);
+    const mined = yieldOn ? stepYield(fleet, new Set(miners.map((m) => m.entityId)), live, now) : null;
+    if (oreOn) stepWreckOre(fleet, systemId, new Set(miners.map((m) => m.entityId)), live, mined, now);
     if (miners.length > 0) assignRocks(fleet, systemId, miners, now);
     const plan = stepBeams(fleet, systemId, miners, playersOnce, now);
     stepBoost(fleet, systemId, live, new Set(miners.map((m) => m.entityId)), plan, now);
@@ -822,7 +968,8 @@ function createFleetRunner(ctx) {
     }
     return Object.freeze({ fleets: fleets.size, ships: members, counters: Object.freeze({ ...counters }),
       ...(voice ? { voice: voice.status() } : {}), ...(defense ? { escort: defense.status(fleets.values()) } : {}),
-      ...(sortie ? { hop: sortie.status() } : {}), ...(haulerSvc ? { hauler: haulerSvc.status(fleets.values()) } : {}) });
+      ...(sortie ? { hop: sortie.status() } : {}), ...(haulerSvc ? { hauler: haulerSvc.status(fleets.values()) } : {}),
+      ...(oreOn ? { wreckOre: oreBudget.snapshot() } : {}) });
   }
 
   function orgOf(fleetId) {

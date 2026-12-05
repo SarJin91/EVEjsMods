@@ -17,6 +17,7 @@ const { COUNTER_NAMES: MINING_ENCOUNTERS_COUNTER_NAMES } = require("../../lib/mi
 const { COUNTER_NAMES: HEAVY_EVENTS_COUNTER_NAMES } = require("../../lib/heavyEvents/schema");
 const { COUNTER_NAMES: AMBIENT_RATS_COUNTER_NAMES } = require("../../lib/ambientRats/schema");
 const { COUNTER_NAMES: OFFICER_SPAWNS_COUNTER_NAMES } = require("../../lib/officers/schema");
+const { COUNTER_NAMES: SITE_REINF_COUNTER_NAMES } = require("../../lib/siteReinforcements/schema");
 const { NEMESIS_COUNTER_NAMES } = require("../../lib/nemesis/schema");
 const { COUNTER_NAMES: FREE_CORPS_COUNTER_NAMES,
   VENTURE_KIND_COUNTER_NAMES: FREE_CORPS_VENTURE_KIND_COUNTER_NAMES } = require("../../lib/freeCorps/schema");
@@ -24,9 +25,12 @@ const { COUNTER_NAMES: LISTENING_POST_COUNTER_NAMES } = require("../../lib/liste
 const { COUNTER_NAMES: SITUATIONS_COUNTER_NAMES } = require("../../lib/situations/schema");
 const { COUNTER_NAMES: GAME_MASTER_COUNTER_NAMES } = require("../../lib/gameMaster/schema");
 const { COUNTER_NAMES: ARCHAEOLOGY_COUNTER_NAMES } = require("../../lib/archaeology/schema");
+const { GOAL_NAMES: CORP_GOAL_NAMES } = require("../../lib/population/corps/schema");
 const { COUNTER_NAMES: POPULATION_COUNTER_NAMES } = require("../../lib/population/schema");
 const { FAME_COUNTER_NAMES } = require("../../lib/fame/schema");
 const { COUNTER_NAMES: MAP_WINDOW_COUNTER_NAMES } = require("../../lib/inGameMap/window/schema");
+const { COUNTER_NAMES: STRUCTURES_COUNTER_NAMES,
+  METRIC_PREFIXES: STRUCTURES_METRIC_PREFIXES } = require("../../lib/stations/structures/structuresService");
 
 const LIB_DIR = path.resolve(__dirname, "..", "..", "lib");
 const NOW_MS = 1700000000000;
@@ -107,9 +111,12 @@ const TEMPLATE_SETS = Object.freeze({
   "localPilots/index.js|localPilots.${name}": () => LOCAL_PILOTS_COUNTER_NAMES,
   "localPilots/contacts/service.js|localContacts.${name}": () => LOCAL_CONTACTS_COUNTER_NAMES,
   "crews/index.js|crews.${name}": () => CREWS_COUNTER_NAMES,
+  "population/corps/service.js|population.corps.goal.${name}": () => CORP_GOAL_NAMES,
+  "population/alliances/service.js|population.alliances.goal.${name}": () => CORP_GOAL_NAMES,
   "miningEncounters/index.js|world.miningEncounters.${name}": () => MINING_ENCOUNTERS_COUNTER_NAMES,
   "ambientRats/index.js|world.ambientRats.${name}": () => AMBIENT_RATS_COUNTER_NAMES,
   "officers/service.js|events.officerSpawns.${name}": () => OFFICER_SPAWNS_COUNTER_NAMES,
+  "siteReinforcements/service.js|events.siteReinforcements.${name}": () => SITE_REINF_COUNTER_NAMES,
   "nemesis/step.js|bounty.${name}": () => NEMESIS_COUNTER_NAMES,
   "heavyEvents/index.js|world.heavyEvents.${name}": () => HEAVY_EVENTS_COUNTER_NAMES,
   "freeCorps/index.js|freeCorps.${name}": () => FREE_CORPS_COUNTER_NAMES,
@@ -121,7 +128,20 @@ const TEMPLATE_SETS = Object.freeze({
   "population/service.js|population.${name}": () => POPULATION_COUNTER_NAMES,
   "fame/service.js|fame.${name}": () => FAME_COUNTER_NAMES,
   "inGameMap/window/service.js|inGameMap.window.${name}": () => MAP_WINDOW_COUNTER_NAMES,
+  "stations/structures/structuresService.js|${metricPrefix}.${name}": () => structuresNames(STRUCTURES_COUNTER_NAMES),
+  "stations/structures/structuresService.js|${metricPrefix}.passMs": () => structuresNames(["passMs"]),
+  "stations/structures/structuresService.js|${metricPrefix}.projected": () => structuresNames(["projected"]),
 });
+
+function structuresNames(suffixes) {
+  return STRUCTURES_METRIC_PREFIXES.flatMap((p) => suffixes.map((s) => `${p}.${s}`));
+}
+
+function namesToCheck(file, n) {
+  const special = TEMPLATE_SETS[`${file}|${n.literal}`];
+  if (!special || !n.literal.startsWith("${")) return [n.name];
+  return special(fs.readFileSync(path.join(LIB_DIR, file), "utf8"));
+}
 
 function closedMetricNames() {
   const names = new Set(REGISTRY_ALARM_COUNTERS);
@@ -175,7 +195,7 @@ module.exports = ({ test }) => {
       "stations.repairSearchMs", "scheduler.passMs", "graph.systems", "observer.galaxyFleetsMs"]) {
       assert.ok(literals.has(expected), `scan must find ${expected}`);
     }
-    const bad = found.filter((f) => !isMetricName(f.name)).map((f) => `${f.file}: ${f.literal}`);
+    const bad = found.filter((f) => !namesToCheck(f.file, f).every(isMetricName)).map((f) => `${f.file}: ${f.literal}`);
     assert.deepStrictEqual(bad, [], `metric names refused by the registry (add the channel to CHANNELS):\n${bad.join("\n")}`);
 
     const probe = metricNamesOf("metric(\"count\", `foo.${name}`, n); telemetry.observe(\"bar.stepMs\", 1);");

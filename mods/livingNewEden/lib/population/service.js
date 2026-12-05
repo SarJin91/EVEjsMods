@@ -15,12 +15,27 @@ const { createWorldContext } = require("./worldContext");
 const { buildStandingTables, createStandings } = require("./standings");
 const { createCorpsService } = require("./corps/service");
 const corpsRepo = require("./corps/repository");
+const { OPS_STATE } = require("./corps/schema");
+const { createAlliancesService } = require("./alliances/service");
+const alliancesRepo = require("./alliances/repository");
+const { FACTION_ITEM_ROWS, ESCROW_HULL_CLASSES, ALLIANCE_STATE, escrowHullsText, parseEscrowHulls } =
+  require("./alliances/schema");
+const { createAbortSentinel } = require("../persistence/store");
 const { createGroupsService } = require("./groups/service");
-const { HULL_CLASS_NAMES, ROUTE_RESTRICTED_CLASSES, hullClassOf, isLiveHull, isRouteRestricted } =
-  require("./data/hullPools");
+const { HULL_CLASS_NAMES, HULL_CLASS, ROUTE_RESTRICTED_CLASSES, hullClassOf, isLiveHull, isRouteRestricted,
+  isRookieHull } = require("./data/hullPools");
+const poolRepository = require("../lossReplacement/poolRepository");
+const { POOL_NAME } = require("./corps/lossCover");
+const walletRules = require("./wallet");
+const { EARN, earningOf } = require("./earnings");
 const { CAREER, CAREER_NAMES, identityKey } = require("./lifecycle/schema");
 const lifeRules = require("./lifecycle/rules");
 const { createLifecycle } = require("./lifecycle/service");
+const { createNewsFeed } = require("./newsFeed");
+const { createPopulationIdentities } = require("./identities/service");
+const { identitySettingsOf } = require("./identities/schema");
+const { classToHullGroup } = require("../economy/prices/catalog");
+const { MAX_ROWS_PER_BUY } = require("../economy/market/mineralBuys");
 
 const { STATE, INTENT, ARCHETYPE, BANDS, PREWARM_MASK } = S_;
 const UINT32_RANGE = 4294967296;
@@ -28,6 +43,12 @@ const LIST_DEFAULT_LIMIT = 200;
 const COUNTER_NAMES = S_.COUNTER_NAMES;
 const EMPTY_LIST = Object.freeze([]);
 const REGISTRY_PILOT_MAX_ROWS = 3;
+const ESCROW_RETURNED = "RETURNED";
+const FACTION_ABORT = createAbortSentinel("population.flush.factionWriter");
+const POOL_ABORT = createAbortSentinel("population.flush.pool");
+const MARKET_ABORT = createAbortSentinel("population.flush.marketWriter");
+const MARKET_MIN_ROWS = 8;
+const MARKET_PAYERS = Object.freeze(["corp", "pilot"]);
 
 const messageOf = (err) => String((err && err.message) || err);
 const keyOf = (id) => `p:${id}`;
@@ -55,8 +76,37 @@ function createPopulationService(deps) {
     ? store.limits.maxRowsPerTransaction : S.flushRowsPerSlice + 1;
   const corpsWanted = S.corps && S.corps.enabled === true;
   const corpsOn = corpsWanted && S.standings && S.standings.enabled === true && typeof deps.generateName === "function";
-  const corpsCap = corpsOn ? Math.max(1, S.corps.flushRowsPerSlice) : 0;
-  const flushCap = Math.max(1, Math.min(S.flushRowsPerSlice, maxRows - 1 - 2 * corpsCap));
+  const alliancesWanted = S.alliances && S.alliances.enabled === true;
+  const alliancesOn = corpsOn && alliancesWanted;
+  const AF = alliancesOn && deps.allianceFactions && deps.allianceFactions.enabled === true
+    ? deps.allianceFactions : null;
+  const factionItems = AF !== null ? Math.max(1, Number.isSafeInteger(AF.sweepsPerFlush) ? AF.sweepsPerFlush : 0) : 0;
+  const factionReserve = factionItems * FACTION_ITEM_ROWS;
+  const factionFlow = AF !== null && AF.sweepsPerFlush > 0 ? Object.freeze({ sweepPermille: AF.sweepPermille,
+    hullLevyPermille: AF.hullLevyPermille, levyKeepPerClass: AF.levyKeepPerClass,
+    mineralLevyPermille: Number.isSafeInteger(AF.mineralLevyPermille) ? AF.mineralLevyPermille : 0 }) : null;
+  const econOn = corpsOn && S.corps.economy && S.corps.economy.enabled === true;
+  const factionOn = econOn && S.corps.smallFaction && S.corps.smallFaction.enabled === true;
+  const lossCover = factionOn && deps.lossCover && typeof deps.lossCover === "object" ? deps.lossCover : null;
+  const coverInsOn = lossCover !== null && lossCover.insuranceEnabled === true;
+  const rookieOn = lossCover !== null && lossCover.noFreeHulls === true;
+  const walletCfg = rookieOn && lossCover.wallet && typeof lossCover.wallet === "object" ? lossCover.wallet : null;
+  const walletOn = walletCfg !== null;
+  const walletStats = walletOn ? { sum: 0, broke: 0, income: 0 } : null;
+  const brokeFloor = walletOn ? walletRules.brokeFloorOf(S.corps.economy.hullIskCost) : 0;
+  const MK = econOn && deps.market && deps.market.populationSales && deps.market.populationSales.enabled === true
+    ? deps.market : null;
+  const MB = factionOn && MK !== null && MK.mineralBuys && MK.mineralBuys.enabled === true ? MK.mineralBuys : null;
+  const marketReserve = MK !== null ? Math.max(MARKET_MIN_ROWS, Math.min(Math.floor(maxRows / 4),
+    MK.maxSellersPerFlush * 3 + MK.maxSalesPerFlush + (MB !== null ? MB.maxBuysPerFlush * MAX_ROWS_PER_BUY : 0)))
+    : 0;
+  const txReserve = factionReserve + (coverInsOn ? 1 : 0) + marketReserve;
+  const allianceCap = alliancesOn
+    ? Math.max(1, Math.min(S.alliances.flushRowsPerSlice, Math.floor((maxRows - 2 - factionReserve) / 5))) : 0;
+  const corpsCap = corpsOn ? Math.max(1, Math.min(S.corps.flushRowsPerSlice,
+    Math.floor((maxRows - 2 - 3 * allianceCap - txReserve) / 2))) : 0;
+  const flushCap = Math.max(1, Math.min(S.flushRowsPerSlice,
+    maxRows - 1 - 2 * corpsCap - 3 * allianceCap - txReserve));
   const seedCap = Math.max(1, Math.min(S.seedRowsPerSlice, maxRows - 1));
   const slowLog = createSlowOpLog({ slowOpMs: deps.slowOpMs, perMin: deps.slowOpLogPerMin, nowMs, logger });
 
@@ -81,9 +131,13 @@ function createPopulationService(deps) {
   let runningAt = null;
   let memoryProbe = null;
   const registryOn = S.registryWrite === true;
+  const allianceProjection = registryOn && alliancesOn;
   let writer = null;
   let writerDetail = "NOT_ATTACHED";
   let writerRefused = 0;
+  const sales = [];
+  let marketWriter = null;
+  let walletBuy = null;
   let resolveReady;
   const ready = new Promise((resolve) => {
     resolveReady = resolve;
@@ -130,10 +184,16 @@ function createPopulationService(deps) {
     profileOf: (pilotId) => (standings ? standings.profileOf(pilotId) : -1),
     dangerForProfile: ctxView.dangerForProfile, weightForProfile: ctxView.weightForProfile,
     hostileOnRoute: ctxView.hostileOnRoute }) : null;
+  const opsHooks = corpsOn && S.corps.ops && S.corps.ops.enabled === true && standingOpts !== null;
+  const warOn = alliancesOn && standingOpts !== null;
   const rollOpts = near || worldCtx || activeLife ? Object.freeze({ ...(near ? { attract: near.attract } : {}),
     ...(worldCtx ? { context: ctxView } : {}),
     ...(worldCtx || activeLife ? { note: (name) => bump(name) } : {}),
-    ...(standingOpts ? { standing: standingOpts } : {}) }) : undefined;
+    ...(standingOpts ? { standing: standingOpts } : {}),
+    ...(opsHooks ? { opsDestOf: (p, rng) => (corpsActive ? corps.opsDestOf(p, rng) : 0),
+      opsTargetOf: (id) => (corpsActive ? corps.opsTargetOf(id) : 0) } : {}),
+    ...(warOn ? { warOf: (id) => (alliancesActive ? alliances.warSystemsOf(corps.allianceOf(pilots.corpOf(id)))
+      : null) } : {}) }) : undefined;
   const hullsOn = S.hulls && S.hulls.enabled === true;
   const ROUTE_OPTS = Object.freeze({ maxJumps: S.maxTripJumps });
   const ROUTE_OPTS_RESTRICTED = hullsOn && S.hulls.avoidSecClasses.length > 0
@@ -152,12 +212,14 @@ function createPopulationService(deps) {
     keyOf, maxOwned: Number.isSafeInteger(deps.liveMaxOwned) && deps.liveMaxOwned > 0 ? deps.liveMaxOwned : S.size,
     ...(activityIntents.length > 0 ? { activityIntents: new Set(activityIntents) } : {}),
     ...(groups ? { isGroupMember: (id) => groups.isMember(id) } : {}),
-    ...(hullsOn ? { isLiveHull } : {}),
+    ...(hullsOn ? { isLiveHull } : rookieOn ? { isLiveHull: (typeId) => !isRookieHull(typeId) } : {}),
     ...(groupLive ? { membersOf: (id) => groups.membersOf(id), kindOf: (id) => groups.kindOf(id),
       detachMember: (id, leaderId, now) => groups.detach(id, leaderId, now) } : {}) })
     : null;
   let corpsActive = false;
   let corpRows = null;
+  let poolBalance = 0;
+  let reequipLeft = 0;
   const lifecycle = S.lifecycle && S.lifecycle.enabled === true ? createLifecycle({ S, worldSeed, pilots, bump,
     isLeader: (id) => groups !== null && groups.isLeader(id),
     removeFromCorp: (id) => {
@@ -169,12 +231,94 @@ function createPopulationService(deps) {
     isActive: (id) => pilots.stateOf(id) !== STATE.AWAY,
     isEligible: (id) => pilots.stateOf(id) !== STATE.AWAY && !(careerOn && pilots.careerOf(id) === CAREER.ROOKIE),
     compactAt: S.lifecycle.corpsRegionCompactAt }) : null;
-  const corps = corpsOn ? createCorpsService({ S, worldSeed, pilots, getTable: () => table,
+  const fightOn = opsHooks && S.corps.ops.fight && S.corps.ops.fight.enabled === true;
+  const podMember = (id, now) => {
+    if (pilots.stateOf(id) !== STATE.ACTIVE) return false;
+    const p = pilots.get(id);
+    return p !== null && killVirtual(id, p.systemId, p.seq, now).ok === true;
+  };
+  const reportKill = (kill) => {
+    const lib = typeof deps.getLiberation === "function" ? safeCall(deps.getLiberation) : null;
+    if (!lib || typeof lib.onNpcKill !== "function") return { ok: false, reason: "LIBERATION_UNAVAILABLE" };
+    return safeCall(() => lib.onNpcKill(kill), { ok: false, reason: "LIBERATION_THREW" });
+  };
+  const newsFeed = corpsOn && deps.newsFeed === true ? createNewsFeed({ max: S.corps.newsFeedMax,
+    onDrop: () => bump("corps.newsDropped") }) : null;
+  const onNewsEvent = newsFeed !== null ? (e) => newsFeed.push(e) : null;
+  const orgNameTaken = corpsOn && typeof deps.orgNameTaken === "function" ? (spec) => {
+    const r = safeCall(() => deps.orgNameTaken(spec), { ok: false, reason: "INDEX_FAILED", detail: "threw" });
+    if (r && r.ok === true && Number.isFinite(r.indexMs)) metric("observe", "population.orgNameIndexMs", r.indexMs);
+    if (r && r.ok === true && r.charactersUnchecked === true) bump("corps.nameCharactersUnchecked");
+    return r;
+  } : null;
+  const noteLedger = (row) => {
+    if (typeof deps.getLossReplacement !== "function") return;
+    const lr = safeCall(deps.getLossReplacement);
+    const r = lr && typeof lr.noteLedger === "function" ? safeCall(() => lr.noteLedger(row)) : null;
+    if (!r || r.ok !== true) bump("corps.econ.ledgerDropped");
+  };
+  const identitySettings = corpsOn ? identitySettingsOf(S.corps) : null;
+  const identityOn = identitySettings !== null && identitySettings.enabled === true;
+  const allianceIdentityOn = identityOn && alliancesOn && Boolean(S.alliances.identity)
+    && S.alliances.identity.enabled === true;
+  let identities = null;
+  const corps = corpsOn ? createCorpsService({ S, worldSeed, pilots, getTable: () => table, getGraph: () => graph,
     standings: { profileOfPilot: (id) => (standings ? standings.profileOfPilot(id) : 0),
       distance: (a, b) => (standings ? standings.distance(a, b) : Infinity) },
     generateName: deps.generateName, bump, metric: (kind, name, value) => metric(kind, name, value), nowMs,
+    getContext: () => ctxView,
+    ...(fightOn ? { podMember, reportKill } : {}),
     ...(activity ? { activity } : {}),
-    ...(registryOn ? { orgNames: { reserve: reserveCorpName, release: releaseCorpName } } : {}) }) : null;
+    ...(alliancesOn ? { alliance: () => (alliancesActive ? allianceHook : null),
+      onDissolved: (corpId, allianceId) => {
+        if (alliancesActive) alliances.corpGone(corpId, allianceId);
+      } } : {}),
+    ...(registryOn ? { orgNames: { reserve: reserveCorpName, release: releaseCorpName } } : {}),
+    ...(orgNameTaken !== null ? { orgNameTaken } : {}),
+    ...(allianceProjection ? { allianceProjection } : {}),
+    ...(identityOn ? { onEnded: (corpId) => {
+      if (identities !== null) identities.onCorpEnded(corpId);
+    } } : {}),
+    ...(onNewsEvent !== null ? { onEvent: onNewsEvent } : {}),
+    ...(lossCover !== null ? { lossCover, noteLedger } : {}),
+    ...(MK !== null ? { onHullPurchase: (e) => noteHullPurchase({ payer: "corp", payerId: e.corpId,
+      regionId: e.regionId, systemId: e.homeId, className: HULL_CLASS_NAMES[e.k], units: e.units,
+      unitIsk: e.unitIsk }) } : {}),
+    ...(MB !== null ? { mineralBuyer: true } : {}),
+    ...(econOn && deps.prices && typeof deps.prices.getPrices === "function" ? { prices: deps.prices } : {}) })
+    : null;
+  const alliances = alliancesOn ? createAlliancesService({ S, worldSeed, corps, getGraph: () => graph,
+    standings: { distance: (a, b) => (standings ? standings.distance(a, b) : Infinity) },
+    bump, metric: (kind, name, value) => metric(kind, name, value), nowMs, goalsOn: factionOn,
+    ...(factionFlow !== null ? { factionFlow, factionFlowActive: () => activeFactionWriter() !== null } : {}),
+    ...(onNewsEvent !== null ? { onEvent: onNewsEvent } : {}),
+    ...(orgNameTaken !== null ? { orgNameTaken } : {}),
+    ...(allianceProjection ? { orgNames: { reserve: reserveAllianceName, release: releaseAllianceName } } : {}) })
+    : null;
+  const allianceHook = alliancesOn ? Object.freeze({ taxPermille: S.alliances.taxPermille,
+    credit: (allianceId, corpId, amount) => alliances.credit(allianceId, corpId, amount),
+    atWar: (allianceId) => alliances.atWar(allianceId),
+    levyTerms: (allianceId) => alliances.levyTerms(allianceId),
+    levy: (allianceId, corpId, take) => alliances.levy(allianceId, corpId, take),
+    mineralLevyTerms: (allianceId) => alliances.mineralLevyTerms(allianceId),
+    levyMinerals: (allianceId, corpId, qty) => alliances.levyMinerals(allianceId, corpId, qty) }) : null;
+  let factionWriter = null;
+  let alliancesActive = false;
+  let allianceRows = null;
+  if (identityOn) {
+    const made = createPopulationIdentities({ store, settings: identitySettings, corps,
+      getVirtualCorps: deps.getVirtualCorps, bloodlinesOf: deps.bloodlinesOf, standingFactions: deps.standingFactions,
+      listStations: deps.listStations, getGraph: () => graph, orgNameTaken: orgNameTaken || undefined,
+      noteOrgNameTaken: deps.noteOrgNameTaken, ownerCharacterBudget: deps.ownerCharacterBudget, bump,
+      ...(allianceIdentityOn ? { allianceIdentity: true, getAlliances: () => (alliancesActive ? alliances : null),
+        onAllianceChanged: (allianceId) => {
+          if (alliancesActive && allianceProjection) alliances.markDirtyIds([allianceId]);
+        } } : {}),
+      metric: (kind, name, value) => metric(kind, name, value), logger });
+    if (made.ok) identities = made;
+    else logger.log(`population: identities off - ${made.reason}`);
+  }
+  const identityRows = identities !== null ? identitySettings.maxIdentities * identitySettings.characters : 0;
 
   function fail(reason, detail) {
     state = "failed";
@@ -207,9 +351,17 @@ function createPopulationService(deps) {
 
   function load(now) {
     const r = store.transaction("population.load", (tx) => ({ rows: repo.loadAll(tx), meta: repo.readMeta(tx),
-      maxId: repo.maxPilotId(tx), ...(corps ? { corps: corpsRepo.loadAllCorps(tx) } : {}) }));
+      maxId: repo.maxPilotId(tx), ...(corps ? { corps: corpsRepo.loadAllCorps(tx) } : {}),
+      ...(alliances ? { alliances: alliancesRepo.loadAllInTx(tx) } : {}),
+      ...(corps && coverInsOn ? { pool: poolRepository.readPoolInTx(tx, POOL_NAME) } : {}) }));
     if (!r || r.ok !== true) return { ok: false, reason: (r && r.reason) || "no result" };
+    if (corps && coverInsOn) {
+      const p = r.value.pool;
+      if (!p || p.ok !== true) return { ok: false, reason: (p && p.reason) || "POOL_READ_FAILED" };
+      poolBalance = p.pool !== null ? p.pool.balance : 0;
+    }
     if (corps) corpRows = r.value.corps;
+    if (alliances) allianceRows = r.value.alliances;
     for (const raw of r.value.rows) {
       if (raw.pilotId > S.size) {
         bump("retired");
@@ -334,12 +486,19 @@ function createPopulationService(deps) {
       } else if (l.meta.size > S.size) retirePending = true;
       if (corps && standings) {
         corps.load(corpRows, clock.now());
+        if (coverInsOn) corps.setPoolCommitted(poolBalance);
         corpsActive = true;
+        if (alliances && allianceRows) {
+          alliances.load(allianceRows.alliances, allianceRows.relations, clock.now());
+          alliancesActive = true;
+        }
       }
       corpRows = null;
+      allianceRows = null;
       if (registryOn) attachWriter();
       const restored = groups ? groups.restore(clock.now()) : null;
       if (hullCounts) recountHulls();
+      if (walletOn) recountWallets();
       if (careerOn) lifecycle.recountCareers(S.size);
       state = "running";
       runningAt = S.gateWarmupMs > 0 ? nowMs() : null;
@@ -360,6 +519,23 @@ function createPopulationService(deps) {
       const p = pilots.get(id);
       if (p) hullCounts[hullClassOf(p.shipTypeId)] += 1;
     }
+  }
+
+  function recountWallets() {
+    walletStats.sum = 0;
+    walletStats.broke = 0;
+    for (let id = 1; id <= S.size; id += 1) {
+      const p = pilots.get(id);
+      if (!p) continue;
+      walletStats.sum += p.isk;
+      if (walletRules.isBroke(p.isk, p.shipTypeId, brokeFloor)) walletStats.broke += 1;
+    }
+  }
+
+  function walletsStatus() {
+    const n = pilots.size();
+    return Object.freeze({ sum: walletStats.sum, avg: n > 0 ? Math.floor(walletStats.sum / n) : 0,
+      broke: walletStats.broke, income: walletStats.income });
   }
 
   function hullsStatus() {
@@ -385,14 +561,15 @@ function createPopulationService(deps) {
     return pilots.approxBytes() + queue.size * K.QUEUE_ENTRY_BYTES + tableBytes()
       + (near ? near.approxBytes() : 0) + (live ? live.size() * K.MAP_ENTRY_BYTES * 2 : 0)
       + (worldCtx ? worldCtx.approxBytes() : 0) + (standings ? standings.approxBytes() : 0)
-      + (corps ? corps.approxBytes() : 0) + (groups ? groups.approxBytes() : 0);
+      + (corps ? corps.approxBytes() : 0) + (groups ? groups.approxBytes() : 0)
+      + (alliances ? alliances.approxBytes() : 0) + (newsFeed ? newsFeed.approxBytes() : 0);
   }
 
   function registerMemoryProbe() {
     if (!telemetry || typeof telemetry.registerMemoryProbe !== "function" || memoryProbe) return;
     try {
       const r = telemetry.registerMemoryProbe("population.memory", () => ({ entries: pilots.size() + queue.size
-        + (corps ? corps.size() : 0), approxBytes: approxBytes() }));
+        + (corps ? corps.size() : 0) + (alliances ? alliances.size() : 0), approxBytes: approxBytes() }));
       if (r && r.ok === true && typeof r.unregister === "function") memoryProbe = r;
       else logger.log(`population: memory probe not registered - ${(r && r.reason) || "no result"}`);
     } catch (err) {
@@ -418,12 +595,15 @@ function createPopulationService(deps) {
       hullCounts[hullClassOf(p.shipTypeId)] -= 1;
       hullCounts[hullClassOf(next.shipTypeId)] += 1;
     }
+    if (econOn && corpsActive) noteEconomy(p, next, jumped);
+    const isk = walletOn ? walletAfter(p, next, jumped) : undefined;
     const patch = careerOn ? lifecycle.patchOf(p, next, table, jumped === true) : null;
     const before = careerOn ? pilots.careerOf(p.pilotId) : 0;
-    pilots.apply(p.pilotId, patch ? { ...next, ...patch, seq: p.seq + 1, sinceAt: now, dueAt }
-      : { ...next, seq: p.seq + 1, sinceAt: now, dueAt });
+    pilots.apply(p.pilotId, patch ? { ...next, ...patch, seq: p.seq + 1, sinceAt: now, dueAt, isk }
+      : { ...next, seq: p.seq + 1, sinceAt: now, dueAt, isk });
     if (careerOn) lifecycle.countCareer(before, pilots.careerOf(p.pilotId));
     queue.schedule(keyOf(p.pilotId), dueAt, p.pilotId);
+    if (walletBuy !== null) noteWalletBuy(p);
     if (near) near.afterCommit(p.pilotId, p.systemId, jumped === true, now, p.state, p.intent);
     if (groups && groups.isLeader(p.pilotId)) {
       if (next.state === STATE.POD) safeCall(() => groups.dissolve(p.pilotId, now, "POD"));
@@ -431,12 +611,225 @@ function createPopulationService(deps) {
     }
   }
 
+  function reshipFromCorp(p, next, now) {
+    try {
+      const typeId = corps.reshipHull(p.pilotId, next.shipTypeId, rules.respawnPoolOf(p, S, table), now, p.shipTypeId);
+      if (Number.isSafeInteger(typeId) && typeId > 0) next.shipTypeId = typeId;
+    } catch (_err) {
+      bump("corps.econ.reshipFailed");
+    }
+  }
+
+  function bandIdxOf(systemId) {
+    const i = table && typeof table.bandOf === "function" ? BANDS.indexOf(table.bandOf(systemId)) : -1;
+    return i >= 0 ? i : 0;
+  }
+
+  function walletAfter(p, next, jumped) {
+    const base = next.isk !== undefined ? next.isk : p.isk;
+    let isk = base;
+    const kind = corpsActive ? earningOf(p, next, jumped === true) : EARN.NONE;
+    if (kind === EARN.ACTIVITY || kind === EARN.TRADE) {
+      const r = safeCall(() => walletRules.walletIncome({ kind, bandIdx: bandIdxOf(p.systemId),
+        economy: S.corps.economy, taxPermille: corps.taxPermilleOf(p.pilotId), incomePermille: walletCfg.incomePermille,
+        mine: p.intent === INTENT.MINE, mineIncomePermille: walletCfg.mineIncomePermille, isk: base, maxIsk: walletCfg.maxIsk }));
+      if (r !== null) {
+        isk = r.isk;
+        if (r.income > 0) {
+          walletStats.income += r.income;
+          metric("count", "lossReplacement.population.walletIncome", r.income);
+        }
+        if (r.capped > 0) metric("count", "lossReplacement.population.walletCapped", r.capped);
+      }
+    }
+    const ship = next.shipTypeId !== undefined ? next.shipTypeId : p.shipTypeId;
+    walletStats.sum += isk - p.isk;
+    walletStats.broke += (walletRules.isBroke(isk, ship, brokeFloor) ? 1 : 0)
+      - (walletRules.isBroke(p.isk, p.shipTypeId, brokeFloor) ? 1 : 0);
+    return isk;
+  }
+
+  function spendWallet(p, next, paid, typeId) {
+    if (!(paid > 0)) return;
+    next.isk = Math.max(0, p.isk - paid);
+    metric("count", "lossReplacement.population.walletSpent", paid);
+    if (MK !== null) {
+      walletBuy = { pilotId: p.pilotId, typeId, isk: p.isk - next.isk,
+        systemId: next.systemId !== undefined ? next.systemId : p.systemId };
+    }
+  }
+
+  function noteWalletBuy(p) {
+    const buy = walletBuy;
+    walletBuy = null;
+    if (buy === null || buy.pilotId !== p.pilotId || !(buy.isk > 0)) return;
+    const cls = hullClassOf(buy.typeId);
+    if (!(cls >= 1)) return;
+    noteHullPurchase({ payer: "pilot", payerId: buy.pilotId, regionId: regionOfSystem(buy.systemId),
+      systemId: buy.systemId, className: HULL_CLASS_NAMES[cls - 1], units: 1, unitIsk: buy.isk });
+  }
+
+  function regionOfSystem(systemId) {
+    const i = table && table.indexOf ? table.indexOf.get(systemId) : undefined;
+    return i !== undefined ? table.regionId[i] : -1;
+  }
+
+  function sellerOf(systemId) {
+    const sys = graph && typeof graph.getSystem === "function" ? safeCall(() => graph.getSystem(systemId)) : null;
+    return sys && Number.isSafeInteger(sys.factionId) && sys.factionId > 0 ? sys.factionId : 0;
+  }
+
+  function noteHullPurchase(spec) {
+    if (MK === null || marketWriter === null) return { ok: false, reason: "MARKET_OFF" };
+    const s = spec || {};
+    const units = s.units === undefined ? 1 : s.units;
+    const group = classToHullGroup(s.className);
+    if (!MARKET_PAYERS.includes(s.payer) || !Number.isSafeInteger(s.payerId) || s.payerId <= 0
+      || !Number.isSafeInteger(s.regionId) || s.regionId < 0 || !Number.isSafeInteger(s.systemId)
+      || !Number.isSafeInteger(units) || units < 1 || !Number.isSafeInteger(s.unitIsk) || s.unitIsk < 1
+      || group === null) {
+      metric("count", "market.pop.invalid", 1);
+      return { ok: false, reason: "INVALID_PURCHASE" };
+    }
+    if (sales.length >= MK.maxPendingSales) {
+      metric("count", "market.pop.dropped", units);
+      return { ok: false, reason: "QUEUE_FULL" };
+    }
+    sales.push(Object.freeze({ payer: s.payer, payerId: s.payerId, regionId: s.regionId,
+      factionId: sellerOf(s.systemId), group, units, unitIsk: s.unitIsk }));
+    return { ok: true };
+  }
+
+  function reshipFromWallet(p, next, now) {
+    try {
+      const r = corps.reshipHullWallet(p.pilotId, next.shipTypeId, rules.respawnPoolOf(p, S, table), now,
+        p.shipTypeId, p.isk);
+      if (Number.isSafeInteger(r.typeId) && r.typeId > 0) next.shipTypeId = r.typeId;
+      spendWallet(p, next, r.walletPaid, r.typeId);
+    } catch (_err) {
+      bump("corps.econ.reshipFailed");
+    }
+  }
+
+  function reequipRookie(p, next, rng, now) {
+    let typeId = 0;
+    if (reequipLeft > 0) {
+      reequipLeft -= 1;
+      try {
+        const pool = rules.respawnPoolOf(p, S, table);
+        const wanted = next.shipTypeId !== undefined && !isRookieHull(next.shipTypeId) ? next.shipTypeId
+          : pool.length > 0 ? pool[rng.nextInt(0, pool.length - 1)] : 0;
+        if (walletOn && wanted > 0) {
+          const r = corps.reequipHullWallet(p.pilotId, wanted, pool, now, p.isk);
+          typeId = r.typeId;
+          if (Number.isSafeInteger(typeId) && typeId > 0) spendWallet(p, next, r.walletPaid, typeId);
+        } else {
+          typeId = wanted > 0 ? corps.reequipHull(p.pilotId, wanted, pool, now) : 0;
+        }
+      } catch (_err) {
+        bump("corps.econ.reshipFailed");
+        typeId = 0;
+      }
+    }
+    if (Number.isSafeInteger(typeId) && typeId > 0) next.shipTypeId = typeId;
+    else delete next.shipTypeId;
+  }
+
+  function noteEconomy(p, next, jumped) {
+    try {
+      corps.noteEvent(p, next, jumped === true);
+    } catch (_err) {
+      bump("corps.econ.noteFailed");
+    }
+  }
+
+  function killVirtual(pilotId, systemId, expectedSeq, now) {
+    let r;
+    try {
+      r = killVirtualOnce(pilotId, systemId, expectedSeq, now);
+    } catch (err) {
+      bump("virtualKill.failed");
+      throw err;
+    }
+    bump(r.ok === true ? "virtualKill.applied" : "virtualKill.refused");
+    return r;
+  }
+
+  function killVirtualOnce(pilotId, systemId, expectedSeq, now) {
+    if (state !== "running" || stopped) return { ok: false, reason: "NOT_RUNNING" };
+    const id = Number(pilotId);
+    const p = Number.isSafeInteger(id) && id > 0 ? pilots.get(id) : null;
+    if (!p) return { ok: false, reason: "NO_PILOT" };
+    if (p.state === STATE.POD) return { ok: false, reason: "POD" };
+    if (live !== null && live.isOwned(id)) return { ok: false, reason: "LIVE_OWNED" };
+    if (p.systemId !== systemId) return { ok: false, reason: "NOT_IN_SYSTEM" };
+    if (groups !== null && groups.isMember(id)) return { ok: false, reason: "GROUP_MEMBER" };
+    if (p.seq !== expectedSeq) return { ok: false, reason: "STALE" };
+    pilots.setRoute(id, null);
+    commit(p, rules.killed(p, S, now).next, now);
+    return { ok: true, applied: true, state: "POD" };
+  }
+
+  function escortsOf(leaderId, systemId) {
+    if (groups === null || !groups.isLeader(leaderId)) return 0;
+    let n = 0;
+    for (const m of groups.membersOf(leaderId) || EMPTY_LIST) {
+      const mp = pilots.get(m);
+      if (!mp || mp.systemId !== systemId || mp.state === STATE.POD) continue;
+      const cls = hullClassOf(mp.shipTypeId);
+      if (cls >= HULL_CLASS.FRIGATE && cls <= HULL_CLASS.BATTLESHIP) n += 1;
+    }
+    return n;
+  }
+
+  function gankCandidatesIn(systemId, opts) {
+    if (state !== "running" || stopped) return EMPTY_LIST;
+    const o = opts || {};
+    const sys = Number(systemId);
+    if (!Number.isSafeInteger(sys) || sys <= 0 || !Number.isSafeInteger(o.limit) || o.limit <= 0
+      || !Array.isArray(o.hullClasses)) return EMPTY_LIST;
+    const out = [];
+    for (const id of pilots.localIdsIn(sys, o.limit)) {
+      const p = pilots.get(id);
+      if (!p || (p.state !== STATE.ACTIVE && p.state !== STATE.TRAVEL)) continue;
+      if (live !== null && live.isOwned(id)) continue;
+      if (groups !== null && groups.isMember(id)) continue;
+      const hullClass = HULL_CLASS_NAMES[hullClassOf(p.shipTypeId) - 1];
+      if (!o.hullClasses.includes(hullClass)) continue;
+      const standing = standings !== null && Number.isSafeInteger(o.factionId)
+        ? standings.standingOf(standings.profileOf(id), o.factionId) : 0;
+      out.push(Object.freeze({ pilotId: id, seq: p.seq, identityKey: identityOf(id), shipTypeId: p.shipTypeId,
+        hullClass, escorts: escortsOf(id, sys), standing: Number.isFinite(standing) ? standing : 0 }));
+    }
+    return Object.freeze(out);
+  }
+
+  function liveGankViewOf(pilotId, systemId, opts) {
+    if (state !== "running" || stopped) return { ok: false, reason: "NOT_RUNNING" };
+    const o = opts || {};
+    const id = Number(pilotId);
+    const p = Number.isSafeInteger(id) && id > 0 ? pilots.get(id) : null;
+    if (!p || p.state === STATE.POD) return { ok: false, reason: "NO_PILOT" };
+    if (live === null || !live.isOwned(id)) return { ok: false, reason: "NOT_LIVE" };
+    if (p.systemId !== Number(systemId)) return { ok: false, reason: "NOT_IN_SYSTEM" };
+    if (groups !== null && groups.isMember(id)) return { ok: false, reason: "GROUP_MEMBER" };
+    const hullClass = HULL_CLASS_NAMES[hullClassOf(p.shipTypeId) - 1];
+    if (!Array.isArray(o.hullClasses) || !o.hullClasses.includes(hullClass)) return { ok: false, reason: "WRONG_CLASS" };
+    const standing = standings !== null && Number.isSafeInteger(o.factionId)
+      ? standings.standingOf(standings.profileOf(id), o.factionId) : 0;
+    return { ok: true, view: Object.freeze({ pilotId: id, seq: p.seq, identityKey: identityOf(id),
+      shipTypeId: p.shipTypeId, hullClass, escorts: escortsOf(id, p.systemId),
+      standing: Number.isFinite(standing) ? standing : 0 }) };
+  }
+
   function applyMember(m, memberNext, now, jumped) {
     const dueAt = Math.floor(memberNext.dueAt);
+    if (econOn && corpsActive) noteEconomy(m, memberNext, jumped);
+    const isk = walletOn ? walletAfter(m, memberNext, jumped) : undefined;
     const patch = careerOn ? lifecycle.patchOf(m, memberNext, table, jumped === true) : null;
     const before = careerOn ? pilots.careerOf(m.pilotId) : 0;
-    pilots.apply(m.pilotId, patch ? { ...memberNext, ...patch, seq: m.seq + 1, sinceAt: now, dueAt }
-      : { ...memberNext, seq: m.seq + 1, sinceAt: now, dueAt });
+    pilots.apply(m.pilotId, patch ? { ...memberNext, ...patch, seq: m.seq + 1, sinceAt: now, dueAt, isk }
+      : { ...memberNext, seq: m.seq + 1, sinceAt: now, dueAt, isk });
     if (careerOn) lifecycle.countCareer(before, pilots.careerOf(m.pilotId));
     if (near) near.afterCommit(m.pilotId, m.systemId, jumped === true, now, m.state, m.intent);
   }
@@ -474,6 +867,10 @@ function createPopulationService(deps) {
       const l = safeCall(() => lifecycle.onDue(p, table, now));
       if (l) {
         pilots.setRoute(id, null);
+        if (rookieOn && corpsActive && l.kind !== "REBORN" && isRookieHull(p.shipTypeId)
+          && l.next.shipTypeId !== undefined && !isRookieHull(l.next.shipTypeId)) {
+          delete l.next.shipTypeId;
+        }
         commit(p, l.next, now);
         if (l.kind === "REBORN" || l.moved === true) {
           if (standings) standings.forget(id);
@@ -492,7 +889,12 @@ function createPopulationService(deps) {
     const rng = createRng(deriveSeed(worldSeed, "pop", id, p.seq));
     if (stale) bump("fastForward");
     if (p.state === STATE.POD) {
-      commit(p, rules.podRespawn(p, S, rng, now, table).next, now);
+      const next = rules.podRespawn(p, S, rng, now, table).next;
+      if (factionOn && corpsActive) {
+        if (walletOn) reshipFromWallet(p, next, now);
+        else reshipFromCorp(p, next, now);
+      }
+      commit(p, next, now);
       return;
     }
     const routeOf = ROUTE_OPTS_RESTRICTED && isRouteRestricted(p.shipTypeId)
@@ -511,7 +913,16 @@ function createPopulationService(deps) {
         return;
       }
       if (!rs || rs.route[rs.at] !== p.systemId) {
-        if (standingOpts && standingOpts.weightForProfile(p.destId, standingOpts.profileOf(id), p.homeId, 0) === 0) {
+        const opsT = opsHooks ? rollOpts.opsTargetOf(id) : 0;
+        const toOps = opsT !== 0 && p.destId === opsT;
+        const war = warOn && !toOps ? rollOpts.warOf(id) : null;
+        if (war !== null && rules.warBlocks(war, p.destId, p.homeId)) {
+          bump("alliances.war.routeRefused");
+          noRoute(p, rng, now);
+          return;
+        }
+        if (standingOpts && !toOps
+          && standingOpts.weightForProfile(p.destId, standingOpts.profileOf(id), p.homeId, 0) === 0) {
           bump("standing.routeRefused");
           noRoute(p, rng, now);
           return;
@@ -525,7 +936,8 @@ function createPopulationService(deps) {
           noRoute(p, rng, now);
           return;
         }
-        if (standingOpts && !rules.routeAllowed(standingOpts, r.route, standingOpts.profileOf(id), p.homeId, rollOpts)) {
+        if (standingOpts && !toOps
+          && !rules.routeAllowed(standingOpts, r.route, standingOpts.profileOf(id), p.homeId, rollOpts, war)) {
           noRoute(p, rng, now);
           return;
         }
@@ -548,6 +960,10 @@ function createPopulationService(deps) {
       safeCall(() => groups.tryForm(p, table.sys(p.systemId), r.next, now));
     }
     pilots.setRoute(id, r.route ? { route: Int32Array.from(r.route), at: 0 } : null);
+    if (rookieOn && corpsActive && isRookieHull(p.shipTypeId)
+      && (p.state === STATE.DOCKED || r.next.shipTypeId !== undefined)) {
+      reequipRookie(p, r.next, rng, now);
+    }
     commit(p, r.next, now);
   }
 
@@ -563,6 +979,18 @@ function createPopulationService(deps) {
     if (writer !== null) safeCall(() => writer.releaseCorpName(corpId));
   }
 
+  function reserveAllianceName(name, allianceId) {
+    const w = activeWriter();
+    if (w === null) return true;
+    const ok = safeCall(() => w.reserveAllianceName(name, allianceId), false) === true;
+    if (!ok) bump("alliances.nameReserveRefused");
+    return ok;
+  }
+
+  function releaseAllianceName(allianceId) {
+    if (writer !== null) safeCall(() => writer.releaseAllianceName(allianceId));
+  }
+
   function popRowOf(id) {
     const i = table.indexOf.get(pilots.homeOf(id));
     return { pilotId: id, identityKey: identityOf(id), corpId: corpsActive ? pilots.corpOf(id) : 0,
@@ -570,7 +998,9 @@ function createPopulationService(deps) {
   }
 
   function attachWriter() {
-    if (maxRows - 1 - 2 * corpsCap < corpsCap + REGISTRY_PILOT_MAX_ROWS) {
+    const allyRows = allianceProjection ? allianceCap : 0;
+    if (maxRows - 1 - 2 * corpsCap - 3 * allianceCap - txReserve
+      < corpsCap + allyRows + identityRows + REGISTRY_PILOT_MAX_ROWS) {
       writerDetail = "ROW_BUDGET";
       logger.log("population: registry writer off - persistence.maxRowsPerTransaction too small for the registry rows");
       return;
@@ -585,7 +1015,9 @@ function createPopulationService(deps) {
     const w = claimed.writer;
     const r = safeCall(() => w.reconcile({ forEachPilot: (cb) => {
       for (let id = 1; id <= pilots.capacity; id += 1) if (pilots.has(id)) cb(popRowOf(id));
-    }, corps: corpsActive ? corps.affiliationRows() : EMPTY_LIST }));
+    }, corps: corpsActive ? corps.affiliationRows().map(withIdentity) : EMPTY_LIST,
+    ...(allianceProjection ? { alliances: alliancesActive ? alliances.affiliationRows().map(withAllianceIdentity)
+      : EMPTY_LIST } : {}) }));
     if (!r || r.ok !== true) {
       writerDetail = (r && r.reason) || "RECONCILE_FAILED";
       logger.log(`population: registry writer off - ${writerDetail}`);
@@ -593,8 +1025,10 @@ function createPopulationService(deps) {
     }
     for (const id of r.dirtyPilots) pilots.markDirty(id);
     if (corpsActive) for (const corpId of r.dirtyCorps) corps.markDirty(corpId);
+    if (alliancesActive && allianceProjection) alliances.markDirtyIds(r.dirtyAlliances);
     writer = w;
     writerDetail = null;
+    if (identities !== null) identities.markAllPilots();
     writerRefused = safeCall(() => w.status().refused, 0);
     logger.log(`population: registry writer attached dirtyPilots=${r.dirtyPilots.length} `
       + `dirtyCorps=${r.dirtyCorps.length} retire=${r.retireQueued} close=${r.closeQueued} ms=${Math.round(r.ms)}`);
@@ -623,25 +1057,45 @@ function createPopulationService(deps) {
     return r ? r.name : displayNameOf(worldSeed, identityKey);
   }
 
-  function registryInput(w, ids, corpRowsOut, retire) {
-    const budget = Math.max(0, maxRows - 1 - 2 * corpsCap - (retire ? flushCap : 0));
-    const corpRows = corpRowsOut.map((c) => corps.affiliationRowOf(c));
+  function withIdentity(row) {
+    const v = identities !== null ? identities.identityOfCorp(row.corpId) : null;
+    return v !== null && row.state === "ACTIVE" ? { ...row, evejsId: v.corporationId } : row;
+  }
+
+  function withAllianceIdentity(row) {
+    const evejsId = identities !== null && row !== null ? identities.allianceIdentityOf(row.allianceId) : 0;
+    return evejsId > 0 && row.state === "ACTIVE" ? { ...row, evejsId } : row;
+  }
+
+  function registryInput(w, ids, corpRowsOut, allyRowsOut, retire) {
+    const budget = Math.max(0, maxRows - 1 - 2 * corpsCap - 3 * allianceCap - txReserve
+      - (retire ? flushCap : 0));
+    const corpRows = corpRowsOut.map((c) => withIdentity(corps.affiliationRowOf(c)));
+    const identityPilots = identities !== null && !retire ? identities.takePilots(identityRows) : EMPTY_LIST;
+    const allyRows = allianceProjection
+      ? allyRowsOut.map((a) => withAllianceIdentity(alliances.affiliationRowOf(a.allianceId)))
+        .filter((a) => a !== null) : null;
     const pilotRows = ids.map(popRowOf);
-    const fit = safeCall(() => w.costOf({ pilots: pilotRows, corps: corpRows }, budget));
+    const ally = { ...(allyRows !== null ? { alliances: allyRows } : {}),
+      ...(identityPilots.length > 0 ? { identityPilots } : {}) };
+    const fit = safeCall(() => w.costOf({ pilots: pilotRows, corps: corpRows, ...ally }, budget));
     const n = fit && Number.isSafeInteger(fit.pilotsFit) ? Math.max(0, Math.min(fit.pilotsFit, ids.length)) : -1;
     if (n < 0 || (n === 0 && ids.length > 0)) {
+      if (identityPilots.length > 0) identities.putBackPilots(identityPilots);
       detachWriter(n < 0 ? "COST_FAILED" : "ROW_BUDGET");
       return null;
     }
-    if (n === ids.length) return { ids, pilots: pilotRows, corps: corpRows, budget, result: null };
+    if (n === ids.length) return { ids, pilots: pilotRows, corps: corpRows, ...ally, budget, result: null };
     for (const id of ids.slice(n)) pilots.markDirty(id);
     bump("registry.trimmed", ids.length - n);
-    return { ids: ids.slice(0, n), pilots: pilotRows.slice(0, n), corps: corpRows, budget, result: null };
+    return { ids: ids.slice(0, n), pilots: pilotRows.slice(0, n), corps: corpRows, ...ally, budget, result: null };
   }
 
   function writeRegistry(w, tx, reg, popRows) {
     try {
-      return w.writeInTx(tx, { pilots: reg.pilots, corps: reg.corps, nameOf: registryNameFor,
+      return w.writeInTx(tx, { pilots: reg.pilots, corps: reg.corps,
+        ...(reg.alliances !== undefined ? { alliances: reg.alliances } : {}),
+        ...(reg.identityPilots !== undefined ? { identityPilots: reg.identityPilots } : {}), nameOf: registryNameFor,
         rowBudget: reg.budget - popRows });
     } catch (err) {
       if (tx.inTransaction !== true) throw err;
@@ -651,14 +1105,151 @@ function createPopulationService(deps) {
 
   function noteRegistry(w, reg) {
     const result = reg.result;
-    if (result && result.ok === true) bump("registry.written", result.rows);
-    else {
+    if (result && result.ok === true) {
+      bump("registry.written", result.rows);
+      if (Number.isSafeInteger(result.identityPilots)) bump("registry.identityPilots", result.identityPilots);
+      if (Array.isArray(result.identityPilotsRefused)) identities.putBackPilots(result.identityPilotsRefused);
+    } else {
+      if (reg.identityPilots !== undefined) identities.putBackPilots(reg.identityPilots);
       bump("registry.refused");
-      safeCall(() => w.markPending({ pilots: reg.pilots, corps: reg.corps }));
+      safeCall(() => w.markPending({ pilots: reg.pilots, corps: reg.corps,
+        ...(reg.alliances !== undefined ? { alliances: reg.alliances } : {}) }));
+    }
+    if (allianceProjection && corpsActive) {
+      const retry = safeCall(() => w.takeRefRetry(corpsCap), EMPTY_LIST);
+      for (const corpId of Array.isArray(retry) ? retry : EMPTY_LIST) corps.markDirty(corpId);
+      if (Array.isArray(retry)) bump("registry.allianceRefRetry", retry.length);
     }
     const refusedNow = safeCall(() => w.status().refused, writerRefused);
     bump("registry.refused", refusedNow - writerRefused);
     writerRefused = refusedNow;
+  }
+
+  function activeFactionWriter() {
+    if (factionWriter === null) return null;
+    const st = safeCall(() => factionWriter.status(), null);
+    return st && st.active === true ? factionWriter : null;
+  }
+
+  function detachFactionWriter(reason) {
+    factionWriter = null;
+    logger.log(`population: alliance faction writer detached - ${reason}, escrow stays in alliance rows`);
+  }
+
+  function activeMarketWriter() {
+    if (marketWriter === null) return null;
+    const st = safeCall(() => marketWriter.status(), null);
+    return st && st.active === true ? marketWriter : null;
+  }
+
+  function burnSales(reason) {
+    if (sales.length === 0) return;
+    let units = 0;
+    for (const s of sales) units += s.units;
+    metric("count", "market.pop.burned", units);
+    logger.log(`population: ${sales.length} pending hull sales burned as import - ${reason}`);
+    sales.length = 0;
+  }
+
+  function detachMarketWriter(reason) {
+    const w = marketWriter;
+    marketWriter = null;
+    if (w !== null && typeof w.noteRefused === "function") safeCall(() => w.noteRefused());
+    burnSales(reason);
+    logger.log(`population: market sales writer detached - ${reason}`);
+  }
+
+  function marketBatch() {
+    const out = [];
+    for (const s of sales) {
+      if (out.length >= MK.maxSalesPerFlush) break;
+      const dirty = s.payer === "corp" ? corps.isDirty(s.payerId) : pilots.isDirty(s.payerId);
+      if (!dirty) out.push(s);
+    }
+    return out;
+  }
+
+  function writeMarket(mw, tx, batch, now, holder, offers) {
+    let r;
+    try {
+      r = offers.length > 0 ? mw.writeInTx(tx, batch, now, marketReserve, offers)
+        : mw.writeInTx(tx, batch, now, marketReserve);
+    } catch (err) {
+      if (tx.inTransaction !== true) throw err;
+      r = { ok: false, reason: "WRITER_THREW", detail: messageOf(err) };
+    }
+    if (!r || r.ok !== true) {
+      holder.refusal = r || { ok: false, reason: "NO_RESULT" };
+      throw MARKET_ABORT;
+    }
+    holder.result = r;
+  }
+
+  function marketCommitted(mw, batch, result) {
+    const patches = result.patches instanceof Map ? result.patches : null;
+    if (patches !== null && patches.size > 0) corps.mineralsBought(patches);
+    if (result.applied > 0) {
+      const done = new Set(batch.slice(0, result.applied));
+      let j = 0;
+      for (let i = 0; i < sales.length; i += 1) {
+        if (done.has(sales[i])) continue;
+        sales[j] = sales[i];
+        j += 1;
+      }
+      sales.length = j;
+    }
+    safeCall(() => mw.committed(result.applied));
+  }
+
+  function patchedCorpRows(rows, result) {
+    const patches = result && result.patches instanceof Map ? result.patches : null;
+    if (patches === null || patches.size === 0) return rows;
+    return rows.map((row) => {
+      const p = patches.get(row.corpId);
+      return p ? Object.freeze({ ...row, minerals: row.minerals + p.mineralsDelta, isk: row.isk + p.iskDelta,
+        iskEarned: row.iskEarned + p.iskDelta }) : row;
+    });
+  }
+
+  const marketDue = () => MK !== null && sales.length > 0 && activeMarketWriter() !== null;
+
+  function factionInputOf(row) {
+    return { allianceId: row.allianceId, state: row.state === ALLIANCE_STATE.ACTIVE ? "ACTIVE" : "DISSOLVED",
+      isk: row.isk, factionId: row.factionId, factionGen: row.factionGen, escrowIsk: row.escrowIsk,
+      escrowHulls: parseEscrowHulls(row.escrowHulls), escrowSeq: row.escrowSeq, refundGen: row.refundGen,
+      escrowMinerals: row.escrowMinerals || 0 };
+  }
+
+  function settledRowOf(row, e) {
+    const left = parseEscrowHulls(row.escrowHulls);
+    for (let k = 0; k < ESCROW_HULL_CLASSES; k += 1) left[k] = Math.max(0, left[k] - e.hulls[k]);
+    const isk = Math.min(row.escrowIsk, e.isk);
+    const escrowIsk = row.escrowIsk - isk;
+    const have = row.escrowMinerals || 0;
+    const escrowMinerals = have - Math.min(have, Number.isSafeInteger(e.minerals) && e.minerals > 0 ? e.minerals : 0);
+    const rest = escrowIsk > 0 || left.some((n) => n > 0) || escrowMinerals > 0;
+    const returned = e.outcome === ESCROW_RETURNED;
+    return Object.freeze({ ...row, isk: returned ? row.isk + isk : row.isk,
+      iskSpent: returned ? row.iskSpent : row.iskSpent + isk, escrowIsk, escrowHulls: escrowHullsText(left),
+      escrowMinerals, escrowSeq: rest ? row.escrowSeq + 1 : row.escrowSeq });
+  }
+
+  function writeFaction(fw, tx, batch, now, holder) {
+    let r;
+    try {
+      r = fw.writeInTx(tx, { alliances: batch.alliances.map(factionInputOf), at: now, rowBudget: factionReserve });
+    } catch (err) {
+      if (tx.inTransaction !== true) throw err;
+      r = { ok: false, reason: "WRITER_THREW", detail: messageOf(err) };
+    }
+    if (!r || r.ok !== true) {
+      holder.refusal = r || { ok: false, reason: "NO_RESULT" };
+      throw FACTION_ABORT;
+    }
+    holder.result = r;
+    if (r.settled.length === 0) return batch.alliances;
+    const byId = new Map(r.settled.map((e) => [e.allianceId, e]));
+    return batch.alliances.map((row) => (byId.has(row.allianceId) ? settledRowOf(row, byId.get(row.allianceId)) : row));
   }
 
   function flushSlice(now) {
@@ -667,20 +1258,57 @@ function createPopulationService(deps) {
     const corpsIn = corpsActive && !retire;
     const corpRowsOut = corpsIn ? corps.takeDirty(corpsCap) : EMPTY_LIST;
     const expired = corpsIn ? corps.expiredIds(now - S.corps.retentionMs, corpsCap) : EMPTY_LIST;
+    const allyIn = alliancesActive && !retire;
+    const fw = allyIn ? activeFactionWriter() : null;
+    const faction = { result: null, refusal: null };
+    const allyBatch = allyIn ? alliances.takeDirty(allianceCap, (corpId) => corps.isDirty(corpId),
+      fw !== null ? factionItems : undefined) : null;
+    const allyExpired = allyIn ? alliances.expiredIds(now - S.alliances.retentionMs, allianceCap) : EMPTY_LIST;
     let ids = retire ? [] : pilots.takeDirty(flushCap);
-    const reg = w !== null ? registryInput(w, ids, corpRowsOut, retire) : null;
+    const reg = w !== null ? registryInput(w, ids, corpRowsOut, allyBatch !== null ? allyBatch.alliances : EMPTY_LIST,
+      retire) : null;
     if (reg !== null) ids = reg.ids;
     const rows = ids.map((id) => pilots.get(id));
+    const buyRows = MB !== null && corpRowsOut.length > 0;
+    const mw = MK !== null && !retire && (sales.length > 0 || buyRows) ? activeMarketWriter() : null;
+    const mBatch = mw !== null && sales.length > 0 ? marketBatch() : EMPTY_LIST;
+    const offers = mw !== null && buyRows ? safeCall(() => corps.mineralOffersOf(corpRowsOut), EMPTY_LIST)
+      : EMPTY_LIST;
+    const market = { result: null, refusal: null };
+    const poolDelta = coverInsOn && corpRowsOut.length > 0 ? corps.poolDeltaOf(corpRowsOut) : null;
+    const pool = { balance: null, refusal: null };
     const t = nowMs();
     const txFn = (tx) => {
       store.labelTx("population_flush");
-      if (corpRowsOut.length > 0) corpsRepo.upsertCorpsInTx(tx, corpRowsOut);
+      if (poolDelta !== null) {
+        const p = poolRepository.applyPoolDeltaInTx(tx, POOL_NAME, poolDelta, now, null);
+        if (!p || p.ok !== true) {
+          pool.refusal = p || { ok: false, reason: "NO_RESULT" };
+          throw POOL_ABORT;
+        }
+        pool.balance = p.balance;
+      }
+      const marketFirst = MB !== null && (mBatch.length > 0 || offers.length > 0);
+      if (marketFirst) writeMarket(mw, tx, mBatch, now, market, offers);
+      if (corpRowsOut.length > 0) {
+        corpsRepo.upsertCorpsInTx(tx, marketFirst ? patchedCorpRows(corpRowsOut, market.result) : corpRowsOut);
+      }
       if (expired.length > 0) corpsRepo.deleteDissolvedBeforeInTx(tx, now - S.corps.retentionMs, expired);
+      if (allyBatch !== null) {
+        const allyRows = fw !== null && allyBatch.alliances.length > 0
+          ? writeFaction(fw, tx, allyBatch, now, faction) : allyBatch.alliances;
+        if (allyRows.length > 0) alliancesRepo.upsertAlliancesInTx(tx, allyRows);
+        if (allyBatch.relations.length > 0) alliancesRepo.writeRelationsInTx(tx, allyBatch.relations);
+      }
+      if (allyExpired.length > 0) {
+        alliancesRepo.deleteDissolvedBeforeInTx(tx, now - S.alliances.retentionMs, allyExpired);
+      }
       const deleted = retire ? repo.deleteAboveInTx(tx, S.size, flushCap) : 0;
       const written = rows.length > 0 ? repo.upsertSliceInTx(tx, rows) : 0;
       const meta = repo.writeMetaInTx(tx, { rulesVersion: S_.RULES_VERSION, size: S.size, seededAt: metaSeededAt,
         flushedAt: now });
       if (reg !== null) reg.result = writeRegistry(w, tx, reg, rows.length);
+      if (!marketFirst && mBatch.length > 0) writeMarket(mw, tx, mBatch, now, market, EMPTY_LIST);
       return { deleted, written, meta };
     };
     const r = reg !== null ? w.withStage(() => store.transaction("population.flush", txFn))
@@ -689,9 +1317,29 @@ function createPopulationService(deps) {
     if (!r || r.ok !== true) {
       for (const id of ids) pilots.markDirty(id);
       for (const c of corpRowsOut) corps.markDirty(c.corpId);
+      if (allyBatch !== null) alliances.markDirty(allyBatch);
+      if (reg !== null && reg.identityPilots !== undefined) identities.putBackPilots(reg.identityPilots);
       bump("flushFailed");
-      const detached = reg !== null && Boolean(r) && (r.reason === "TX_ROW_LIMIT" || r.reason === "STOPPED");
-      if (detached) detachWriter(r.reason);
+      if (pool.refusal !== null && r && r.error === POOL_ABORT) {
+        bump("corps.econ.poolRefused");
+        logger.log(`population: corp pool delta refused - ${pool.refusal.reason || "REFUSED"}`);
+        if (pool.refusal.reason === "POOL_OVERFLOW" && safeCall(() => corps.detachPool(), false) === true) {
+          bump("corps.econ.poolDetached");
+          logger.log("population: corp insurance pool detached - totals overflow, insurance off until restart");
+        }
+      }
+      if (faction.refusal !== null && r && r.error === FACTION_ABORT) {
+        detachFactionWriter(`${faction.refusal.reason || "REFUSED"}${faction.refusal.detail
+          ? ` ${faction.refusal.detail}` : ""}`);
+      }
+      const marketRefused = market.refusal !== null && Boolean(r) && r.error === MARKET_ABORT;
+      if (marketRefused) {
+        detachMarketWriter(`${market.refusal.reason || "REFUSED"}${market.refusal.detail
+          ? ` ${market.refusal.detail}` : ""}`);
+      }
+      const regDetached = reg !== null && Boolean(r) && (r.reason === "TX_ROW_LIMIT" || r.reason === "STOPPED");
+      if (regDetached) detachWriter(r.reason);
+      const detached = regDetached || marketRefused;
       if (now - failLogAt >= S.flushIntervalMs) {
         failLogAt = now;
         logger.log(`population: flush failed - ${(r && r.reason) || "no result"} (rows stay dirty)`);
@@ -700,21 +1348,32 @@ function createPopulationService(deps) {
     }
     if (reg !== null) noteRegistry(w, reg);
     if (retire && r.value.deleted < flushCap) retirePending = false;
+    if (corpRowsOut.length > 0) corps.written(corpRowsOut, pool.balance);
     if (expired.length > 0) corps.forget(expired);
+    if (allyBatch !== null) alliances.written(allyBatch);
+    if (faction.result !== null) {
+      alliances.escrowSettled(faction.result.settled);
+      if (faction.result.deferred.length > 0) alliances.markDirtyIds(faction.result.deferred);
+      safeCall(() => fw.committed(faction.result));
+    }
+    if (allyExpired.length > 0) alliances.forget(allyExpired);
+    if (market.result !== null) marketCommitted(mw, mBatch, market.result);
     if (inWarmup()) metric("observe", "population.warmupFlushMs", ms);
     else metric("observe", "population.flushMs", ms);
     metric("count", "population.flushRows", r.value.written);
     lastFlush = Object.freeze({ rows: r.value.written, ms, at: now });
-    return { ok: true, rows: r.value.written };
+    return { ok: true, rows: r.value.written, sales: market.result !== null ? market.result.applied : 0 };
   }
 
   function corpsFlushPending(now) {
-    return corpsActive && (corps.dirtyCount() > 0 || corps.expiredIds(now - S.corps.retentionMs, 1).length > 0);
+    return (corpsActive && (corps.dirtyCount() > 0 || corps.expiredIds(now - S.corps.retentionMs, 1).length > 0))
+      || (alliancesActive && (alliances.dirtyCount() > 0
+        || alliances.expiredIds(now - S.alliances.retentionMs, 1).length > 0));
   }
 
   function flushStep(now) {
     const dirty = pilots.dirtyCount();
-    if (dirty === 0 && !retirePending && !corpsFlushPending(now)) {
+    if (dirty === 0 && !retirePending && !corpsFlushPending(now) && !marketDue()) {
       if (flushCycle) lastFlushAt = now;
       flushCycle = false;
       return;
@@ -729,7 +1388,8 @@ function createPopulationService(deps) {
     }
     flushCycle = true;
     const r = flushSlice(now);
-    if (r.ok && pilots.dirtyCount() === 0 && !retirePending && !corpsFlushPending(now)) {
+    if (r.ok && pilots.dirtyCount() === 0 && !retirePending && !corpsFlushPending(now)
+      && (!marketDue() || r.sales === 0)) {
       flushCycle = false;
       lastFlushAt = now;
     }
@@ -749,6 +1409,7 @@ function createPopulationService(deps) {
       bump("deferred.GOVERNOR");
     } else {
       routesLeft = S.maxRoutesPerPass;
+      if (rookieOn) reequipLeft = lossCover.reequipPerPass;
       while (events < S.maxEventsPerPass && nowMs() - t0 < S.maxPassMs) {
         const head = queue.peek();
         if (!head || head.dueAtMs > now) break;
@@ -767,6 +1428,15 @@ function createPopulationService(deps) {
     }
     if (corpsActive && corps.pending(now)) {
       if (admits("STRATEGIC")) safeCall(() => corps.step(now));
+      else bump("deferred.CORPS_GOVERNOR");
+    }
+    if (alliancesActive && alliances.pending(now)) {
+      if (admits("STRATEGIC")) safeCall(() => alliances.step(now));
+      else bump("deferred.ALLIANCES_GOVERNOR");
+    }
+    if (identities !== null && corpsActive) safeCall(() => identities.tick(now));
+    if (corpsActive && fightOn && corps.opsPending()) {
+      if (admits("STRATEGIC")) safeCall(() => corps.drainOps(now));
       else bump("deferred.CORPS_GOVERNOR");
     }
     if (near && admits("LIVE")) safeCall(() => near.prewarmPass(now));
@@ -790,6 +1460,7 @@ function createPopulationService(deps) {
       metric("gauge", "population.groupMembers", groups.members());
     }
     if (lifecycle) metric("gauge", "population.away", pilots.stateCount(STATE.AWAY));
+    if (walletOn) metric("gauge", "lossReplacement.population.walletSum", walletStats.sum);
     if (careerOn) {
       metric("gauge", "population.rookies", lifecycle.careerCount(1));
       metric("gauge", "population.veterans", lifecycle.careerCount(4));
@@ -814,16 +1485,21 @@ function createPopulationService(deps) {
     try {
       if (state === "running") {
         const now = clock.now();
-        while (pilots.dirtyCount() > 0 || retirePending || corpsFlushPending(now)) {
+        if (econOn && corpsActive) safeCall(() => corps.settleAll());
+        while (pilots.dirtyCount() > 0 || retirePending || corpsFlushPending(now) || marketDue()) {
           const r = flushSlice(now);
           if (!r.ok && r.detached === true) continue;
           if (!r.ok) break;
           flushed += r.rows;
+          if (r.rows === 0 && r.sales === 0 && pilots.dirtyCount() === 0 && !retirePending
+            && !corpsFlushPending(now)) break;
         }
       }
     } catch (err) {
       logger.log(`population: final flush threw - ${messageOf(err)}`);
     }
+    const mw = marketWriter;
+    if (mw !== null && typeof mw.stop === "function") safeCall(() => mw.stop());
     state = "stopped";
     return { ok: true, flushed };
   }
@@ -836,7 +1512,8 @@ function createPopulationService(deps) {
       sinceAt: p.sinceAt, dueAt: p.dueAt, ...(warm ? { near: warm } : {}),
       ...(groups && p.groupId > 0 ? { groupId: p.groupId } : {}),
       ...(lifecycle ? { gen: p.gen, career: S_.nameOf(CAREER_NAMES, p.career) } : {}),
-      ...(careerOn ? { xp: p.xp, wealth: p.wealth } : {}) });
+      ...(careerOn ? { xp: p.xp, wealth: p.wealth } : {}),
+      ...(walletOn ? { isk: p.isk } : {}) });
   }
 
   function getStatus() {
@@ -848,8 +1525,11 @@ function createPopulationService(deps) {
       ...(near ? { near: near.status() } : {}), ...(live ? { liveOwned: live.size() } : {}),
       ...(worldCtx ? { context: worldCtx.status() } : {}), activeLife: activeLifeStatus(),
       standings: standingsStatus(), ...(corpsWanted ? { corps: corpsStatus() } : {}),
+      ...(alliancesWanted ? { alliances: alliancesStatus() } : {}),
+      ...(identities !== null ? { identities: identities.status() } : {}),
       ...(groups ? { groups: groups.getStatus() } : {}),
       ...(hullCounts ? { hulls: hullsStatus() } : {}),
+      ...(walletOn ? { wallets: walletsStatus() } : {}),
       ...(lifecycle ? { lifecycle: lifecycle.status() } : {}),
       ...(registryOn ? { registry: registryStatus() } : {}) });
   }
@@ -864,6 +1544,11 @@ function createPopulationService(deps) {
     const reason = !corpsOn ? (S.standings && S.standings.enabled === true ? "NO_NAME_GENERATOR" : "NO_STANDINGS")
       : state === "running" ? "NO_STANDING_TABLES" : "NOT_LOADED";
     return Object.freeze({ enabled: false, reason });
+  }
+
+  function alliancesStatus() {
+    if (alliancesActive) return alliances.getStatus();
+    return Object.freeze({ enabled: false, reason: !alliancesOn ? "NO_CORPS" : "NOT_LOADED" });
   }
 
   function standingsStatus() {
@@ -889,6 +1574,124 @@ function createPopulationService(deps) {
     const docked = dockedPermille();
     return Object.freeze({ enabled, dockedPermille: docked, targetDockedPermille: target,
       dockedOverTarget: target !== null && docked > target });
+  }
+
+  function systemNameOf(systemId) {
+    if (!(systemId > 0) || !graph || typeof graph.getSystem !== "function") return null;
+    const sys = safeCall(() => graph.getSystem(systemId));
+    return sys && typeof sys.name === "string" ? sys.name : null;
+  }
+
+  function corpsPanel(topN) {
+    if (state !== "running" || stopped) return { ok: false, reason: "NOT_RUNNING" };
+    if (!corpsActive) return { ok: false, reason: "CORPS_OFF" };
+    const cap = S.corps.observer && Number.isSafeInteger(S.corps.observer.topN) ? S.corps.observer.topN : 1;
+    const n = Math.min(Math.max(1, Number.isSafeInteger(topN) ? topN : 1), Math.max(1, cap));
+    const st = corps.getStatus();
+    const ops = corps.opsStatus();
+    const allianceTicker = new Map();
+    const tickerOf = (allianceId) => {
+      if (!alliancesActive || !(allianceId > 0)) return null;
+      if (!allianceTicker.has(allianceId)) {
+        const row = alliances.affiliationRowOf(allianceId);
+        allianceTicker.set(allianceId, row ? row.ticker : null);
+      }
+      return allianceTicker.get(allianceId);
+    };
+    const top = corps.panelRows(n).map((r) => Object.freeze({ ...r, allianceTicker: tickerOf(r.allianceId),
+      opsSystemName: r.opsSystemId > 0 ? systemNameOf(r.opsSystemId) : null }));
+    const claims = top.filter((r) => r.opsState === "HOLDING").map((r) => Object.freeze({ corpId: r.corpId,
+      name: r.name, ticker: r.ticker, systemId: r.opsSystemId, systemName: r.opsSystemName, opsSince: r.opsSince }));
+    let alliancesOut = null;
+    if (alliancesActive) {
+      const ast = alliances.getStatus();
+      const rows = alliances.panelRows(n);
+      alliancesOut = Object.freeze({ open: ast.open, naps: ast.naps, wars: ast.wars, isk: ast.isk,
+        top: rows.alliances,
+        relations: Object.freeze(rows.relations.map((r) => Object.freeze({ ...r, aTicker: tickerOf(r.a),
+          bTicker: tickerOf(r.b) }))) });
+    }
+    const totals = corps.economyStatus();
+    return { ok: true,
+      corps: Object.freeze({ open: st.open, members: st.members, goals: totals && totals.goals ? totals.goals : null,
+        ops: ops ? ops.states : null, top: Object.freeze(top) }),
+      alliances: alliancesOut, claims: Object.freeze(claims), totals };
+  }
+
+  function slotIdentityOf(r) {
+    const v = alliances.view(r.allianceId);
+    const name = v && typeof v.name === "string" ? v.name : "";
+    let evejsAllianceId = 0;
+    let evejsCorporationId = 0;
+    if (r.active && identities !== null) {
+      evejsAllianceId = safeCall(() => identities.allianceIdentityOf(r.allianceId), 0) || 0;
+      evejsCorporationId = safeCall(() => identities.allianceExecutorCorporationOf(r.allianceId), 0) || 0;
+      if (!(evejsAllianceId > 0) || !(evejsCorporationId > 0)) {
+        evejsAllianceId = 0;
+        evejsCorporationId = 0;
+      }
+    }
+    return { name, evejsAllianceId, evejsCorporationId };
+  }
+
+  function allianceFactionStats() {
+    if (state !== "running" || stopped) return { ok: false, reason: "POPULATION_NOT_RUNNING" };
+    if (!alliancesActive) return { ok: false, reason: "ALLIANCES_OFF" };
+    const out = alliances.factionRows().map((r) => {
+      const holding = [];
+      for (const corpId of r.members) {
+        const c = corps.corp(corpId);
+        if (c && c.opsState === OPS_STATE.HOLDING && c.opsSystemId > 0) holding.push(c.opsSystemId);
+      }
+      const exec = r.executorCorpId > 0 ? corps.corp(r.executorCorpId) : null;
+      return Object.freeze({ allianceId: r.allianceId, state: r.active ? "ACTIVE" : "DISSOLVED", pilots: r.pilots,
+        corps: r.corps, isk: r.isk, foundedAt: r.foundedAt, factionId: r.factionId, factionGen: r.factionGen,
+        factionOpen: r.factionOpen, refundGen: r.refundGen, executorRegionId: exec && exec.regionId > 0 ? exec.regionId : 0,
+        holdingSystemIds: Object.freeze([...new Set(holding)].sort((a, b) => a - b)),
+        ...(r.factionId !== 0 ? slotIdentityOf(r) : {}) });
+    });
+    return { ok: true, state: "running", alliances: Object.freeze(out) };
+  }
+
+  function setAllianceFaction(allianceId, factionId, gen, open) {
+    if (state !== "running" || stopped) return { ok: false, reason: "POPULATION_NOT_RUNNING" };
+    if (!alliancesActive) return { ok: false, reason: "ALLIANCES_OFF" };
+    return alliances.setFaction(allianceId, factionId, gen, open);
+  }
+
+  function offerRefund(allianceId, gen, isk) {
+    if (state !== "running" || stopped) return { ok: false, reason: "POPULATION_NOT_RUNNING" };
+    if (!alliancesActive) return { ok: false, reason: "ALLIANCES_OFF" };
+    return alliances.offerRefund(allianceId, gen, isk);
+  }
+
+  function setFactionWriter(w) {
+    if (w === null) {
+      factionWriter = null;
+      return { ok: true, attached: false };
+    }
+    if (!alliancesOn || AF === null) return { ok: false, reason: "ALLIANCE_FACTIONS_OFF" };
+    if (!w || typeof w.writeInTx !== "function" || typeof w.status !== "function"
+      || typeof w.committed !== "function") {
+      return { ok: false, reason: "INVALID_WRITER" };
+    }
+    factionWriter = w;
+    return { ok: true, attached: true };
+  }
+
+  function setMarketWriter(w) {
+    if (w === null) {
+      if (marketWriter !== null) burnSales("DETACHED");
+      marketWriter = null;
+      return { ok: true, attached: false };
+    }
+    if (MK === null) return { ok: false, reason: "MARKET_OFF" };
+    if (!w || typeof w.writeInTx !== "function" || typeof w.status !== "function"
+      || typeof w.committed !== "function") {
+      return { ok: false, reason: "INVALID_WRITER" };
+    }
+    marketWriter = w;
+    return { ok: true, attached: true };
   }
 
   function topSystems(limit) {
@@ -928,9 +1731,31 @@ function createPopulationService(deps) {
     arrivalsInto: (systemId, sinceMs, limit) => (near ? near.arrivalsInto(systemId, sinceMs, limit) : EMPTY_LIST),
     onTierChange: (cb) => (near ? near.onTierChange(cb) : { ok: false, reason: "NEAR_DISABLED" }),
     topSystems,
+    corpsPanel: (topN) => safeCall(() => corpsPanel(topN), { ok: false, reason: "NOT_RUNNING" }),
+    allianceFactionStats: () => safeCall(allianceFactionStats, { ok: false, reason: "POPULATION_NOT_RUNNING" }),
+    bindFaction: (allianceId, factionId, gen, open) => safeCall(() => setAllianceFaction(allianceId, factionId, gen,
+      open), { ok: false, reason: "POPULATION_NOT_RUNNING" }),
+    offerRefund: (allianceId, gen, isk) => safeCall(() => offerRefund(allianceId, gen, isk),
+      { ok: false, reason: "POPULATION_NOT_RUNNING" }),
+    setFactionWriter: (w) => safeCall(() => setFactionWriter(w), { ok: false, reason: "POPULATION_NOT_RUNNING" }),
+    setMarketWriter: (w) => safeCall(() => setMarketWriter(w), { ok: false, reason: "POPULATION_NOT_RUNNING" }),
+    noteHullPurchase: (spec) => safeCall(() => noteHullPurchase(spec), { ok: false, reason: "POPULATION_NOT_RUNNING" }),
+    pendingSales: () => sales.length,
+    regionOfSystem: (systemId) => (Number.isSafeInteger(systemId) ? regionOfSystem(systemId) : -1),
+    unbindFaction: (allianceId) => safeCall(() => setAllianceFaction(allianceId, 0, 0),
+      { ok: false, reason: "POPULATION_NOT_RUNNING" }),
+    corpsNewsAfter(afterSeq, limit) {
+      if (newsFeed === null) return { ok: false, reason: "NEWS_FEED_OFF" };
+      if (state !== "running" || stopped) return { ok: false, reason: "NOT_RUNNING" };
+      return safeCall(() => ({ ok: true, ...newsFeed.listAfter(afterSeq, limit) }),
+        { ok: false, reason: "NOT_RUNNING" });
+    },
     standingCensus,
     standings: () => standings,
     corps: () => (corpsActive ? corps : null),
+    identities: () => identities,
+    identityCharacterIds: () => (identities !== null && state === "running" && !stopped
+      ? identities.identityCharacterIds() : EMPTY_LIST),
     listAffiliations(afterPilotId, limit, needName) {
       if (state !== "running" || stopped) return { ok: false, reason: "NOT_RUNNING" };
       if (!Number.isSafeInteger(limit) || limit < 1) return { ok: false, reason: "INVALID_INPUT" };
@@ -979,6 +1804,19 @@ function createPopulationService(deps) {
       if (state !== "running" || stopped) return { ok: false, reason: "NOT_RUNNING" };
       if (!live) return { ok: false, reason: "LIVE_DISABLED" };
       return safeCall(() => live.claim(pilotId, systemId, now), { ok: false, reason: "NOT_RUNNING" });
+    },
+    gankCandidatesIn(systemId, opts) {
+      return safeCall(() => gankCandidatesIn(systemId, opts), EMPTY_LIST);
+    },
+    liveGankViewOf(pilotId, systemId, opts) {
+      return safeCall(() => liveGankViewOf(pilotId, systemId, opts), { ok: false, reason: "NOT_RUNNING" });
+    },
+    killVirtual(pilotId, systemId, expectedSeq, now) {
+      try {
+        return killVirtual(pilotId, systemId, expectedSeq, now);
+      } catch (err) {
+        return { ok: false, reason: "ERROR", detail: messageOf(err) };
+      }
     },
     releaseLive(pilotId, token, outcome, now) {
       if (!S_.LIVE_OUTCOMES.includes(outcome)) return { ok: false, reason: "BAD_OUTCOME" };

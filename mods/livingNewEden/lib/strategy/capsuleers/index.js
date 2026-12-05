@@ -135,7 +135,7 @@ function startCapsuleers(deps) {
         ? adapter.listNpcStationsInSystem(systemId) : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
       clock, worldSeed: persistence.worldSeed, config, telemetry: deps.telemetry || null, logger,
       nowMs: deps.nowMs, trips, getRatting: () => ratting, isHostile, contracts, contractService, getTreasury,
-      getWrecks, getSalvage, claims });
+      getWrecks, getSalvage, claims, getLossReplacement: deps.getLossReplacement });
 
     const register = (type, fn) => {
       let reg;

@@ -116,6 +116,7 @@ function setup(opts = {}) {
     boardReady: opts.boardReady,
     cargo: opts.cargo,
     perf: opts.perf,
+    wingRigs: opts.wingRigs,
   });
   const changes = [];
   svc.onWingChanged((id) => changes.push(id));
@@ -1505,8 +1506,8 @@ module.exports = ({ test }) => {
       answer = { ok: true, hostShipId: HOST, movedStacks: 2, movedQty: 20, movedM3: 200, stop: "LIMIT",
         pendingStacks: 3, left, ships: [], changes: [] };
       const out = t.svc.collectCargo(CHAR, { typeText: "ore" });
-      assert.deepStrictEqual([out.ok, out.reason, out.movedStacks, out.stop, out.pendingStacks], [true, null, 2, "LIMIT",
-        3]);
+      assert.deepStrictEqual([out.ok, out.reason, out.movedStacks, out.stop, out.pendingStacks, out.againInMs],
+        [true, null, 2, "LIMIT", 3, 5000]);
       assert.deepStrictEqual([calls[0].ownerCharacterId, calls[0].hostShipId, calls[0].typeText, calls[0].maxMoves,
         calls[0].budgetMs, calls[0].skip, calls[0].lock], [CHAR, HOST, "ore", 7, 11,
         ["LOST_UNSETTLED", "ALREADY_DEPLOYED", null], true]);
@@ -1593,6 +1594,86 @@ module.exports = ({ test }) => {
       cleanup(t.dir);
     }
   });
+
+  test("WSV-R1 wing rigs: the host's rigs raise the launch limit and listWing.limit up to the cap; flag off reads "
+    + "no rigs", () => {
+    const reads = [];
+    const wingRigs = { fittedRigTypeIds: (hostId) => {
+      reads.push(hostId);
+      return hostId === HOST ? [341662] : [];
+    } };
+    const on = setup({ wingRigs, config: { wingRigBonusesEnabled: true, maxWingPerPilotWithRigs: 6 } });
+    try {
+      assert.strictEqual(on.svc.listWing(CHAR).limit, 3);
+      assert.strictEqual(on.svc.orderCopy(CHAR, 501, "launch", { commandId: "c1" }).ok, true);
+      assert.strictEqual(on.svc.orderCopy(CHAR, 502, "launch", { commandId: "c1" }).ok, true);
+      assert.strictEqual(on.svc.orderCopy(CHAR, 503, "launch", { commandId: "c1" }).ok, true, "third ship: rig +1");
+      assert.deepStrictEqual(on.svc.orderCopy(CHAR, 506, "launch", { commandId: "c1" }),
+        { ok: false, reason: "LIMIT" }, "fourth ship: over the rig limit");
+      assert.ok(reads.length > 0 && reads.every((id) => id === HOST));
+    } finally {
+      cleanup(on.dir);
+    }
+    const capped = setup({ wingRigs: { fittedRigTypeIds: () => [341663, 341665, 341667] },
+      config: { wingRigBonusesEnabled: true, maxWingPerPilotWithRigs: 5 } });
+    try {
+      assert.strictEqual(capped.svc.listWing(CHAR).limit, 5);
+    } finally {
+      cleanup(capped.dir);
+    }
+    reads.length = 0;
+    const off = setup({ wingRigs });
+    try {
+      assert.strictEqual(off.svc.listWing(CHAR).limit, 2);
+      assert.strictEqual(off.svc.orderCopy(CHAR, 501, "launch", { commandId: "c1" }).ok, true);
+      assert.strictEqual(off.svc.orderCopy(CHAR, 502, "launch", { commandId: "c1" }).ok, true);
+      assert.deepStrictEqual(off.svc.orderCopy(CHAR, 503, "launch", { commandId: "c1" }),
+        { ok: false, reason: "LIMIT" });
+      assert.deepStrictEqual(reads, [], "flag off: no rig read");
+    } finally {
+      cleanup(off.dir);
+    }
+  });
+
+  test("WSV-R2 wing rigs: a failed rig read logs once per cause, counts every failure and keeps the base limit",
+    () => {
+      const lines = [];
+      const log = { log: (line) => lines.push(line), debug() {}, logError: (line) => lines.push(line) };
+      let reason = "list_failed:boom";
+      const wingRigs = {
+        readFittedRigs: () => ({ ok: false, reason }),
+        fittedRigTypeIds: () => [],
+      };
+      const t = setup({ wingRigs, log, config: { wingRigBonusesEnabled: true, maxWingPerPilotWithRigs: 6 } });
+      try {
+        assert.strictEqual(t.svc.listWing(CHAR).limit, 2);
+        assert.strictEqual(t.svc.orderCopy(CHAR, 501, "launch", { commandId: "c1" }).ok, true);
+        assert.strictEqual(t.svc.orderCopy(CHAR, 502, "launch", { commandId: "c1" }).ok, true);
+        assert.deepStrictEqual(t.svc.orderCopy(CHAR, 503, "launch", { commandId: "c1" }),
+          { ok: false, reason: "LIMIT" });
+        assert.strictEqual(t.svc.stats().counters["rigs.readError"], 4);
+        const rigLines = () => lines.filter((line) => /wing rigs not read/u.test(line));
+        assert.strictEqual(rigLines().length, 1);
+        assert.match(rigLines()[0], /list_failed:boom.*maxWingPerPilot/u);
+        reason = "not_array";
+        t.svc.listWing(CHAR);
+        t.svc.listWing(CHAR);
+        assert.strictEqual(rigLines().length, 2);
+        assert.match(rigLines()[1], /not_array/u);
+        assert.strictEqual(t.svc.stats().counters["rigs.readError"], 6);
+      } finally {
+        cleanup(t.dir);
+      }
+      const throwing = setup({ wingRigs: { fittedRigTypeIds: () => { throw new Error("store gone"); } }, log,
+        config: { wingRigBonusesEnabled: true, maxWingPerPilotWithRigs: 6 } });
+      try {
+        assert.strictEqual(throwing.svc.listWing(CHAR).limit, 2);
+        assert.strictEqual(throwing.svc.stats().counters["rigs.readError"], 1);
+        assert.ok(lines.some((line) => /wing rigs not read.*store gone/u.test(line)));
+      } finally {
+        cleanup(throwing.dir);
+      }
+    });
 
   const startWarp = (host) => {
     host.mode = "WARP";
@@ -1693,6 +1774,73 @@ module.exports = ({ test }) => {
         cleanup(t.dir);
       }
     }
+  });
+
+  test("WS-WW3 a copy on attack warps with the pilot: ALIGN pauses (one engine stop, task FOLLOW), RELEASE, "
+    + "LANDED -> ATTACK again from warpLanding with no onOrderAccepted; ALIGN_STOPPED after the pause ends the "
+    + "copy WARP and beforeEnd gets the record; no wingWarp.fallback.BUSY counters", () => {
+    const run = (landed) => {
+      const events = [];
+      const engine = { name: "attack", canRun: () => ({ ok: true }),
+        start: (_rt, opts) => events.push(["start", opts.source || null]),
+        step: () => ({}), stop: (_rt, reason) => events.push(["stop", reason]),
+        beforeEnd: (_rt, reason, ctx) => events.push(["beforeEnd", reason, ctx.record && ctx.record.shipItemId]) };
+      const accepted = [];
+      const t = setup({ formationReady: () => true, adapterExtra: warpAdapter, taskReady: () => true,
+        taskEngines: { attack: engine }, config: { combatEnabled: true },
+        onOrderAccepted: (...args) => accepted.push(args) });
+      try {
+        assert.strictEqual(t.svc.orderCopy(CHAR, 501, "launch", { commandId: "c" }).ok, true);
+        assert.strictEqual(t.svc.orderCopy(CHAR, 501, "attack", { targetId: 888 }).ok, true);
+        const taskOf = () => t.svc.listWing(CHAR).ships.find((s) => s.shipItemId === 501).task;
+        t.clock.t += 500;
+        t.svc.tick(t.clock.t);
+        const twinId = twinOf(t, 501);
+        const twin = t.w.scene.entities.get(twinId);
+        const host = t.w.scene.entities.get(HOST);
+        events.length = 0;
+        accepted.length = 0;
+        startWarp(host);
+        t.clock.t += 500;
+        t.svc.tick(t.clock.t);
+        assert.deepStrictEqual([events, taskOf()], [[["stop", "WARP"]], "FOLLOW"], "align: paused");
+        host.effectStamp = 5;
+        host.warpDestination.activatedAtMs = 200;
+        t.clock.t += 500;
+        t.svc.tick(t.clock.t);
+        assert.ok(t.w.calls.some((call) => call[0] === "warpTwin"), "released");
+        if (landed) twin.effectStamp = 5;
+        t.clock.t += 500;
+        t.svc.tick(t.clock.t);
+        if (landed) {
+          host.mode = "STOP";
+          twin.mode = "STOP";
+          const changes = t.changes.length;
+          t.clock.t += 500;
+          t.svc.tick(t.clock.t);
+          assert.deepStrictEqual([events, taskOf()], [[["stop", "WARP"], ["start", "warpLanding"]], "ATTACK"]);
+          assert.ok(t.changes.length > changes, "window refreshed");
+          assert.deepStrictEqual(accepted, [], "not an order of the pilot");
+          const c = t.svc.stats().counters;
+          assert.deepStrictEqual([c["wingWarp.landed"], c["wingWarp.resume.ok"], c["end.WARP"],
+            t.store.get(501).state], [1, 1, 0, "ACTIVE"]);
+        } else {
+          twin.mode = "STOP";
+          twin.effectStamp = -1;
+          t.clock.t += 500;
+          t.svc.tick(t.clock.t);
+          assert.deepStrictEqual(events, [["stop", "WARP"], ["beforeEnd", "WARP", 501]]);
+          const c = t.svc.stats().counters;
+          assert.deepStrictEqual([c["wingWarp.fallback.ALIGN_STOPPED"], c["end.WARP"], t.store.get(501)],
+            [1, 1, null]);
+        }
+        assert.deepStrictEqual(Object.keys(t.svc.stats().counters).filter((n) => n.includes("BUSY")), []);
+      } finally {
+        cleanup(t.dir);
+      }
+    };
+    run(true);
+    run(false);
   });
 };
 

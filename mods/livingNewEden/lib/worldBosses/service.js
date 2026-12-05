@@ -9,6 +9,10 @@ const L = require("./live");
 const { createRewards } = require("./rewards");
 const { createWorldBossPayoutPump } = require("./payouts");
 const { hintLinesOf } = require("./hints");
+const { MAX_LINE } = require("../notices/schema");
+const { printableText, cutCodePoints } = require("../util/text");
+const { textIn, templateIn } = require("../i18n/content");
+const { builtinI18n } = require("../i18n/index");
 
 const COUNTER_NAMES = Object.freeze(["rolls", "rollSkipped", "spawned", "spawnRefused", "moves", "arrivals", "blight",
   "blightSkipped", "blightRefused", "beaconRefused", "expired", "cancelled", "casLost", "listenerErrors", "pruned",
@@ -27,6 +31,8 @@ const OPEN_SCAN_LIMIT = 16;
 const PRUNE_CLASS = "MAINTENANCE";
 const PERMILLE = 1000;
 const BLIGHT_REASON = "WORLD_BOSS_BLIGHT";
+const MAX_SYSTEM_NAME = 60;
+const MAX_BOSS_LABEL = 64;
 
 const CAS_ABORT = createAbortSentinel("worldBosses.CAS_LOST");
 const STEP_ABORT = createAbortSentinel("worldBosses.STEP_FAILED");
@@ -62,6 +68,7 @@ function createWorldBossService(deps) {
   const getNotices = getter("getNotices");
   const getScene = getter("getScene");
   const getWrecks = getter("getWrecks");
+  const i18n = deps.i18n && typeof deps.i18n.forCharacter === "function" ? deps.i18n : builtinI18n();
   const rewardCreditIsk = typeof deps.rewardCreditIsk === "function" ? deps.rewardCreditIsk
     : () => Promise.resolve({ ok: false, reason: "SEAM_UNAVAILABLE", permanent: false });
   let lastOpenRows = [];
@@ -222,10 +229,14 @@ function createWorldBossService(deps) {
     return { factionId: controller, points };
   }
 
-  const asciiOf = (text) => String(text).replace(/[^\x20-\x7E]/g, "?");
   const nameOf = (graph, id) => {
     const sys = safe(() => graph.getSystem(id), null);
-    return sys && typeof sys.name === "string" && sys.name !== "" ? asciiOf(sys.name) : `system ${id}`;
+    return sys && typeof sys.name === "string" && sys.name !== "" ? printableText(sys.name, MAX_SYSTEM_NAME)
+      : `system ${id}`;
+  };
+  const languageOf = (characterId) => {
+    const lang = safe(() => i18n.forCharacter(characterId), null);
+    return typeof lang === "string" ? lang : null;
   };
 
   function etaInTx(tx, row, toSystemId, arriveAt, graph, entry, now) {
@@ -250,14 +261,23 @@ function createWorldBossService(deps) {
       .slice(0, P.notices.maxRecipients);
     const notices = getNotices();
     if (!notices || typeof notices.enqueueItemsInTx !== "function") return { mails: 0, skipped: true };
-    const label = asciiOf(entry ? entry.label : row.kind);
     const minutes = Math.max(0, Math.ceil((arriveAt - now) / 60000));
     const from = nameOf(graph, row.systemId);
     const to = nameOf(graph, toSystemId);
-    const items = recipients.map(([characterId, jumps]) => ({ eventKey: S.keyEta(row.bossId, row.visitNo),
-      characterId, kind: S.NOTICE_KIND, systemId: toSystemId, eventAt: now,
-      line: `World boss ${label} leaves ${from} for ${to}, arrival in about ${minutes} min, ${jumps} jumps from you.`
-        .slice(0, 400) }));
+    const labels = new Map();
+    const labelIn = (lang) => {
+      if (!labels.has(lang)) {
+        const text = entry ? safe(() => templateIn(lang, `site.worldBoss.${row.kind}.name`), null) : null;
+        labels.set(lang, printableText(typeof text === "string" && text !== "" ? text : row.kind, MAX_BOSS_LABEL));
+      }
+      return labels.get(lang);
+    };
+    const items = recipients.map(([characterId, jumps]) => {
+      const lang = languageOf(characterId);
+      const line = textIn(lang, "notice.worldBossEta", { label: labelIn(lang), from, to, minutes, jumps });
+      return { eventKey: S.keyEta(row.bossId, row.visitNo), characterId, kind: S.NOTICE_KIND, systemId: toSystemId,
+        eventAt: now, line: cutCodePoints(line, MAX_LINE) };
+    });
     const r = inSavepoint(tx, () => notices.enqueueItemsInTx(tx, items, now));
     return r && r.ok === true ? { mails: Number(r.inserted) || 0, skipped: false } : { mails: 0, skipped: true };
   }

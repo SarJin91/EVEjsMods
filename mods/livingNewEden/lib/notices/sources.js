@@ -5,6 +5,7 @@ const SIEGE = require("../stations/siege/schema");
 const PSIEGE = require("../stations/playerSiege/schema");
 const HEV = require("../heavyEvents/schema");
 const HRAID = require("../stations/harvestRaid/schema");
+const GANK = require("../highsecLife/gank/schema");
 
 const WORLD_AGGREGATE = "world_system";
 const KIND = Object.freeze({
@@ -25,6 +26,7 @@ const KIND = Object.freeze({
   HARVEST_RAID_ENDED: "HARVEST_RAID_ENDED",
   NATIVE_INCURSION_STARTED: "NATIVE_INCURSION_STARTED",
   NATIVE_INCURSION_ENDED: "NATIVE_INCURSION_ENDED",
+  GANK_VICTIM: "GANK_VICTIM",
 });
 const KINDS = Object.freeze(Object.values(KIND));
 const PLAYER_SOV_AGGREGATE = "player_sov";
@@ -38,6 +40,9 @@ const NATIVE_EVENT_SETTLE = "NATIVE_INCURSION_SETTLE";
 const NATIVE_FACTION_ID = 500019;
 const NATIVE_END_OUTCOMES = Object.freeze(["defeated", "expired"]);
 const nativeNoticeKeyOf = (taleId, state) => `nincursion:notice:${taleId}:${state}`;
+const GANK_AGGREGATE = GANK.LIVE_AGGREGATE;
+const GANK_EVENT_SETTLED = GANK.LIVE_EVENT;
+const GANK_PLAYER = "PLAYER";
 const LIBERATION_KILL = "LIBERATION_KILL";
 const LIBKILL_RE = /^libkill:(\d+):(\d+):/;
 const MS_PER_HOUR = 3600000;
@@ -263,6 +268,24 @@ function classifyEntries(entries, marks, ctx) {
       outcome: p.outcome, attacker: NATIVE_FACTION_ID, defender: null });
   }
 
+  function gankRow(entry) {
+    if (entry.eventType !== GANK_EVENT_SETTLED) return;
+    const p = entry.payload || {};
+    if (!GANK.LIVE_VICTIM_KINDS.includes(p.victimKind) || !GANK.LIVE_OUTCOMES.includes(p.outcome)) {
+      skip("BAD_PAYLOAD");
+      return;
+    }
+    if (p.victimKind !== GANK_PLAYER) return;
+    const systemId = idOrNull(p.systemId);
+    const characterId = idOrNull(p.victimCharacterId);
+    if (systemId === null || characterId === null) {
+      skip("BAD_PAYLOAD");
+      return;
+    }
+    emit(entry, { eventKey: rowKeyOf(entry.journalId, KIND.GANK_VICTIM), kind: KIND.GANK_VICTIM, systemId,
+      characterId, outcome: p.outcome });
+  }
+
   for (const entry of Array.isArray(entries) ? entries : []) {
     if (!entry) continue;
     if (entry.aggregateType === WORLD_AGGREGATE) worldRow(entry);
@@ -272,6 +295,7 @@ function classifyEntries(entries, marks, ctx) {
     else if (entry.aggregateType === HEV.AGGREGATE) heavyEventRow(entry);
     else if (entry.aggregateType === HRAID.AGGREGATE) harvestRaidRow(entry);
     else if (entry.aggregateType === NATIVE_AGGREGATE) nativeIncursionRow(entry);
+    else if (entry.aggregateType === GANK_AGGREGATE) gankRow(entry);
   }
   return { events, marks: delta, skipped };
 }
@@ -322,4 +346,4 @@ function endedSiegeIds(entries) {
 
 module.exports = { classifyEntries, endedSiegeIds, playerSovAllianceIds, harvestRaidLossTypeIds, KIND, KINDS, AGGREGATE_TYPES, rowKeyOf,
   impactKeyOf, PLAYER_SOV_AGGREGATE, NATIVE_AGGREGATE, NATIVE_EVENT_BIND, NATIVE_EVENT_SETTLE, NATIVE_FACTION_ID,
-  nativeBindTaleIds, nativeNoticeKeyOf };
+  nativeBindTaleIds, nativeNoticeKeyOf, GANK_AGGREGATE, GANK_EVENT_SETTLED };

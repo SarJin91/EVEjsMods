@@ -42,6 +42,22 @@ function hasText(value) {
   return typeof value === "string" && value !== "";
 }
 
+function markOf(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function isMarked(tag) {
+  return markOf(tag.systemId) !== null || markOf(tag.createdAtMs) !== null;
+}
+
+function fitsRecord(tag, rec) {
+  const sys = markOf(tag.systemId);
+  const born = markOf(tag.createdAtMs);
+  return (sys === null || markOf(rec.systemID) === sys) && (born === null || markOf(rec.createdAtMs) === born);
+}
+
 function staleIds(tags, seen, idOf, store) {
   if (!(store.pruneMax > 0)) return [];
   const cutoff = store.now() - store.pruneGraceMs;
@@ -166,7 +182,14 @@ function createTaggedWreckStore(store, tags, hooks) {
       const rec = store.getNativeWreck(wreckId);
       if (!rec || typeof rec !== "object") return null;
       const id = wreckIdOf(rec.wreckID !== undefined ? rec.wreckID : wreckId);
-      const tag = id > 0 ? tagRead(tags.getWreckTag(id), "read").tag : null;
+      let tag = id > 0 ? tagRead(tags.getWreckTag(id), "read").tag : null;
+      if (tag && !fitsRecord(tag, rec)) {
+        tag = null;
+        quietly(() => {
+          const res = forget(id);
+          if (res && res.ok === true && res.deleted > 0) onPrune(0, res.deleted);
+        });
+      }
       return decorate(rec, tag);
     };
   }
@@ -176,19 +199,38 @@ function createTaggedWreckStore(store, tags, hooks) {
     const all = tagRead(tags.listWreckTags(), "list").tags || [];
     const byId = new Map(all.map((t) => [t.wreckId, t]));
     const seen = new Set();
+    const foreign = [];
     const out = [];
     for (const rec of list) {
       if (!rec || typeof rec !== "object") continue;
       const id = wreckIdOf(rec.wreckID);
       if (id > 0) seen.add(id);
-      out.push(decorate(rec, id > 0 ? byId.get(id) || null : null));
+      let tag = id > 0 ? byId.get(id) || null : null;
+      if (tag && !fitsRecord(tag, rec)) {
+        foreign.push(id);
+        tag = null;
+      }
+      out.push(decorate(rec, tag));
     }
     quietly(() => {
-      const stale = staleIds(all, seen, (t) => t.wreckId, tags);
-      const res = stale.length > 0 ? tags.deleteWreckTags(stale) : null;
+      const drop = [...foreign, ...staleIds(all, seen, (t) => t.wreckId, tags)];
+      const res = drop.length > 0 ? tags.deleteWreckTags(drop) : null;
       if (res && res.ok === true && res.deleted > 0) onPrune(0, res.deleted);
     });
     return out;
+  };
+
+  const currentRecord = (id) => {
+    if (typeof store.getNativeWreck === "function") return store.getNativeWreck(id) || null;
+    return (store.listNativeWrecks() || []).find((r) => r && wreckIdOf(r.wreckID) === id) || null;
+  };
+  const isStaleTag = (tag, id) => {
+    try {
+      const rec = currentRecord(id);
+      return !rec || typeof rec !== "object" || (isMarked(tag) && !fitsRecord(tag, rec));
+    } catch (_err) {
+      return false;
+    }
   };
 
   view.upsertNativeWreck = (record, options) => {
@@ -200,8 +242,16 @@ function createTaggedWreckStore(store, tags, hooks) {
     const id = wreckIdOf(clean.wreckID);
     let written = false;
     if (hasText(anomaly) && id > 0) {
-      const res = tags.putWreckTag({ wreckId: id, anomalyId: anomaly, slot: Number.isSafeInteger(slot) ? slot : -1,
-        at: tags.now() });
+      const spec = { wreckId: id, anomalyId: anomaly, slot: Number.isSafeInteger(slot) ? slot : -1,
+        at: tags.now(), systemId: markOf(clean.systemID), createdAtMs: markOf(clean.createdAtMs) };
+      let res = tags.putWreckTag(spec);
+      if (res && res.ok !== true && res.reason === "TAG_CONFLICT" && res.tag && isStaleTag(res.tag, id)) {
+        const dropped = forget(id);
+        if (dropped && dropped.ok === true) {
+          if (dropped.deleted > 0) onPrune(0, dropped.deleted);
+          res = tags.putWreckTag(spec);
+        }
+      }
       if (!res || res.ok !== true) {
         return { success: false, errorMsg: `VENDOR_TAG_${(res && res.reason) || "FAILED"}` };
       }

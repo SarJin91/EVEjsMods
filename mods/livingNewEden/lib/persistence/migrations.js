@@ -55,15 +55,20 @@ const { upShipAiPrefs, upShipAiTurns, upShipAiMemory, upShipAiEvents, upShipAiPr
 const { upWarContracts } = require("../warContracts/schema");
 const { upAbyssalRuns } = require("../abyssal/schema");
 const { upNewsTables, upNewsMail } = require("../news/schema");
-const { upKillboardBattles, upKillboardKills } = require("../killboard/schema");
+const { upKillboardBattles, upKillboardKills, upKillboardGanks } = require("../killboard/schema");
 const { upDevIndices } = require("../world/devIndices/schema");
 const { upJobBoardPins, upJobBoardPrefs } = require("../jobBoard/schema");
 const { upBattleAnnouncements } = require("../battleAnnounce/schema");
 const { upEscalations } = require("../escalations/schema");
 const { upArchaeology } = require("../archaeology/schema");
-const { upPopulation } = require("../population/schema");
-const { upPopulationCorps } = require("../population/corps/schema");
+const { upPopulation, upPopulationWallet } = require("../population/schema");
+const { upPopulationCorps, upPopulationCorpsOps, upPopulationCorpsEconomy,
+  upPopulationCorpsGoal, upPopulationCorpsLossCover } = require("../population/corps/schema");
+const { upPopulationAlliances } = require("../population/alliances/schema");
 const { upPopulationGroups } = require("../population/groups/schema");
+const { upPopulationIdentities } = require("../population/identities/schema");
+const { upAllianceFactions, upAllianceStationTypes, upAllianceEscrowMinerals } =
+  require("../strategy/allianceFactions/schema");
 const { upPopulationLifecycle } = require("../population/lifecycle/schema");
 const { upNativeIncursions, upNativeIncursionRewards } = require("../nativeIncursions/schema");
 const { upFactionIncursions } = require("../factionIncursions/schema");
@@ -76,9 +81,16 @@ const { upGameMaster } = require("../gameMaster/schema");
 const { upSeasons } = require("../seasons/schema");
 const { upNemesis } = require("../nemesis/schema");
 const { upWorldBosses } = require("../worldBosses/schema");
-const { upVendorTags } = require("./vendorTags");
-const { upCorpMemory } = require("../corpMemory/schema");
+const { upVendorTags, upVendorWreckMarks } = require("./vendorTags");
+const { upCorpMemory, upCorpMemoryV2 } = require("../corpMemory/schema");
+const { upLossReplacement } = require("../lossReplacement/schema");
+const { upPrices } = require("../economy/prices/schema");
+const { upMarket } = require("../economy/market/schema");
 const { upAffiliationRegistry } = require("../affiliation/schema");
+const { upCivilStructures } = require("../stations/civil/schema");
+const { upHighsecGank, upHighsecGankLive } = require("../highsecLife/gank/schema");
+const { upCustomsSystemOwners, CUSTOMS_SYSTEM_OWNERS_MIGRATION, upCustomsOfficeState,
+  CUSTOMS_OFFICE_STATE_MIGRATION } = require("../customsOffices/schema");
 
 const MAX_UINT32 = 0xFFFFFFFF;
 const META_TABLE = "lne_meta";
@@ -773,6 +785,111 @@ const MIGRATIONS = Object.freeze([
     version: 130,
     name: "affiliation-registry",
     up: upAffiliationRegistry,
+  }),
+  Object.freeze({
+    version: 131,
+    name: "vendor-wreck-tag-marks",
+    up: upVendorWreckMarks,
+  }),
+  Object.freeze({
+    version: 132,
+    name: "population-corps-ops",
+    up: upPopulationCorpsOps,
+  }),
+  Object.freeze({
+    version: 133,
+    name: "civil-structures",
+    up: upCivilStructures,
+  }),
+  Object.freeze({
+    version: 134,
+    name: "highsec-gank",
+    up: upHighsecGank,
+  }),
+  Object.freeze({
+    version: 135,
+    name: "highsec-gank-live",
+    up: upHighsecGankLive,
+  }),
+  Object.freeze({
+    version: 136,
+    name: "killboard_ganks",
+    up: upKillboardGanks,
+  }),
+  Object.freeze({
+    version: 137,
+    name: CUSTOMS_SYSTEM_OWNERS_MIGRATION,
+    up: upCustomsSystemOwners,
+  }),
+  Object.freeze({
+    version: 138,
+    name: CUSTOMS_OFFICE_STATE_MIGRATION,
+    up: upCustomsOfficeState,
+  }),
+  Object.freeze({
+    version: 139,
+    name: "population-corps-economy",
+    up: upPopulationCorpsEconomy,
+  }),
+  Object.freeze({
+    version: 140,
+    name: "population-alliances",
+    up: upPopulationAlliances,
+  }),
+  Object.freeze({
+    version: 141,
+    name: "population-corps-goal",
+    up: upPopulationCorpsGoal,
+  }),
+  Object.freeze({
+    version: 142,
+    name: "population-identities",
+    up: upPopulationIdentities,
+  }),
+  Object.freeze({
+    version: 143,
+    name: "alliance-factions",
+    up: upAllianceFactions,
+  }),
+  Object.freeze({
+    version: 144,
+    name: "alliance-station-types",
+    up: upAllianceStationTypes,
+  }),
+  Object.freeze({
+    version: 145,
+    name: "alliance-escrow-minerals",
+    up: upAllianceEscrowMinerals,
+  }),
+  Object.freeze({
+    version: 146,
+    name: "corp-memory-v2",
+    up: upCorpMemoryV2,
+  }),
+  Object.freeze({
+    version: 147,
+    name: "loss-replacement",
+    up: upLossReplacement,
+  }),
+  Object.freeze({
+    version: 148,
+    name: "population-corps-loss-cover",
+    up: upPopulationCorpsLossCover,
+  }),
+  Object.freeze({
+    version: 149,
+    name: "population-pilot-wallet",
+    up: upPopulationWallet,
+  }),
+  Object.freeze({
+    version: 150,
+    name: "price-index",
+    up: upPrices,
+  }),
+  Object.freeze({
+    version: 151,
+    name: "market-population-sales",
+    up: upMarket,
   }),
 ]);
 

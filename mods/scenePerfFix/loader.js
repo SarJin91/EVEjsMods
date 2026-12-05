@@ -3,7 +3,7 @@
 const Module = require("module");
 const { isMainThread } = require("worker_threads");
 
-const MOD_VERSION = "1.0.0";
+const MOD_VERSION = "1.0.1";
 const LOG_PREFIX = "[scenePerfFix]";
 const INSTALL_FLAG = "__scenePerfFixLoaderInstalled";
 const NO_INSTALL_ENV = "SCENEPERF_NO_INSTALL";

@@ -114,7 +114,8 @@ function readFrontSnapshot(deps, systemId) {
     const regionId = node && Number.isSafeInteger(node.regionId) ? node.regionId : null;
     const region = readRegion(deps, systemId, regionId);
     if (!region.ok) return region;
-    const names = new Map(deps.names instanceof Map ? deps.names : []);
+    const names = new Map();
+    if (deps.names instanceof Map) for (const id of deps.names.keys()) names.set(id, deps.names.get(id));
     for (const [id, name] of body.names || []) if (name && !names.has(id)) names.set(id, name);
     return { ok: true, snapshot: { systemId, systemName: node && node.name ? node.name : String(systemId), regionId,
       regionName: regionId === null ? null : graph.getRegionName(regionId), card: body, region: region.region,

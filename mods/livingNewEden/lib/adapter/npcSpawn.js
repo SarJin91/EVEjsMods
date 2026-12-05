@@ -30,6 +30,7 @@ const REQUIRED_FUNCTIONS = Object.freeze({
 const SEAM_METHODS = Object.freeze(["resolveProfiles", "isSceneLoaded", "pickAnchor", "spawnShip", "engage",
   "publish", "despawn", "countAlive", "orderAttack", "listAlive", "setRelation", "pickGridAnchor", "seedCargo",
   "markConvoyShips", "forgetConvoyShips", "admitScene"]);
+const IDENTITY_METHODS = Object.freeze(["retagIdentity"]);
 
 const OPTIONAL_PATHS = Object.freeze({ store: "space/npc/nativeNpcStore" });
 const STORE_FUNCTIONS = Object.freeze(["getNativeController", "removeNativeEntityCascade"]);
@@ -143,6 +144,32 @@ function anchorOrder(opts) {
   return opts.prefer === "station" ? ANCHOR_SOURCES_STATION_FIRST : null;
 }
 
+function fitProfileOf(fitSelect, query) {
+  try {
+    const profileId = fitSelect(query);
+    return typeof profileId === "string" && profileId !== "" ? profileId : null;
+  } catch (_err) {
+    return null;
+  }
+}
+
+const CHASE_TIERS = Object.freeze(["small", "medium", "large"]);
+
+function pilotOptionsOf(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const name = raw.slimName === undefined || raw.slimName === null ? null : raw.slimName;
+  if (name !== null && (typeof name !== "string" || name.trim().length < BOUNTY_NAME_MIN
+    || name.trim().length > BOUNTY_NAME_MAX || /[<>]/.test(name))) return null;
+  const tier = raw.chaseTier === undefined || raw.chaseTier === null ? null : raw.chaseTier;
+  if (tier !== null && !CHASE_TIERS.includes(tier)) return null;
+  return { slimName: name === null ? null : name.trim(), chaseTier: tier };
+}
+
+function withChase(overrides, pilot) {
+  if (pilot === null || pilot.chaseTier === null) return overrides;
+  return { ...overrides, useChasePropulsion: true, syntheticChasePropulsionTier: pilot.chaseTier };
+}
+
 function createNpcSpawn({ requireGame, navyProfiles, invaderProfiles, industryProfiles, data, capitalIndex,
   attackLock, admit: admitFn }) {
   const load = (keys) => loadMods(requireGame, keys);
@@ -176,6 +203,9 @@ function createNpcSpawn({ requireGame, navyProfiles, invaderProfiles, industryPr
     const industryOpt = options ? options.industry : undefined;
     if (industryOpt !== undefined && typeof industryOpt !== "boolean") return { ok: false, reason: "INVALID_INPUT" };
     const industry = industryOpt === true && Boolean(industryProfiles);
+    const fitSelect = options && options.fitSelect !== undefined && options.fitSelect !== null
+      ? options.fitSelect : null;
+    if (fitSelect !== null && typeof fitSelect !== "function") return { ok: false, reason: "INVALID_INPUT" };
     if (!Array.isArray(requests) || typeof seedPrefix !== "string" || seedPrefix === "") {
       return { ok: false, reason: "INVALID_INPUT" };
     }
@@ -225,6 +255,12 @@ function createNpcSpawn({ requireGame, navyProfiles, invaderProfiles, industryPr
         continue;
       }
       if (!hasOwn(data.PIRATE_KEY_BY_FACTION_ID, String(factionId))) return noProfile();
+      const fitProfileId = fitSelect === null ? null : fitProfileOf(fitSelect, { factionId, hullGroup,
+        typeId: request.typeId === undefined ? null : request.typeId, seedKey: `${seedPrefix}:${memberKey}` });
+      if (fitProfileId !== null) {
+        profiles.push(fitProfileId);
+        continue;
+      }
       if (hulls === null) {
         const loaded = load(["hulls"]);
         if (!loaded.ok) return loaded;
@@ -323,6 +359,51 @@ function createNpcSpawn({ requireGame, navyProfiles, invaderProfiles, industryPr
       return written && written.success === true ? null : detailOf(written && written.errorMsg, "STORE_WRITE_FAILED");
     } catch (err) {
       return messageOf(err);
+    }
+  };
+
+  const identityFieldsOf = (spec, hasFaction) => {
+    const fields = { corporationID: spec.corporationId, warFactionID: 0, bounty: 0,
+      securityStatus: spec.securityStatus };
+    if (hasFaction) fields.factionID = 0;
+    if (spec.ownerId !== null) fields.ownerID = spec.ownerId;
+    return fields;
+  };
+
+  const retagIdentity = (systemId, entityId, spec) => {
+    if (!isPositiveInt(systemId) || !isPositiveInt(entityId) || !spec || typeof spec !== "object"
+      || !isPositiveInt(spec.corporationId) || !(spec.ownerId === null || isPositiveInt(spec.ownerId))
+      || typeof spec.securityStatus !== "number" || !Number.isFinite(spec.securityStatus)) {
+      return { ok: false, reason: "INVALID_INPUT" };
+    }
+    try {
+      const loaded = load(["runtime"]);
+      if (!loaded.ok) return loaded;
+      const scene = sceneOf(loaded.mods.runtime, systemId);
+      if (!scene) return { ok: false, reason: "SCENE_NOT_LOADED" };
+      const entity = scene.getEntityByID(entityId);
+      if (!entity || typeof entity !== "object") return { ok: false, reason: "NO_ENTITY" };
+      const storeLoaded = requireGame(OPTIONAL_PATHS.store);
+      const store = storeLoaded && storeLoaded.ok === true ? storeLoaded.exports : null;
+      if (!store || !BOUNTY_STORE_FUNCTIONS.every((name) => typeof store[name] === "function")) {
+        return { ok: false, reason: "STORE_UNAVAILABLE" };
+      }
+      const record = store.getNativeEntity(entityId);
+      if (!record || typeof record !== "object") return { ok: false, reason: "NO_STORE_RECORD" };
+      const written = store.upsertNativeEntity({ ...record,
+        ...identityFieldsOf(spec, Object.prototype.hasOwnProperty.call(record, "factionID")) },
+      { transient: record.transient === true });
+      if (!written || written.success !== true) {
+        return { ok: false, reason: "STORE_WRITE_FAILED", detail: detailOf(written && written.errorMsg, "write") };
+      }
+      const fields = identityFieldsOf(spec, Object.prototype.hasOwnProperty.call(entity, "factionID"));
+      Object.assign(entity, fields);
+      for (const [name, value] of Object.entries(fields)) {
+        if (entity[name] !== value) return { ok: false, reason: "VERIFY_FAILED", detail: name };
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, reason: "VERIFY_FAILED", detail: messageOf(err) };
     }
   };
 
@@ -450,7 +531,10 @@ function createNpcSpawn({ requireGame, navyProfiles, invaderProfiles, industryPr
     const trafficOpts = traffic ? trafficOptionsOf(spec) : null;
     const bounty = purpose === "bounty" ? bountyOptionsOf(spec) : null;
     const situation = purpose === "situation" ? situationOptionsOf(spec) : null;
-    if (!isPositiveInt(systemId) || typeof profileId !== "string" || profileId === ""
+    const pilotRaw = spec && spec.pilot !== undefined && spec.pilot !== null ? spec.pilot : null;
+    const pilot = pilotRaw === null ? null : pilotOptionsOf(pilotRaw);
+    if ((pilotRaw !== null && (purpose !== null || pilot === null))
+      || !isPositiveInt(systemId) || typeof profileId !== "string" || profileId === ""
       || !anchorDescriptor || typeof anchorDescriptor !== "object"
       || (ownerId !== null && !isPositiveInt(ownerId))
       || (behavior !== null && behavior !== "search")
@@ -492,8 +576,9 @@ function createNpcSpawn({ requireGame, navyProfiles, invaderProfiles, industryPr
         broadcast: false,
         skipInitialBehaviorTick: true,
         behaviorOverrides: traffic ? { ...data.TRAFFIC_BEHAVIOR } : guard !== null ? guard
-          : { ...(behavior === "search" ? data.HUNT_SEARCH_BEHAVIOR : data.SPAWN_BEHAVIOR) },
+          : withChase({ ...(behavior === "search" ? data.HUNT_SEARCH_BEHAVIOR : data.SPAWN_BEHAVIOR) }, pilot),
         ...(ownerId ? { ownerIDOverride: ownerId } : {}),
+        ...(pilot !== null && pilot.slimName !== null ? { slimNameOverride: pilot.slimName } : {}),
         ...(trafficOpts && trafficOpts.spawnState !== null ? { spawnStateOverride: trafficOpts.spawnState } : {}),
         ...(trafficOpts && trafficOpts.slimName !== null ? { slimNameOverride: trafficOpts.slimName } : {}),
       });
@@ -771,7 +856,8 @@ function createNpcSpawn({ requireGame, navyProfiles, invaderProfiles, industryPr
   const admitScene = (systemId, n, source) => admit(systemId, n, source);
 
   return { resolveProfiles, isSceneLoaded, pickAnchor, spawnShip, engage, publish, despawn, countAlive, orderAttack,
-    listAlive, setRelation, pickGridAnchor, seedCargo, markConvoyShips, forgetConvoyShips, admitScene };
+    listAlive, setRelation, pickGridAnchor, seedCargo, markConvoyShips, forgetConvoyShips, admitScene, retagIdentity };
 }
 
-module.exports = { MODULE_PATHS, REQUIRED_FUNCTIONS, SEAM_METHODS, createNpcSpawn, checkNpcSpawnFrom };
+module.exports = { MODULE_PATHS, REQUIRED_FUNCTIONS, SEAM_METHODS, IDENTITY_METHODS, createNpcSpawn,
+  checkNpcSpawnFrom };

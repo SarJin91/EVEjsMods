@@ -8,6 +8,7 @@ const { expectedYield, portionsFor, primaryOf } = require("../data/oreYield");
 const { pairTaken } = require("../data/tradePairs");
 const { convoyItemsOf } = require("../data/convoyItems");
 const { warQuoteAt } = require("../data/warPricePressure");
+const { quoteAt } = require("../data/tradePricing");
 const { hullCandidates, planHullOffers } = require("./tradeHulls");
 const { sellCandidates, planSellOffers, factionCapOf } = require("./tradeSell");
 const { planCommodityBuys, planCommoditySells } = require("./tradeCommodities");
@@ -250,8 +251,8 @@ function planPrivateOffers(trade, T, at, candidates, newPrivateOffers) {
         continue;
       }
 
-      const pq = trade.privateQuotes[bonusPermille]?.[itemKey];
-      const q = trade.quotes[itemKey];
+      const pq = quoteAt(trade, stationId, itemKey, trade.privateQuotes[bonusPermille]);
+      const q = quoteAt(trade, stationId, itemKey, trade.quotes);
       if (!pq || !pq.ok) continue;
       if (!q || !q.ok) continue;
       if (pq.unitMilli <= q.unitMilli) {
@@ -960,7 +961,7 @@ function planStockpile(args) {
       notes.push(`TRADE_STATION_LIMIT:${stationId}`);
       continue;
     }
-    const q = trade.quotes[itemKey];
+    const q = quoteAt(trade, stationId, itemKey, trade.quotes);
     if (!q || !q.ok) {
       notes.push(`TRADE_NO_PRICE:${itemKey}`);
       continue;

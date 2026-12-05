@@ -7,7 +7,7 @@ const path = require("node:path");
 const config = require("../../config");
 const { buildBoardRows } = require("../../lib/bounty/view");
 const { createBountyService } = require("../../lib/bounty/service");
-const { createUnavailableBounty } = require("../../lib/bounty");
+const { createUnavailableBounty, dropAllianceSlots, startBounty } = require("../../lib/bounty");
 const R = require("../../lib/bounty/repository");
 const { LEVELS } = require("../../lib/bounty/data/levels");
 const { createWanted } = require("../../lib/jobBoard/wanted");
@@ -210,5 +210,24 @@ module.exports = ({ test, skip }) => {
         front: { ok: false, reason: "FRONT_DOWN" }, news: null } })), ui);
     assert.deepStrictEqual(r.refusals, ["front:FRONT_DOWN", "wanted:BOARD_FAILED", "events:TX_FAILED"]);
     assert.ok(!("wanted" in r));
+  });
+
+  test("W4 alliance faction slots are dropped from bounty factionIds with a log; slots only = start refused", () => {
+    assert.deepStrictEqual(dropAllianceSlots([500010, 590001]), { kept: [500010], dropped: [590001] });
+    assert.deepStrictEqual(dropAllianceSlots([500010]), { kept: [500010], dropped: [] });
+    const start = (ids, logs) => {
+      const r = config.resolveConfig({ modDir: MOD_DIR, env: { EVEJS_DATA_ROOT: os.tmpdir(),
+        EVEJS_LNE_BOUNTY_ENABLED: "1", EVEJS_LNE_VIRTUALCORPS_ENABLED: "1", EVEJS_LNE_BOUNTY_FACTION_IDS: ids } });
+      assert.deepStrictEqual(r.errors || [], []);
+      return startBounty({ config: r.config, persistence: { ok: true, worldSeed: 1, store: {} },
+        clock: { now: () => T0 }, logger: { log: (m) => logs.push(m) } });
+    };
+    const logs = [];
+    assert.deepStrictEqual(start("500010,590001", logs), { ok: false, reason: "BOUNTY_START_FAILED",
+      detail: "homeStationOf/bloodlinesOf" });
+    assert.deepStrictEqual(logs, ["bounty: alliance faction slots ignored in factionIds (590001)"]);
+    const none = [];
+    assert.deepStrictEqual(start("590001,590002", none), { ok: false, reason: "BOUNTY_START_FAILED",
+      detail: "factionIds" });
   });
 };

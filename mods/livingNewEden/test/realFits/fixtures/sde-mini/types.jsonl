@@ -1,0 +1,18 @@
+{"_key": 1373, "groupID": 1, "name": {"en": "Character"}, "published": false}
+{"_key": 90300, "groupID": 257, "name": {"en": "Fixture Frigate Skill"}, "published": true}
+{"_key": 90301, "groupID": 255, "name": {"en": "Fixture Small Hybrid Turret"}, "published": true}
+{"_key": 90302, "groupID": 255, "name": {"en": "Fixture Rapid Firing"}, "published": true}
+{"_key": 90303, "groupID": 1218, "name": {"en": "Fixture Mining"}, "published": true}
+{"_key": 90304, "groupID": 255, "name": {"en": "Fixture Retired Skill"}, "published": false}
+{"_key": 90310, "groupID": 256, "name": {"en": "Fixture Warhead Upgrades"}, "published": true}
+{"_key": 90311, "groupID": 256, "name": {"en": "Fixture Missile Launcher Operation"}, "published": true}
+{"_key": 90312, "groupID": 256, "name": {"en": "Fixture Light Missiles"}, "published": true}
+{"_key": 90400, "groupID": 74, "name": {"en": "Fixture Blaster"}, "published": true, "capacity": 0.5, "mass": 500, "volume": 5}
+{"_key": 90401, "groupID": 302, "name": {"en": "Fixture Magnetic Field Stabilizer"}, "published": true, "volume": 5}
+{"_key": 90410, "groupID": 509, "name": {"en": "Fixture Light Missile Launcher"}, "published": true, "capacity": 0.6, "volume": 5}
+{"_key": 90411, "groupID": 367, "name": {"en": "Fixture Ballistic Control System"}, "published": true, "volume": 5}
+{"_key": 90420, "groupID": 4060, "name": {"en": "Fixture Vorton Projector"}, "published": true, "volume": 5}
+{"_key": 90500, "groupID": 85, "name": {"en": "Fixture Antimatter S"}, "published": true, "volume": 0.0025}
+{"_key": 90501, "groupID": 85, "name": {"en": "Fixture Iron S"}, "published": true, "volume": 0.0025}
+{"_key": 90510, "groupID": 384, "name": {"en": "Fixture Scourge Light Missile"}, "published": true, "volume": 0.015}
+{"_key": 90700, "groupID": 25, "name": {"en": "Fixture Frigate"}, "published": true, "capacity": 140, "mass": 1000000, "radius": 35, "volume": 20000}

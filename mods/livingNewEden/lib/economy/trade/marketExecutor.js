@@ -4,6 +4,7 @@ const S = require("./schema");
 const { closeWanted, abortAllowed, sellGrantGate, planReturnOwnFirst } = require("./executorRules");
 const { classifyMarketPoll, sellProceedsIsk } = require("./marketRules");
 const { abortSell, settleProceedsTx, treasuryContextOf, SellRollback, TREASURY_NOT_READY } = require("./sellSteps");
+const { feeOf, feeSettingsOf, brokerFeeKey, recordFeeFlowInTx } = require("./marketFees");
 
 const METRIC_PLACED = "trade.marketPlaced";
 const METRIC_PLACE_RETRY = "trade.marketPlaceRetry";
@@ -27,6 +28,10 @@ const METRIC_WTS_STOCK_LOST = "trade.wtsStockLost";
 const METRIC_WTS_GRANT_FAILED = "trade.wtsGrantFailed";
 const METRIC_SELL_RETURN_ABANDONED = "trade.marketSellReturnAbandoned";
 const METRIC_SELL_ROLLBACK_FAILED = "trade.marketSellRollbackFailed";
+const METRIC_BROKER_FEE_ISK = "trade.marketBrokerFeeIsk";
+const METRIC_BROKER_FEE_UNPAID = "trade.marketBrokerFeeUnpaid";
+const METRIC_BROKER_FEE_SKIPPED = "trade.marketBrokerFeeSkipped";
+const METRIC_SALES_TAX_ISK = "trade.marketSalesTaxIsk";
 
 class MarketRollback extends Error {
   constructor(refusal) {
@@ -55,6 +60,48 @@ function createMarketSteps(deps) {
   const sellOrdersFlag = tradeCfg.marketSellOrdersEnabled === true && tradeCfg.wtsEnabled === true;
   const issueTimeoutMs = tradeCfg.issueTimeoutMs;
   const log = (msg) => logger.log(`[tradeExecutor] ${msg}`);
+  const fees = feeSettingsOf(tradeCfg);
+  const regionOf = (systemId) => {
+    if (typeof deps.regionOf !== "function") return 0;
+    try {
+      const r = deps.regionOf(systemId);
+      return Number.isSafeInteger(r) && r >= 0 ? r : 0;
+    } catch (_err) {
+      return 0;
+    }
+  };
+
+  function payBrokerFee(cur) {
+    const isk = fees.on ? feeOf(cur.iskTotal, fees.brokerFeePermille) : 0;
+    if (isk < 1) return { paid: true };
+    const { treasuryOn, tr, trReady } = treasuryContextOf(deps);
+    if (!trReady || typeof tr.chargeMarketFeeInTx !== "function") {
+      if (treasuryOn) return { retry: TREASURY_NOT_READY };
+      metric(telemetry, METRIC_BROKER_FEE_SKIPPED, 1);
+      return { paid: true };
+    }
+    const at = clock.now();
+    const r = store.transaction("trade.market_broker_fee", (db) => {
+      const c = tr.chargeMarketFeeInTx(db, { factionId: cur.factionId, isk, at }, brokerFeeKey(cur.offerId));
+      if (!c || c.ok !== true) {
+        if (c && (c.reason === "TREASURY_INSUFFICIENT" || c.reason === "NO_TREASURY")) return { unpaid: true };
+        throw new MarketRollback(c || { reason: "BROKER_FEE_FAILED" });
+      }
+      if (c.duplicate === true) return { paid: true, chargedIsk: 0 };
+      const w = recordFeeFlowInTx(db, { regionId: regionOf(cur.systemId), factionId: cur.factionId, offer: cur,
+        feeIsk: isk, at });
+      if (!w || w.ok !== true) throw new MarketRollback(w || { reason: "FEE_FLOW_FAILED" });
+      return { paid: true, chargedIsk: isk };
+    });
+    if (!r.ok) return { retry: refusalOf(r).reason };
+    if (r.value.unpaid === true) {
+      metric(telemetry, METRIC_BROKER_FEE_UNPAID, 1);
+      log(`market offer ${cur.offerId}: broker fee ${isk} ISK unpaid, order cancelled`);
+      return { unpaid: true };
+    }
+    if (r.value.chargedIsk > 0) metric(telemetry, METRIC_BROKER_FEE_ISK, r.value.chargedIsk);
+    return { paid: true };
+  }
 
   const maxIssueFailures = Number.isSafeInteger(tradeCfg.maxMarketIssueFailures) ? tradeCfg.maxMarketIssueFailures : 3;
   let issueFailures = 0;
@@ -162,6 +209,10 @@ function createMarketSteps(deps) {
         return reason === S.END_REASON_ISSUE_FAILED ? noteIssueFailure(ab) : ab;
       }
     }
+
+    const fee = payBrokerFee(cur);
+    if (fee.retry) return { action: "retry", reason: fee.retry };
+    if (fee.unpaid) return abortTx(cur, journalId, S.END_REASON_BROKER_FEE_UNPAID);
 
     const pl = await adapter.tradeMarketPlace(p);
     noteEscrowClone();
@@ -334,6 +385,9 @@ function createMarketSteps(deps) {
     if (stock === null) return { action: "error", reason: "JOURNAL_READ_FAILED" };
     const gate = sellGrantGate(cur, stock);
     if (gate !== null) return { action: "error", reason: gate };
+    const fee = payBrokerFee(cur);
+    if (fee.retry) return { action: "retry", reason: fee.retry };
+    if (fee.unpaid) return abort(S.END_REASON_BROKER_FEE_UNPAID);
 
     const grant = await adapter.tradeGrantStock({ ownerKind: S.ISSUER_KIND_CORPORATION, ownerId: p.corporationId,
       npcStationId: p.stationId, typeId: p.typeId, quantity: p.quantity, key: p.grantKey, flag: "hangar" });
@@ -467,7 +521,12 @@ function createMarketSteps(deps) {
       const cur = o.offer;
       if (!cur || cur.state !== S.ACCEPTED) return { outcome: "STALE" };
       const F = Number.isSafeInteger(cur.filledQuantity) ? cur.filledQuantity : 0;
-      const split = settleProceedsTx(db, sdeps, cur, sellProceedsIsk(cur, F), at, tctx);
+      const split = settleProceedsTx(db, sdeps, cur, sellProceedsIsk(cur, F), at, tctx, fees.salesTaxPermille);
+      if (split.taxIsk > 0) {
+        const w = recordFeeFlowInTx(db, { regionId: regionOf(cur.systemId), factionId: cur.factionId, offer: cur,
+          feeIsk: split.taxIsk, at });
+        if (!w || w.ok !== true) throw new SellRollback(w || { reason: "FEE_FLOW_FAILED" });
+      }
       const t = offers.transitionOfferInTx(db, {
         offerId: cur.offerId, expectedVersion: cur.version, from: S.ACCEPTED, to: S.DELIVERED, reason: S.DELIVERED, at,
         patch: { deliveredQuantity: F }, stockBackQuantity: voided,
@@ -496,6 +555,7 @@ function createMarketSteps(deps) {
     if (out.creditedIsk > 0) metric(telemetry, METRIC_WTS_PROCEEDS_ISK, out.creditedIsk);
     if (out.treasuryIsk > 0) metric(telemetry, METRIC_WTS_PROCEEDS_TREASURY, out.treasuryIsk);
     if (out.burnedIsk > 0) metric(telemetry, METRIC_WTS_PROCEEDS_BURNED, out.burnedIsk);
+    if (out.taxIsk > 0) metric(telemetry, METRIC_SALES_TAX_ISK, out.taxIsk);
     if (out.stockBack && out.stockBack.credited > 0) metric(telemetry, METRIC_SELL_RETURNED_UNITS, out.stockBack.credited);
     if (out.stockBack && out.stockBack.lost > 0) metric(telemetry, METRIC_WTS_STOCK_LOST, out.stockBack.lost);
     if (abandon && plan !== null) {

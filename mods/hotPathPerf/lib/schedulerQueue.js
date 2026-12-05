@@ -1,6 +1,7 @@
 "use strict";
 
 const WRAPPED = Symbol.for("evejs.hotPathPerf.schedulerQueueWrapper");
+const SCHEDULER_WRAPPED = Symbol.for("evejs.hotPathPerf.durableSchedulerWrapper");
 const RUNTIME_WRAPPED = Symbol.for("evejs.hotPathPerf.dueGateRuntime");
 const AUTHORITY = "scheduler";
 const VENDOR_DEFAULT_MAX_PENDING = 128;
@@ -25,7 +26,8 @@ function createSchedulerQueue(options = {}) {
   const requestTimeoutMs = nonNegativeInt(options.requestTimeoutMs);
   const log = typeof options.log === "function" ? options.log : () => {};
   const dueGate = options.dueGate && typeof options.dueGate.capture === "function" ? options.dueGate : null;
-  const stats = { wrapped: false, adjusted: 0, driftLogged: false, runtimeWrapped: false, runtimeDriftLogged: false };
+  const stats = { wrapped: false, adjusted: 0, driftLogged: false, runtimeWrapped: false, runtimeDriftLogged: false,
+    schedulerWrapped: false, schedulerAdjusted: 0, schedulerDriftLogged: false };
   const active = limit > 0 || requestTimeoutMs > 0 || dueGate !== null;
 
   function adjustOptions(clientOptions) {
@@ -105,6 +107,57 @@ function createSchedulerQueue(options = {}) {
     return line;
   }
 
+  // The scheduler derives both the reply timeout and the command start deadline from its own requestTimeoutMs.
+  function adjustSchedulerOptions(schedulerOptions) {
+    if (!(requestTimeoutMs > 0)) return schedulerOptions;
+    const base = schedulerOptions && typeof schedulerOptions === "object" ? schedulerOptions : {};
+    const numeric = Number(base.requestTimeoutMs);
+    const before = Number.isSafeInteger(numeric) && numeric > 0 ? numeric : null;
+    if (before !== null && before >= requestTimeoutMs) return schedulerOptions;
+    stats.schedulerAdjusted += 1;
+    log(`scheduler deadlines: requestTimeoutMs ${before === null ? "vendor default" : before} -> ${requestTimeoutMs} ` +
+      `(reply and command start, authority=${AUTHORITY})`);
+    return { ...base, requestTimeoutMs };
+  }
+
+  function wrapSchedulerFactory(original) {
+    if (typeof original !== "function" || original[SCHEDULER_WRAPPED]) return original;
+    const wrapper = function createDurableScheduler(schedulerOptions) {
+      let next = schedulerOptions;
+      try {
+        next = adjustSchedulerOptions(schedulerOptions);
+      } catch (_error) {
+        next = schedulerOptions;
+      }
+      if (next === schedulerOptions) return original.apply(this, arguments);
+      const args = Array.prototype.slice.call(arguments);
+      args[0] = next;
+      return original.apply(this, args);
+    };
+    Object.defineProperty(wrapper, SCHEDULER_WRAPPED, { value: original });
+    return wrapper;
+  }
+
+  function patchSchedulerExports(exportsValue) {
+    if (!(requestTimeoutMs > 0)) return false;
+    const current = exportsValue && typeof exportsValue === "object" ? exportsValue.createDurableScheduler : undefined;
+    if (typeof current === "function" && current[SCHEDULER_WRAPPED]) {
+      stats.schedulerWrapped = true;
+      return true;
+    }
+    const descriptor = typeof current === "function" ? Object.getOwnPropertyDescriptor(exportsValue, "createDurableScheduler") : null;
+    if (descriptor && (descriptor.writable === true || typeof descriptor.set === "function")) {
+      exportsValue.createDurableScheduler = wrapSchedulerFactory(current);
+      stats.schedulerWrapped = exportsValue.createDurableScheduler !== current;
+    }
+    if (!stats.schedulerWrapped && !stats.schedulerDriftLogged) {
+      stats.schedulerDriftLogged = true;
+      log("DRIFT: durableScheduler.createDurableScheduler not wrapped — " +
+        `scheduler command start deadline keeps the vendor value (requestTimeoutMs ${requestTimeoutMs} has no effect on it)`);
+    }
+    return stats.schedulerWrapped;
+  }
+
   function wrapRuntimeFactory(original) {
     if (typeof original !== "function" || original[RUNTIME_WRAPPED]) return original;
     const wrapper = function createProductionSchedulerRuntime() {
@@ -143,8 +196,8 @@ function createSchedulerQueue(options = {}) {
   }
 
   return { limit, requestTimeoutMs, active, dueGate, adjustOptions, wrapFactory, patchExports, checkDrift,
-    patchProductionRuntime, stats };
+    adjustSchedulerOptions, wrapSchedulerFactory, patchSchedulerExports, patchProductionRuntime, stats };
 }
 
-module.exports = { createSchedulerQueue, WRAPPED, RUNTIME_WRAPPED, AUTHORITY, VENDOR_DEFAULT_MAX_PENDING,
+module.exports = { createSchedulerQueue, WRAPPED, SCHEDULER_WRAPPED, RUNTIME_WRAPPED, AUTHORITY, VENDOR_DEFAULT_MAX_PENDING,
   VENDOR_DEFAULT_REQUEST_TIMEOUT_MS };

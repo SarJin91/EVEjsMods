@@ -195,6 +195,7 @@ const PATCH_KEYS = Object.freeze(Object.keys(PATCH_FIELDS));
 
 const CREATE_KEYS = Object.freeze(["factionId", "corporationId", "currentSystemId", "homeSystemId", "fleetRole",
   "doctrineId", "composition", "supplyState", "cargo", "fleetId"]);
+const LISTENER_REFUSED = Object.freeze({ reason: "LISTENER_REFUSED" });
 const OPERATION_KEYS = Object.freeze(["operationType", "factionId", "originSystemId", "targetSystemId", "objective",
   "dueAt", "fleets", "operationId"]);
 
@@ -231,6 +232,44 @@ function createFleetRepository(deps) {
     count("fleets.refused");
     return result;
   };
+
+  const slots = { loss: null, replenish: null };
+  const listenerTxs = new WeakMap();
+
+  function setListener(slot, fn) {
+    if (fn === null) {
+      slots[slot] = null;
+      return { ok: true };
+    }
+    if (typeof fn !== "function") return { ok: false, reason: "FLEETS_INVALID_INPUT" };
+    if (slots[slot] !== null) return { ok: false, reason: "LISTENER_TAKEN" };
+    slots[slot] = fn;
+    return { ok: true };
+  }
+
+  function listenerTx(db) {
+    let run = listenerTxs.get(db);
+    if (run) return run;
+    run = db.transaction((fn, ev) => {
+      const r = fn(db, ev);
+      if (r && r.ok === false) throw LISTENER_REFUSED;
+    });
+    listenerTxs.set(db, run);
+    return run;
+  }
+
+  function notify(slot, db, ev, failedName) {
+    const fn = slots[slot];
+    if (fn === null) return;
+    try {
+      listenerTx(db)(fn, ev);
+    } catch (_err) {
+      count(failedName);
+    }
+  }
+
+  const frozenEntries = (list) => Object.freeze(list.map((e) => Object.freeze({ hullGroup: e.hullGroup,
+    typeId: e.typeId === undefined ? null : e.typeId, count: e.count })));
 
   const perDb = new WeakMap();
   function stmts(db) {
@@ -593,6 +632,12 @@ function createFleetRepository(deps) {
       if (!inv.ok) return inv;
       const written = writeFleet(db, draft, change.expectedVersion, now);
       if (!written.ok) return written;
+      if (slots.loss !== null) {
+        notify("loss", db, Object.freeze({ fleetId: change.fleetId, factionId: draft.factionId,
+          corporationId: draft.corporationId === undefined ? null : draft.corporationId,
+          systemId: draft.currentSystemId, losses: frozenEntries(losses.losses), destroyed, at: now,
+          key: idempotencyKey }), "fleets.lossListenerFailed");
+      }
       return { ok: true, version: written.version, shipCount: left.shipCount, destroyed,
         composition: left.composition };
     });
@@ -639,6 +684,12 @@ function createFleetRepository(deps) {
       if (!inv.ok) return inv;
       const written = writeFleet(db, draft, change.expectedVersion, now);
       if (!written.ok) return written;
+      if (slots.replenish !== null) {
+        notify("replenish", db, Object.freeze({ fleetId: change.fleetId, factionId: draft.factionId,
+          corporationId: draft.corporationId === undefined ? null : draft.corporationId,
+          systemId: change.systemId, add: frozenEntries(probe.add), at: now, key: idempotencyKey }),
+        "fleets.replenishListenerFailed");
+      }
       return { ok: true, version: written.version, shipCount: next.shipCount, composition: next.composition };
     });
     if (!result.ok) return refused(result.reason === "APPLY_REFUSED" ? result.refusal : result);
@@ -1204,6 +1255,8 @@ function createFleetRepository(deps) {
     summarizeStationary,
     summarizeFactions,
     isApplied,
+    setLossListener: (fn) => setListener("loss", fn),
+    setReplenishListener: (fn) => setListener("replenish", fn),
     limits: L,
   });
 }

@@ -66,6 +66,7 @@ function createChatCommandHook(deps) {
   const handle = deps && deps.handle;
   const failReply = deps && typeof deps.failReply === "string" && deps.failReply ? deps.failReply : DEFAULT_FAIL_REPLY;
   const logger = deps && deps.logger && typeof deps.logger.log === "function" ? deps.logger : null;
+  const languageOf = deps && typeof deps.languageOf === "function" ? deps.languageOf : null;
   let installed = false;
   let active = false;
   let original = null;
@@ -76,6 +77,16 @@ function createChatCommandHook(deps) {
     try {
       logger.log(line);
     } catch (_err) {
+    }
+  }
+
+  function languageOfSafe(session) {
+    if (!languageOf) return null;
+    try {
+      const raw = languageOf(session);
+      return typeof raw === "string" && raw !== "" ? raw : null;
+    } catch (_err) {
+      return null;
     }
   }
 
@@ -100,7 +111,8 @@ function createChatCommandHook(deps) {
       if (!active || !matches(message)) return base.apply(this, arguments);
       let reply = failReply;
       try {
-        const ctx = Object.freeze({ transport: transportOfCall(wrapper), gm: isGmSession(session) });
+        const ctx = Object.freeze({ transport: transportOfCall(wrapper), gm: isGmSession(session),
+          lang: languageOfSafe(session) });
         const out = handle(recordOf(session), String(message ?? "").trim(), ctx);
         if (typeof out === "string" && out.length > 0) reply = out;
       } catch (err) {

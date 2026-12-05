@@ -8,40 +8,49 @@ const path = require("node:path");
 
 const { ROWS_PER_BATTLE: SETTLE_ROWS_PER_BATTLE, ROWS_PER_FLEET: SETTLE_ROWS_PER_FLEET } =
   require("./lib/battle/settlementPlan");
+const { fleetLedgerRowsPerChange } = require("./lib/lossReplacement/rowBudget");
 const { WRECK_ROWS_BOUND, SETTLE_RESERVE_EXTRA: WRECK_RESERVE_EXTRA } = require("./lib/world/wreckSchema");
 const { rowsBound: occupationRowsBound, parseRepelStates: parseOccupationRepelStates,
   REPEL_STATES_ALLOWED: OCCUPATION_REPEL_STATES_ALLOWED } = require("./lib/world/occupation/schema");
 const { rewardRowsBound } = require("./lib/world/liberation/rewardRules");
 const { trimBatchRows, TRADE_OFFER_ROWS, TRADE_CANCEL_ROWS, WTS_EXTRA_ROWS } = require("./lib/strategy/reviewRows");
-const { rowBoundsOfConfig, rowBoundOverflow, advancedStartRowsOfConfig } = require("./lib/strategy/reviewBound");
+const { rowBoundsOfConfig, rowBoundOverflow, advancedStartRowsOfConfig,
+  reviewLedgerRowsOfConfig } = require("./lib/strategy/reviewBound");
 const VENDOR_CONTRACT_LIMIT_CORP = 10;
 const VENDOR_CONTRACT_LIMIT_CHARACTER = 1;
+const VENDOR_CONTRACT_LIMIT_CORP_SKILLED = 60;
+const VENDOR_CONTRACT_LIMIT_CHARACTER_SKILLED = 41;
 
 function contractLimitNotes(config) {
   const out = { trade: [], freeCorps: [] };
   const t = (config && config.trade) || {};
+  const skilled = t.contractSkillsEnabled !== false;
+  const corpLimit = skilled ? VENDOR_CONTRACT_LIMIT_CORP_SKILLED : VENDOR_CONTRACT_LIMIT_CORP;
+  const personalLimit = skilled ? VENDOR_CONTRACT_LIMIT_CHARACTER_SKILLED : VENDOR_CONTRACT_LIMIT_CHARACTER;
   const perFaction = (Number(t.maxOpenOffersPerFaction) || 0)
     + (t.wtsEnabled === true ? Number(t.wtsMaxOpenPerFaction) || 0 : 0);
-  if (perFaction > VENDOR_CONTRACT_LIMIT_CORP) {
-    out.trade.push(`open offers per faction (${perFaction}) > ${VENDOR_CONTRACT_LIMIT_CORP} corporation contracts an `
+  if (perFaction > corpLimit) {
+    out.trade.push(`open offers per faction (${perFaction}) > ${corpLimit} corporation contracts an `
       + "NPC CEO may hold (EveJS ConTooManyContractsMax) - offers over it end CONTRACT_LIMIT");
   }
   const heads = Math.max(1, Number(config && config.virtualCorps && config.virtualCorps.corpsPerFaction) || 1);
   const vcOn = Boolean(config && config.modules && config.modules.virtualCorps
     && config.modules.virtualCorps.enabled === true);
-  if (t.virtualIssuers === true && vcOn && Math.ceil(perFaction / heads) > VENDOR_CONTRACT_LIMIT_CHARACTER) {
+  if (t.virtualIssuers === true && vcOn && Math.ceil(perFaction / heads) > personalLimit) {
     out.trade.push(`open offers per virtual issuer (${perFaction} over ${heads} heads) > `
-      + `${VENDOR_CONTRACT_LIMIT_CHARACTER} personal contract a character may hold (EveJS ConTooManyContractsMax) - `
-      + "offers over it end CONTRACT_LIMIT");
+      + `${personalLimit} personal contract${personalLimit === 1 ? "" : "s"} a character may hold `
+      + "(EveJS ConTooManyContractsMax) - offers over it end CONTRACT_LIMIT");
   }
   const fc = config && config.freeCorps && config.freeCorps.contracts;
-  if (fc && fc.enabled === true && fc.maxPerCorp > VENDOR_CONTRACT_LIMIT_CHARACTER) {
-    out.freeCorps.push(`contracts.maxPerCorp=${fc.maxPerCorp} > ${VENDOR_CONTRACT_LIMIT_CHARACTER} personal contract `
-      + "a CEO may hold (EveJS ConTooManyContractsMax) - contracts over it fail CONTRACT_LIMIT");
+  if (fc && fc.enabled === true && fc.maxPerCorp > personalLimit) {
+    out.freeCorps.push(`contracts.maxPerCorp=${fc.maxPerCorp} > ${personalLimit} personal contract`
+      + `${personalLimit === 1 ? "" : "s"} a CEO may hold (EveJS ConTooManyContractsMax) - contracts over it fail `
+      + "CONTRACT_LIMIT");
   }
   return out;
 }
 const EXTRACTION_SCHEMA = require("./lib/economy/extraction/schema");
+const SITE_REINF_SCHEMA = require("./lib/siteReinforcements/schema");
 const { createCommodityCatalog } = require("./lib/economy/extraction/catalog");
 const COMMODITY_DATA = require("./lib/economy/data/commodities");
 const { TARGET_SCORING_V1 } = require("./lib/strategy/data/targetScoring");
@@ -61,14 +70,29 @@ const { parseSecClasses: parseWorldBossSecClasses, parseRegionIds: parseWorldBos
 const { CATALOG_V1: WORLD_BOSS_CATALOG, validateCatalog: validateWorldBossCatalog } =
   require("./lib/worldBosses/catalog");
 const { parseTrophyTypeIds: parseNemesisTrophyTypeIds } = require("./lib/nemesis/schema");
+const { parseHullCaps: parseFameHullCaps } = require("./lib/bounty/hullCaps");
+const { BOUNTY_MIN_HEAT_TIERS: FAME_BOUNTY_MIN_HEAT_TIERS } = require("./lib/fame/schema");
 const { parseRewardCsv: parseArchRewardCsv } = require("./lib/archaeology/reward");
 const { parsePermilleList: parsePopulationPermille, parseAvoidSecClasses: parsePopulationHullAvoid,
   parseSystemIdList: parsePopulationSystemIds, parseIntList: parsePopulationIntList } =
   require("./lib/population/schema");
+const { parseSizeTierPermille: parsePopulationCorpsTierPermille, parseSizeTierMax: parsePopulationCorpsTierMax,
+  parseHomeSecClasses: parsePopulationCorpsHomeSecClasses,
+  parseDeployArchetypes: parsePopulationCorpsDeployArchetypes, parseEconBands: parsePopulationCorpsEconBands,
+  parseHullIskCost: parsePopulationCorpsHullIsk,
+  parseCombatClasses: parsePopulationCorpsCombatClasses } = require("./lib/population/corps/schema");
 const { parseClaimStates: parseNativeIncursionClaimStates } = require("./lib/nativeIncursions/schema");
 const { parseFactionIds: parseFactionIncursionIds } = require("./lib/factionIncursions/schema");
 const { EMPIRE_FACTION_IDS: FACTION_INCURSION_EMPIRE_IDS } = require("./lib/factionIncursions/data/catalog");
 const { parseLpPerRole: parseIncursionLpPerRole } = require("./lib/heavyEvents/incursion/rewards");
+const { MAX_EXCLUDED_SYSTEMS: CIVIL_MAX_EXCLUDED_SYSTEMS, EMPIRE_KIND: CIVIL_EMPIRE_KIND,
+  PIRATE_KIND: CIVIL_PIRATE_KIND } = require("./lib/stations/civil/schema");
+const { FACTIONS_V1: CIVIL_FACTIONS } = require("./lib/strategy/data/factions");
+
+const CIVIL_EMPIRE_COUNT = CIVIL_FACTIONS.filter((f) => f.kind === CIVIL_EMPIRE_KIND).length;
+const CIVIL_PIRATE_COUNT = CIVIL_FACTIONS.filter((f) => f.kind === CIVIL_PIRATE_KIND).length;
+const CIVIL_PROJECTION_TICK_WARN_TOTAL = 150;
+const CUSTOMS_OWNER_KINDS = Object.freeze([...new Set(CIVIL_FACTIONS.map((f) => f.kind))].sort());
 const { LEVELS: BOUNTY_LEVELS } = require("./lib/bounty/data/levels");
 const DEV_INDEX_SOURCE_COUNT = require("./lib/world/devIndices/schema").SOURCES.length;
 const { BANDS: HIGHSEC_LIFE_BANDS, parseBands: parseHighsecLifeBands, parseNearHubPilots: parseHighsecNearHubPilots,
@@ -77,12 +101,15 @@ const { BANDS: HIGHSEC_LIFE_BANDS, parseBands: parseHighsecLifeBands, parseNearH
   parseFleetHullKeys: parseHighsecFleetHullKeys, miningFleetSettingsOf: highsecMiningFleetSettingsOf,
   parseFleetAnomalyFamilies: parseHighsecFleetAnomalyFamilies,
   parseFleetRatKinds: parseHighsecFleetRatKinds, FLEET_RAT_KINDS: HIGHSEC_FLEET_RAT_KINDS,
-  parseFleetOwnerOrigins: parseHighsecFleetOwnerOrigins, FLEET_OWNER_ORIGINS: HIGHSEC_FLEET_OWNER_ORIGINS }
+  parseFleetOwnerOrigins: parseHighsecFleetOwnerOrigins, FLEET_OWNER_ORIGINS: HIGHSEC_FLEET_OWNER_ORIGINS,
+  gankSettingsOf: highsecGankSettingsOf, parseGankPlayerGroupIds: parseHighsecGankPlayerGroupIds,
+  GANKER_OWNER_MODES: HIGHSEC_GANKER_OWNER_MODES }
   = require("./lib/highsecLife/schema");
 const { checkBaseUrl: checkChatterAiBaseUrl, checkModel: checkChatterAiModel, LANGUAGE_CODES: CHATTER_AI_LANGUAGES,
   PROFANITY_LEVELS: CHATTER_AI_PROFANITY_LEVELS } = require("./lib/chatterAi/schema");
 const { LANGUAGES: NEWS_LANGUAGES, CAPITAL_CLASSES: NEWS_CAPITAL_CLASSES, isKindList: isNewsKindList,
   isCapitalClassList: isNewsCapitalClassList } = require("./lib/news/schema");
+const { LANGUAGES: I18N_LANGUAGES } = require("./lib/i18n.js");
 const { DEFAULT_PERSONAS: SHIP_AI_DEFAULT_PERSONAS } = require("./lib/shipAi/data/personaPresets");
 const { WELCOME_DEFAULT_PAIR: SHIP_AI_WELCOME_DEFAULTS } = require("./lib/shipAi/data/triggers");
 const { BANDS: FREE_CORPS_BANDS, ARCHETYPES: FREE_CORPS_ARCHETYPES, parseBandWeights: parseFreeCorpsBandWeights,
@@ -252,6 +279,23 @@ function resolverRow(name, envSuffix, type, def, min, max, origin) {
   };
 }
 
+function realFitBandRows(band, d) {
+  const key = (name) => `realFits.band.${band}.${name}`;
+  const env = (suffix) => `${ENV_PREFIX}REAL_FITS_BAND_${band.toUpperCase()}_${suffix}`;
+  return [
+    { key: key("hullGroups"), type: "string", default: d.hullGroups, env: env("HULL_GROUPS"),
+      check: "realFitHullGroups", origin: `hull groups that get a real fit in ${band} (empty = none)` },
+    { key: key("maxTier"), type: "integer", default: d.maxTier, min: 1, max: 3, outOfRange: "clamp",
+      env: env("MAX_TIER"), origin: `highest module tier of a real fit in ${band}` },
+    { key: key("factionHullPermille"), type: "integer", default: d.factionHullPermille, min: 0, max: 1000,
+      outOfRange: "clamp", env: env("FACTION_HULL_PERMILLE"),
+      origin: `share of the faction's own hulls among real fits in ${band} (0 = never)` },
+    { key: key("maxDpsBySize"), type: "string", default: d.maxDpsBySize, env: env("MAX_DPS_BY_SIZE"),
+      check: "realFitDpsBySize",
+      origin: `highest all-V reference dps of a real fit in ${band} for small,medium,large hulls (0 = no limit)` },
+  ];
+}
+
 function miningRow(name, envSuffix, type, def, min, max, origin) {
   return {
     key: `mining.${name}`, type, default: def, min, max, outOfRange: "clamp",
@@ -294,6 +338,13 @@ function treasuryRow(name, envSuffix, type, def, min, max, origin) {
   };
 }
 
+function allianceFactionsRow(name, envSuffix, type, def, min, max, origin) {
+  const row = { key: `strategy.allianceFactions.${name}`, type, default: def,
+    env: `${ENV_PREFIX}STRATEGY_ALLIANCE_FACTIONS_${envSuffix}`, origin };
+  if (type !== "boolean") Object.assign(row, { min, max, outOfRange: "clamp" });
+  return row;
+}
+
 function invaderEconomyRow(name, envSuffix, type, def, min, max, origin) {
   const row = { key: `invaderEconomy.${name}`, type, default: def, env: `${ENV_PREFIX}INVADER_ECONOMY_${envSuffix}`,
     origin };
@@ -332,6 +383,14 @@ function constructionRow(name, envSuffix, type, def, min, max, origin) {
     key: `construction.${name}`, type, default: def, min, max, outOfRange: "clamp",
     env: `${ENV_PREFIX}CONSTRUCTION_${envSuffix}`, origin,
   };
+}
+
+function civilRow(name, envSuffix, type, def, min, max, origin, check) {
+  const row = { key: `civilStructures.${name}`, type, default: def, env: `${ENV_PREFIX}CIVIL_STRUCTURES_${envSuffix}`,
+    origin };
+  if (type === "integer") Object.assign(row, { min, max, outOfRange: "clamp" });
+  if (check) row.check = check;
+  return row;
 }
 
 function tradeRow(name, envSuffix, type, def, min, max, origin) {
@@ -526,7 +585,8 @@ const PLAYER_VALUE_WEIGHTS = Object.freeze([
   ["listeningPost", "LISTENING_POST", 5], ["heavySentry", "HEAVY_SENTRY", 5],
 ]);
 
-const JOB_BOARD_HANDSHAKE_HASH = "7aaa72247049b38d3f656f3b2c602877a8bcf0d9ff0af68f1795ff1327565ba7";
+const JOB_BOARD_HANDSHAKE_HASH = "c9c35b26438d26e455f10898bad5c67907510543908a760c1e781ae89894036a,"
+  + "7aaa72247049b38d3f656f3b2c602877a8bcf0d9ff0af68f1795ff1327565ba7";
 const JOB_BOARD_MAX_HASHES = 8;
 function jobBoardRow(name, envSuffix, type, def, min, max, origin, check) {
   const row = { key: `jobBoard.${name}`, type, default: def, env: `${ENV_PREFIX}JOB_BOARD_${envSuffix}`,
@@ -562,6 +622,13 @@ function capsuleSweepRow(name, envSuffix, type, def, min, max, origin) {
 function bookmarkSiteWarpRow(name, envSuffix, type, def, min, max, origin) {
   const row = { key: `bookmarkSiteWarp.${name}`, type, default: def,
     env: `${ENV_PREFIX}BOOKMARK_SITE_WARP_${envSuffix}`, origin };
+  if (type === "integer") Object.assign(row, { min, max, outOfRange: "clamp" });
+  return row;
+}
+
+function dscanNamesRow(name, envSuffix, type, def, min, max, origin) {
+  const row = { key: `dscanNames.${name}`, type, default: def,
+    env: `${ENV_PREFIX}DSCAN_NAMES_${envSuffix}`, origin };
   if (type === "integer") Object.assign(row, { min, max, outOfRange: "clamp" });
   return row;
 }
@@ -710,6 +777,10 @@ function highsecGankRow(name, envSuffix, type, def, min, max, origin, check) {
     origin };
 }
 
+function highsecConcordRow(name, envSuffix, type, def, min, max, origin) {
+  return highsecLifeRow(`concord.${name}`, `CONCORD_${envSuffix}`, type, def, min, max, origin);
+}
+
 function localContactsRow(name, envSuffix, def, min, max, origin) {
   return { key: `localContacts.${name}`, type: "integer", default: def, min, max, outOfRange: "clamp",
     env: `${ENV_PREFIX}LOCAL_CONTACTS_${envSuffix}`, origin };
@@ -755,8 +826,13 @@ function popStandingsRow(name, envSuffix, type, def, min, max, origin) {
     origin };
 }
 
-function popCorpsRow(name, envSuffix, type, def, min, max, origin) {
-  return { ...populationRow(`corps.${name}`, `CORPS_${envSuffix}`, type, def, min, max, origin),
+function popCorpsRow(name, envSuffix, type, def, min, max, origin, check) {
+  return { ...populationRow(`corps.${name}`, `CORPS_${envSuffix}`, type, def, min, max, origin, check),
+    origin };
+}
+
+function popAlliancesRow(name, envSuffix, type, def, min, max, origin) {
+  return { ...populationRow(`alliances.${name}`, `ALLIANCES_${envSuffix}`, type, def, min, max, origin),
     origin };
 }
 
@@ -825,6 +901,23 @@ function officerSpawnsRow(name, envSuffix, type, def, min, max, origin) {
   return row;
 }
 
+function siteReinfRow(name, envSuffix, origin, check) {
+  const def = SITE_REINF_SCHEMA.DEFAULTS[name];
+  const range = SITE_REINF_SCHEMA.INT_RANGES[name];
+  let type = typeof def === "boolean" ? "boolean" : "string";
+  if (range) type = "integer";
+  else if (typeof def === "number") type = "number";
+  const row = { key: `siteReinforcements.${name}`, type, default: def,
+    env: `${ENV_PREFIX}SITE_REINFORCEMENTS_${envSuffix}`, origin };
+  if (range) Object.assign(row, { min: range[0], max: range[1], outOfRange: "clamp" });
+  else if (type === "number") {
+    Object.assign(row, { min: SITE_REINF_SCHEMA.STANDING_RANGE[0], max: SITE_REINF_SCHEMA.STANDING_RANGE[1],
+      outOfRange: "clamp" });
+  }
+  if (check) row.check = check;
+  return row;
+}
+
 function situationsRow(name, envSuffix, type, def, min, max, origin, check) {
   const row = { key: `situations.${name}`, type, default: def, env: `${ENV_PREFIX}SITUATIONS_${envSuffix}`,
     origin };
@@ -857,6 +950,26 @@ function corpMemoryRow(name, envSuffix, type, def, min, max, origin, check) {
   return row;
 }
 
+function lossReplacementRow(name, envSuffix, type, def, min, max, origin, check) {
+  const row = { key: `lossReplacement.${name}`, type, default: def,
+    env: `${ENV_PREFIX}LOSS_REPLACEMENT_${envSuffix}`, origin };
+  if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
+  if (check) row.check = check;
+  return row;
+}
+
+function pricesRow(name, envSuffix, type, def, min, max, origin) {
+  const row = { key: `prices.${name}`, type, default: def, env: `${ENV_PREFIX}PRICES_${envSuffix}`, origin };
+  if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
+  return row;
+}
+
+function marketRow(name, envSuffix, type, def, min, max, origin) {
+  const row = { key: `market.${name}`, type, default: def, env: `${ENV_PREFIX}MARKET_${envSuffix}`, origin };
+  if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
+  return row;
+}
+
 function affiliationRow(name, envSuffix, type, def, min, max, origin, check) {
   const row = { key: `affiliation.${name}`, type, default: def, env: `${ENV_PREFIX}AFFILIATION_${envSuffix}`,
     origin };
@@ -867,6 +980,21 @@ function affiliationRow(name, envSuffix, type, def, min, max, origin, check) {
 
 function npcHostilityRow(name, envSuffix, type, def, min, max, origin, check) {
   const row = { key: `npcHostility.${name}`, type, default: def, env: `${ENV_PREFIX}NPC_HOSTILITY_${envSuffix}`,
+    origin };
+  if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
+  if (check) row.check = check;
+  return row;
+}
+
+function rhythmRow(name, envSuffix, type, def, min, max, origin, check) {
+  const row = { key: `rhythm.${name}`, type, default: def, env: `${ENV_PREFIX}RHYTHM_${envSuffix}`, origin };
+  if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
+  if (check) row.check = check;
+  return row;
+}
+
+function customsOfficesRow(name, envSuffix, type, def, min, max, origin, check) {
+  const row = { key: `customsOffices.${name}`, type, default: def, env: `${ENV_PREFIX}CUSTOMS_OFFICES_${envSuffix}`,
     origin };
   if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
   if (check) row.check = check;
@@ -949,10 +1077,11 @@ function loyaltyRow(name, envSuffix, type, def, min, max, origin) {
   return row;
 }
 
-function fameRow(name, envSuffix, type, def, min, max, origin) {
+function fameRow(name, envSuffix, type, def, min, max, origin, check) {
   const row = { key: `fame.${name}`, type, default: def, env: `${ENV_PREFIX}FAME_${envSuffix}`,
     origin: `${origin}` };
   if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
+  if (check) row.check = check;
   return row;
 }
 
@@ -4090,6 +4219,123 @@ const SCHEMA = deepFreeze([
       + "targets, 148 at 12)",
   },
   {
+    key: "strategy.empireBelt.enabled", type: "boolean", default: false,
+    env: `${ENV_PREFIX}STRATEGY_EMPIRE_BELT_ENABLED`,
+    origin: "empire belt cap: belt depth = min(strategy.empireMaxReachJumps, strategy.empireBelt.maxJumps), the "
+      + "capture range of border-capturing doctrines = the belt only (no range from stations), empire stations "
+      + "built only in the belt; off = as before",
+  },
+  {
+    key: "strategy.empireBelt.maxJumps", type: "integer", default: 3, min: 1, max: 15, outOfRange: "clamp",
+    env: `${ENV_PREFIX}STRATEGY_EMPIRE_BELT_MAX_JUMPS`,
+    origin: "depth of the empire belt in jumps from the border of its own space when strategy.empireBelt.enabled",
+  },
+  {
+    key: "strategy.empireBelt.theatreExempt", type: "boolean", default: false,
+    env: `${ENV_PREFIX}STRATEGY_EMPIRE_BELT_THEATRE_EXEMPT`,
+    origin: "when strategy.empireBelt.enabled: campaign theatre systems in the range from stations stay capturable "
+      + "outside the belt; false = the belt only",
+  },
+  {
+    key: "strategy.empireBelt.releaseEnabled", type: "boolean", default: false,
+    env: `${ENV_PREFIX}STRATEGY_EMPIRE_BELT_RELEASE_ENABLED`,
+    origin: "when strategy.empireBelt.enabled: the empire review gives back captured STABLE systems outside the "
+      + "belt capture range, farthest first (not the core, home, bastion, a system with an own station); off = as before",
+  },
+  {
+    key: "strategy.empireBelt.releasePerReview", type: "integer", default: 1, min: 0, max: 8, outOfRange: "clamp",
+    env: `${ENV_PREFIX}STRATEGY_EMPIRE_BELT_RELEASE_PER_REVIEW`,
+    origin: "systems given back per empire review when strategy.empireBelt.releaseEnabled",
+  },
+  allianceFactionsRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "alliance factions: 8 registry slots that large population alliances can take over as strategy factions; "
+      + "off = the slots stay inactive"),
+  allianceFactionsRow("maxActive", "MAX_ACTIVE", "integer", 3, 0, 8,
+    "alliance factions: most slots bound to an alliance at the same time"),
+  allianceFactionsRow("minPilots", "MIN_PILOTS", "integer", 1000, 1, 50000,
+    "alliance factions: pilots an alliance needs before it takes a slot"),
+  allianceFactionsRow("minCorps", "MIN_CORPS", "integer", 8, 1, 1000,
+    "alliance factions: member corporations an alliance needs before it takes a slot"),
+  allianceFactionsRow("minIsk", "MIN_ISK", "integer", 5e9, 0, 1e15,
+    "alliance factions: alliance treasury ISK needed before it takes a slot"),
+  allianceFactionsRow("minAgeMs", "MIN_AGE_MS", "integer", 604800000, 0, 31536000000,
+    "alliance factions: age of an alliance before it takes a slot"),
+  allianceFactionsRow("dropPilotsPermille", "DROP_PILOTS_PERMILLE", "integer", 700, 0, 1000,
+    "alliance factions: an alliance below this share of minPilots counts as low"),
+  allianceFactionsRow("lowForMs", "LOW_FOR_MS", "integer", 86400000, 0, 2592000000,
+    "alliance factions: time an alliance stays low before its slot winds down"),
+  allianceFactionsRow("minGapMs", "MIN_GAP_MS", "integer", 86400000, 0, 2592000000,
+    "alliance factions: least time between two slot activations"),
+  allianceFactionsRow("slotCooldownMs", "SLOT_COOLDOWN_MS", "integer", 604800000, 0, 31536000000,
+    "alliance factions: time a released slot waits before the next alliance can take it"),
+  allianceFactionsRow("homeMaxJumps", "HOME_MAX_JUMPS", "integer", 8, 0, 30,
+    "alliance factions: jumps from the alliance home in which the slot holds its systems"),
+  allianceFactionsRow("maxSystems", "MAX_SYSTEMS", "integer", 12, 1, 200,
+    "alliance factions: most systems an alliance faction holds"),
+  allianceFactionsRow("releasePerStep", "RELEASE_PER_STEP", "integer", 4, 1, 50,
+    "alliance factions: systems given back per wind-down step of a slot"),
+  allianceFactionsRow("checkIntervalMs", "CHECK_INTERVAL_MS", "integer", 600000, 10000, 86400000,
+    "alliance factions: interval of the slot activation and wind-down check"),
+  allianceFactionsRow("sweepPermille", "SWEEP_PERMILLE", "integer", 800, 0, 1000,
+    "alliance factions: share of the alliance treasury moved to the faction treasury per sweep"),
+  allianceFactionsRow("ruPermille", "RU_PERMILLE", "integer", 200, 0, 1000,
+    "alliance factions: share of a sweep turned into resource units"),
+  allianceFactionsRow("iskPerResourceUnit", "ISK_PER_RESOURCE_UNIT", "integer", 2000000, 1, 1e12,
+    "alliance factions: ISK per resource unit when a sweep buys units"),
+  allianceFactionsRow("hullLevyPermille", "HULL_LEVY_PERMILLE", "integer", 500, 0, 1000,
+    "alliance factions: share of the member corporation combat hulls levied into the faction stock"),
+  allianceFactionsRow("levyKeepPerClass", "LEVY_KEEP_PER_CLASS", "integer", 2, 0, 1000,
+    "alliance factions: hulls per class a member corporation keeps out of the levy"),
+  allianceFactionsRow("mineralLevyPermille", "MINERAL_LEVY_PERMILLE", "integer", 300, 0, 1000,
+    "alliance factions: share of the minerals a member corporation would sell that goes to the faction HQ instead"),
+  allianceFactionsRow("mineralBuy.enabled", "MINERAL_BUY_ENABLED", "boolean", true, undefined, undefined,
+    "alliance factions: the faction treasury buys a mineral basket for the HQ when its mineral stock is low"),
+  allianceFactionsRow("mineralBuy.targetUnits", "MINERAL_BUY_TARGET_UNITS", "integer", 2000000, 0, 1e9,
+    "alliance factions: HQ mineral stock the treasury buys up to"),
+  allianceFactionsRow("mineralBuy.maxUnitsPerCheck", "MINERAL_BUY_MAX_UNITS_PER_CHECK", "integer", 500000, 1, 1e9,
+    "alliance factions: most mineral units bought in one check"),
+  allianceFactionsRow("mineralBuy.maxIskPerCheck", "MINERAL_BUY_MAX_ISK_PER_CHECK", "integer", 50000000, 1, 1e12,
+    "alliance factions: most ISK spent on minerals in one check"),
+  allianceFactionsRow("mineralBuy.minTreasuryIsk", "MINERAL_BUY_MIN_TREASURY_ISK", "integer", 100000000, 0, 1e15,
+    "alliance factions: treasury balance kept after a mineral purchase"),
+  allianceFactionsRow("mineralBuy.markupPermille", "MINERAL_BUY_MARKUP_PERMILLE", "integer", 1200, 1000, 5000,
+    "alliance factions: price of the mineral basket against the reference mineral prices"),
+  allianceFactionsRow("mineralBuy.intervalMs", "MINERAL_BUY_INTERVAL_MS", "integer", 3600000, 60000, 86400000,
+    "alliance factions: time bucket of one mineral purchase"),
+  allianceFactionsRow("sweepsPerFlush", "SWEEPS_PER_FLUSH", "integer", 2, 0, 16,
+    "alliance factions: alliance treasury sweeps per flush"),
+  allianceFactionsRow("maxStations", "MAX_STATIONS", "integer", 3, 1, 20,
+    "alliance factions: most stations an alliance faction holds, live and under construction"),
+  {
+    key: "strategy.ownSpacePatrol.enabled", type: "boolean", default: false,
+    env: `${ENV_PREFIX}STRATEGY_OWN_SPACE_PATROL_ENABLED`,
+    origin: "empire patrol fleets also patrol their own highsec and lowsec (systems of the faction, no world rows), "
+      + "within strategy.patrolRoleMaxJumps; off = nullsec patrols only",
+  },
+  {
+    key: "strategy.ownSpacePatrol.highsecPermille", type: "integer", default: 600, min: 0, max: 1000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}STRATEGY_OWN_SPACE_PATROL_HIGHSEC_PERMILLE`,
+    origin: "share of empire patrol sorties into own highsec when strategy.ownSpacePatrol.enabled",
+  },
+  {
+    key: "strategy.ownSpacePatrol.lowsecPermille", type: "integer", default: 250, min: 0, max: 1000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}STRATEGY_OWN_SPACE_PATROL_LOWSEC_PERMILLE`,
+    origin: "share of empire patrol sorties into own lowsec; the rest goes to nullsec; the sum with highsecPermille "
+      + "is cut to 1000",
+  },
+  {
+    key: "strategy.ownSpacePatrol.excludeSystemIds", type: "string",
+    default: "30000142,30002187,30002659,30002510,30002053",
+    env: `${ENV_PREFIX}STRATEGY_OWN_SPACE_PATROL_EXCLUDE_SYSTEM_IDS`,
+    origin: "systems that are never an own-space patrol target (trade hubs Jita, Amarr, Dodixie, Rens, Hek)",
+    check: "highsecLifeHubSystemIds",
+  },
+  {
+    key: "strategy.ownSpacePatrol.maxPerReview", type: "integer", default: 2, min: 0, max: 8, outOfRange: "clamp",
+    env: `${ENV_PREFIX}STRATEGY_OWN_SPACE_PATROL_MAX_PER_REVIEW`,
+    origin: "own-space patrol launches per empire review (inside the patrol room of strategy.maxReturnsPerReview)",
+  },
+  {
     key: "strategy.reclaimMinInfluence", type: "integer", default: 20, min: 0, max: 100, outOfRange: "clamp",
     env: `${ENV_PREFIX}STRATEGY_RECLAIM_MIN_INFLUENCE`,
     origin: "own influence from which a hostile STABLE system is contested (= occupation.battleWinPoints)",
@@ -4340,6 +4586,31 @@ const SCHEMA = deepFreeze([
     key: "strategy.maxGarrisonReinforcePerReview", type: "integer", default: 1, min: 0, max: 8, outOfRange: "clamp",
     env: `${ENV_PREFIX}STRATEGY_MAX_GARRISON_REINFORCE_PER_REVIEW`,
     origin: "max garrison reinforcements per review (also bounded by the free op/mob slots)",
+  },
+  {
+    key: "strategy.garrisonFarFallbackEnabled", type: "boolean", default: false,
+    env: `${ENV_PREFIX}STRATEGY_GARRISON_FAR_FALLBACK_ENABLED`,
+    origin: "A garrison whose whole template is beyond strategy.maxAssemblyJumps mobilizes at the nearest station "
+      + "with the template within strategy.mobilizeFallbackJumps (base template only); off = GARRISON_HULLS_OUT_OF_REACH",
+  },
+  {
+    key: "strategy.garrisonFarFallbackMaxSearches", type: "integer", default: 2, min: 1, max: 8, outOfRange: "clamp",
+    env: `${ENV_PREFIX}STRATEGY_GARRISON_FAR_FALLBACK_MAX_SEARCHES`,
+    origin: "Far BFS searches of the garrison planner per review (after the limit: GARRISON_HULLS_OUT_OF_REACH)",
+  },
+  {
+    key: "strategy.rhythmEnabled", type: "boolean", default: false,
+    env: `${ENV_PREFIX}STRATEGY_RHYTHM_ENABLED`,
+    origin: "Faction offensives mostly in the prime time of the faction zone: off hours stop every new operation of "
+      + "the review (recon, lost-home raid, front operations) and the miner raids; attacks on player structures and "
+      + "skyhooks only in the capsuleer prime time (needs rhythm.enabled); defense, relief and garrison planners "
+      + "unchanged; off = unchanged behaviour",
+  },
+  {
+    key: "strategy.rhythmWeightPermille", type: "integer", default: 1000, min: 0, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}STRATEGY_RHYTHM_WEIGHT_PERMILLE`,
+    origin: "Weight of the rhythm in the offensive roll of a review (0 = never off hours, 1000 = chance = activity "
+      + "of the hour)",
   },
   {
     key: "strategy.garrisonConsolidateEnabled", type: "boolean", default: false,
@@ -5246,6 +5517,12 @@ const SCHEMA = deepFreeze([
     "Unpaid periods before the review disbands the ships the income cannot keep"),
   upkeepRow("deficitReliefMarginPermille", "DEFICIT_RELIEF_MARGIN_PERMILLE", "integer", 20, 0, 1000,
     "Share of the income kept free of ships by the deficit relief"),
+  upkeepRow("incomePerCivilStructure", "INCOME_PER_CIVIL_STRUCTURE", "integer", 1, 0, 1000000,
+    "Income of an ONLINE civil structure per period (with civilStructures.enabled)"),
+  upkeepRow("costPerCivilStructure", "COST_PER_CIVIL_STRUCTURE", "integer", 1, 0, 1000000,
+    "Cost of an ONLINE civil structure per period (with civilStructures.enabled)"),
+  upkeepRow("costPerCivilAnchoring", "COST_PER_CIVIL_ANCHORING", "integer", 3, 0, 1000000,
+    "Cost of an ANCHORING civil structure per period (with civilStructures.enabled)"),
   upkeepRow("maxDisbandsPerReview", "MAX_DISBANDS_PER_REVIEW", "integer", 1, 0, 8,
     "DISBAND UPKEEP intents of one review"),
   {
@@ -5531,6 +5808,15 @@ const SCHEMA = deepFreeze([
     "Full rebuilds of the hull buffer (hullTargets) the stock must pay for to count as covered"),
   miningRow("coveredMaxOpenTrips", "COVERED_MAX_OPEN_TRIPS", "integer", 1, 0, 64,
     "Open mining trips of a faction while its mineral stock is covered"),
+  miningRow("secBandPermille.highsec", "SEC_BAND_HIGHSEC_PERMILLE", "integer", 1000, 0, 4000,
+    "Weight of a highsec belt in the mining candidate score; 1000 = unchanged"),
+  miningRow("secBandPermille.lowsec", "SEC_BAND_LOWSEC_PERMILLE", "integer", 1000, 0, 4000,
+    "Weight of a lowsec belt in the mining candidate score; 1000 = unchanged"),
+  miningRow("secBandPermille.nullsec", "SEC_BAND_NULLSEC_PERMILLE", "integer", 1000, 0, 4000,
+    "Weight of a nullsec belt in the mining candidate score; 1000 = unchanged"),
+  miningRow("civilRefineryFleetsPermille", "CIVIL_REFINERY_FLEETS_PERMILLE", "integer", 0, 0, 4000,
+    "Mining fleets added per ONLINE civil refinery of the faction (permille, with civilStructures.enabled); "
+    + "0 = unchanged"),
   {
     key: "production.enabled", type: "boolean", default: true, env: `${ENV_PREFIX}PRODUCTION_ENABLED`,
     origin: "switch of the production service (with modules.strategy); off = ACTIVE jobs frozen "
@@ -5738,6 +6024,17 @@ const SCHEMA = deepFreeze([
     "LAUNCH return for hulls of one strategy review"),
   logisticsRow("replenishReturnMaxSearchesPerReview", "REPLENISH_RETURN_MAX_SEARCHES_PER_REVIEW", "integer", 6, 1, 64,
     "BFS of candidates of one faction review"),
+  logisticsRow("rebalanceEnabled", "REBALANCE_ENABLED", "boolean", false, undefined, undefined,
+    "A faction sends a hull convoy (HULLS_REBALANCE) from an own station with spare hulls to the own station "
+      + "nearest to a hull demand of a fleet; off = none"),
+  logisticsRow("rebalanceMaxPerReview", "REBALANCE_MAX_PER_REVIEW", "integer", 1, 0, 4,
+    "Hull rebalance convoys of one strategy review"),
+  logisticsRow("rebalanceMaxDemands", "REBALANCE_MAX_DEMANDS", "integer", 4, 1, 16,
+    "Hull demands checked in one strategy review"),
+  logisticsRow("rebalanceMaxSourceJumps", "REBALANCE_MAX_SOURCE_JUMPS", "integer", 30, 1, 40,
+    "BFS depth from the destination station of the source station search"),
+  logisticsRow("rebalanceKeepPermille", "REBALANCE_KEEP_PERMILLE", "integer", 500, 0, 1000,
+    "Share of the hulls of a source station that stays there (permille)"),
   logisticsRow("retireEnabled", "RETIRE_ENABLED", "boolean", true, undefined, undefined,
     "a logistics fleet whose carriers all died returns to an own station and is disbanded "
       + "(no base in strategy.maxAssemblyJumps: disbanded in place); off = such fleets stay (the behaviour before)"),
@@ -5807,6 +6104,8 @@ const SCHEMA = deepFreeze([
     "Seed of an invader treasury (x strategy.budgetFactor)"),
   treasuryRow("initialIskNeutral", "INITIAL_ISK_NEUTRAL", "integer", 1e12, 0, 1e15,
     "Seed of a neutral treasury (x strategy.budgetFactor): pirate parity (the only active neutral is SoE)"),
+  treasuryRow("initialIskAlliance", "INITIAL_ISK_ALLIANCE", "integer", 5e10, 0, 1e15,
+    "Reference size of an alliance faction treasury (x strategy.budgetFactor); the treasury opens at 0"),
   treasuryRow("baseIncomeIskPerDayEmpire", "BASE_INCOME_ISK_PER_DAY_EMPIRE", "integer", 8e9, 0, 1e13,
     "Unconditional income of an empire per day"),
   treasuryRow("baseIncomeIskPerDayPolice", "BASE_INCOME_ISK_PER_DAY_POLICE", "integer", 4e9, 0, 1e13,
@@ -6025,6 +6324,80 @@ const SCHEMA = deepFreeze([
     env: `${ENV_PREFIX}CONSTRUCTION_REQUIRE_KIT_IN_STOCK`,
     origin: "plan a site only when the own ONLINE stations hold the whole kit",
   },
+  civilRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "Civil Upwell structures of the empires in their own highsec / lowsec (with modules.strategy and "
+      + "stations.enabled); off = no table reads, upkeep as before"),
+  civilRow("planMs", "PLAN_MS", "integer", 3600000, 60000, 86400000, "Period of the civil planning pass"),
+  civilRow("maxBuildsPerPass", "MAX_BUILDS_PER_PASS", "integer", 4, 0, 32,
+    "New anchoring structures of one pass (all factions, at most one per faction)"),
+  civilRow("maxAnchoringPerFaction", "MAX_ANCHORING_PER_FACTION", "integer", 4, 0, 32,
+    "Anchoring structures of one faction at a time"),
+  civilRow("maxTransitionsPerPass", "MAX_TRANSITIONS_PER_PASS", "integer", 32, 1, 256,
+    "ANCHORING -> ONLINE transitions of one pass"),
+  civilRow("anchoringMs", "ANCHORING_MS", "integer", 43200000, 0, 604800000, "Anchoring time of a civil structure"),
+  civilRow("maxPerSystem", "MAX_PER_SYSTEM", "integer", 1, 1, 4, "Live civil structures of one system (all owners)"),
+  civilRow("maxTotal", "MAX_TOTAL", "integer", 600, 0, 5000, "Live civil structures of the world"),
+  civilRow("rebuildCooldownMs", "REBUILD_COOLDOWN_MS", "integer", 604800000, 0, 7776000000,
+    "A system with a destroyed civil structure is skipped this long"),
+  civilRow("minResourceUnits", "MIN_RESOURCE_UNITS", "integer", 50, 0, 1000000,
+    "Resource units a faction needs to plan (and no unpaid upkeep periods)"),
+  civilRow("largePermille", "LARGE_PERMILLE", "integer", 60, 0, 1000,
+    "Share of the large family (fortizar, azbel, tatara) in the plan"),
+  civilRow("bootstrapPermille", "BOOTSTRAP_PERMILLE", "integer", 250, 0, 1000,
+    "Share of the target placed ONLINE at once on the first pass of a faction"),
+  civilRow("bootstrapMaxPerPass", "BOOTSTRAP_MAX_PER_PASS", "integer", 16, 1, 128,
+    "Bootstrap structures of one pass (all factions)"),
+  civilRow("excludeSystemIds", "EXCLUDE_SYSTEM_IDS", "string", "30000142,30002187,30002659,30002510,30002053",
+    undefined, undefined, "Systems never used for civil structures (trade hubs)", "civilSystemIdList"),
+  civilRow("empire.bands", "EMPIRE_BANDS", "string", "highsec,lowsec", undefined, undefined,
+    "Security bands of the empire civil structures", "civilBandList"),
+  civilRow("empire.highsecPerFaction", "EMPIRE_HIGHSEC_PER_FACTION", "integer", 60, 0, 300,
+    "Target of live civil structures of one empire in highsec"),
+  civilRow("empire.lowsecPerFaction", "EMPIRE_LOWSEC_PER_FACTION", "integer", 24, 0, 200,
+    "Target of live civil structures of one empire in lowsec"),
+  civilRow("pirate.enabled", "PIRATE_ENABLED", "boolean", false, undefined, undefined,
+    "Civil structures of the pirate factions in their stable nullsec home systems (needs civilStructures.enabled "
+      + "and modules.world); a lost home system destroys them"),
+  civilRow("pirate.perFaction", "PIRATE_PER_FACTION", "integer", 30, 0, 200,
+    "Target of live civil structures of one pirate faction"),
+  civilRow("pirate.maxHomeSystems", "PIRATE_MAX_HOME_SYSTEMS", "integer", 400, 10, 2000,
+    "World rows read per pirate faction and pass (keep <= world.maxBatchReadIds)"),
+  civilRow("projection.enabled", "PROJECTION_ENABLED", "boolean", false, undefined, undefined,
+    "Project live civil structures as EveJS structures (needs civilStructures.enabled and stations.enabled); off = "
+      + "zero structure writes"),
+  civilRow("projection.mode", "PROJECTION_MODE", "string", "project", undefined, undefined,
+    "project = keep one EveJS structure per projected civil structure; cleanup = remove every civil tagged structure",
+    "structuresMode"),
+  civilRow("projection.maxProjected", "PROJECTION_MAX_PROJECTED", "integer", 48, 0, 1000,
+    "Civil structures projected into EveJS (each costs the vendor structure tick); a projected one stays"),
+  civilRow("projection.passMs", "PROJECTION_PASS_MS", "integer", 30000, 5000, 600000,
+    "Interval between civil projection passes"),
+  civilRow("projection.fullReconcileMs", "PROJECTION_FULL_RECONCILE_MS", "integer", 600000, 60000, 86400000,
+    "Periodic full reconcile of the civil projection (a foreign destruction is seen after this time)"),
+  civilRow("projection.maxWritesPerPass", "PROJECTION_MAX_WRITES_PER_PASS", "integer", 2, 1, 16,
+    "EveJS structure writes of the civil projection per pass"),
+  civilRow("projection.placementChecksPerPass", "PROJECTION_PLACEMENT_CHECKS_PER_PASS", "integer", 2, 1, 16,
+    "validatePlacement calls of the civil projection per pass (each ticks every structure of the world)"),
+  civilRow("projection.placementAttempts", "PROJECTION_PLACEMENT_ATTEMPTS", "integer", 8, 1, 64,
+    "Seeded position candidates per civil structure"),
+  civilRow("projection.placementClearanceM", "PROJECTION_PLACEMENT_CLEARANCE_M", "integer", 2500000, 1000000,
+    50000000, "Distance of a civil structure candidate from its celestial"),
+  civilRow("projection.dockingEmpire", "PROJECTION_DOCKING_EMPIRE", "string", "public", undefined, undefined,
+    "Docking profile of a projected empire civil structure", "civilDockingPolicy"),
+  civilRow("projection.dockingPirate", "PROJECTION_DOCKING_PIRATE", "string", "none", undefined, undefined,
+    "Docking profile of a projected pirate civil structure", "civilDockingPolicy"),
+  civilRow("projection.quantumCore", "PROJECTION_QUANTUM_CORE", "boolean", false, undefined, undefined,
+    "Projected civil structures carry a quantum core"),
+  civilRow("rigs.enabled", "RIGS_ENABLED", "boolean", false, undefined, undefined,
+    "Fit role rigs into the rig slots of ONLINE projected civil structures (needs civilStructures.projection.enabled)"),
+  civilRow("rigs.maxFitsPerPass", "RIGS_MAX_FITS_PER_PASS", "integer", 2, 1, 16,
+    "Civil structures that get rigs in one fit-out pass"),
+  civilRow("rigs.perStructure", "RIGS_PER_STRUCTURE", "integer", 2, 0, 3, "Rigs fitted into one civil structure"),
+  civilRow("services.enabled", "SERVICES_ENABLED", "boolean", false, undefined, undefined,
+    "Projected civil structures get the ONLINE service states of their role, without service modules or fuel "
+      + "(needs civilStructures.projection.enabled)"),
+  civilRow("services.maxPatchesPerPass", "SERVICES_MAX_PATCHES_PER_PASS", "integer", 2, 1, 16,
+    "Service state patches of already projected civil structures per fit-out pass"),
   {
     key: "trade.enabled", type: "boolean", default: true, env: `${ENV_PREFIX}TRADE_ENABLED`,
     origin: "switch of the trade service (with modules.strategy and stations.enabled); off = the "
@@ -6162,6 +6535,12 @@ const SCHEMA = deepFreeze([
     "when false, offers stay PLANNED (plan only); when true, executor issues contracts"),
   tradeRow("cleanupOnDisable", "CLEANUP_ON_DISABLE", "boolean", false, undefined, undefined,
     "when trade.enabled=false and this is true, executor runs in cleanup mode (closes offers)"),
+  tradeRow("contractSkillsEnabled", "CONTRACT_SKILLS_ENABLED", "boolean", true, undefined, undefined,
+    "issuing characters get the contracting skills at 5 before their first contract (60 corporation, "
+      + "41 personal contracts); false = vendor base limits 10 / 1"),
+  tradeRow("maxOpenContractsPerIssuer", "MAX_OPEN_CONTRACTS_PER_ISSUER", "integer", 60, 1, 500,
+    "open contracts the executor keeps per issuing character (also capped by the skill limit); "
+      + "offers over it wait PLANNED"),
   tradeRow("walletAccountKey", "WALLET_ACCOUNT_KEY", "integer", 1006, 1000, 1006,
     "corporation wallet division for trade contracts (1006 = 7th division)"),
   tradeRow("buyOrdersEnabled", "BUY_ORDERS_ENABLED", "boolean", false, undefined, undefined,
@@ -6357,6 +6736,16 @@ const SCHEMA = deepFreeze([
     "the war price of a station is cut to its cheapest ask (seed + player sells), never below the public price; a station without a fresh read gets the public price (only with trade.warPricingEnabled)"),
   tradeRow("warStationAskCapPermille", "WAR_STATION_ASK_CAP_PERMILLE", "integer", 1000, 500, 2000,
     "the war price cap of a station = its cheapest ask x this permille / 1000"),
+  tradeRow("priceIndexEnabled", "PRICE_INDEX_ENABLED", "boolean", false, undefined, undefined,
+    "faction WTB and WTS offers price the reference x the regional price index of their station before the war "
+    + "price (needs prices.enabled); false = prices and snapshot as before"),
+  tradeRow("marketFeesEnabled", "MARKET_FEES_ENABLED", "boolean", false, undefined, undefined,
+    "a faction market order pays a broker fee from the treasury before it is placed (no balance = order cancelled) "
+    + "and a sales tax on its sell proceeds; both are burned; false = no fees"),
+  tradeRow("brokerFeePermille", "BROKER_FEE_PERMILLE", "integer", 30, 0, 500,
+    "broker fee of a faction market order = order value x this permille / 1000"),
+  tradeRow("salesTaxPermille", "SALES_TAX_PERMILLE", "integer", 45, 0, 500,
+    "sales tax withheld from the proceeds of a faction market sell order = proceeds x this permille / 1000"),
   tradeRow("stationAskCacheMs", "STATION_ASK_CACHE_MS", "integer", 3600000, 60000, 86400000,
     "age of a station ask read the review still uses"),
   tradeRow("maxStationAskReadsPerPass", "MAX_STATION_ASK_READS_PER_PASS", "integer", 4, 0, 64,
@@ -6419,6 +6808,11 @@ const SCHEMA = deepFreeze([
       + "in gridDefense; off = system sieges"),
   siegeRow("gridMaxMovers", "GRID_MAX_MOVERS", "integer", 8, 0, 16,
     "Attacker fleets with a SIEGE move per CHECK / STEP; 0 = no moves (presence rule only)"),
+  siegeRow("rhythmEnabled", "RHYTHM_ENABLED", "boolean", false, undefined, undefined,
+    "The end of the armor and hull timers of an LNE station siege moves to the first prime time hour of the "
+      + "defender faction (needs rhythm.enabled); open sieges keep their saved timer; off = unchanged behaviour"),
+  siegeRow("rhythmMaxShiftMs", "RHYTHM_MAX_SHIFT_MS", "integer", 57600000, 0, 86400000,
+    "Longest shift of a timer end to the defender prime time (prime time further away = no shift)"),
   playerSiegeRow("enabled", "ENABLED", "boolean", true, undefined, undefined,
     "Switch of the player structure siege service (with modules.strategy and the playerStructures seam); off = "
       + "no handler, open sieges frozen, reconcile after switching on"),
@@ -6705,6 +7099,11 @@ const SCHEMA = deepFreeze([
   sentriesRow("live.defendMaxPlayerReadsPerPass", "LIVE_DEFEND_MAX_PLAYER_READS_PER_PASS", "integer", 16, 1, 256,
     "vendor LE reads per pump pass for all sentries (over it = no pilot target this "
       + "pass, sentries.defendPlayerDeferred)"),
+  sentriesRow("live.fireTelemetryEnabled", "LIVE_FIRE_TELEMETRY_ENABLED", "boolean", false, undefined, undefined,
+    "count sentry fire from the vendor effect state each pump pass (sentries.engagePending, activated, "
+      + "engageNoAmmo, cycles, targetHpDrop); off = no extra reads and no extra counters"),
+  sentriesRow("live.fireProbeMaxPerPass", "LIVE_FIRE_PROBE_MAX_PER_PASS", "integer", 64, 1, 512,
+    "active sentries probed for fire per pump pass, all systems together"),
   {
     key: "invasions.enabled", type: "boolean", default: true,
     env: `${ENV_PREFIX}INVASIONS_ENABLED`,
@@ -7385,6 +7784,8 @@ const SCHEMA = deepFreeze([
     "The longest held exposure (end TIMEOUT)"),
   fleetExposureRow("exitWarpMaxMs", "EXIT_WARP_MAX_MS", "integer", 30000, 5000, 300000,
     "The longest exit warp (then the end QUIET where the ships are)"),
+  fleetExposureRow("exitTackleGateEnabled", "EXIT_TACKLE_GATE_ENABLED", "boolean", false, undefined, undefined,
+    "A held fleet with a warp scrambled ship does not leave; an exiting one under a scramble is held again"),
   fleetExposureRow("respawnCooldownMs", "RESPAWN_COOLDOWN_MS", "integer", 30000, 0, 86400000,
     "no new exposure of the same fleet for this long after a refused claim: no pause after an end "
     + "600000 -> 30000; every reason except the permanent ones"),
@@ -7570,6 +7971,160 @@ const SCHEMA = deepFreeze([
     outOfRange: "clamp", env: `${ENV_PREFIX}BATTLE_STRENGTH_UNKNOWN_TYPE_CONFIDENCE`,
     origin: "typeId unknown to the catalogue or of another hull group; never above the group confidence",
   },
+  {
+    key: "realFits.enabled", type: "boolean", default: false, env: `${ENV_PREFIX}REAL_FITS_ENABLED`,
+    origin: "feature flag of the real NPC fits data (fit catalogue and all-V reference); off = no real fit is read",
+  },
+  {
+    key: "realFits.strength.enabled", type: "boolean", default: false,
+    env: `${ENV_PREFIX}REAL_FITS_STRENGTH_ENABLED`,
+    origin: "resolver type rows take dps/alpha/ehp from the real fits overlay (needs realFits.enabled, W354); "
+      + "restart required, off = strength-v2 bit for bit",
+  },
+  {
+    key: "realFits.strength.ehpEnabled", type: "boolean", default: true,
+    env: `${ENV_PREFIX}REAL_FITS_STRENGTH_EHP_ENABLED`,
+    origin: "the overlay also replaces ehp (false = dps and alpha only, ehp stays strength-v2)",
+  },
+  {
+    key: "realFits.profiles.enabled", type: "boolean", default: false,
+    env: `${ENV_PREFIX}REAL_FITS_PROFILES_ENABLED`,
+    origin: "NPC tables get lne_fit_* profiles and loadouts from the fit catalogue (needs realFits.enabled, W358); "
+      + "restart required",
+  },
+  {
+    key: "realFits.profiles.factions", type: "string", default: "500010,500011,500012,500019,500020",
+    env: `${ENV_PREFIX}REAL_FITS_PROFILES_FACTIONS`, check: "realFitFactionList",
+    origin: "pirate factions that get real fit profiles",
+  },
+  {
+    key: "realFits.profiles.maxFitsPerGroup", type: "integer", default: 12, min: 1, max: 64, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_PROFILES_MAX_FITS_PER_GROUP`,
+    origin: "fits per (faction, hull group), the first by fitKey",
+  },
+  {
+    key: "realFits.profiles.maxRows", type: "integer", default: 1500, min: 1, max: 5000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_PROFILES_MAX_ROWS`,
+    origin: "profile and loadout rows added to the NPC tables",
+  },
+  {
+    key: "realFits.profiles.maxChargesPerModule", type: "integer", default: 40, min: 1, max: 1000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}REAL_FITS_PROFILES_MAX_CHARGES_PER_MODULE`,
+    origin: "charges loaded per weapon of a real fit loadout",
+  },
+  {
+    key: "realFits.profiles.minDpsPermille", type: "integer", default: 500, min: 0, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_PROFILES_MIN_DPS_PERMILLE`,
+    origin: "with skills on: a fit below this share of the hull group median dps gets no profile (0 = no filter)",
+  },
+  {
+    key: "realFits.skills.enabled", type: "boolean", default: false,
+    env: `${ENV_PREFIX}REAL_FITS_SKILLS_ENABLED`,
+    origin: "NPC with a lne_fit_* loadout spawns with all skills of its fit at V (needs realFits.enabled and "
+      + "realFits.profiles.enabled, W359)",
+  },
+  {
+    key: "realFits.skills.verifyPermille", type: "integer", default: 1000, min: 0, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_SKILLS_VERIFY_PERMILLE`,
+    origin: "share of real fit spawns whose dps and alpha are checked against the all-V reference",
+  },
+  {
+    key: "realFits.skills.tolerancePermille", type: "integer", default: 50, min: 0, max: 500, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_SKILLS_TOLERANCE_PERMILLE`,
+    origin: "allowed difference between the spawn dps or alpha and the reference",
+  },
+  {
+    key: "realFits.skills.maxCheckLogs", type: "integer", default: 20, min: 0, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_SKILLS_MAX_CHECK_LOGS`,
+    origin: "dps check log lines per process (the counters count every check)",
+  },
+  {
+    key: "realFits.loot.enabled", type: "boolean", default: false,
+    env: `${ENV_PREFIX}REAL_FITS_LOOT_ENABLED`,
+    origin: "wreck of a lne_fit_* NPC also gets part of its fitted modules and fit cargo (needs realFits.enabled, "
+      + "W365); restart required",
+  },
+  {
+    key: "realFits.loot.modulePermille", type: "integer", default: 500, min: 0, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_LOOT_MODULE_PERMILLE`,
+    origin: "drop chance of each fitted module (rigs never drop), times the meta group share",
+  },
+  {
+    key: "realFits.loot.cargoPermille", type: "integer", default: 500, min: 0, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_LOOT_CARGO_PERMILLE`,
+    origin: "drop chance of each fit cargo unit, times the meta group share",
+  },
+  {
+    key: "realFits.loot.metaPermille", type: "string", default: "1:1000,2:1000,3:250,4:250,5:0,6:0",
+    env: `${ENV_PREFIX}REAL_FITS_LOOT_META_PERMILLE`, check: "realFitMetaPermille",
+    origin: "share of the drop chance per meta group; a group not listed never drops",
+  },
+  {
+    key: "realFits.loot.maxItemsPerWreck", type: "integer", default: 8, min: 0, max: 64, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_LOOT_MAX_ITEMS_PER_WRECK`,
+    origin: "real fit stacks added to one wreck, modules first",
+  },
+  {
+    key: "realFits.loot.maxUnitsPerStack", type: "integer", default: 100, min: 1, max: 100000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_LOOT_MAX_UNITS_PER_STACK`,
+    origin: "units of one real fit stack added to a wreck",
+  },
+  {
+    key: "realFits.loot.summaryEvery", type: "integer", default: 50, min: 0, max: 100000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_LOOT_SUMMARY_EVERY`,
+    origin: "log a real fit loot summary every N wrecks (0 = no log)",
+  },
+  {
+    key: "realFits.live.enabled", type: "boolean", default: false, env: `${ENV_PREFIX}REAL_FITS_LIVE_ENABLED`,
+    origin: "pirate ships spawned by LNE (live battles, presence, hunts, patrols) take a lne_fit_* profile by "
+      + "doctrine and security band (needs realFits.enabled and realFits.profiles.enabled, W366)",
+  },
+  {
+    key: "realFits.identity.enabled", type: "boolean", default: true,
+    env: `${ENV_PREFIX}REAL_FITS_IDENTITY_ENABLED`,
+    origin: "a real fit ship also gets a pilot name and the fleet or faction corporation as owner",
+  },
+  {
+    key: "realFits.ambient.enabled", type: "boolean", default: false,
+    env: `${ENV_PREFIX}REAL_FITS_AMBIENT_ENABLED`,
+    origin: "part of the ambient rats at gates, stations and planets fly a lne_fit_* profile with a pilot name "
+      + "(needs realFits.enabled and realFits.profiles.enabled, W367)",
+  },
+  ...["highsec", "lowsec", "nullsec"].map((band, i) => ({
+    key: `realFits.ambient.sharePermille.${band}`, type: "integer", default: [0, 500, 1000][i], min: 0, max: 1000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}REAL_FITS_AMBIENT_SHARE_PERMILLE_${band.toUpperCase()}`,
+    origin: `share of ambient rat ships in ${band} that get a real fit (0 = none)`,
+  })),
+  {
+    key: "realFits.native.enabled", type: "boolean", default: false,
+    env: `${ENV_PREFIX}REAL_FITS_NATIVE_ENABLED`,
+    origin: "part of the EveJS belt rats fly a lne_fit_* profile with a pilot name; bounty, loot table and faction "
+      + "of the rat stay (needs realFits.enabled and realFits.profiles.enabled, W368)",
+  },
+  ...["highsec", "lowsec", "nullsec", "wormhole"].map((band, i) => ({
+    key: `realFits.native.replacePermille.${band}`, type: "integer", default: [250, 500, 1000, 0][i], min: 0,
+    max: 1000, outOfRange: "clamp", env: `${ENV_PREFIX}REAL_FITS_NATIVE_REPLACE_PERMILLE_${band.toUpperCase()}`,
+    origin: `share of EveJS rat ships in ${band} that get a real fit (0 = none)`,
+  })),
+  {
+    key: "realFits.native.maxPerGroup", type: "integer", default: 3, min: 0, max: 12, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_NATIVE_MAX_PER_GROUP`,
+    origin: "most real fit pilots in one EveJS rat group (0 = none)",
+  },
+  {
+    key: "realFits.native.sites", type: "boolean", default: false, env: `${ENV_PREFIX}REAL_FITS_NATIVE_SITES`,
+    origin: "the same real fit share also in the waves of EveJS combat anomalies (needs realFits.native.enabled)",
+  },
+  ...realFitBandRows("highsec", { hullGroups: "frigate,tackle,ewar,destroyer,cruiser,logistics", maxTier: 2,
+    factionHullPermille: 0, maxDpsBySize: "150,350,700" }),
+  ...realFitBandRows("lowsec", { hullGroups: "frigate,tackle,ewar,destroyer,cruiser,logistics,battlecruiser",
+    maxTier: 3, factionHullPermille: 30, maxDpsBySize: "0,0,0" }),
+  ...realFitBandRows("nullsec", {
+    hullGroups: "frigate,tackle,ewar,destroyer,cruiser,logistics,battlecruiser,battleship",
+    maxTier: 3, factionHullPermille: 80, maxDpsBySize: "0,0,0" }),
+  ...realFitBandRows("wormhole", {
+    hullGroups: "frigate,tackle,ewar,destroyer,cruiser,logistics,battlecruiser,battleship",
+    maxTier: 3, factionHullPermille: 80, maxDpsBySize: "0,0,0" }),
   resolverRow("MaxRounds", "MAX_ROUNDS", "integer", 16, 1, 50,
     "rounds of one battle, DRAW after the limit; calibrated: 12 -> 16"),
   resolverRow("RoundSec", "ROUND_SEC", "number", 30, 1, 600, "seconds of a round (damage, reps, duration)"),
@@ -8333,6 +8888,8 @@ const SCHEMA = deepFreeze([
     "wait before a written / removed contact is confirmed (above the 2 s gameStore debounce)"),
   localContactsRow("maxCharactersPerPass", "MAX_CHARACTERS_PER_PASS", 8, 1, 256, "characters handled per pass"),
   localContactsRow("maxWritesPerPass", "MAX_WRITES_PER_PASS", 16, 1, 256, "character record writes per pass"),
+  localContactsRow("maxOpsPerCharacter", "MAX_OPS_PER_CHARACTER", 64, 1, 64,
+    "contact changes sent in one write of a character record (more wait for the next pass)"),
   shipAiRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Off = no wrap, no!ai command, no AI character record"),
   shipAiRow("channel", "CHANNEL", "string", "private", undefined, undefined,
@@ -8578,6 +9135,9 @@ const SCHEMA = deepFreeze([
     "Feature flag (needs modules.world, localPilots.enabled, modules.virtualCorps), off = no civilians"),
   highsecLifeRow("civilians.enabled", "CIVILIANS_ENABLED", "boolean", false, undefined, undefined,
     "Civilians (identities in, Local in); needs highsecLife.enabled"),
+  highsecLifeRow("rhythmEnabled", "RHYTHM_ENABLED", "boolean", false, undefined, undefined,
+    "Civilian density, traffic and the virtual gank chance take the activity of the hour of the system region "
+    + "from the daily rhythm (needs rhythm.enabled) instead of highsecLife.hourCurvePermille; off = unchanged behaviour"),
   highsecLifeRow("civilianCorps", "CIVILIAN_CORPS", "integer", 20, 1, 60,
     "Civilian corporations (catalogue lib/highsecLife/data/civilianCorps.js: "
     + "max 20 -> 60)"),
@@ -8638,6 +9198,8 @@ const SCHEMA = deepFreeze([
   highsecChatterRow("recentLinesPerSystem", "RECENT_LINES_PER_SYSTEM", "integer", 8, 0, 64,
     "Last lines of a system not repeated"),
   highsecChatterRow("maxLineChars", "MAX_LINE_CHARS", "integer", 240, 40, 1000, "Longest line"),
+  highsecChatterRow("gankDetailsEnabled", "GANK_DETAILS_ENABLED", "boolean", false, undefined, undefined,
+    "Gank rumours name the gang and the hull (live gank rumours only with this flag)"),
   highsecTrafficRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Civilian traffic near a player (needs highsecLife.civilians.enabled)"),
   highsecTrafficRow("pollMs", "POLL_MS", "integer", 5000, 1000, 60000, "period of the traffic pass"),
@@ -8746,6 +9308,9 @@ const SCHEMA = deepFreeze([
     "Gap between two mining fleet tries of a system"),
   highsecMiningFleetRow("spawnPermille", "SPAWN_PERMILLE", "integer", 500, 0, 1000,
     "Chance of a mining fleet per try"),
+  highsecMiningFleetRow("rhythmEnabled", "RHYTHM_ENABLED", "boolean", false, undefined, undefined,
+    "The mining fleet spawn chance is scaled by the activity of the hour of the system region from the daily rhythm "
+    + "(needs rhythm.enabled and highsecLife.traffic.miningFleet.enabled); off = unchanged behaviour"),
   highsecMiningFleetRow("maxPerSystem", "MAX_PER_SYSTEM", "integer", 1, 0, 4, "Mining fleets per system"),
   highsecMiningFleetRow("maxGlobal", "MAX_GLOBAL", "integer", 2, 0, 16, "Mining fleets over all systems"),
   highsecMiningFleetRow("maxSpawnsPerPass", "MAX_SPAWNS_PER_PASS", "integer", 1, 0, 4,
@@ -8895,6 +9460,18 @@ const SCHEMA = deepFreeze([
     "Anomalies kept per spawn check"),
   highsecMiningFleetRow("anomalyPlayerClearMeters", "ANOMALY_PLAYER_CLEAR_METERS", "integer", 30000, 0, 300000,
     "An anomaly with a player this close to its asteroids is skipped; 0 does not check"),
+  highsecMiningFleetRow("wreckOreEnabled", "WRECK_ORE_ENABLED", "boolean", false, undefined, undefined,
+    "Fleet barges carry the ore mined since the last hauler unload, so their wreck holds ore"),
+  highsecMiningFleetRow("wreckOreMaxM3", "WRECK_ORE_MAX_M3", "integer", 3000, 1, 100000,
+    "Most ore volume in the hold of one barge"),
+  highsecMiningFleetRow("wreckOrePermille", "WRECK_ORE_PERMILLE", "integer", 500, 0, 1000,
+    "Chance that a barge carries ore in one hold cycle"),
+  highsecMiningFleetRow("wreckOreMaxM3PerSystemHour", "WRECK_ORE_MAX_M3_PER_SYSTEM_HOUR", "integer", 10000, 0,
+    10000000, "Most ore volume put into barge holds in one system per hour"),
+  highsecMiningFleetRow("wreckOreMaxM3PerHour", "WRECK_ORE_MAX_M3_PER_HOUR", "integer", 50000, 0, 100000000,
+    "Most ore volume put into barge holds in all systems per hour"),
+  highsecMiningFleetRow("wreckOreSyncStepM3", "WRECK_ORE_SYNC_STEP_M3", "integer", 500, 1, 100000,
+    "Smallest ore volume step written to a barge hold"),
   highsecTrafficRow("fleeEnabled", "FLEE_ENABLED", "boolean", false, undefined, undefined,
     "A hauler attacked by a player warps away"),
   highsecTrafficRow("fleeWindowMs", "FLEE_WINDOW_MS", "integer", 60000, 5000, 600000,
@@ -8972,6 +9549,26 @@ const SCHEMA = deepFreeze([
     + "corporation)"),
   highsecTrafficRow("ownerCacheMax", "OWNER_CACHE_MAX", "integer", 4096, 16, 65536,
     "Owner checks of traffic corporations kept in memory; the cache is cleared when full"),
+  highsecTrafficRow("cargoEnabled", "CARGO_ENABLED", "boolean", false, undefined, undefined,
+    "Civilian haulers carry cargo that drops into their wreck"),
+  highsecTrafficRow("cargoMaxM3PerShip", "CARGO_MAX_M3_PER_SHIP", "integer", 3000, 0, 100000,
+    "Most cargo volume of one hauler"),
+  highsecTrafficRow("cargoMaxIskPerShip", "CARGO_MAX_ISK_PER_SHIP", "integer", 2000000, 0, 1000000000,
+    "Most cargo value (type base price) of one hauler"),
+  highsecTrafficRow("cargoMaxIskPerSystemWindow", "CARGO_MAX_ISK_PER_SYSTEM_WINDOW", "integer", 10000000, 0,
+    10000000000, "Most cargo value seeded in one system per window"),
+  highsecTrafficRow("cargoMaxIskPerWindow", "CARGO_MAX_ISK_PER_WINDOW", "integer", 50000000, 0, 100000000000,
+    "Most cargo value seeded in all systems per window"),
+  highsecTrafficRow("cargoWindowMs", "CARGO_WINDOW_MS", "integer", 3600000, 60000, 86400000,
+    "Length of the cargo value window"),
+  highsecTrafficRow("cargoFreightersEnabled", "CARGO_FREIGHTERS_ENABLED", "boolean", false, undefined, undefined,
+    "Freighters of population pilots carry cargo"),
+  highsecTrafficRow("cargoMaxM3PerFreighter", "CARGO_MAX_M3_PER_FREIGHTER", "integer", 60000, 1, 440000,
+    "Cargo volume of one freighter"),
+  highsecTrafficRow("cargoMaxIskPerFreighter", "CARGO_MAX_ISK_PER_FREIGHTER", "integer", 300000000, 1, 5000000000,
+    "Cargo value of one freighter"),
+  highsecTrafficRow("cargoMaxIskFreightersPerWindow", "CARGO_MAX_ISK_FREIGHTERS_PER_WINDOW", "integer", 1000000000, 1,
+    50000000000, "Freighter cargo value in one window"),
   highsecLifeRow("civilianHullsEnabled", "CIVILIAN_HULLS_ENABLED", "boolean", false, undefined, undefined,
     "Traffic ships use the civilian hulls lne_civ_* (miners, haulers, frigates, cruisers; restart needed)"),
   highsecGankRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
@@ -8996,6 +9593,100 @@ const SCHEMA = deepFreeze([
   highsecGankRow("fieldTtlMs", "FIELD_TTL_MS", "integer", 21600000, 3600000, 604800000,
     "Life of the gank wreck field (frozen in the row)"),
   highsecGankRow("maxPerPass", "MAX_PER_PASS", "integer", 1, 1, 16, "Gank fields written per pass"),
+  highsecGankRow("v2Enabled", "V2_ENABLED", "boolean", false, undefined, undefined,
+    "Gank v2: ganker gangs, victims from the population, POD of the victim"),
+  highsecGankRow("maxCandidates", "MAX_CANDIDATES", "integer", 64, 1, 512, "Population pilots read per gank"),
+  highsecGankRow("maxGangs", "MAX_GANGS", "integer", 8, 1, 64, "Active gangs in all pipes"),
+  highsecGankRow("maxGangsPerSystem", "MAX_GANGS_PER_SYSTEM", "integer", 2, 1, 16, "Active gangs based in one pipe"),
+  highsecGankRow("startSecMilli", "START_SEC_MILLI", "integer", 0, -10000, 5000,
+    "Security status of a new gang (x1000)"),
+  highsecGankRow("secLossMilliPerGank", "SEC_LOSS_MILLI_PER_GANK", "integer", 1500, 0, 10000,
+    "Security status lost per gank (x1000)"),
+  highsecGankRow("secRegenMilliPerDay", "SEC_REGEN_MILLI_PER_DAY", "integer", 300, 0, 10000,
+    "Security status regained per day (x1000)"),
+  highsecGankRow("secRegenCapMilli", "SEC_REGEN_CAP_MILLI", "integer", 0, -10000, 5000,
+    "Regeneration stops at this security status (x1000)"),
+  highsecGankRow("outlawSecMilli", "OUTLAW_SEC_MILLI", "integer", -5000, -10000, 5000,
+    "Below this security status a gang is an outlaw (x1000)"),
+  highsecGankRow("minSecMilliForOutlaws", "MIN_SEC_MILLI_FOR_OUTLAWS", "integer", 600, 100, 1000,
+    "Outlaws gank only in systems with security below this (x1000)"),
+  highsecGankRow("retireSecMilli", "RETIRE_SEC_MILLI", "integer", -9500, -10000, 5000,
+    "At or below this security status the gang retires (x1000, below outlawSecMilli)"),
+  highsecGankRow("standingLossMilliPerGank", "STANDING_LOSS_MILLI_PER_GANK", "integer", 200, 0, 10000,
+    "Empire standing lost per gank (x1000)"),
+  highsecGankRow("valueUnitIsk", "VALUE_UNIT_ISK", "integer", 1000000, 1, 1000000000,
+    "ISK per weight unit of a victim"),
+  highsecGankRow("escortFactorPermille", "ESCORT_FACTOR_PERMILLE", "integer", 300, 0, 1000,
+    "Weight factor of an escorted victim"),
+  highsecGankRow("standingFactorPermille", "STANDING_FACTOR_PERMILLE", "integer", 500, 0, 1000,
+    "Weight factor of a victim with good empire standing"),
+  highsecGankRow("goodStandingMin", "GOOD_STANDING_MIN", "integer", 30, -100, 100,
+    "Good empire standing threshold (x10)"),
+  highsecGankRow("gankerDps", "GANKER_DPS", "integer", 450, 1, 10000, "Damage per second of one ganker"),
+  highsecGankRow("victimEhpIndustrial", "VICTIM_EHP_INDUSTRIAL", "integer", 12000, 1, 10000000,
+    "Effective HP of an industrial"),
+  highsecGankRow("victimEhpDst", "VICTIM_EHP_DST", "integer", 45000, 1, 10000000,
+    "Effective HP of a deep space transport"),
+  highsecGankRow("victimEhpFreighter", "VICTIM_EHP_FREIGHTER", "integer", 90000, 1, 10000000,
+    "Effective HP of a freighter"),
+  highsecGankRow("escortEhpPermille", "ESCORT_EHP_PERMILLE", "integer", 250, 0, 5000,
+    "Effective HP added per escort (permille of the victim)"),
+  highsecGankRow("maxEscortsCounted", "MAX_ESCORTS_COUNTED", "integer", 4, 0, 16, "Escorts counted by the resolver"),
+  highsecGankRow("damageVarMinPermille", "DAMAGE_VAR_MIN_PERMILLE", "integer", 850, 1, 1000, "Lowest damage roll"),
+  highsecGankRow("damageVarMaxPermille", "DAMAGE_VAR_MAX_PERMILLE", "integer", 1150, 1000, 3000,
+    "Highest damage roll"),
+  highsecGankRow("concordDelayFallbackMs", "CONCORD_DELAY_FALLBACK_MS", "integer", 19000, 1000, 120000,
+    "CONCORD delay when the server value is missing"),
+  highsecGankRow("eventRetentionMs", "EVENT_RETENTION_MS", "integer", 604800000, 86400000, 7776000000,
+    "Keep gank events and retired gangs this long"),
+  highsecGankRow("pruneMaxRows", "PRUNE_MAX_ROWS", "integer", 16, 1, 256, "Old rows removed per gank"),
+  highsecGankRow("liveEnabled", "LIVE_ENABLED", "boolean", false, undefined, undefined,
+    "Gank on the grid when a player is in the system"),
+  highsecGankRow("livePollMs", "LIVE_POLL_MS", "integer", 2000, 500, 10000, "Step interval of live ganks"),
+  highsecGankRow("liveWaitMs", "LIVE_WAIT_MS", "integer", 60000, 0, 600000,
+    "Wait for a victim on the grid, then gank virtually"),
+  highsecGankRow("liveMaxMs", "LIVE_MAX_MS", "integer", 180000, 30000, 900000, "Longest live gank scene"),
+  highsecGankRow("maxLiveGanksPerSystem", "MAX_LIVE_GANKS_PER_SYSTEM", "integer", 1, 1, 4,
+    "Live ganks in one system at a time"),
+  highsecGankRow("maxLiveGanksGlobal", "MAX_LIVE_GANKS_GLOBAL", "integer", 4, 1, 32, "Live ganks at a time"),
+  highsecGankRow("maxLiveGankers", "MAX_LIVE_GANKERS", "integer", 8, 1, 20,
+    "Most gankers spawned for one live gank"),
+  highsecGankRow("liveCandidates", "LIVE_CANDIDATES", "integer", 16, 1, 64,
+    "Grid ships checked as victims per step"),
+  highsecGankRow("gankerSpawnDistanceMeters", "GANKER_SPAWN_DISTANCE_METERS", "integer", 15000, 2000, 100000,
+    "Gankers appear this far from the victim"),
+  highsecGankRow("concordExtraMs", "CONCORD_EXTRA_MS", "integer", 0, 0, 60000, "Added to the CONCORD delay"),
+  highsecGankRow("concordKillMs", "CONCORD_KILL_MS", "integer", 60000, 10000, 300000,
+    "CONCORD fights this long, then the gankers warp out"),
+  highsecGankRow("leaveMs", "LEAVE_MS", "integer", 30000, 5000, 120000,
+    "Gankers that warp out are removed after this"),
+  highsecGankRow("recoverMaxRows", "RECOVER_MAX_ROWS", "integer", 32, 1, 256, "Stale live rows closed per step"),
+  highsecGankRow("liveTargetPlayers", "LIVE_TARGET_PLAYERS", "boolean", false, undefined, undefined,
+    "Live gankers may attack a player hauler"),
+  highsecGankRow("livePlayerGroupIds", "LIVE_PLAYER_GROUP_IDS", "string", "28,380,513,902", undefined, undefined,
+    "Ship groups a player victim can fly", "highsecLifeGankPlayerGroupIds"),
+  highsecGankRow("livePlayerPermille", "LIVE_PLAYER_PERMILLE", "integer", 250, 0, 1000,
+    "Chance to pick a player victim"),
+  highsecGankRow("livePlayerCooldownMs", "LIVE_PLAYER_COOLDOWN_MS", "integer", 3600000, 600000, 86400000,
+    "One live gank per player in this time"),
+  highsecGankRow("gankerCorpSlots", "GANKER_CORP_SLOTS", "integer", 16, 1, 64,
+    "Gang corporations reused by live gangs"),
+  highsecGankRow("gankerOwnerMode", "GANKER_OWNER_MODE", "string", "npcOwner", undefined, undefined,
+    "Owner of a live ganker ship: npcOwner or corp", "highsecLifeGankerOwnerMode"),
+  highsecGankRow("gankerCorpEnsurePerPass", "GANKER_CORP_ENSURE_PER_PASS", "integer", 1, 1, 4,
+    "Gang corporations requested per live step"),
+  highsecGankRow("gankerCorpEnsureStaleMs", "GANKER_CORP_ENSURE_STALE_MS", "integer", 600000, 60000, 86400000,
+    "Wait before a gang corporation is requested again"),
+  highsecConcordRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "Player aggression on LNE civilians in high security space is a criminal offense"),
+  highsecConcordRow("requireRedSafety", "REQUIRE_RED_SAFETY", "boolean", true, undefined, undefined,
+    "Attacking an LNE civilian needs the red safety setting"),
+  highsecConcordRow("secPenaltyMilli", "SEC_PENALTY_MILLI", "integer", 500, 0, 10000,
+    "Security status loss per civilian victim, in thousandths"),
+  highsecConcordRow("penaltyWindowMs", "PENALTY_WINDOW_MS", "integer", 900000, 60000, 3600000,
+    "One security status loss per victim in this window"),
+  highsecConcordRow("maxPenaltyKeys", "MAX_PENALTY_KEYS", "integer", 1000, 10, 100000,
+    "Most attacker and victim pairs kept in memory"),
   situationsRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Situations (needs modules.world; speakers need localPilots.enabled with civilians or residents)"),
   situationsRow("bands", "BANDS", "string", "highsec,lowsec", undefined, undefined,
@@ -9328,6 +10019,218 @@ const SCHEMA = deepFreeze([
   corpMemoryRow("registryEnabled", "REGISTRY_ENABLED", "boolean", false, undefined, undefined,
     "Grudge owners are recognised through the affiliation registry; a traffic kill counts against the corporation "
     + "shown for the ship; off = faction corporations only, profile corporation for traffic"),
+  corpMemoryRow("theftEnabled", "THEFT_ENABLED", "boolean", false, undefined, undefined,
+    "thefts raise heat (needs a theft source)"),
+  corpMemoryRow("heatPerTheft", "HEAT_PER_THEFT", "integer", 5, 1, 1000, "heat added by one theft"),
+  corpMemoryRow("favorEnabled", "FAVOR_ENABLED", "boolean", false, undefined, undefined,
+    "help raises favor (needs a help source)"),
+  corpMemoryRow("favorPerDefense", "FAVOR_PER_DEFENSE", "integer", 3, 0, 1000,
+    "favor for one defense grant, 0 = off"),
+  corpMemoryRow("favorPerJob", "FAVOR_PER_JOB", "integer", 15, 0, 1000, "favor for one paid front job, 0 = off"),
+  corpMemoryRow("favorMax", "FAVOR_MAX", "integer", 100, 1, 100000, "favor ceiling"),
+  corpMemoryRow("favorHalfLifeMs", "FAVOR_HALF_LIFE_MS", "integer", 604800000, 3600000, 31536000000,
+    "favor half-life (7 days)"),
+  corpMemoryRow("favorTierGrateful", "FAVOR_TIER_GRATEFUL", "integer", 10, 1, 100000, "least favor of GRATEFUL"),
+  corpMemoryRow("favorTierTrusted", "FAVOR_TIER_TRUSTED", "integer", 30, 1, 100000, "least favor of TRUSTED"),
+  corpMemoryRow("favorTierHonored", "FAVOR_TIER_HONORED", "integer", 60, 1, 100000, "least favor of HONORED"),
+  corpMemoryRow("favorLossOnKillPermille", "FAVOR_LOSS_ON_KILL_PERMILLE", "integer", 500, 0, 1000,
+    "favor lost when the player kills the owner's ship"),
+  corpMemoryRow("reactions.mailEnabled", "REACTIONS_MAIL_ENABLED", "boolean", true, undefined, undefined,
+    "mail from the corporation when it reaches HOSTILE or VENDETTA (needs notices)"),
+  corpMemoryRow("reactions.mailPeriodMs", "REACTIONS_MAIL_PERIOD_MS", "integer", 604800000, 3600000, 31536000000,
+    "one mail per corporation, tier and period"),
+  corpMemoryRow("reactions.localEnabled", "REACTIONS_LOCAL_ENABLED", "boolean", true, undefined, undefined,
+    "Local shows pilots of a grudging LNE corporation red (needs localContacts)"),
+  corpMemoryRow("reactions.localMinTier", "REACTIONS_LOCAL_MIN_TIER", "string", "HOSTILE", undefined, undefined,
+    "least tier for the red contact (WARY, HOSTILE or VENDETTA)", "corpMemoryDockTier"),
+  corpMemoryRow("reactions.localMaxPerCharacter", "REACTIONS_LOCAL_MAX_PER_CHARACTER", "integer", 16, 1, 64,
+    "grudge contacts per player"),
+  corpMemoryRow("reactions.bountyEnabled", "REACTIONS_BOUNTY_ENABLED", "boolean", true, undefined, undefined,
+    "a VENDETTA with a pirate corporation sends the faction gang (needs bountyHunters revenge and live)"),
+  corpMemoryRow("reactions.bountyEveryMs", "REACTIONS_BOUNTY_EVERY_MS", "integer", 60000, 10000, 3600000,
+    "period of the bounty pass"),
+  corpMemoryRow("reactions.bountyLevel", "REACTIONS_BOUNTY_LEVEL", "integer", 3, 2, 6,
+    "bounty level of a grudge hunt"),
+  corpMemoryRow("reactions.bountyMaxPlayersPerPass", "REACTIONS_BOUNTY_MAX_PLAYERS_PER_PASS", "integer", 32, 1, 256,
+    "players checked per pass (the rest rotate)"),
+  corpMemoryRow("reactions.bountyChecksPerPass", "REACTIONS_BOUNTY_CHECKS_PER_PASS", "integer", 4, 1, 64,
+    "postFameBounty calls per pass"),
+  corpMemoryRow("reactions.bountyMaxTracked", "REACTIONS_BOUNTY_MAX_TRACKED", "integer", 4096, 64, 65536,
+    "remembered player-faction pairs"),
+  corpMemoryRow("reactions.huntEnabled", "REACTIONS_HUNT_ENABLED", "boolean", true, undefined, undefined,
+    "hunting fleets treat a player as hostile when their corporation holds a grudge"),
+  corpMemoryRow("reactions.huntMinTier", "REACTIONS_HUNT_MIN_TIER", "string", "HOSTILE", undefined, undefined,
+    "least tier for the hunt (WARY, HOSTILE or VENDETTA)", "corpMemoryDockTier"),
+  corpMemoryRow("reactions.viewTop", "REACTIONS_VIEW_TOP", "integer", 20, 1, 64,
+    "rows in the corp-memory observer view"),
+  corpMemoryRow("reactions.favorMailEnabled", "REACTIONS_FAVOR_MAIL_ENABLED", "boolean", false, undefined, undefined,
+    "thank-you mail from the faction when the player reaches TRUSTED or HONORED favor (needs notices)"),
+  corpMemoryRow("reactions.inviteEnabled", "REACTIONS_INVITE_ENABLED", "boolean", false, undefined, undefined,
+    "HONORED favor sends an invitation mail instead; the player's corporation does not change (needs notices)"),
+  corpMemoryRow("reactions.newsEnabled", "REACTIONS_NEWS_ENABLED", "boolean", false, undefined, undefined,
+    "the news reports a corporation vendetta and a faction honoring a capsuleer, without the name (needs news)"),
+  corpMemoryRow("trade.enabled", "TRADE_ENABLED", "boolean", false, undefined, undefined,
+    "the faction trade review offers private WTB contracts to players it favors and none to players it holds a "
+    + "grudge against (needs trade.privateOffersEnabled)"),
+  corpMemoryRow("trade.favoredMinTier", "TRADE_FAVORED_MIN_TIER", "string", "TRUSTED", undefined, undefined,
+    "least favor tier of a favored supplier (GRATEFUL, TRUSTED or HONORED)", "corpMemoryFavorTier"),
+  corpMemoryRow("trade.refuseMinTier", "TRADE_REFUSE_MIN_TIER", "string", "HOSTILE", undefined, undefined,
+    "least grudge tier that stops new private offers (WARY, HOSTILE or VENDETTA); open offers stay",
+    "corpMemoryDockTier"),
+  corpMemoryRow("trade.trustedBonusPermille", "TRADE_TRUSTED_BONUS_PERMILLE", "integer", 50, 0, 1000,
+    "price bonus of a private offer to a favored supplier below HONORED"),
+  corpMemoryRow("trade.honoredBonusPermille", "TRADE_HONORED_BONUS_PERMILLE", "integer", 100, 0, 1000,
+    "price bonus of a private offer to an HONORED supplier"),
+  corpMemoryRow("trade.maxFavoredPerReview", "TRADE_MAX_FAVORED_PER_REVIEW", "integer", 8, 0, 64,
+    "favored suppliers added per faction trade review (0 = none)"),
+  corpMemoryRow("market.enabled", "MARKET_ENABLED", "boolean", false, undefined, undefined,
+    "a station of a corporation holding a grudge raises the sales tax and the broker fee of the player; trades "
+    + "are never refused"),
+  corpMemoryRow("market.minTier", "MARKET_MIN_TIER", "string", "HOSTILE", undefined, undefined,
+    "least grudge tier of the station corporation that adds the surcharge (WARY, HOSTILE or VENDETTA)",
+    "corpMemoryDockTier"),
+  corpMemoryRow("market.hostilePermille", "MARKET_HOSTILE_PERMILLE", "integer", 100, 0, 1000,
+    "surcharge on the tax and the broker fee below VENDETTA"),
+  corpMemoryRow("market.vendettaPermille", "MARKET_VENDETTA_PERMILLE", "integer", 250, 0, 1000,
+    "surcharge on the tax and the broker fee at VENDETTA"),
+  corpMemoryRow("market.maxSurchargePermille", "MARKET_MAX_SURCHARGE_PERMILLE", "integer", 300, 0, 1000,
+    "cap of the corporation surcharge, applied after the fame surcharge"),
+  lossReplacementRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "Feature flag (needs modules.fleets): loss and replacement ledger and the insurance pools; off = no effect"),
+  lossReplacementRow("fleetLedgerEnabled", "FLEET_LEDGER_ENABLED", "boolean", false, undefined, undefined,
+    "every virtual fleet loss and replenishment adds to the daily loss ledger per region and hull group "
+    + "(needs lossReplacement.enabled)"),
+  lossReplacementRow("passMs", "PASS_MS", "integer", 60000, 10000, 3600000,
+    "period of the ledger flush and prune pass"),
+  lossReplacementRow("maxPassMs", "MAX_PASS_MS", "integer", 25, 1, 1000,
+    "time budget of a pass; the prune step is skipped once the flush used it up"),
+  lossReplacementRow("retentionDays", "RETENTION_DAYS", "integer", 30, 1, 365,
+    "days of the loss ledger kept; older days are pruned"),
+  lossReplacementRow("pruneBatch", "PRUNE_BATCH", "integer", 500, 1, 10000,
+    "ledger rows deleted per pass at most"),
+  lossReplacementRow("maxBufferRows", "MAX_BUFFER_ROWS", "integer", 2000, 1, 100000,
+    "ledger rows held in memory between passes; more are dropped and counted"),
+  lossReplacementRow("insurance.premiumPermille", "INSURANCE_PREMIUM_PERMILLE", "integer", 100, 0, 1000,
+    "insurance premium as a share of the insured hull value"),
+  lossReplacementRow("insurance.payoutPermille", "INSURANCE_PAYOUT_PERMILLE", "integer", 600, 0, 1000,
+    "insurance cover as a share of the insured hull value"),
+  lossReplacementRow("insurance.burnPermille", "INSURANCE_BURN_PERMILLE", "integer", 200, 0, 1000,
+    "share of every premium destroyed instead of kept by the pool"),
+  lossReplacementRow("insurance.poolCapIsk", "INSURANCE_POOL_CAP_ISK", "integer", 50000000000, 0, 1000000000000000,
+    "most ISK an insurance pool holds; premium above it is destroyed"),
+  lossReplacementRow("capsuleers.enabled", "CAPSULEERS_ENABLED", "boolean", false, undefined, undefined,
+    "capsuleer corporations insure every fleet they can afford at purchase and are paid from the capsuleers pool "
+    + "on its losses (needs lossReplacement.enabled, lossReplacement.fleetLedgerEnabled)"),
+  lossReplacementRow("population.insuranceEnabled", "POPULATION_INSURANCE_ENABLED", "boolean", false, undefined,
+    undefined, "population corporations pay a hull insurance premium in every review and are paid from the "
+    + "population pool before buying a successor hull (needs lossReplacement.enabled, population.corps.economy, "
+    + "population.corps.smallFaction)"),
+  lossReplacementRow("population.noFreeHulls", "POPULATION_NO_FREE_HULLS", "boolean", false, undefined, undefined,
+    "a population pilot whose corporation cannot pay for a successor gets a rookie hull and is re-equipped later "
+    + "while docked (needs lossReplacement.enabled, population.corps.economy, population.corps.smallFaction)"),
+  lossReplacementRow("population.bankruptcyEnabled", "POPULATION_BANKRUPTCY_ENABLED", "boolean", false, undefined,
+    undefined, "a population corporation that stays broke for lossReplacement.population.bankruptAfterReviews "
+    + "reviews is dissolved (needs lossReplacement.enabled, population.corps.economy, population.corps.smallFaction)"),
+  lossReplacementRow("population.popPremiumPermillePerDay", "POPULATION_PREMIUM_PERMILLE_PER_DAY", "integer", 3, 0,
+    1000, "daily premium of a population corporation as a share of the hull value of its members"),
+  lossReplacementRow("population.insuranceGraceMs", "POPULATION_INSURANCE_GRACE_MS", "integer", 3600000, 0,
+    31536000000, "cover kept after the review period a premium paid for"),
+  lossReplacementRow("population.bankruptFloorIsk", "POPULATION_BANKRUPT_FLOOR_ISK", "integer", 1000000, 0,
+    1000000000000000, "corporation ISK below which a review with unpaid upkeep or an unpaid hull counts as broke"),
+  lossReplacementRow("population.bankruptAfterReviews", "POPULATION_BANKRUPT_AFTER_REVIEWS", "integer", 24, 1, 1000,
+    "broke reviews in a row that dissolve a population corporation"),
+  lossReplacementRow("population.reequipPerPass", "POPULATION_REEQUIP_PER_PASS", "integer", 16, 0, 1000,
+    "docked rookie pilots asked to buy a proper hull per population pass at most"),
+  lossReplacementRow("population.walletEnabled", "POPULATION_WALLET_ENABLED", "boolean", false, undefined, undefined,
+    "population pilots keep their untaxed share of activity earnings and buy their own successor hull before the "
+    + "corporation pays (needs lossReplacement.population.noFreeHulls)"),
+  lossReplacementRow("population.pilotIncomePermille", "POPULATION_PILOT_INCOME_PERMILLE", "integer", 1000, 0, 1000,
+    "share of the untaxed activity earnings a population pilot keeps in the wallet"),
+  lossReplacementRow("population.pilotMineIncomePermille", "POPULATION_PILOT_MINE_INCOME_PERMILLE", "integer", 1000, 0,
+    1000, "share of the wallet income a population pilot keeps for mining activity"),
+  lossReplacementRow("population.pilotMaxIsk", "POPULATION_PILOT_MAX_ISK", "integer", 500000000, 0, 1000000000000,
+    "wallet cap of a population pilot; earnings above it are not created"),
+  lossReplacementRow("population.bankruptNewsEnabled", "POPULATION_BANKRUPT_NEWS_ENABLED", "boolean", false, undefined,
+    undefined, "a population corporation dissolved by bankruptcy becomes a galactic news fact (needs "
+    + "lossReplacement.population.bankruptcyEnabled, news.enabled, news.populationCorpsEnabled)"),
+  lossReplacementRow("view.pageRows", "VIEW_PAGE_ROWS", "integer", 50, 1, 500,
+    "rows read per section of the loss and replacement view (day and actor sums, recent bankruptcies)"),
+  lossReplacementRow("view.topRegions", "VIEW_TOP_REGIONS", "integer", 10, 1, 100,
+    "regions shown in the loss and replacement view, by ISK lost"),
+  lossReplacementRow("demand.maxRows", "DEMAND_MAX_ROWS", "integer", 2000, 1, 100000,
+    "rows returned by one replacement demand read at most"),
+  pricesRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "Feature flag: regional price index per commodity from station stock, replacement demand and war losses; "
+    + "off = every index reads 1000"),
+  pricesRow("passMs", "PASS_MS", "integer", 3600000, 60000, 86400000, "period of the price index pass"),
+  pricesRow("maxPassMs", "MAX_PASS_MS", "integer", 25, 1, 1000,
+    "time budget of a pass; regions left over wait for the next pass"),
+  pricesRow("windowDays", "WINDOW_DAYS", "integer", 7, 1, 30, "days of losses read for demand and war"),
+  pricesRow("minIndexPermille", "MIN_INDEX_PERMILLE", "integer", 500, 1, 1000, "lowest price index"),
+  pricesRow("maxIndexPermille", "MAX_INDEX_PERMILLE", "integer", 3000, 1000, 100000, "highest price index"),
+  pricesRow("smoothingPermille", "SMOOTHING_PERMILLE", "integer", 250, 1, 1000,
+    "share of the gap to the target closed in one pass"),
+  pricesRow("maxStepPermille", "MAX_STEP_PERMILLE", "integer", 150, 1, 5000, "largest index change in one pass"),
+  pricesRow("supplyWeightPermille", "SUPPLY_WEIGHT_PERMILLE", "integer", 400, 0, 5000,
+    "index change when regional stock is empty or twice the mean of regions with stations"),
+  pricesRow("demandWeightPermille", "DEMAND_WEIGHT_PERMILLE", "integer", 500, 0, 5000,
+    "index rise at prices.demandRefUnits hulls lost in the window"),
+  pricesRow("demandRefUnits", "DEMAND_REF_UNITS", "integer", 50, 1, 1000000,
+    "hulls lost in a region that give the full demand weight"),
+  pricesRow("mineralDemandFromHulls", "MINERAL_DEMAND_FROM_HULLS", "boolean", true, undefined, undefined,
+    "minerals take the hull demand of the region weighted by the hull recipes"),
+  pricesRow("warWeightHullPermille", "WAR_WEIGHT_HULL_PERMILLE", "integer", 300, 0, 5000,
+    "hull index rise at prices.warRefIsk lost in the region"),
+  pricesRow("warWeightAmmoPermille", "WAR_WEIGHT_AMMO_PERMILLE", "integer", 800, 0, 5000,
+    "ammunition index rise at prices.warRefIsk lost in the region"),
+  pricesRow("warWeightMineralPermille", "WAR_WEIGHT_MINERAL_PERMILLE", "integer", 0, 0, 5000,
+    "mineral index rise at prices.warRefIsk lost in the region"),
+  pricesRow("warRefIsk", "WAR_REF_ISK", "integer", 50000000000, 1, 1000000000000000,
+    "ISK lost in a region that gives the full war weight"),
+  pricesRow("maxStockRows", "MAX_STOCK_ROWS", "integer", 20000, 100, 1000000,
+    "station stock rows read per pass at most"),
+  pricesRow("maxRegionsPerPass", "MAX_REGIONS_PER_PASS", "integer", 128, 1, 10000, "regions updated per pass at most"),
+  pricesRow("maxIndexRows", "MAX_INDEX_ROWS", "integer", 50000, 100, 1000000,
+    "index rows held in memory at most"),
+  pricesRow("historyDays", "HISTORY_DAYS", "integer", 30, 1, 365, "days of index history kept"),
+  pricesRow("pruneBatch", "PRUNE_BATCH", "integer", 500, 1, 10000, "history rows deleted per pass at most"),
+  pricesRow("population.enabled", "POPULATION_ENABLED", "boolean", false, undefined, undefined,
+    "population corporations and pilot wallets pay hull prices and sell ore and minerals at the regional index; "
+    + "insurance and the broke floor stay on the base price; off = base prices bit for bit"),
+  pricesRow("population.maxCachedRegions", "POPULATION_MAX_CACHED_REGIONS", "integer", 256, 1, 10000,
+    "regions with priced hull costs kept in memory at most, cleared when the index changes"),
+  pricesRow("freeCorps.enabled", "FREE_CORPS_ENABLED", "boolean", false, undefined, undefined,
+    "free corporation ore and mineral contracts are priced at the index of the contract region; off = base prices"),
+  marketRow("populationSales.enabled", "POPULATION_SALES_ENABLED", "boolean", false, undefined, undefined,
+    "a hull bought with ISK by a population corporation or pilot wallet pays the treasury of the faction that owns "
+    + "the region system and leaves one hull of its station stock; no faction, station or stock = import, ISK burned; "
+    + "off = ISK burned as before"),
+  marketRow("salesTaxPermille", "SALES_TAX_PERMILLE", "integer", 30, 0, 500,
+    "share of each population hull sale burned as tax before the treasury credit"),
+  marketRow("maxPendingSales", "MAX_PENDING_SALES", "integer", 5000, 1, 100000,
+    "population hull purchases waiting in memory for the flush at most; overflow is burned as import"),
+  marketRow("maxSalesPerFlush", "MAX_SALES_PER_FLUSH", "integer", 200, 1, 5000,
+    "population hull purchases written in one population flush at most"),
+  marketRow("maxSellersPerFlush", "MAX_SELLERS_PER_FLUSH", "integer", 4, 1, 64,
+    "seller faction treasuries credited in one population flush at most"),
+  marketRow("maxStationsScanned", "MAX_STATIONS_SCANNED", "integer", 16, 1, 256,
+    "online stations of a seller in the region checked for hull stock at most"),
+  marketRow("flowDays", "FLOW_DAYS", "integer", 30, 1, 365, "days of market flow history kept"),
+  marketRow("pruneBatch", "PRUNE_BATCH", "integer", 500, 1, 10000, "market flow rows deleted per flush at most"),
+  marketRow("mineralBuys.enabled", "MINERAL_BUYS_ENABLED", "boolean", false, undefined, undefined,
+    "a population corporation in STOCKPILE refines its ore instead of selling it, and the faction of its home system "
+    + "buys the minerals above the kept amount from its treasury into the stock of its station in the region; "
+    + "what the faction does not buy stays with the corporation; off = ore and minerals sold as before"),
+  marketRow("mineralBuys.keepMinerals", "MINERAL_BUYS_KEEP_MINERALS", "integer", 0, 0, 1000000000,
+    "minerals a population corporation keeps and never offers to its faction"),
+  marketRow("mineralBuys.maxUnitsPerCorp", "MINERAL_BUYS_MAX_UNITS_PER_CORP", "integer", 100000, 1, 1000000000,
+    "minerals bought from one population corporation in one flush at most"),
+  marketRow("mineralBuys.maxBuysPerFlush", "MINERAL_BUYS_MAX_BUYS_PER_FLUSH", "integer", 32, 1, 1000,
+    "population corporations bought from in one flush at most, across all factions"),
+  marketRow("mineralBuys.maxBalanceSharePermille", "MINERAL_BUYS_MAX_BALANCE_SHARE_PERMILLE", "integer", 50, 1, 1000,
+    "share of the faction treasury balance spent on minerals in one flush at most"),
+  marketRow("mineralBuys.maxDailyBuyIsk", "MINERAL_BUYS_MAX_DAILY_BUY_ISK", "integer", 5000000000, 0, 1e15,
+    "ISK a faction spends on population minerals in one treasury day at most; 0 = no buys"),
   freeCorpsRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Feature flag (needs modules.world, modules.virtualCorps), off = no free corporations"),
   freeCorpsRow("targetCorps", "TARGET_CORPS", "integer", 60, 0, 1000, "Open corporations; 0 = no founding"),
@@ -9336,6 +10239,11 @@ const SCHEMA = deepFreeze([
   freeCorpsRow("passMs", "PASS_MS", "integer", 5000, 1000, 60000, "period of the pass"),
   freeCorpsRow("maxCorpsPerPass", "MAX_CORPS_PER_PASS", "integer", 32, 1, 256, "Due rows per pass"),
   freeCorpsRow("maxPassMs", "MAX_PASS_MS", "integer", 8, 1, 100, "time budget of a pass (checked per row)"),
+  freeCorpsRow("rhythmEnabled", "RHYTHM_ENABLED", "boolean", false, undefined, undefined,
+    "The hunt engage chance and the war declare chance follow the daily rhythm of the corporation zone "
+    + "(needs rhythm.enabled); off = unchanged behaviour"),
+  freeCorpsRow("rhythmWeightPermille", "RHYTHM_WEIGHT_PERMILLE", "integer", 1000, 0, 1000,
+    "Weight of the rhythm in the hunt / war chances (0 = no effect, 1000 = chance x activity of the hour)"),
   freeCorpsRow("foundingIntervalMs", "FOUNDING_INTERVAL_MS", "integer", 60000, 5000, 86400000,
     "least time between two foundings (reserveCharacterID scans the vendor tables)"),
   freeCorpsRow("maxFoundingsPerPass", "MAX_FOUNDINGS_PER_PASS", "integer", 1, 0, 8,
@@ -9935,7 +10843,7 @@ const SCHEMA = deepFreeze([
     "longest AI lore fragment (the lore line stays within 400)"),
   populationRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Feature flag (modules.world + persistence), off = no timer, no read, no write"),
-  populationRow("size", "SIZE", "integer", 10000, 0, 20000, "Pilots of the population (IDs 1..size)"),
+  populationRow("size", "SIZE", "integer", 10000, 0, 50000, "Pilots of the population (IDs 1..size)"),
   populationRow("passIntervalMs", "PASS_INTERVAL_MS", "integer", 1000, 250, 10000, "Timer of the pass"),
   populationRow("maxEventsPerPass", "MAX_EVENTS_PER_PASS", "integer", 400, 1, 5000,
     "Pilot transitions handled in one pass"),
@@ -10054,6 +10962,9 @@ const SCHEMA = deepFreeze([
     "share of the trips of a RATTER / EXPLORER / MINER to an attracting system of the region"),
   populationRow("context.hourWeightPermille", "CONTEXT_HOUR_WEIGHT_PERMILLE", "integer", 1000, 0, 1000,
     "how much the UTC hour curve (highsecLife.hourCurvePermille) keeps docked pilots in the station"),
+  populationRow("context.rhythmEnabled", "CONTEXT_RHYTHM_ENABLED", "boolean", false, undefined, undefined,
+    "The stay-docked chance of a pilot takes the activity of the hour of its system region from the daily rhythm "
+    + "(needs rhythm.enabled) instead of highsecLife.hourCurvePermille; off = unchanged behaviour"),
   populationRow("context.reshipTierEverySeq", "CONTEXT_RESHIP_TIER_EVERY_SEQ", "integer", 200, 1, 100000,
     "transitions of a pilot per hull tier of its archetype list"),
   populationRow("context.maxOpenBattles", "CONTEXT_MAX_OPEN_BATTLES", "integer", 2000, 1, 5000,
@@ -10099,7 +11010,8 @@ const SCHEMA = deepFreeze([
     + "no corps pass, the transitions bit for bit"),
   popCorpsRow("targetCorps", "TARGET_CORPS", "integer", 300, 0, 5000, "open corporations"),
   popCorpsRow("membersMin", "MEMBERS_MIN", "integer", 3, 1, 100, "members under which a corporation dissolves"),
-  popCorpsRow("membersMax", "MEMBERS_MAX", "integer", 120, 2, 1000, "most members of a corporation"),
+  popCorpsRow("membersMax", "MEMBERS_MAX", "integer", 120, 2, 5000,
+    "most members of a corporation (with sizeTiers.enabled the cap is the larger of this and the mega tier max)"),
   popCorpsRow("corplessPermille", "CORPLESS_PERMILLE", "integer", 300, 0, 1000,
     "share of pilots without a corporation at which the recruitment stops"),
   popCorpsRow("foundPerPass", "FOUND_PER_PASS", "integer", 1, 0, 16, "foundings per pass"),
@@ -10124,6 +11036,239 @@ const SCHEMA = deepFreeze([
   popCorpsRow("flushRowsPerSlice", "FLUSH_ROWS_PER_SLICE", "integer", 100, 1, 500,
     "corporation rows (and deletions) per flush transaction (row bound, W254)"),
   popCorpsRow("maxNameAttempts", "MAX_NAME_ATTEMPTS", "integer", 8, 1, 32, "name attempts of a founding"),
+  popCorpsRow("externalNameCheck", "EXTERNAL_NAME_CHECK", "boolean", true, undefined, undefined,
+    "a corporation or alliance name (or ticker) taken in EveJS by a corporation, alliance or character is not "
+    + "picked; an unavailable name index lets the name through"),
+  popCorpsRow("nameIndexTtlMs", "NAME_INDEX_TTL_MS", "integer", 600000, 10000, 86400000,
+    "age after which the EveJS name index is rebuilt"),
+  popCorpsRow("sizeTiers.enabled", "SIZE_TIERS_ENABLED", "boolean", false, undefined, undefined,
+    "feature flag of the corporation size tiers (needs population.corps.enabled, W335), off = one recruit rate, "
+    + "home region pool, the reviews bit for bit"),
+  popCorpsRow("sizeTiers.tierPermille", "SIZE_TIERS_TIER_PERMILLE", "string", "700,230,60,10", undefined, undefined,
+    "founding weights of the tiers small,medium,large,mega", "populationCorpsTierPermille"),
+  popCorpsRow("sizeTiers.tierMax", "SIZE_TIERS_TIER_MAX", "string", "30,150,600,1500", undefined, undefined,
+    "upper member bound of each tier (ascending)", "populationCorpsTierMax"),
+  popCorpsRow("sizeTiers.growthPermille", "SIZE_TIERS_GROWTH_PERMILLE", "integer", 100, 0, 1000,
+    "extra recruits per review as a share of the gap to the size target"),
+  popCorpsRow("sizeTiers.recruitRegionHops", "SIZE_TIERS_RECRUIT_REGION_HOPS", "integer", 1, 0, 4,
+    "region hops of the recruit pool after the home region"),
+  popCorpsRow("home.enabled", "HOME_ENABLED", "boolean", false, undefined, undefined,
+    "feature flag of the corporation home bands (needs population.corps.enabled, W345), off = founders and reviews "
+    + "bit for bit"),
+  popCorpsRow("home.secClasses", "HOME_SEC_CLASSES", "string", "highsec,lowsec", undefined, undefined,
+    "security bands allowed for a corporation home", "populationCorpsHomeSecClasses"),
+  popCorpsRow("home.relocateMaxJumps", "HOME_RELOCATE_MAX_JUMPS", "integer", 10, 0, 20,
+    "search depth for a new home of a corporation outside the allowed bands"),
+  popCorpsRow("home.relocationsPerPass", "HOME_RELOCATIONS_PER_PASS", "integer", 2, 0, 16,
+    "home relocation attempts (searches) per corporation pass"),
+  popCorpsRow("ops.enabled", "OPS_ENABLED", "boolean", false, undefined, undefined,
+    "feature flag of the nullsec operations of corporations (needs population.corps.enabled, "
+    + "population.context.enabled, population.standings.enabled, W346), off = rolls and reviews bit for bit"),
+  popCorpsRow("ops.minMembers", "OPS_MIN_MEMBERS", "integer", 20, 1, 5000, "members needed to open an operation"),
+  popCorpsRow("ops.maxJumps", "OPS_MAX_JUMPS", "integer", 10, 1, 20,
+    "jumps from the home to an operation system (above population.maxTripJumps, W347)"),
+  popCorpsRow("ops.minBorderJumps", "OPS_MIN_BORDER_JUMPS", "integer", 3, 0, 15,
+    "operation systems are further than this from highsec and lowsec"),
+  popCorpsRow("ops.scanMaxSystems", "OPS_SCAN_MAX_SYSTEMS", "integer", 3000, 50, 20000,
+    "systems visited by one candidate search"),
+  popCorpsRow("ops.candidatesMax", "OPS_CANDIDATES_MAX", "integer", 48, 1, 256, "nearest candidates kept per home"),
+  popCorpsRow("ops.cacheMax", "OPS_CACHE_MAX", "integer", 256, 1, 4096, "homes kept in the candidate cache"),
+  popCorpsRow("ops.picksPerPass", "OPS_PICKS_PER_PASS", "integer", 1, 0, 16,
+    "candidate searches per corporation pass"),
+  popCorpsRow("ops.freeWeight", "OPS_FREE_WEIGHT", "integer", 1000, 0, 10000, "score of a free system"),
+  popCorpsRow("ops.pirateWeight", "OPS_PIRATE_WEIGHT", "integer", 1500, 0, 10000,
+    "score of a system of a hostile pirate"),
+  popCorpsRow("ops.jumpPenalty", "OPS_JUMP_PENALTY", "integer", 50, 0, 1000, "score taken per jump from home"),
+  popCorpsRow("ops.crowdPenalty", "OPS_CROWD_PENALTY", "integer", 300, 0, 10000,
+    "score taken per other corporation on the system"),
+  popCorpsRow("ops.deployArchetypes", "OPS_DEPLOY_ARCHETYPES", "string", "RATTER", undefined, undefined,
+    "archetypes that fly to the operation system", "populationCorpsDeployArchetypes"),
+  popCorpsRow("ops.deployPermille", "OPS_DEPLOY_PERMILLE", "integer", 500, 0, 1000,
+    "chance that a deployable member picks the operation system as the trip target"),
+  popCorpsRow("ops.presenceJumps", "OPS_PRESENCE_JUMPS", "integer", 1, 0, 1,
+    "presence counts the operation system (0) or also its neighbours (1)"),
+  popCorpsRow("ops.minPresence", "OPS_MIN_PRESENCE", "integer", 3, 1, 1000,
+    "members present to deploy, claim and hold"),
+  popCorpsRow("ops.stagingMaxReviews", "OPS_STAGING_MAX_REVIEWS", "integer", 12, 1, 100,
+    "reviews to reach presence before the operation is dropped"),
+  popCorpsRow("ops.claimReviews", "OPS_CLAIM_REVIEWS", "integer", 6, 1, 100,
+    "reviews of presence on a free system before the claim"),
+  popCorpsRow("ops.holdGraceReviews", "OPS_HOLD_GRACE_REVIEWS", "integer", 3, 1, 100,
+    "reviews without presence before the operation or claim is dropped"),
+  popCorpsRow("ops.cooldownMs", "OPS_COOLDOWN_MS", "integer", 21600000, 60000, 604800000,
+    "pause after a dropped operation"),
+  popCorpsRow("ops.maxDurationMs", "OPS_MAX_DURATION_MS", "integer", 43200000, 0, 604800000,
+    "longest time in deployed or holding before the operation ends with a cooldown, 0 = no limit"),
+  popCorpsRow("ops.fight.enabled", "OPS_FIGHT_ENABLED", "boolean", false, undefined, undefined,
+    "feature flag of the skirmishes of corporations against pirates (needs population.corps.ops.enabled and "
+    + "liberation.enabled, W349), off = no skirmish, no pod, no report"),
+  popCorpsRow("ops.fight.killsPerMemberPermille", "OPS_FIGHT_KILLS_PER_MEMBER_PERMILLE", "integer", 200, 0, 1000,
+    "pirate kills per present member and review"),
+  popCorpsRow("ops.fight.killsMaxPerReview", "OPS_FIGHT_KILLS_MAX_PER_REVIEW", "integer", 10, 0, 100,
+    "most kills of one review (above liberation.maxKillsPerPlayerSystemHour, W348)"),
+  popCorpsRow("ops.fight.lossPermilleContested", "OPS_FIGHT_LOSS_PERMILLE_CONTESTED", "integer", 20, 0, 1000,
+    "members lost per present member and review when a pirate only occupies the system"),
+  popCorpsRow("ops.fight.lossPermillePirate", "OPS_FIGHT_LOSS_PERMILLE_PIRATE", "integer", 50, 0, 1000,
+    "members lost per present member and review when a pirate controls the system"),
+  popCorpsRow("ops.fight.lossesMaxPerReview", "OPS_FIGHT_LOSSES_MAX_PER_REVIEW", "integer", 5, 0, 100,
+    "most members lost in one review"),
+  popCorpsRow("ops.fight.reportsPerPass", "OPS_FIGHT_REPORTS_PER_PASS", "integer", 2, 0, 64,
+    "kill reports sent to liberation per population pass"),
+  popCorpsRow("ops.fight.outboxMax", "OPS_FIGHT_OUTBOX_MAX", "integer", 256, 1, 10000,
+    "kill reports kept in memory"),
+  popCorpsRow("economy.enabled", "ECONOMY_ENABLED", "boolean", false, undefined, undefined,
+    "feature flag of the corporation balance: ISK, ore per band, minerals and hulls from the member events (needs "
+    + "population.corps.enabled, W353), off = no accumulator, the transitions bit for bit"),
+  popCorpsRow("economy.orePerActivity", "ECONOMY_ORE_PER_ACTIVITY", "string", "4000,6000,9000", undefined, undefined,
+    "ore units per finished mining activity of a member in highsec,lowsec,nullsec", "populationCorpsEconBands"),
+  popCorpsRow("economy.iskPerActivity", "ECONOMY_ISK_PER_ACTIVITY", "string", "300000,600000,1200000", undefined,
+    undefined, "ISK per finished ratting or exploration activity of a member in highsec,lowsec,nullsec (taxed)",
+    "populationCorpsEconBands"),
+  popCorpsRow("economy.iskPerTrade", "ECONOMY_ISK_PER_TRADE", "integer", 400000, 0, 1000000000,
+    "ISK per trade arrival of a member (taxed)"),
+  popCorpsRow("economy.corpTaxPermille", "ECONOMY_CORP_TAX_PERMILLE", "integer", 100, 0, 1000,
+    "share of the member ISK that goes to the corporation"),
+  popCorpsRow("economy.upkeepIskPerMember", "ECONOMY_UPKEEP_ISK_PER_MEMBER", "integer", 5000, 0, 1000000000,
+    "ISK paid per member and corporation review"),
+  popCorpsRow("economy.hullIskCost", "ECONOMY_HULL_ISK_COST", "string",
+    "500000,1500000,10000000,50000000,180000000,1000000,25000000,900000000,2000000,120000000,1500000000,1000000",
+    undefined, undefined, "ISK the corporation pays for the replacement hull of a podded member per hull class "
+    + "(FRIGATE,DESTROYER,CRUISER,BATTLECRUISER,BATTLESHIP,MINING_FRIGATE,BARGE,ORCA,INDUSTRIAL,DST,FREIGHTER,"
+    + "EXPLORER)", "populationCorpsHullIsk"),
+  popCorpsRow("smallFaction.enabled", "SMALL_FACTION_ENABLED", "boolean", false, undefined, undefined,
+    "feature flag of the corporation as a small faction: the review refines ore, builds hulls, sells the surplus, "
+    + "a podded member gets a hull from the corporation stock and the corporation follows a GROW/REARM/STOCKPILE "
+    + "goal (needs population.corps.economy.enabled, W369), off = the balance and the transitions bit for bit"),
+  popCorpsRow("smallFaction.refineYieldPermille", "SMALL_FACTION_REFINE_YIELD_PERMILLE", "integer", 700, 0, 1000,
+    "minerals per 1000 ore units refined in a review; 0 = no refining"),
+  popCorpsRow("smallFaction.buildsPerReview", "SMALL_FACTION_BUILDS_PER_REVIEW", "integer", 2, 0, 100,
+    "most hulls built from minerals in one corporation review"),
+  popCorpsRow("smallFaction.hullMineralCost", "SMALL_FACTION_HULL_MINERAL_COST", "string",
+    "25000,75000,500000,2500000,9000000,50000,1250000,45000000,100000,6000000,75000000,50000", undefined, undefined,
+    "minerals per built hull per hull class (FRIGATE,DESTROYER,CRUISER,BATTLECRUISER,BATTLESHIP,MINING_FRIGATE,"
+    + "BARGE,ORCA,INDUSTRIAL,DST,FREIGHTER,EXPLORER); 0 = the class is not built", "populationCorpsHullIsk"),
+  popCorpsRow("smallFaction.oreSellIsk", "SMALL_FACTION_ORE_SELL_ISK", "string", "8,10,14", undefined, undefined,
+    "ISK per ore unit sold in highsec,lowsec,nullsec (STOCKPILE goal)", "populationCorpsEconBands"),
+  popCorpsRow("smallFaction.mineralSellIsk", "SMALL_FACTION_MINERAL_SELL_ISK", "integer", 10, 0, 1000000,
+    "ISK per mineral unit sold (GROW goal with a full hull stock, STOCKPILE goal)"),
+  popCorpsRow("smallFaction.marketTaxPermille", "SMALL_FACTION_MARKET_TAX_PERMILLE", "integer", 50, 0, 1000,
+    "share of every sale that is lost as market tax"),
+  popCorpsRow("smallFaction.rearmBelowPermille", "SMALL_FACTION_REARM_BELOW_PERMILLE", "integer", 100, 0, 100000,
+    "hulls in stock per 1000 members below which a GROW corporation switches to REARM"),
+  popCorpsRow("smallFaction.rearmDonePermille", "SMALL_FACTION_REARM_DONE_PERMILLE", "integer", 250, 0, 100000,
+    "hulls in stock per 1000 members at which REARM ends and the hull stock counts as full (below "
+    + "rearmBelowPermille = rearmBelowPermille, W370)"),
+  popCorpsRow("smallFaction.stockpileAboveIsk", "SMALL_FACTION_STOCKPILE_ABOVE_ISK", "integer", 500000000, 0,
+    9999999999, "ISK above which a GROW corporation with a full hull stock switches to STOCKPILE; below "
+    + "stockpileExitPermille of it STOCKPILE ends"),
+  popCorpsRow("smallFaction.growRecruitPermille", "SMALL_FACTION_GROW_RECRUIT_PERMILLE", "integer", 1500, 0, 5000,
+    "recruit quota of a GROW corporation per 1000 of the normal quota"),
+  popCorpsRow("smallFaction.combatClasses", "SMALL_FACTION_COMBAT_CLASSES", "string",
+    "FRIGATE,DESTROYER,CRUISER,BATTLECRUISER,BATTLESHIP", undefined, undefined,
+    "hull classes a REARM or WAR corporation builds first; empty in settings.json = no priority (the largest deficit of any class); an empty env value keeps the default",
+    "populationCorpsCombatClasses"),
+  popCorpsRow("smallFaction.warStockPermille", "SMALL_FACTION_WAR_STOCK_PERMILLE", "integer", 500, 0, 100000,
+    "combat hulls in stock per 1000 members of the class that a WAR corporation builds up to (below "
+    + "rearmDonePermille = rearmDonePermille, W371)"),
+  popCorpsRow("smallFaction.warUpkeepPermille", "SMALL_FACTION_WAR_UPKEEP_PERMILLE", "integer", 1500, 0, 10000,
+    "member upkeep of a corporation with the WAR goal per 1000 of the normal upkeep"),
+  popCorpsRow("smallFaction.stockpileExitPermille", "SMALL_FACTION_STOCKPILE_EXIT_PERMILLE", "integer", 500, 0, 1000,
+    "STOCKPILE ends when the corporation ISK falls below stockpileAboveIsk times this per 1000"),
+  popCorpsRow("observer.panelEnabled", "OBSERVER_PANEL_ENABLED", "boolean", false, undefined, undefined,
+    "observer panel population-corps with the top corporations and alliances (needs population.corps.enabled)"),
+  popCorpsRow("observer.topN", "OBSERVER_TOP_N", "integer", 20, 1, 200,
+    "corporations and alliances listed in the population-corps panel"),
+  popCorpsRow("observer.refreshMs", "OBSERVER_REFRESH_MS", "integer", 60000, 5000, 3600000,
+    "refresh period of the population-corps panel"),
+  popCorpsRow("newsFeedMax", "NEWS_FEED_MAX", "integer", 256, 16, 10000,
+    "corporation and alliance events kept in memory for the news (news.populationCorpsEnabled); the oldest drop "
+    + "when full"),
+  popCorpsRow("newsHullDeltaMin", "NEWS_HULL_DELTA_MIN", "integer", 20, 1, 100000,
+    "smallest change of a corporation hull stock between two reviews that makes a news event"),
+  popCorpsRow("identity.enabled", "IDENTITY_ENABLED", "boolean", false, undefined, undefined,
+    "large population corporations get an EveJS corporation and characters shown in Local (needs "
+    + "population.corps.enabled, modules.virtualCorps and population.registryWrite, W374), off = no EveJS identity"),
+  popCorpsRow("identity.minMembers", "IDENTITY_MIN_MEMBERS", "integer", 150, 2, 100000,
+    "fewest members of a corporation that gets an EveJS identity"),
+  popCorpsRow("identity.maxIdentities", "IDENTITY_MAX_IDENTITIES", "integer", 40, 1, 500,
+    "most active EveJS identities of population corporations"),
+  popCorpsRow("identity.characters", "IDENTITY_CHARACTERS", "integer", 5, 1, 10,
+    "EveJS characters of one identity (the CEO included)"),
+  popCorpsRow("identity.intervalMs", "IDENTITY_INTERVAL_MS", "integer", 60000, 1000, 86400000,
+    "least time between two new identities"),
+  popCorpsRow("identity.recheckMs", "IDENTITY_RECHECK_MS", "integer", 30000, 1000, 3600000,
+    "period of the identity check against virtual corporations"),
+  popCorpsRow("identity.maxOpsPerTick", "IDENTITY_MAX_OPS_PER_TICK", "integer", 4, 1, 64,
+    "identity changes per population pass"),
+  popCorpsRow("identity.retentionMs", "IDENTITY_RETENTION_MS", "integer", 604800000, 3600000, 31536000000,
+    "age after which released or refused identity rows are deleted"),
+  popCorpsRow("identity.fallbackFactionId", "IDENTITY_FALLBACK_FACTION_ID", "integer", 500001, 1, 2147483647,
+    "faction whose bloodlines are used when the home region has no race"),
+  popAlliancesRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "feature flag of the population alliances: founding, recruiting, treasury tax and NAP/WAR relations (needs "
+    + "population.corps.enabled and population.standings.enabled, W355), off = no alliance, the transitions bit for bit"),
+  popAlliancesRow("identity.enabled", "IDENTITY_ENABLED", "boolean", false, undefined, undefined,
+    "population alliances with a member corporation that has an EveJS identity get an EveJS alliance; member "
+    + "corporations with an identity join and leave it (needs population.corps.identity.enabled and "
+    + "population.alliances.enabled, W375), off = no EveJS alliance"),
+  popAlliancesRow("maxAlliances", "MAX_ALLIANCES", "integer", 20, 0, 200, "open alliances; 0 = no founding"),
+  popAlliancesRow("corpsPerAllianceMax", "CORPS_PER_ALLIANCE_MAX", "integer", 40, 2, 200,
+    "most member corporations of an alliance"),
+  popAlliancesRow("minCorps", "MIN_CORPS", "integer", 2, 1, 50,
+    "fewest member corporations; below it for dissolveAfterMs the alliance dissolves"),
+  popAlliancesRow("founderMinMembers", "FOUNDER_MIN_MEMBERS", "integer", 20, 1, 5000,
+    "fewest pilots of a founding corporation"),
+  popAlliancesRow("foundingIntervalMs", "FOUNDING_INTERVAL_MS", "integer", 3600000, 60000, 86400000,
+    "time between founding attempts"),
+  popAlliancesRow("foundScanPerPass", "FOUND_SCAN_PER_PASS", "integer", 64, 1, 5000,
+    "corporations checked per founding attempt"),
+  popAlliancesRow("reviewMs", "REVIEW_MS", "integer", 3600000, 60000, 86400000, "time between alliance reviews"),
+  popAlliancesRow("maxAlliancesPerPass", "MAX_ALLIANCES_PER_PASS", "integer", 2, 1, 64,
+    "alliance reviews per population pass"),
+  popAlliancesRow("scanPerReview", "SCAN_PER_REVIEW", "integer", 256, 1, 5000,
+    "corporations checked as recruits per review"),
+  popAlliancesRow("recruitsPerReview", "RECRUITS_PER_REVIEW", "integer", 2, 0, 40,
+    "corporations admitted per review"),
+  popAlliancesRow("leavePermille", "LEAVE_PERMILLE", "integer", 20, 0, 1000,
+    "chance of a member corporation leaving per review"),
+  popAlliancesRow("joinMaxDistance", "JOIN_MAX_DISTANCE", "integer", 40, 0, 200,
+    "largest standing profile distance of a recruit"),
+  popAlliancesRow("leaveMinDistance", "LEAVE_MIN_DISTANCE", "integer", 60, 0, 200,
+    "profile distance above which a member leaves (below joinMaxDistance = joinMaxDistance, W361)"),
+  popAlliancesRow("nearRegionHops", "NEAR_REGION_HOPS", "integer", 1, 0, 4,
+    "region hops around member homes that count as the alliance reach"),
+  popAlliancesRow("dissolveAfterMs", "DISSOLVE_AFTER_MS", "integer", 86400000, 60000, 2592000000,
+    "time below minCorps before the alliance dissolves"),
+  popAlliancesRow("retentionMs", "RETENTION_MS", "integer", 604800000, 3600000, 31536000000,
+    "time a dissolved alliance row is kept"),
+  popAlliancesRow("flushRowsPerSlice", "FLUSH_ROWS_PER_SLICE", "integer", 20, 1, 200,
+    "alliance rows per flush transaction (capped by persistence.maxRowsPerTransaction, W356)"),
+  popAlliancesRow("taxPermille", "TAX_PERMILLE", "integer", 100, 0, 1000,
+    "share of the ISK a member corporation earns per review that goes to the alliance treasury"),
+  popAlliancesRow("upkeepIskPerCorp", "UPKEEP_ISK_PER_CORP", "integer", 20000, 0, 1000000000,
+    "ISK the alliance pays per member corporation and review"),
+  popAlliancesRow("relationsMax", "RELATIONS_MAX", "integer", 6, 0, 32, "NAP plus WAR relations per alliance"),
+  popAlliancesRow("warsMax", "WARS_MAX", "integer", 2, 0, 16, "WAR relations per alliance"),
+  popAlliancesRow("relationDwellMs", "RELATION_DWELL_MS", "integer", 86400000, 0, 2592000000,
+    "time after a relation change before the next change of the same alliance"),
+  popAlliancesRow("relationChangesPerReview", "RELATION_CHANGES_PER_REVIEW", "integer", 1, 0, 8,
+    "relation changes per review"),
+  popAlliancesRow("napMaxDistance", "NAP_MAX_DISTANCE", "integer", 30, 0, 200,
+    "largest profile distance of a NAP"),
+  popAlliancesRow("napPermille", "NAP_PERMILLE", "integer", 100, 0, 1000,
+    "chance of a NAP forming or breaking when its conditions hold"),
+  popAlliancesRow("warMinDistance", "WAR_MIN_DISTANCE", "integer", 70, 0, 200,
+    "smallest profile distance of a WAR"),
+  popAlliancesRow("warPermille", "WAR_PERMILLE", "integer", 50, 0, 1000,
+    "chance of a WAR starting when its conditions hold"),
+  popAlliancesRow("warSizeRatioPermille", "WAR_SIZE_RATIO_PERMILLE", "integer", 3000, 1000, 100000,
+    "largest pilot ratio of the bigger to the smaller side of a WAR"),
+  popAlliancesRow("warMinMs", "WAR_MIN_MS", "integer", 21600000, 0, 2592000000, "shortest WAR"),
+  popAlliancesRow("warMaxMs", "WAR_MAX_MS", "integer", 259200000, 3600000, 31536000000,
+    "longest WAR; older wars end without dwell"),
+  popAlliancesRow("peacePermille", "PEACE_PERMILLE", "integer", 100, 0, 1000,
+    "chance of a WAR older than warMinMs ending per review"),
+  popAlliancesRow("maxNameAttempts", "MAX_NAME_ATTEMPTS", "integer", 8, 1, 32, "name tries of a new alliance"),
   popGroupsRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "feature flag of the pilot groups (needs population.enabled, W255), off = no group, the transitions bit for bit"),
   popGroupsRow("maxSize", "MAX_SIZE", "integer", 4, 2, 16, "most members of a group besides the leader"),
@@ -10243,10 +11388,12 @@ const SCHEMA = deepFreeze([
   },
   extractionRow("upwellTransferEnabled", "UPWELL_TRANSFER_ENABLED", "boolean", false, undefined, undefined,
     "the pulse moves the short of an Upwell station from the nearest own NPC station in "
-      + "maxDeliveryJumps (xfer:<src>:<dst>:<bucket>:out|in); readNeeds moves the Upwell needs to that donor"),
+      + "maxTransferJumps (xfer:<src>:<dst>:<bucket>:out|in); readNeeds moves the Upwell needs to that donor"),
   extractionRow("maxTransfersPerFaction", "MAX_TRANSFERS_PER_FACTION", "integer", 4, 0, 64,
     "donor -> recipient pairs of one faction per pulse (recipients rotate by bucket); 0 = no transfer "
       + "write (the substituted needs stay)"),
+  extractionRow("maxTransferJumps", "MAX_TRANSFER_JUMPS", "integer", 10, 0, 30,
+    "jumps from an Upwell station to its NPC donor of the transfer (maxDeliveryJumps stays the yield delivery range)"),
   extractionRow("maxTransferTypesPerPair", "MAX_TRANSFER_TYPES_PER_PAIR", "integer", 8, 1, 64,
     "types of one transfer pair (at most stations.maxDeltasPerChange), fuel types first"),
   nativeIncursionsRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
@@ -10408,6 +11555,34 @@ const SCHEMA = deepFreeze([
   officerSpawnsRow("maxPerDay", "MAX_PER_DAY", "integer", 6, 0, 200, "officers server wide in one UTC day, 0 = none"),
   officerSpawnsRow("spawnDistanceMeters", "SPAWN_DISTANCE_METERS", "integer", 30000, 5000, 100000,
     "spawn distance of the officer from the player's ship"),
+  siteReinfRow("enabled", "ENABLED",
+    "Feature flag (needs modules.world and persistence), off = no kill listener, no wave, no journal row"),
+  siteReinfRow("factionIds", "FACTION_IDS", "Pirate factions whose combat anomalies call reinforcements",
+    "factionIdList"),
+  siteReinfRow("secClasses", "SEC_CLASSES", "Security classes where waves may come", "siteReinfSecClassList"),
+  siteReinfRow("highsecMaxBand", "HIGHSEC_MAX_BAND", "Highest band in highsec, 0 = no wave in highsec"),
+  siteReinfRow("triggerKills", "TRIGGER_KILLS", "Rat kills of one pilot in one site before the first wave"),
+  siteReinfRow("band1MaxStanding", "BAND1_MAX_STANDING", "Standing at or below this value gives band 1"),
+  siteReinfRow("band2MaxStanding", "BAND2_MAX_STANDING", "Standing at or below this value gives band 2"),
+  siteReinfRow("band3MaxStanding", "BAND3_MAX_STANDING", "Standing at or below this value gives band 3"),
+  siteReinfRow("band1Permille", "BAND1_PERMILLE", "Wave chance per qualifying kill in band 1, permille"),
+  siteReinfRow("band2Permille", "BAND2_PERMILLE", "Wave chance per qualifying kill in band 2, permille"),
+  siteReinfRow("band3Permille", "BAND3_PERMILLE", "Wave chance per qualifying kill in band 3, permille"),
+  siteReinfRow("band1MinCount", "BAND1_MIN_COUNT", "Fewest rats of a band 1 wave"),
+  siteReinfRow("band1MaxCount", "BAND1_MAX_COUNT", "Most rats of a band 1 wave"),
+  siteReinfRow("band2MinCount", "BAND2_MIN_COUNT", "Fewest rats of a band 2 wave"),
+  siteReinfRow("band2MaxCount", "BAND2_MAX_COUNT", "Most rats of a band 2 wave"),
+  siteReinfRow("band3MinCount", "BAND3_MIN_COUNT", "Fewest rats of a band 3 wave"),
+  siteReinfRow("band3MaxCount", "BAND3_MAX_COUNT", "Most rats of a band 3 wave"),
+  siteReinfRow("band3Commander", "BAND3_COMMANDER", "A band 3 wave outside highsec leads with a commander"),
+  siteReinfRow("maxWavesPerSite", "MAX_WAVES_PER_SITE", "Waves of one pilot in one site"),
+  siteReinfRow("waveGapMs", "WAVE_GAP_MS", "Shortest time between two waves of one pilot in one site"),
+  siteReinfRow("maxPerSystemPerDay", "MAX_PER_SYSTEM_PER_DAY", "Waves of one system in one UTC day"),
+  siteReinfRow("maxPerDay", "MAX_PER_DAY", "Waves server wide in one UTC day"),
+  siteReinfRow("spawnDistanceMeters", "SPAWN_DISTANCE_METERS", "Spawn distance of the wave from the pilot's ship"),
+  siteReinfRow("lingerMs", "LINGER_MS", "A wave stays this long, then leaves when the pilot is gone from the system"),
+  siteReinfRow("sweepEveryMs", "SWEEP_EVERY_MS", "Timer of the wave sweep"),
+  siteReinfRow("memoryMax", "MEMORY_MAX", "Pilot and site pairs kept in memory"),
   bountyRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Feature flag (needs modules.world and modules.virtualCorps), off = no read, no timer, no gang"),
   bountyRow("passMs", "PASS_MS", "integer", 5000, 1000, 600000, "Timer of the pass"),
@@ -10609,6 +11784,23 @@ const SCHEMA = deepFreeze([
   bountyRow("registryMembers", "REGISTRY_MEMBERS", "boolean", false, undefined, undefined,
     "Gang membership for nemesis and revenge squads comes from the affiliation registry once the virtualCorps "
       + "import is done"),
+  bountyRow("leadEnabled", "LEAD_ENABLED", "boolean", false, undefined, undefined,
+    "A probe scan gives the scanning pilot a private lead: the current system of a nearby wanted target"),
+  bountyRow("leadScanJumps", "LEAD_SCAN_JUMPS", "integer", 2, 0, 3,
+    "Jumps from the scanned system within which a wanted target gives a lead"),
+  bountyRow("leadMaxPerScan", "LEAD_MAX_PER_SCAN", "integer", 3, 1, 10, "Leads from one probe scan"),
+  bountyRow("leadScanCooldownMs", "LEAD_SCAN_COOLDOWN_MS", "integer", 60000, 0, 600000,
+    "Pause between two lead scans of one pilot"),
+  bountyRow("leadTtlMs", "LEAD_TTL_MS", "integer", 900000, 60000, 3600000,
+    "Lifetime of a lead; it also ends when the target moves"),
+  bountyRow("leadMaxCharacters", "LEAD_MAX_CHARACTERS", "integer", 500, 1, 5000,
+    "Pilots with leads kept in memory; the oldest goes first"),
+  bountyRow("leadPostMaxRows", "LEAD_POST_MAX_ROWS", "integer", 10, 0, 50,
+    "Targets shown from the systems watched by listening posts"),
+  bountyRow("observerLayerEnabled", "OBSERVER_LAYER_ENABLED", "boolean", false, undefined, undefined,
+    "Observer galaxy layer layer-bounty: blurred wanted traces and fresh lead counts (needs observer.galaxyEnabled)"),
+  bountyRow("observerMaxSystems", "OBSERVER_MAX_SYSTEMS", "integer", 300, 1, 2000,
+    "Systems shown in the observer wanted layer; the rest is cut and counted in the note"),
   nemesisRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "The nemesis captains (needs bountyHunters.enabled, liveEnabled, revengeEnabled; W70)"),
   nemesisRow("createOn", "CREATE_ON", "string", "WIN_OR_SURVIVE", undefined, undefined,
@@ -10910,6 +12102,90 @@ const SCHEMA = deepFreeze([
     "operator kinds whose faction comes only from the registry", "npcHostilityKinds"),
   npcHostilityRow("trafficRelations", "TRAFFIC_RELATIONS", "string", "MEMBER", undefined, undefined,
     "registry relations (MEMBER, ALIGNED, NONE) that make a traffic ship a combatant", "npcHostilityRelations"),
+  rhythmRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "Daily rhythm of the world: EU/US/AU time zones, activity per hour and prime time (needs modules.world)"),
+  rhythmRow("baseCurvePermille", "BASE_CURVE_PERMILLE", "string",
+    "700,600,480,400,420,460,520,580,640,700,740,780,820,860,900,950,1000,1000,1000,1000,950,900,850,780",
+    undefined, undefined, "Activity permille per hour of the EU zone (24 values, hour 0..23 UTC)", "rhythmHourCurve"),
+  rhythmRow("zoneShiftHours", "ZONE_SHIFT_HOURS", "string", "EU:0,US:7,AU:15", undefined, undefined,
+    "Hours each zone runs behind the base curve (each zone once, 0..23)", "rhythmZoneShifts"),
+  rhythmRow("zoneWeightsPermille", "ZONE_WEIGHTS_PERMILLE", "string", "EU:500,US:350,AU:150", undefined, undefined,
+    "Share of each zone in the mix and in the hash pick of an entity zone (each zone once, sum > 0)",
+    "rhythmZoneWeights"),
+  rhythmRow("regionBiasPermille", "REGION_BIAS_PERMILLE", "integer", 400, 0, 1000,
+    "Weight of the region zone in the activity of a system (0 = global mix only)"),
+  rhythmRow("primeThresholdPermille", "PRIME_THRESHOLD_PERMILLE", "integer", 900, 0, 1000,
+    "Zone curve value from which an hour is prime time"),
+  rhythmRow("capsuleerZone", "CAPSULEER_ZONE", "string", "EU", undefined, undefined,
+    "Time zone of the capsuleer (EU, US or AU)", "rhythmZone"),
+  rhythmRow("factionZones", "FACTION_ZONES", "string", "", undefined, undefined,
+    "Fixed zones of factions as factionId:zone separated by commas (empty = hash pick)", "rhythmEntityZones"),
+  rhythmRow("memoMax", "MEMO_MAX", "integer", 50000, 1000, 1000000,
+    "Entity zone cache size; the cache is cleared when full"),
+  customsOfficesRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "LNE owners for the default customs offices: the system controller in nullsec, the SDE faction in lowsec "
+      + "(needs modules.world); off = InterBus everywhere, no wraps"),
+  customsOfficesRow("startDelayMs", "START_DELAY_MS", "integer", 60000, 0, 600000,
+    "Delay before the first owner snapshot"),
+  customsOfficesRow("refreshMs", "REFRESH_MS", "integer", 300000, 30000, 3600000, "Owner snapshot rebuild interval"),
+  customsOfficesRow("lowsecOwnSpace", "LOWSEC_OWN_SPACE", "boolean", true, undefined, undefined,
+    "Lowsec offices without a world row go to the SDE faction of the system"),
+  customsOfficesRow("ownerKinds", "OWNER_KINDS", "string", "empire,pirate,neutral", undefined, undefined,
+    "Faction kinds of the catalog that may own offices, comma separated", "customsOwnerKinds"),
+  customsOfficesRow("excludeFactionIds", "EXCLUDE_FACTION_IDS", "string", "500006", undefined, undefined,
+    "Factions that never own offices, comma separated", "factionIdListOrEmpty"),
+  customsOfficesRow("tax.empireRate", "TAX_EMPIRE_RATE", "number", 0.10, 0, 1, "Base tax for empire owners"),
+  customsOfficesRow("tax.pirateRate", "TAX_PIRATE_RATE", "number", 0.15, 0, 1, "Base tax for pirate owners"),
+  customsOfficesRow("tax.neutralRate", "TAX_NEUTRAL_RATE", "number", 0.12, 0, 1, "Base tax for other NPC owners"),
+  customsOfficesRow("tax.bandHigh", "TAX_BAND_HIGH", "number", -0.05, -1, 1, "Tax change at a standing above 5"),
+  customsOfficesRow("tax.bandGood", "TAX_BAND_GOOD", "number", -0.02, -1, 1, "Tax change at a standing above 0"),
+  customsOfficesRow("tax.bandNeutral", "TAX_BAND_NEUTRAL", "number", 0, -1, 1, "Tax change at a standing of 0"),
+  customsOfficesRow("tax.bandBad", "TAX_BAND_BAD", "number", 0.05, -1, 1, "Tax change at a standing from -5 to 0"),
+  customsOfficesRow("tax.bandHorrible", "TAX_BAND_HORRIBLE", "number", 0.10, -1, 1,
+    "Tax change at a standing below -5"),
+  customsOfficesRow("tax.minRate", "TAX_MIN_RATE", "number", 0, 0, 1, "Lowest tax"),
+  customsOfficesRow("tax.maxRate", "TAX_MAX_RATE", "number", 0.5, 0, 1,
+    "Highest tax (minRate above maxRate = both defaults)"),
+  customsOfficesRow("access.denyEnabled", "ACCESS_DENY_ENABLED", "boolean", false, undefined, undefined,
+    "Deny import and export below customsOffices.access.denyBelowStanding"),
+  customsOfficesRow("access.denyBelowStanding", "ACCESS_DENY_BELOW_STANDING", "number", -5, -10, 10,
+    "Standing below which access is denied (with customsOffices.access.denyEnabled)"),
+  customsOfficesRow("presentationRefreshMs", "PRESENTATION_REFRESH_MS", "integer", 30000, 5000, 600000,
+    "Interval of the pass that sets snapshot owners on office entities in loaded scenes with players"),
+  customsOfficesRow("maxScenesPerPass", "MAX_SCENES_PER_PASS", "integer", 64, 1, 1024,
+    "Scenes with players checked in one presentation pass"),
+  customsOfficesRow("capture.enabled", "CAPTURE_ENABLED", "boolean", false, undefined, undefined,
+    "Keep the old owner of customs offices for a while after the system controller changes"),
+  customsOfficesRow("capture.holdMs", "CAPTURE_HOLD_MS", "integer", 86400000, 0, 604800000,
+    "How long the old owner keeps the offices"),
+  customsOfficesRow("capture.claimMs", "CAPTURE_CLAIM_MS", "integer", 0, 0, 604800000,
+    "Delay before a new owner takes offices that had no LNE owner"),
+  customsOfficesRow("capture.maxWritesPerRebuild", "CAPTURE_MAX_WRITES_PER_REBUILD", "integer", 500, 1, 5000,
+    "Owner rows written per snapshot rebuild (capped by persistence.maxRowsPerTransaction, W352)"),
+  customsOfficesRow("contest.enabled", "CONTEST_ENABLED", "boolean", false, undefined, undefined,
+    "LNE customs offices reinforce when players shoot them"),
+  customsOfficesRow("contest.reinforceShield", "CONTEST_REINFORCE_SHIELD", "number", 0.25, 0.01, 0.99,
+    "Shield fraction that starts reinforcement"),
+  customsOfficesRow("contest.reinforceMinMs", "CONTEST_REINFORCE_MIN_MS", "integer", 86400000, 60000, 604800000,
+    "Shortest reinforcement"),
+  customsOfficesRow("contest.reinforceJitterMs", "CONTEST_REINFORCE_JITTER_MS", "integer", 86400000, 0, 604800000,
+    "Extra reinforcement time, fixed per office"),
+  customsOfficesRow("contest.repairMs", "CONTEST_REPAIR_MS", "integer", 900000, 60000, 86400000,
+    "Quiet time after which a vulnerable office repairs"),
+  customsOfficesRow("contest.flushMs", "CONTEST_FLUSH_MS", "integer", 5000, 1000, 60000,
+    "Office state write interval"),
+  customsOfficesRow("contest.maxTrackedOffices", "CONTEST_MAX_TRACKED_OFFICES", "integer", 2000, 10, 20000,
+    "Offices with a live contest state"),
+  customsOfficesRow("skyhook.blockOnLneOffice", "SKYHOOK_BLOCK_ON_LNE_OFFICE", "boolean", false, undefined, undefined,
+    "Players cannot deploy a skyhook on a planet while its LNE customs office stands"),
+  customsOfficesRow("income.enabled", "INCOME_ENABLED", "boolean", false, undefined, undefined,
+    "Tax paid at LNE customs offices goes to the owner faction treasury (needs treasury.enabled)"),
+  customsOfficesRow("income.share", "INCOME_SHARE", "number", 1, 0, 1, "Share of the paid tax credited to the faction"),
+  customsOfficesRow("income.flushMs", "INCOME_FLUSH_MS", "integer", 5000, 1000, 60000, "Tax credit write interval"),
+  customsOfficesRow("income.maxPerFlush", "INCOME_MAX_PER_FLUSH", "integer", 200, 1, 5000,
+    "Tax credits written per flush"),
+  customsOfficesRow("income.maxQueue", "INCOME_MAX_QUEUE", "integer", 2000, 10, 50000,
+    "Tax credits kept in memory before new ones are dropped"),
   capsuleFxRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "feature flag (needs modules.world), a capsule warps out of an NPC wreck near a player; effect only"),
   capsuleFxRow("civilianEnabled", "CIVILIAN_ENABLED", "boolean", false, undefined, undefined,
@@ -11456,6 +12732,15 @@ const SCHEMA = deepFreeze([
     "lowest system security where highsec hunters start (rounded to tenths like the client)"),
   fameRow("bountyHighsecMaxSecurity", "BOUNTY_HIGHSEC_MAX_SECURITY", "number", 1, 0.5, 1,
     "highest system security where highsec hunters start (rounded to tenths like the client)"),
+  fameRow("bountyMinHeatTier", "BOUNTY_MIN_HEAT_TIER", "string", "", undefined, undefined,
+    "lowest corpMemory heat tier of the player against the faction's corporations needed for a fame bounty"
+    + " (empty = no check | WARY | HOSTILE | VENDETTA; needs corpMemory.enabled, W380)", "fameBountyMinHeatTier"),
+  fameRow("bountyHullCapEnabled", "BOUNTY_HULL_CAP_ENABLED", "boolean", false, undefined, undefined,
+    "when true a fame hunter squad is cut to the hull class of the hunted player's ship (fame.bountyHullCaps)"),
+  fameRow("bountyHullCaps", "BOUNTY_HULL_CAPS", "string",
+    "frigate:2:destroyer,destroyer:2:cruiser,cruiser:3:battlecruiser,battlecruiser:4:battleship", undefined, undefined,
+    "player hull class:most escorts:biggest hunter hull, CSV; specialised hulls count as their size"
+    + " (interceptor = frigate, recon = cruiser), capitals and freighters are never cut", "fameBountyHullCaps"),
   crewsRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Feature flag, off = no crews service, no crews rows, Local as before"),
   crewsRow("refreshMs", "REFRESH_MS", "integer", 30000, 5000, 600000, "Period of the pass"),
@@ -11655,6 +12940,8 @@ const SCHEMA = deepFreeze([
     "characters of the first paragraph in the section News"),
   jobBoardRow("newsCacheTtlMs", "NEWS_CACHE_TTL_MS", "integer", 60000, 0, 600000,
     "cache of the News headline, shared by all players (0 = no cache)"),
+  jobBoardRow("unicodeText", "UNICODE_TEXT", "boolean", true, undefined, undefined,
+    "board text in Unicode; off folds to ASCII"),
   jobBoardRow("openAtLoginEnabled", "OPEN_AT_LOGIN_ENABLED", "boolean", true, undefined, undefined,
     "D-j5 one OnLneBoardOpen per new login of a character with `!board auto on` (opt-in per character)"),
   jobBoardRow("loginOpenDelayMs", "LOGIN_OPEN_DELAY_MS", "integer", 3000, 0, 30000,
@@ -11704,8 +12991,9 @@ const SCHEMA = deepFreeze([
     "Characters allowed to use the panel, CSV of at most 32 IDs; empty = nobody", "characterIdList"),
   modSettingsRow("mods", "MODS", "string",
     "livingNewEden,shipWing,EveJS-AdvancedUtilityDrones-1.0.3,hotPathPerf,scenePerfFix,npcKillsGiveSp,"
-      + "moonOreAnomalies,soloProgressionBalance,autopilotJumpZero,droneClassBalance,blueprintDrops,marketAllRegions,"
-      + "dailyGoalsPersist,industryOrphanCleanup,skyhookOrphanFix,customTypes,planetaryDrill,missionStructureRestore",
+      + "moonOreAnomalies,soloProgressionBalance,smbForEveryShip,autopilotJumpZero,droneClassBalance,blueprintDrops,"
+      + "marketAllRegions,dailyGoalsPersist,industryOrphanCleanup,skyhookOrphanFix,customTypes,planetaryDrill,"
+      + "missionStructureRestore",
     undefined, undefined, "Mod folders the panel serves (a folder without a provider is listed read only)",
     "modSettingsModList"),
   modSettingsRow("linkTtlMs", "LINK_TTL_MS", "integer", 600000, 60000, 3600000,
@@ -11731,6 +13019,14 @@ const SCHEMA = deepFreeze([
     "Radius around a coordinate bookmark in which the nearest universe site is materialized"),
   bookmarkSiteWarpRow("logIntervalMs", "LOG_INTERVAL_MS", "integer", 60000, 1000, 3600000,
     "At most one bookmarkSiteWarp: log line per period"),
+  dscanNamesRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "Wraps of scanMgrService Handle_ConeScan and configService Handle_GetMultiLocationsEx; off at start = no wrap"),
+  dscanNamesRow("cacheTtlMs", "CACHE_TTL_MS", "integer", 15000, 1000, 120000,
+    "How long the names of one d-scan answer location lookups of that session"),
+  dscanNamesRow("maxNamesPerScan", "MAX_NAMES_PER_SCAN", "integer", 512, 1, 5000,
+    "Most traffic ship names kept from one d-scan"),
+  dscanNamesRow("logIntervalMs", "LOG_INTERVAL_MS", "integer", 60000, 1000, 3600000,
+    "At most one dscanNames: log line per period"),
   frontJobsRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Feature flag, off = no kill listener, no timer, no front job rows"),
   frontJobsRow("passIntervalMs", "PASS_INTERVAL_MS", "integer", 60000, 5000, 3600000, "Period of the pass"),
@@ -11933,6 +13229,14 @@ const SCHEMA = deepFreeze([
     "slack around [created_at, settled_at] of a battle for its related kills"),
   killboardRow("relatedScanRows", "RELATED_SCAN_ROWS", "integer", 200, 10, 2000,
     "battles of the system scanned (newest first) for the battles of one kill"),
+  killboardRow("ganksEnabled", "GANKS_ENABLED", "boolean", false, undefined, undefined,
+    "Project high-sec ganks to the killboard (needs killboard.enabled and highsecLife.gank.v2Enabled)"),
+  killboardRow("maxGankRowsPerPass", "MAX_GANK_ROWS_PER_PASS", "integer", 200, 1, 2000, "Gank rows read per pass"),
+  killboardRow("gankOverlapMs", "GANK_OVERLAP_MS", "integer", 900000, 0, 86400000,
+    "Re-read window for late gank rows (live ganks settle after their time)"),
+  killboardRow("gankRetentionMs", "GANK_RETENTION_MS", "integer", 7776000000, 86400000, 31536000000,
+    "Keep killboard gank rows this long"),
+  killboardRow("gankPruneMaxRows", "GANK_PRUNE_MAX_ROWS", "integer", 64, 1, 1000, "Old gank rows removed per pass"),
   devIndicesRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Feature flag, off = disabled_by_config: no timer, no read, no write (the migration makes the tables)"),
   devIndicesRow("secClassesCsv", "SEC_CLASSES_CSV", "string", "highsec,lowsec,nullsec", undefined, undefined,
@@ -12129,6 +13433,8 @@ const SCHEMA = deepFreeze([
   noticesRow("kindHarvestRaid", "KIND_HARVEST_RAID", "boolean", true, undefined, undefined,
     "harvest raid: the raid warning and end lines to the owner corporation (false = the raid module does "
       + "not start, W158)"),
+  noticesRow("kindGank", "KIND_GANK", "boolean", false, undefined, undefined,
+    "Mail to a player hit by a live gank (needs highsecLife.gank.liveTargetPlayers)"),
   { ...noticesRow("priorityKinds", "PRIORITY_KINDS", "string", "BATTLE_ETA,HARVEST_RAID_WARNED", undefined, undefined,
     "kinds of the priority path: a character with such a waiting line is due "
       + "after priorityMinIntervalMs (none = off); + the raid warning"), check: "noticePriorityKinds" },
@@ -12240,6 +13546,23 @@ const SCHEMA = deepFreeze([
     "Character id of the mail sender (0 = the vendor welcome sender)"),
   newsRow("command.enabled", "COMMAND_ENABLED", "boolean", true, undefined, undefined,
     "The!news /!news off /!news on chat command (works without news.mail.enabled)"),
+  newsRow("ganksEnabled", "GANKS_ENABLED", "boolean", false, undefined, undefined,
+    "Gank facts in the news (needs highsecLife.gank.v2Enabled)"),
+  newsRow("maxGankRowsPerPass", "MAX_GANK_ROWS_PER_PASS", "integer", 200, 1, 2000, "Gank rows read per pass"),
+  newsRow("gankLookbackMs", "GANK_LOOKBACK_MS", "integer", 3600000, 600000, 86400000,
+    "Window for freighter gank facts"),
+  newsRow("gankFreighterMinIsk", "GANK_FREIGHTER_MIN_ISK", "integer", 500000000, 0, 100000000000,
+    "Freighter value for a news fact"),
+  newsRow("gankPeriodsBack", "GANK_PERIODS_BACK", "integer", 2, 1, 7,
+    "Closed news cycles checked for a gank summary"),
+  newsRow("gankSettleLagMs", "GANK_SETTLE_LAG_MS", "integer", 1800000, 0, 86400000,
+    "Wait after the cycle end before the gank summary"),
+  newsRow("gankScanLimit", "GANK_SCAN_LIMIT", "integer", 5000, 100, 50000, "Gank rows read for one cycle summary"),
+  newsRow("populationCorpsEnabled", "POPULATION_CORPS_ENABLED", "boolean", false, undefined, undefined,
+    "News about population corporations and alliances: founding, dissolving, wars, peace, claims and hull stock "
+    + "changes (needs population.corps.enabled, W372)"),
+  newsRow("maxPopulationCorpsEventsPerPass", "MAX_POPULATION_CORPS_EVENTS_PER_PASS", "integer", 50, 1, 1000,
+    "Population corporation events read per news pass (<= persistence.maxRowsPerTransaction - 1)"),
   {
     key: "testing.timeScale", type: "number", default: NO_TIME_SCALE, min: 1, max: 100, outOfRange: "reject",
     env: `${ENV_PREFIX}TEST_TIME_SCALE`, origin: "real time; tests only",
@@ -12767,6 +14090,10 @@ const SCHEMA = deepFreeze([
     env: `${ENV_PREFIX}TRIGBRIDGE_LIST_MAX`,
     origin: "Ceiling of the listStructures scan at install and repair",
   },
+  {
+    key: "i18n.language", type: "string", default: "auto", env: `${ENV_PREFIX}LANGUAGE`, check: "i18nLanguage",
+    origin: "Language of chat replies; auto = the client language, else one of the catalog languages",
+  },
 ]);
 
 const SCHEMA_BY_ENV = new Map(SCHEMA.map((row) => [row.env, row]));
@@ -12880,9 +14207,21 @@ const CHECKS = Object.freeze({
     expected: `one of ${CHATTER_AI_LANGUAGES.join(", ")}`,
     test: (value) => CHATTER_AI_LANGUAGES.includes(value),
   }),
+  fameBountyMinHeatTier: Object.freeze({
+    expected: `empty or one of ${FAME_BOUNTY_MIN_HEAT_TIERS.filter((t) => t !== "").join(", ")}`,
+    test: (value) => FAME_BOUNTY_MIN_HEAT_TIERS.includes(value),
+  }),
+  fameBountyHullCaps: Object.freeze({
+    expected: "CSV of class:escorts:maxHull with classes frigate..battleship, escorts 0-10, no duplicate class",
+    test: (value) => parseFameHullCaps(value).ok,
+  }),
   chatterAiProfanity: Object.freeze({
     expected: `one of ${CHATTER_AI_PROFANITY_LEVELS.join(", ")}`,
     test: (value) => CHATTER_AI_PROFANITY_LEVELS.includes(value),
+  }),
+  i18nLanguage: Object.freeze({
+    expected: `auto or one of ${I18N_LANGUAGES.join(", ")}`,
+    test: (value) => value === "auto" || I18N_LANGUAGES.includes(value),
   }),
   newsLanguage: Object.freeze({
     expected: `empty or one of ${NEWS_LANGUAGES.join(", ")}`,
@@ -12954,6 +14293,32 @@ const CHECKS = Object.freeze({
     test: (value) => {
       const parts = value.split(",").map((p) => p.trim());
       return parts.length > 0 && parts.length <= 8 && parts.every((p) => /^\d+$/.test(p) && Number(p) > 0)
+        && new Set(parts).size === parts.length;
+    },
+  }),
+  realFitMetaPermille: Object.freeze({
+    expected: "metaGroup:permille pairs separated by commas, distinct groups, permille 0..1000",
+    test: (value) => require("./lib/realFits/loot").parseMetaPermille(value) !== null,
+  }),
+  realFitHullGroups: Object.freeze({
+    expected: "empty or a comma list of distinct fleet hull groups (frigate, tackle, ewar, destroyer, cruiser, "
+      + "logistics, battlecruiser, battleship)",
+    test: (value) => {
+      const groups = require("./lib/realFits/doctrine").parseHullGroups(value);
+      const known = require("./lib/fleets/schema").HULL_GROUPS_V1;
+      return groups !== null && groups.every((g) => known.includes(g));
+    },
+  }),
+  realFitDpsBySize: Object.freeze({
+    expected: "three non-negative integers small,medium,large (0 = no limit)",
+    test: (value) => require("./lib/realFits/doctrine").parseDpsBySize(value) !== null,
+  }),
+  realFitFactionList: Object.freeze({
+    expected: "a comma list of factions of the real fit doctrines (500010, 500011, 500012, 500019, 500020)",
+    test: (value) => {
+      const known = require("./lib/realFits/data/doctrines").FACTIONS;
+      const parts = value.split(",").map((p) => p.trim());
+      return parts.length > 0 && parts.every((p) => Object.prototype.hasOwnProperty.call(known, p))
         && new Set(parts).size === parts.length;
     },
   }),
@@ -13234,6 +14599,35 @@ const CHECKS = Object.freeze({
     expected: "4 integers 0..1000 separated by commas with a sum > 0",
     test: (value) => parsePopulationPermille(value, 4) !== null,
   }),
+  populationCorpsTierPermille: Object.freeze({
+    expected: "4 integers 0..1000 separated by commas (small,medium,large,mega), sum > 0",
+    test: (value) => parsePopulationCorpsTierPermille(value) !== null,
+  }),
+  populationCorpsTierMax: Object.freeze({
+    expected: "4 strictly ascending integers 1..5000 separated by commas",
+    test: (value) => parsePopulationCorpsTierMax(value) !== null,
+  }),
+  populationCorpsEconBands: Object.freeze({
+    expected: "3 integers 0..1000000000 separated by commas (highsec,lowsec,nullsec)",
+    test: (value) => parsePopulationCorpsEconBands(value) !== null,
+  }),
+  populationCorpsHullIsk: Object.freeze({
+    expected: "12 integers 0..9999999999 separated by commas (one per hull class)",
+    test: (value) => parsePopulationCorpsHullIsk(value) !== null,
+  }),
+  populationCorpsCombatClasses: Object.freeze({
+    expected: "empty or comma separated unique hull class names (FRIGATE,DESTROYER,CRUISER,BATTLECRUISER,BATTLESHIP,"
+      + "MINING_FRIGATE,BARGE,ORCA,INDUSTRIAL,DST,FREIGHTER,EXPLORER)",
+    test: (value) => parsePopulationCorpsCombatClasses(value) !== null,
+  }),
+  populationCorpsHomeSecClasses: Object.freeze({
+    expected: "comma separated unique names from highsec,lowsec,nullsec",
+    test: (value) => parsePopulationCorpsHomeSecClasses(value) !== null,
+  }),
+  populationCorpsDeployArchetypes: Object.freeze({
+    expected: "comma separated unique names from TRADER,MINER,RATTER,EXPLORER,COMMUTER",
+    test: (value) => parsePopulationCorpsDeployArchetypes(value) !== null,
+  }),
   nativeIncursionsClaimStates: Object.freeze({
     expected: "distinct claim states of RECON,CONTESTED,INVASION separated by commas",
     test: (value) => parseNativeIncursionClaimStates(value) !== null,
@@ -13289,6 +14683,14 @@ const CHECKS = Object.freeze({
   highsecLifeGankSystemIds: Object.freeze({
     expected: "1..16 distinct positive system ids separated by commas",
     test: (value) => parseHighsecGankSystemIds(value) !== null,
+  }),
+  highsecLifeGankPlayerGroupIds: Object.freeze({
+    expected: "positive ship group ids separated by commas",
+    test: (value) => parseHighsecGankPlayerGroupIds(value) !== null,
+  }),
+  highsecLifeGankerOwnerMode: Object.freeze({
+    expected: HIGHSEC_GANKER_OWNER_MODES.join(" or "),
+    test: (value) => HIGHSEC_GANKER_OWNER_MODES.includes(value),
   }),
   ambientRatsScope: Object.freeze({
     expected: `one of ${AMBIENT_SCOPES.join("|")}`,
@@ -13486,6 +14888,42 @@ const CHECKS = Object.freeze({
         && new Set(parts).size === parts.length;
     },
   }),
+  siteReinfSecClassList: Object.freeze({
+    expected: "a comma list of distinct highsec|lowsec|nullsec",
+    test: (value) => {
+      const parts = value.split(",").map((p) => p.trim());
+      return parts.length > 0 && parts.every((p) => SITE_REINF_SCHEMA.SEC_CLASSES.includes(p))
+        && new Set(parts).size === parts.length;
+    },
+  }),
+  civilDockingPolicy: Object.freeze({
+    expected: "public, alliance, corp, owner or none",
+    test: (value) => ["public", "alliance", "corp", "owner", "none"].includes(value),
+  }),
+  civilSystemIdList: Object.freeze({
+    expected: `empty or up to ${CIVIL_MAX_EXCLUDED_SYSTEMS} distinct positive system ids separated by commas`,
+    test: (value) => {
+      if (value.trim() === "") return true;
+      const parts = value.split(",").map((p) => p.trim());
+      return parts.length <= CIVIL_MAX_EXCLUDED_SYSTEMS && new Set(parts).size === parts.length
+        && parts.every((p) => /^[1-9][0-9]{0,15}$/.test(p) && Number.isSafeInteger(Number(p)));
+    },
+  }),
+  customsOwnerKinds: Object.freeze({
+    expected: `a comma list of distinct faction kinds (${CUSTOMS_OWNER_KINDS.join("|")})`,
+    test: (value) => {
+      const parts = value.split(",").map((p) => p.trim());
+      return parts.length > 0 && parts.every((p) => CUSTOMS_OWNER_KINDS.includes(p))
+        && new Set(parts).size === parts.length;
+    },
+  }),
+  civilBandList: Object.freeze({
+    expected: "a comma list of highsec|lowsec",
+    test: (value) => {
+      const parts = value.split(",").map((p) => p.trim());
+      return parts.length > 0 && parts.every((p) => p === "highsec" || p === "lowsec");
+    },
+  }),
   secClassList: Object.freeze({
     expected: "a comma list of highsec|lowsec|nullsec|wormhole|other",
     test: (value) => {
@@ -13535,6 +14973,30 @@ const CHECKS = Object.freeze({
     expected: "distinct registry relations MEMBER, ALIGNED or NONE separated by commas",
     test: (value) => require("./lib/npcHostility/schema").parseRelations(value).ok,
   }),
+  rhythmHourCurve: Object.freeze({
+    expected: "24 integers 0..1000 separated by commas (permille per UTC hour 0..23)",
+    test: (value) => require("./lib/rhythm/curve").parseBaseCurve(value) !== null,
+  }),
+  rhythmZoneShifts: Object.freeze({
+    expected: "EU:<h>,US:<h>,AU:<h> with each zone once and hours 0..23",
+    test: (value) => require("./lib/rhythm/zones").parseZoneMap(value, 0, 23) !== null,
+  }),
+  rhythmZoneWeights: Object.freeze({
+    expected: "EU:<w>,US:<w>,AU:<w> with each zone once, weights 0..1000 and sum > 0",
+    test: (value) => {
+      const zones = require("./lib/rhythm/zones");
+      const parsed = zones.parseZoneMap(value, 0, 1000);
+      return parsed !== null && zones.weightSum(parsed) > 0;
+    },
+  }),
+  rhythmZone: Object.freeze({
+    expected: "EU, US or AU",
+    test: (value) => require("./lib/rhythm/zones").isZone(value),
+  }),
+  rhythmEntityZones: Object.freeze({
+    expected: "empty or distinct id:zone pairs (zone EU, US or AU) separated by commas",
+    test: (value) => require("./lib/rhythm/zones").parseEntityZones(value) !== null,
+  }),
   npcHostilityResponderPriority: Object.freeze({
     expected: "attackerFirst or playerFirst",
     test: (value) => value === "attackerFirst" || value === "playerFirst",
@@ -13550,6 +15012,10 @@ const CHECKS = Object.freeze({
   corpMemoryDockTier: Object.freeze({
     expected: "WARY, HOSTILE or VENDETTA",
     test: (value) => value === "WARY" || value === "HOSTILE" || value === "VENDETTA",
+  }),
+  corpMemoryFavorTier: Object.freeze({
+    expected: "GRATEFUL, TRUSTED or HONORED",
+    test: (value) => value === "GRATEFUL" || value === "TRUSTED" || value === "HONORED",
   }),
   corpMemoryOperatorKinds: Object.freeze({
     expected: "empty or operator kinds (a letter, then up to 31 letters, digits or dashes) separated by commas",
@@ -13908,8 +15374,9 @@ function resolveConfig(input) {
     && wbSettle.clash.enabled === true ? WORLD_BOSS_BATTLE_ROWS_BOUND : 0;
   const maxSettlementRows = config.persistence.maxRowsPerTransaction - bc.settleRowsReserve - crewsSettleRows
     - attackLossSettleRows - warPairSettleRows - worldBossSettleRows;
+  const ledgerSettleRows = fleetLedgerRowsPerChange(config);
   const smallestFullSettlement = SETTLE_ROWS_PER_BATTLE
-    + BATTLE_SIDES * (SETTLE_ROWS_PER_FLEET + config.fleets.maxCompositionEntries);
+    + BATTLE_SIDES * (SETTLE_ROWS_PER_FLEET + config.fleets.maxCompositionEntries + ledgerSettleRows);
   if (maxSettlementRows < 1) {
     errors.push(`battle.settleRowsReserve=${bc.settleRowsReserve} leaves no settlement rows below `
       + `persistence.maxRowsPerTransaction=${config.persistence.maxRowsPerTransaction}`);
@@ -13918,7 +15385,8 @@ function resolveConfig(input) {
       + `maxRowsPerTransaction - battle.settleRowsReserve${crewsSettleRows > 0 ? " - crews.maxSettleRows" : ""}`
       + `${attackLossSettleRows > 0 ? " - strategy.attackLossSettleRows" : ""}`
       + `${warPairSettleRows > 0 ? " - war pairs" : ""}`
-      + `${worldBossSettleRows > 0 ? " - worldBosses battle rows" : ""}) - `
+      + `${worldBossSettleRows > 0 ? " - worldBosses battle rows" : ""})`
+      + `${ledgerSettleRows > 0 ? ` with ${ledgerSettleRows} loss ledger rows per fleet` : ""} - `
       + "1 vs 1 fleets with full compositions are refused at creation (BATTLE_TOO_LARGE_TO_SETTLE)");
   }
 
@@ -14374,12 +15842,57 @@ function resolveConfig(input) {
     warnings.push(`strategy.mobilizeFallbackJumps=${st.mobilizeFallbackJumps} above graph.routeMaxJumps=`
       + `${config.graph.routeMaxJumps} - mobilization further than the route range, LAUNCH refuses TOO_FAR`);
   }
+  if (st.garrisonFarFallbackEnabled === true && st.mobilizeFallbackJumps <= st.maxAssemblyJumps) {
+    warnings.push(`strategy.garrisonFarFallbackEnabled with strategy.mobilizeFallbackJumps=${st.mobilizeFallbackJumps}`
+      + ` <= strategy.maxAssemblyJumps=${st.maxAssemblyJumps} - no effect`);
+  }
   if (st.maxFleetsPerOperation > config.fleets.maxFleetsPerOperation) {
     warnings.push(`strategy.maxFleetsPerOperation=${st.maxFleetsPerOperation} above fleets.maxFleetsPerOperation=`
       + `${config.fleets.maxFleetsPerOperation} - a larger operation is refused (TOO_MANY_FLEETS)`);
   }
   if (st.maxCapturedSystemsPerFaction > st.maxTerritoryRead) {
     warnings.push(`strategy.maxCapturedSystemsPerFaction=${st.maxCapturedSystemsPerFaction} above strategy.maxTerritoryRead=${st.maxTerritoryRead} - limit works like maxTerritoryRead`);
+  }
+  if (st.empireBelt.releaseEnabled === true && st.empireBelt.enabled !== true) {
+    warnings.push("strategy.empireBelt.releaseEnabled with strategy.empireBelt.enabled=false - no release outside "
+      + "the belt (the key has no effect)");
+  }
+  const alf = st.allianceFactions;
+  if (alf && alf.enabled === true) {
+    const popCfg = config.population || {};
+    const pallyOn = Boolean(popCfg.alliances && popCfg.alliances.enabled === true);
+    const treasuryOn = Boolean(config.treasury && config.treasury.enabled === true);
+    if (!pallyOn || config.modules.strategy.enabled !== true || !treasuryOn) {
+      warnings.push("strategy.allianceFactions.enabled without population.alliances.enabled, modules.strategy or "
+        + "treasury.enabled - alliance factions stay frozen (W376)");
+    }
+    if (Number.isSafeInteger(popCfg.size) && alf.minPilots > popCfg.size) {
+      warnings.push(`strategy.allianceFactions.minPilots=${alf.minPilots} above population.size=${popCfg.size}`
+        + " - no alliance can reach the threshold (W377)");
+    }
+    const smallFactionOn = Boolean(popCfg.corps && popCfg.corps.smallFaction
+      && popCfg.corps.smallFaction.enabled === true);
+    if (alf.hullLevyPermille > 0 && !smallFactionOn) {
+      warnings.push("strategy.allianceFactions.enabled with hullLevyPermille above 0 and "
+        + "population.corps.smallFaction.enabled off - hull levy has no corporation hulls (W378)");
+    }
+    if (alf.mineralLevyPermille > 0 && !smallFactionOn) {
+      warnings.push("strategy.allianceFactions.enabled with mineralLevyPermille above 0 and "
+        + "population.corps.smallFaction.enabled off - mineral levy has no source: small faction economy is off (W381)");
+    }
+    if (!(popCfg.alliances && popCfg.alliances.identity && popCfg.alliances.identity.enabled === true)) {
+      warnings.push("strategy.allianceFactions.enabled with population.alliances.identity.enabled off - alliance "
+        + "factions fight LIVE without an EveJS owner and project no sovereignty (W379)");
+    }
+  }
+  const osp = st.ownSpacePatrol;
+  if (osp.highsecPermille + osp.lowsecPermille > 1000) {
+    warnings.push(`strategy.ownSpacePatrol.highsecPermille=${osp.highsecPermille} + lowsecPermille=`
+      + `${osp.lowsecPermille} above 1000 - lowsec gets ${1000 - osp.highsecPermille}`);
+  }
+  if (osp.enabled === true && (st.patrolEnabled !== true || st.patrolRoleSortieEnabled !== true)) {
+    warnings.push(`strategy.ownSpacePatrol.enabled with strategy.patrolEnabled=${st.patrolEnabled}, `
+      + `patrolRoleSortieEnabled=${st.patrolRoleSortieEnabled} - no own-space patrols (the key has no effect)`);
   }
   if (st.maxRaidTargets > st.maxRaidScanSystems) {
     warnings.push(`strategy.maxRaidTargets=${st.maxRaidTargets} above strategy.maxRaidScanSystems=`
@@ -14563,6 +16076,39 @@ function resolveConfig(input) {
   if (uc.deficitReliefEnabled === true && uc.enabled !== true) {
     warnings.push("upkeep.deficitReliefEnabled without upkeep.enabled - no effect");
   }
+  const civ = config.civilStructures;
+  if (civ.enabled === true && (config.modules.strategy.enabled !== true || config.stations.enabled !== true)) {
+    warnings.push("civilStructures.enabled without modules.strategy or stations.enabled - the civil service does "
+      + "not start");
+  }
+  const civilBands = String(civ.empire.bands).split(",").map((x) => x.trim());
+  const civilTarget = (civilBands.includes("highsec") ? civ.empire.highsecPerFaction : 0)
+    + (civilBands.includes("lowsec") ? civ.empire.lowsecPerFaction : 0);
+  const civilPirateTarget = civ.pirate.enabled === true ? civ.pirate.perFaction * CIVIL_PIRATE_COUNT : 0;
+  if (civ.enabled === true && civilTarget * CIVIL_EMPIRE_COUNT + civilPirateTarget > civ.maxTotal) {
+    warnings.push(`civilStructures targets ${civilTarget} x ${CIVIL_EMPIRE_COUNT} empires`
+      + (civilPirateTarget > 0 ? ` + ${civ.pirate.perFaction} x ${CIVIL_PIRATE_COUNT} pirates` : "")
+      + ` above civilStructures.maxTotal=${civ.maxTotal} - the last factions stop at TOTAL_CAP`);
+  }
+  if (civ.pirate.enabled === true && civ.enabled !== true) {
+    warnings.push("civilStructures.pirate.enabled without civilStructures.enabled - no effect");
+  }
+  if (civ.pirate.enabled === true && civ.enabled === true && config.modules.world.enabled !== true) {
+    warnings.push("civilStructures.pirate.enabled without modules.world - the pirates do not build");
+  }
+  if (civ.projection.enabled === true && civ.enabled !== true) {
+    warnings.push("civilStructures.projection.enabled without civilStructures.enabled - no effect");
+  }
+  if (civ.projection.enabled === true
+    && civ.projection.maxProjected + config.structures.maxProjected > CIVIL_PROJECTION_TICK_WARN_TOTAL) {
+    warnings.push(`civilStructures.projection.maxProjected=${civ.projection.maxProjected} + structures.maxProjected=`
+      + `${config.structures.maxProjected} above ${CIVIL_PROJECTION_TICK_WARN_TOTAL} - the vendor structure tick grows `
+      + "linearly; measure first");
+  }
+  if (civ.pirate.enabled === true && civ.pirate.maxHomeSystems > config.world.maxBatchReadIds) {
+    warnings.push(`civilStructures.pirate.maxHomeSystems=${civ.pirate.maxHomeSystems} above world.maxBatchReadIds=`
+      + `${config.world.maxBatchReadIds} - the world read is refused (BATCH_TOO_LARGE) and the pirates do not build`);
+  }
   if (uc.deficitReliefEnabled === true && uc.homeSpaceIncomeEnabled !== true
     && String(uc.shipCapKinds).split(",").map((x) => x.trim()).includes("empire")) {
     warnings.push("upkeep.deficitReliefEnabled without upkeep.homeSpaceIncomeEnabled - the deficit relief skips kind "
@@ -14578,6 +16124,29 @@ function resolveConfig(input) {
   }
   if (cfx.enabled === true && !isModuleEnabled(config, "world")) {
     warnings.push("capsuleFx.enabled without modules.world - no capsules");
+  }
+  const cof = config.customsOffices;
+  if (cof.tax.minRate > cof.tax.maxRate) {
+    warnings.push(`customsOffices.tax.minRate=${cof.tax.minRate} above maxRate=${cof.tax.maxRate} - both defaults `
+      + "used");
+  }
+  if (cof.enabled === true && !isModuleEnabled(config, "world")) {
+    warnings.push("customsOffices.enabled without modules.world - offices stay InterBus");
+  }
+  if (cof.capture.enabled === true && cof.capture.claimMs > cof.capture.holdMs) {
+    warnings.push(`customsOffices.capture.claimMs=${cof.capture.claimMs} above holdMs=${cof.capture.holdMs} - `
+      + "offices without an owner wait longer than a lost owner keeps them");
+  }
+  if (cof.enabled === true && cof.capture.enabled === true
+    && cof.capture.maxWritesPerRebuild > config.persistence.maxRowsPerTransaction) {
+    warnings.push(`customsOffices.capture.maxWritesPerRebuild=${cof.capture.maxWritesPerRebuild} above `
+      + `persistence.maxRowsPerTransaction=${config.persistence.maxRowsPerTransaction} - capped to the transaction `
+      + "limit (W352)");
+  }
+  if (cof.enabled === true && cof.income.enabled === true
+    && (config.treasury.enabled !== true || !isModuleEnabled(config, "strategy"))) {
+    warnings.push("customsOffices.income.enabled without treasury.enabled (or modules.strategy) - the tax is not "
+      + "credited to faction treasuries");
   }
   if (config.ambientRats.highsecNavy === true && config.ambientRats.enabled !== true) {
     warnings.push("ambientRats.highsecNavy without ambientRats.enabled - no navy groups");
@@ -14622,6 +16191,14 @@ function resolveConfig(input) {
       + `starts: one strategy review may write ${reviewRows} rows > persistence.maxRowsPerTransaction=`
       + `${config.persistence.maxRowsPerTransaction} - lower production.maxJobsPerReview / `
       + "production.maxIndustryJobsPerReview or raise the limit (W204)");
+  }
+  const reviewLedgerExtra = reviewLedgerRowsOfConfig(config);
+  if (reviewLedgerExtra > 0 && reviewRows > config.persistence.maxRowsPerTransaction) {
+    warnings.push(`lossReplacement.fleetLedgerEnabled adds ${reviewLedgerExtra} loss ledger rows to the REPLENISH and `
+      + `MERGE steps: one strategy review may write ${reviewRows} rows > persistence.maxRowsPerTransaction=`
+      + `${config.persistence.maxRowsPerTransaction} - battleAnnounce, listeningPosts, strategy.blockade, `
+      + "strategy.fortress and transit refuse to start; raise persistence.maxRowsPerTransaction or lower "
+      + "logistics.maxReplenishPerReview / strategy.maxMergesPerReview (W392)");
   }
   const reactiveRows = rowBounds.reactive;
   if (config.modules.strategy.enabled === true && reactiveRows > config.persistence.maxRowsPerTransaction) {
@@ -14689,6 +16266,13 @@ function resolveConfig(input) {
   if (logisticsOn && lc.replenishReturnEnabled === true && lc.replenishEnabled !== true) {
     warnings.push("logistics.replenishReturnEnabled has no effect while logistics.replenishEnabled=false");
   }
+  if (lc.rebalanceEnabled === true && (lc.enabled !== true || lc.convoysEnabled !== true)) {
+    warnings.push("logistics.rebalanceEnabled has no effect while logistics.enabled or logistics.convoysEnabled is off");
+  }
+  if (logisticsOn && lc.rebalanceEnabled === true && lc.rebalanceMaxSourceJumps > config.graph.routeMaxJumps) {
+    warnings.push(`logistics.rebalanceMaxSourceJumps=${lc.rebalanceMaxSourceJumps} above graph.routeMaxJumps=`
+      + `${config.graph.routeMaxJumps} - a source further away cannot be routed to`);
+  }
   if (logisticsOn && !productionOn) {
     warnings.push("logistics.enabled with production.enabled=false - no mobilization station, the AI plans no convoy");
   }
@@ -14734,6 +16318,13 @@ function resolveConfig(input) {
   }
   if (tradeOn && config.trade.warReservedOffersPerFaction >= config.trade.maxOpenOffersPerFaction) {
     warnings.push("trade.warReservedOffersPerFaction >= trade.maxOpenOffersPerFaction - the stockpile never posts an offer");
+  }
+  const contractsPerFaction = config.trade.maxOpenOffersPerFaction
+    + (config.trade.wtsEnabled === true ? config.trade.wtsMaxOpenPerFaction : 0);
+  if (tradeOn && contractsPerFaction > config.trade.maxOpenContractsPerIssuer) {
+    warnings.push(`trade.maxOpenOffersPerFaction + trade.wtsMaxOpenPerFaction (${contractsPerFaction}) > `
+      + `trade.maxOpenContractsPerIssuer=${config.trade.maxOpenContractsPerIssuer} - offers over the issuer limit `
+      + "wait PLANNED (W373)");
   }
   const wtsOn = tradeOn && config.trade.wtsEnabled === true;
   if (wtsOn && config.trade.wtsMineralSurplusRuns > 0 && config.trade.wtsMineralSurplusRuns <= config.trade.stockpileRuns) {
@@ -15990,6 +17581,132 @@ function resolveConfig(input) {
         + `persistence.maxRowsPerTransaction=${maxRows} - the flush writes one pilot row per transaction (W254)`);
     }
   }
+  if (pcorps && pcorps.sizeTiers && pcorps.sizeTiers.enabled === true && pcorps.enabled !== true) {
+    warnings.push("population.corps.sizeTiers.enabled without population.corps.enabled - no size tiers (W335)");
+  }
+  const realFitsCfg = config.realFits;
+  if (realFitsCfg && realFitsCfg.strength && realFitsCfg.strength.enabled === true && realFitsCfg.enabled !== true) {
+    warnings.push("realFits.strength.enabled without realFits.enabled - resolver stays on strength-v2 (W354)");
+  }
+  if (realFitsCfg && realFitsCfg.profiles && realFitsCfg.profiles.enabled === true && realFitsCfg.enabled !== true) {
+    warnings.push("realFits.profiles.enabled without realFits.enabled - no real fit profiles (W358)");
+  }
+  if (realFitsCfg && realFitsCfg.skills && realFitsCfg.skills.enabled === true
+    && (realFitsCfg.enabled !== true || !realFitsCfg.profiles || realFitsCfg.profiles.enabled !== true)) {
+    warnings.push("realFits.skills.enabled without realFits.enabled and realFits.profiles.enabled - "
+      + "NPC spawn without fit skills (W359)");
+  }
+  if (realFitsCfg && realFitsCfg.loot && realFitsCfg.loot.enabled === true && realFitsCfg.enabled !== true) {
+    warnings.push("realFits.loot.enabled without realFits.enabled - wrecks without real fit loot (W365)");
+  }
+  if (realFitsCfg && realFitsCfg.live && realFitsCfg.live.enabled === true
+    && (realFitsCfg.enabled !== true || !realFitsCfg.profiles || realFitsCfg.profiles.enabled !== true)) {
+    warnings.push("realFits.live.enabled without realFits.enabled and realFits.profiles.enabled - "
+      + "LNE pirates keep the old profiles (W366)");
+  }
+  if (realFitsCfg && realFitsCfg.ambient && realFitsCfg.ambient.enabled === true
+    && (realFitsCfg.enabled !== true || !realFitsCfg.profiles || realFitsCfg.profiles.enabled !== true)) {
+    warnings.push("realFits.ambient.enabled without realFits.enabled and realFits.profiles.enabled - "
+      + "ambient rats keep the old profiles (W367)");
+  }
+  if (realFitsCfg && realFitsCfg.native && realFitsCfg.native.enabled === true
+    && (realFitsCfg.enabled !== true || !realFitsCfg.profiles || realFitsCfg.profiles.enabled !== true)) {
+    warnings.push("realFits.native.enabled without realFits.enabled and realFits.profiles.enabled - "
+      + "EveJS rats keep the vendor profiles (W368)");
+  }
+  if (pcorps && pcorps.economy && pcorps.economy.enabled === true && pcorps.enabled !== true) {
+    warnings.push("population.corps.economy.enabled without population.corps.enabled - no corporation balance (W353)");
+  }
+  const psf = pcorps && pcorps.smallFaction;
+  if (psf && psf.enabled === true && !(pcorps.enabled === true && pcorps.economy && pcorps.economy.enabled === true)) {
+    warnings.push("population.corps.smallFaction.enabled without population.corps.enabled and "
+      + "population.corps.economy.enabled - no refining, building or hull stock (W369)");
+  }
+  if (psf && Number.isSafeInteger(psf.rearmDonePermille) && Number.isSafeInteger(psf.rearmBelowPermille)
+    && psf.rearmDonePermille < psf.rearmBelowPermille) {
+    warnings.push(`population.corps.smallFaction.rearmDonePermille=${psf.rearmDonePermille} below `
+      + `rearmBelowPermille=${psf.rearmBelowPermille} - raised to rearmBelowPermille (W370)`);
+  }
+  if (psf && Number.isSafeInteger(psf.warStockPermille) && Number.isSafeInteger(psf.rearmDonePermille)
+    && psf.warStockPermille < psf.rearmDonePermille) {
+    warnings.push(`population.corps.smallFaction.warStockPermille=${psf.warStockPermille} below `
+      + `rearmDonePermille=${psf.rearmDonePermille} - raised to rearmDonePermille (W371)`);
+  }
+  if (config.news && config.news.populationCorpsEnabled === true && !(pcorps && pcorps.enabled === true)) {
+    warnings.push("news.populationCorpsEnabled without population.corps.enabled - no corporation or alliance news "
+      + "(W372)");
+  }
+  const pid = pcorps && pcorps.identity;
+  if (pid && pid.enabled === true) {
+    const vcOn = Boolean(config.modules && config.modules.virtualCorps && config.modules.virtualCorps.enabled === true);
+    const budget = config.virtualCorps && config.virtualCorps.ownerCharacterBudget;
+    if (pcorps.enabled !== true || !vcOn || pop.registryWrite !== true) {
+      warnings.push("population.corps.identity.enabled without population.corps.enabled, modules.virtualCorps or "
+        + "population.registryWrite - no EveJS identity (W374)");
+    } else if (Number.isSafeInteger(budget) && pid.maxIdentities * pid.characters > budget) {
+      warnings.push(`population.corps.identity maxIdentities*characters=${pid.maxIdentities * pid.characters} above `
+        + `virtualCorps.ownerCharacterBudget=${budget} - identities wait for the budget (W374)`);
+    }
+  }
+  const pallyId = pop && pop.alliances && pop.alliances.identity;
+  if (pallyId && pallyId.enabled === true && !(pid && pid.enabled === true && pop.alliances.enabled === true)) {
+    warnings.push("population.alliances.identity.enabled without population.corps.identity.enabled or "
+      + "population.alliances.enabled - no EveJS alliance (W375)");
+  }
+  const pally = pop && pop.alliances;
+  if (pally && pally.enabled === true) {
+    if (!(pcorps && pcorps.enabled === true) || !(stn && stn.enabled === true)) {
+      warnings.push("population.alliances.enabled without population.corps.enabled or population.standings.enabled - "
+        + "no alliance pass (W355)");
+    }
+    const maxRows = config.persistence && config.persistence.maxRowsPerTransaction;
+    if (Number.isSafeInteger(maxRows) && 5 * pally.flushRowsPerSlice + 2 > maxRows) {
+      warnings.push(`population.alliances.flushRowsPerSlice=${pally.flushRowsPerSlice}: 5 x rows + 2 above `
+        + `persistence.maxRowsPerTransaction=${maxRows} - the flush writes fewer alliance rows per transaction (W356)`);
+    }
+    if (!(pcorps && pcorps.economy && pcorps.economy.enabled === true)) {
+      warnings.push("population.alliances.enabled without population.corps.economy.enabled - no alliance tax, "
+        + "treasury stays 0 (W357)");
+    }
+    if (!(pop.context && pop.context.enabled === true)) {
+      warnings.push("population.alliances.enabled without population.context.enabled - wars do not change routes "
+        + "(W360)");
+    }
+    if (pally.leaveMinDistance < pally.joinMaxDistance) {
+      warnings.push(`population.alliances.leaveMinDistance=${pally.leaveMinDistance} below joinMaxDistance=`
+        + `${pally.joinMaxDistance} - raised to joinMaxDistance (W361)`);
+    }
+  }
+  if (pcorps && pcorps.home && pcorps.home.enabled === true && pcorps.enabled !== true) {
+    warnings.push("population.corps.home.enabled without population.corps.enabled - no home bands (W345)");
+  }
+  const pops = pcorps && pcorps.ops;
+  if (pops && pops.enabled === true) {
+    if (pcorps.enabled !== true || !(pop.context && pop.context.enabled === true)
+      || !(pop.standings && pop.standings.enabled === true)) {
+      warnings.push("population.corps.ops.enabled without population.corps.enabled, population.context.enabled or "
+        + "population.standings.enabled - no operations (W346)");
+    }
+    if (pops.maxJumps > pop.maxTripJumps) {
+      warnings.push(`population.corps.ops.maxJumps=${pops.maxJumps} above population.maxTripJumps=${pop.maxTripJumps}`
+        + " - members cannot reach far operation systems (W347)");
+    }
+  }
+  const pfight = pops && pops.fight;
+  if (pfight && pfight.enabled === true) {
+    const lib = config.liberation;
+    if (!(pops.enabled === true)) {
+      warnings.push("population.corps.ops.fight.enabled without population.corps.ops.enabled - no skirmish (W349)");
+    } else if (!(lib && lib.enabled === true)) {
+      warnings.push("population.corps.ops.fight.enabled without liberation.enabled - kills are not reported, "
+        + "members are still lost (W349)");
+    }
+    if (lib && pfight.killsMaxPerReview > lib.maxKillsPerPlayerSystemHour) {
+      warnings.push(`population.corps.ops.fight.killsMaxPerReview=${pfight.killsMaxPerReview} above `
+        + `liberation.maxKillsPerPlayerSystemHour=${lib.maxKillsPerPlayerSystemHour} - extra kills are rate limited`
+        + " (W348)");
+    }
+  }
   const pgroups = pop && pop.groups;
   if (pgroups && pgroups.enabled === true) {
     if (pop.enabled !== true) {
@@ -16185,6 +17902,25 @@ function resolveConfig(input) {
     warnings.push("highsecLife.traffic.miningFleet.anomalyPermille above 0 without "
       + "highsecLife.traffic.miningFleet.enabled - no effect (W306)");
   }
+  if (hsmf && hsmf.wreckOreEnabled === true) {
+    if (hsmf.enabled !== true) {
+      warnings.push("highsecLife.traffic.miningFleet.wreckOreEnabled without highsecLife.traffic.miningFleet.enabled "
+        + "- no effect (W306)");
+    }
+    if (hsmf.wreckOreMaxM3PerSystemHour === 0 || hsmf.wreckOreMaxM3PerHour === 0) {
+      warnings.push("highsecLife.traffic.miningFleet.wreckOreEnabled with wreckOreMaxM3PerSystemHour=0 or "
+        + "wreckOreMaxM3PerHour=0 - no ore is written (W306)");
+    }
+  }
+  if (hsmf && hsmf.rhythmEnabled === true) {
+    if (hsmf.enabled !== true) {
+      warnings.push("highsecLife.traffic.miningFleet.rhythmEnabled without highsecLife.traffic.miningFleet.enabled "
+        + "- no effect (W306)");
+    }
+    if (!config.rhythm || config.rhythm.enabled !== true) {
+      warnings.push("highsecLife.traffic.miningFleet.rhythmEnabled without rhythm.enabled - no effect (W306)");
+    }
+  }
   const hsg = config.highsecLife && config.highsecLife.gank;
   if (hsg && hsg.enabled === true && hsg.fieldTtlMs < hsg.bucketMs) {
     warnings.push(`highsecLife.gank.fieldTtlMs=${hsg.fieldTtlMs} below highsecLife.gank.bucketMs=${hsg.bucketMs} - `
@@ -16236,7 +17972,7 @@ function resolveConfig(input) {
     }
     const hslCivilians = hslOn && hslCiv && hslDeps;
     const hslFeature = (name) => Boolean(hsl[name]) && hsl[name].enabled === true;
-    for (const name of ["chatter", "traffic", "gank"]) {
+    for (const name of ["chatter", "traffic", "gank", "concord"]) {
       if (hslFeature(name) && !hslCivilians) {
         warnings.push(`highsecLife.${name}.enabled without the civilians (highsecLife.enabled, civilians.enabled, `
           + "localPilots.enabled, modules.virtualCorps) - no effect");
@@ -16245,6 +17981,44 @@ function resolveConfig(input) {
     if (hslFeature("gank") && (!config.wrecks || config.wrecks.enabled !== true)) {
       warnings.push("highsecLife.gank.enabled without wrecks.enabled - no gank field (refused WRECKS)");
     }
+    if (hsl.gank && hsl.gank.v2Enabled === true && !hslFeature("gank")) {
+      warnings.push("highsecLife.gank.v2Enabled without highsecLife.gank.enabled - v2 has no effect");
+    }
+    if (hslFeature("gank") && hsl.gank.v2Enabled === true && (!config.population || config.population.enabled !== true)) {
+      warnings.push("highsecLife.gank.v2Enabled without population.enabled - no victims (noPopulation)");
+    }
+    const gankLive = hslFeature("gank") && hsl.gank.liveEnabled === true;
+    if (gankLive && hsl.gank.v2Enabled !== true) {
+      warnings.push("highsecLife.gank.liveEnabled without highsecLife.gank.v2Enabled - live has no effect");
+    }
+    if (gankLive && hsl.gank.v2Enabled === true && (!hslFeature("traffic")
+      || !config.population || config.population.enabled !== true)) {
+      warnings.push("highsecLife.gank.liveEnabled without highsecLife.traffic.enabled or population.enabled - "
+        + "no grid victims, ganks stay virtual");
+    }
+    if (gankLive && hsl.civilianHullsEnabled !== true) {
+      warnings.push("highsecLife.gank.liveEnabled without highsecLife.civilianHullsEnabled - no ganker hull, "
+        + "ganks stay virtual");
+    }
+    if (hsl.gank && hsl.gank.liveTargetPlayers === true && !gankLive) {
+      warnings.push("highsecLife.gank.liveTargetPlayers without highsecLife.gank.liveEnabled - no effect");
+    }
+    if (gankLive && !(config.modules && config.modules.virtualCorps && config.modules.virtualCorps.enabled === true)) {
+      warnings.push("highsecLife.gank.liveEnabled without modules.virtualCorps - no gang corporations, ganks stay "
+        + "virtual");
+    }
+    if (gankLive && Number.isSafeInteger(hsl.gank.gankerCorpSlots) && Number.isSafeInteger(hsl.gank.maxGangs)
+      && hsl.gank.gankerCorpSlots < hsl.gank.maxGangs) {
+      warnings.push(`highsecLife.gank.gankerCorpSlots=${hsl.gank.gankerCorpSlots} below highsecLife.gank.maxGangs=`
+        + `${hsl.gank.maxGangs} - some gangs get no corporation and stay virtual`);
+    }
+    if (hslFeature("gank")) {
+      const gankSettings = highsecGankSettingsOf(config);
+      if (!gankSettings.ok) {
+        warnings.push(`highsecLife.gank has invalid settings (${gankSettings.detail}) - the whole gank stays off `
+          + "(v1 too)");
+      }
+    }
     if (hslFeature("gank") && !hslFeature("chatter")) {
       warnings.push("highsecLife.gank.enabled without highsecLife.chatter.enabled - gank fields without rumours "
         + "(informative)");
@@ -16252,6 +18026,39 @@ function resolveConfig(input) {
     if (hslFeature("chatter") && (!config.notices || config.notices.enabled !== true)) {
       warnings.push("highsecLife.chatter.enabled without notices.enabled - rumours only from settled battles "
         + "(informative)");
+    }
+    const gankRows = hslFeature("gank") && hsl.gank.v2Enabled === true;
+    const kbGanks = Boolean(config.killboard) && config.killboard.enabled === true
+      && config.killboard.ganksEnabled === true;
+    const newsGanks = Boolean(config.news) && config.news.ganksEnabled === true;
+    for (const [on, key] of [[kbGanks, "killboard.ganksEnabled"], [newsGanks, "news.ganksEnabled"]]) {
+      if (on && !gankRows) {
+        warnings.push(`${key} without highsecLife.gank.enabled and highsecLife.gank.v2Enabled - no gank rows`);
+      }
+    }
+    if (config.notices && config.notices.kindGank === true
+      && !(gankLive && hsl.gank.liveTargetPlayers === true)) {
+      warnings.push("notices.kindGank without highsecLife.gank.liveEnabled and liveTargetPlayers - no player victims");
+    }
+    if (kbGanks && gankLive) {
+      const g = hsl.gank;
+      const settleMs = g.liveWaitMs + g.liveMaxMs + 2 * g.livePollMs + g.pollMs;
+      if (Number.isSafeInteger(settleMs) && config.killboard.gankOverlapMs < settleMs) {
+        warnings.push(`killboard.gankOverlapMs=${config.killboard.gankOverlapMs} below ${settleMs} (live gank `
+          + "settle time) - live ganks can miss the killboard");
+      }
+    }
+    if (newsGanks) {
+      const n = config.news;
+      const needMs = n.cycleHours * 3600000 + n.gankSettleLagMs;
+      if (Number.isSafeInteger(needMs) && n.maxFactAgeMs < needMs) {
+        warnings.push(`news.maxFactAgeMs=${n.maxFactAgeMs} below cycleHours + gankSettleLagMs (${needMs}) - the `
+          + "gank cycle summary is too old for the next edition");
+      }
+      if (n.passIntervalMs > n.gankLookbackMs) {
+        warnings.push(`news.passIntervalMs=${n.passIntervalMs} above news.gankLookbackMs=${n.gankLookbackMs} - `
+          + "freighter gank facts older than the lookback are lost between passes (W351)");
+      }
     }
     const hst = hsl.traffic;
     if (hslFeature("traffic") && hst.namesEnabled === true && (!lp || lp.enabled !== true)) {
@@ -16528,6 +18335,12 @@ function resolveConfig(input) {
         + `${cpm.tierHostile} < tierVendetta=${cpm.tierVendetta} <= heatMax=${cpm.heatMax} does not hold - the NPC `
         + "corporation memory refuses to start (W289)");
     }
+    if (!(cpm.forgetBelow < cpm.favorTierGrateful && cpm.favorTierGrateful < cpm.favorTierTrusted
+      && cpm.favorTierTrusted < cpm.favorTierHonored && cpm.favorTierHonored <= cpm.favorMax)) {
+      warnings.push(`corpMemory forgetBelow=${cpm.forgetBelow} < favorTierGrateful=${cpm.favorTierGrateful} < `
+        + `favorTierTrusted=${cpm.favorTierTrusted} < favorTierHonored=${cpm.favorTierHonored} <= favorMax=`
+        + `${cpm.favorMax} does not hold - the NPC corporation memory refuses to start (W382)`);
+    }
     if (cpm.standingEnabled === true && !isStandingsEnabled(config)) {
       warnings.push("corpMemory.standingEnabled without standings.enabled - kills of NPC corporation ships do not "
         + "lower the standing (W290)");
@@ -16536,6 +18349,124 @@ function resolveConfig(input) {
       warnings.push("corpMemory.aggroEnabled without modules.presence - NPC corporations never attack players they "
         + "hold a grudge against (W294)");
     }
+    const cmr = cpm.reactions || {};
+    const bhr = config.bountyHunters;
+    const favorMailDeps = config.notices && config.notices.enabled === true && cpm.favorEnabled === true;
+    const reactionsNoDep = [
+      ["corpMemory.reactions.mailEnabled", cmr.mailEnabled === true
+        && !(config.notices && config.notices.enabled === true)],
+      ["corpMemory.reactions.localEnabled", cmr.localEnabled === true
+        && !(config.localContacts && config.localContacts.enabled === true)],
+      ["corpMemory.reactions.bountyEnabled", cmr.bountyEnabled === true
+        && !(bhr && bhr.revengeEnabled === true && bhr.liveEnabled === true)],
+      ["corpMemory.reactions.huntEnabled", cmr.huntEnabled === true
+        && !(config.playerHunt && config.playerHunt.enabled === true && isModuleEnabled(config, "materialization"))],
+      ["corpMemory.reactions.favorMailEnabled", cmr.favorMailEnabled === true && !favorMailDeps],
+      ["corpMemory.reactions.inviteEnabled", cmr.inviteEnabled === true && !favorMailDeps],
+      ["corpMemory.reactions.newsEnabled", cmr.newsEnabled === true
+        && !(config.news && config.news.enabled === true
+          && (cmr.mailEnabled === true || cmr.favorMailEnabled === true || cmr.inviteEnabled === true))]]
+      .filter((f) => f[1]).map((f) => f[0]);
+    if (reactionsNoDep.length > 0) {
+      warnings.push(`${reactionsNoDep.join(" and ")} without its dependency - no effect (W350)`);
+    }
+    if (cpm.trade && cpm.trade.enabled === true) {
+      if (!(config.trade && config.trade.privateOffersEnabled === true)) {
+        warnings.push("corpMemory.trade.enabled without trade.privateOffersEnabled - no effect (W385)");
+      } else if (cpm.favorEnabled !== true) {
+        warnings.push("corpMemory.trade.enabled without corpMemory.favorEnabled - no favored supplier, only the "
+          + "grudge refusal works (W385)");
+      }
+    }
+  } else if (cpm) {
+    if (cpm.theftEnabled === true || cpm.favorEnabled === true) {
+      const memoryFlags = [["corpMemory.theftEnabled", cpm.theftEnabled === true],
+        ["corpMemory.favorEnabled", cpm.favorEnabled === true]].filter((f) => f[1]).map((f) => f[0]);
+      warnings.push(`${memoryFlags.join(" and ")} without corpMemory.enabled - no effect (W383)`);
+    }
+    const marketFlags = [["corpMemory.trade.enabled", cpm.trade && cpm.trade.enabled === true],
+      ["corpMemory.market.enabled", cpm.market && cpm.market.enabled === true]].filter((f) => f[1]).map((f) => f[0]);
+    if (marketFlags.length > 0) {
+      warnings.push(`${marketFlags.join(" and ")} without corpMemory.enabled - no effect (W384)`);
+    }
+  }
+  const lossRep = config.lossReplacement;
+  if (lossRep && lossRep.enabled !== true && lossRep.fleetLedgerEnabled === true) {
+    warnings.push("lossReplacement.fleetLedgerEnabled without lossReplacement.enabled - no effect (W386)");
+  }
+  if (lossRep && lossRep.capsuleers && lossRep.capsuleers.enabled === true
+    && (lossRep.enabled !== true || lossRep.fleetLedgerEnabled !== true)) {
+    warnings.push(`lossReplacement.capsuleers.enabled without ${lossRep.enabled !== true ? "lossReplacement.enabled"
+      : "lossReplacement.fleetLedgerEnabled"} - no capsuleer insurance (W387)`);
+  }
+  const lossPop = lossRep && lossRep.population;
+  const lossPopFlags = lossPop ? [["lossReplacement.population.insuranceEnabled", lossPop.insuranceEnabled === true],
+    ["lossReplacement.population.noFreeHulls", lossPop.noFreeHulls === true],
+    ["lossReplacement.population.bankruptcyEnabled", lossPop.bankruptcyEnabled === true],
+    ["lossReplacement.population.walletEnabled", lossPop.walletEnabled === true]]
+    .filter((f) => f[1]).map((f) => f[0]) : [];
+  if (lossPop && lossPop.walletEnabled === true && lossPop.noFreeHulls !== true) {
+    warnings.push("lossReplacement.population.walletEnabled without lossReplacement.population.noFreeHulls "
+      + "- no pilot wallets (W390)");
+  }
+  const newsCfg = config.news || {};
+  if (lossPop && lossPop.bankruptNewsEnabled === true
+    && (newsCfg.enabled !== true || newsCfg.populationCorpsEnabled !== true)) {
+    warnings.push("lossReplacement.population.bankruptNewsEnabled without "
+      + `${newsCfg.enabled !== true ? "news.enabled" : "news.populationCorpsEnabled"} - no bankruptcy news (W391)`);
+  }
+  if (lossPopFlags.length > 0) {
+    const pop = config.population || {};
+    const pc = pop.corps || {};
+    const popFactionOn = pop.enabled === true && pc.enabled === true && Boolean(pop.standings)
+      && pop.standings.enabled === true && Boolean(pc.economy) && pc.economy.enabled === true
+      && Boolean(pc.smallFaction) && pc.smallFaction.enabled === true;
+    if (!popFactionOn) {
+      warnings.push(`${lossPopFlags.join(" and ")} without population.enabled, population.standings.enabled, `
+        + "population.corps.enabled, population.corps.economy.enabled and population.corps.smallFaction.enabled "
+        + "- no effect (W388)");
+    }
+    if (lossRep.enabled !== true) {
+      warnings.push(`${lossPopFlags.join(" and ")} without lossReplacement.enabled - no effect (W389)`);
+    }
+  }
+  const pricesCfg = config.prices;
+  if (pricesCfg && pricesCfg.enabled === true && (!lossRep || lossRep.enabled !== true)) {
+    warnings.push("prices.enabled without lossReplacement.enabled - demand and war stay 0, only station stock moves "
+      + "the index (W393)");
+  }
+  if (pricesCfg && pricesCfg.minIndexPermille >= pricesCfg.maxIndexPermille) {
+    warnings.push(`prices.minIndexPermille ${pricesCfg.minIndexPermille} is not below prices.maxIndexPermille `
+      + `${pricesCfg.maxIndexPermille} - the index cannot move from 1000 (W394)`);
+  }
+  const priceConsumers = [["prices.population.enabled", pricesCfg && pricesCfg.population
+    && pricesCfg.population.enabled === true], ["prices.freeCorps.enabled", pricesCfg && pricesCfg.freeCorps
+    && pricesCfg.freeCorps.enabled === true]].filter(([, on]) => on).map(([k]) => k);
+  if (priceConsumers.length > 0 && pricesCfg.enabled !== true) {
+    warnings.push(`${priceConsumers.join(" and ")} without prices.enabled - every index reads 1000 (W395)`);
+  }
+  const marketCfg = config.market;
+  if (marketCfg && marketCfg.populationSales && marketCfg.populationSales.enabled === true) {
+    const popCfg = config.population;
+    const popCorps = popCfg && popCfg.corps;
+    const missing = [["population.corps.enabled", popCorps && popCorps.enabled === true],
+      ["population.standings.enabled", popCfg && popCfg.standings && popCfg.standings.enabled === true],
+      ["population.corps.economy.enabled", popCorps && popCorps.economy
+      && popCorps.economy.enabled === true], ["treasury.enabled", config.treasury && config.treasury.enabled === true]]
+      .filter(([, on]) => !on).map(([k]) => k);
+    if (missing.length > 0) {
+      warnings.push(`market.populationSales.enabled without ${missing.join(" and ")} - no hull sales are written `
+        + "(W396)");
+    }
+  }
+  if (marketCfg && marketCfg.mineralBuys && marketCfg.mineralBuys.enabled === true
+    && !(marketCfg.populationSales && marketCfg.populationSales.enabled === true)) {
+    warnings.push("market.mineralBuys.enabled without market.populationSales.enabled - the market writer is not "
+      + "attached, no minerals are bought and corporations sell ore and minerals as before (W397)");
+  }
+  if (config.trade && config.trade.priceIndexEnabled === true && !(pricesCfg && pricesCfg.enabled === true)) {
+    warnings.push("trade.priceIndexEnabled without prices.enabled - every index reads 1000 and faction offers keep "
+      + "their reference prices (W398)");
   }
   const regAff = config.affiliation;
   const regFlags = [["corpMemory.registryEnabled", cpm && cpm.registryEnabled === true],
@@ -16562,7 +18493,7 @@ function resolveConfig(input) {
     if (regPop.size + reserve >= regAff.maxPilots) {
       warnings.push(`population.size=${regPop.size} near or above affiliation.maxPilots=${regAff.maxPilots} `
         + `(headroom ${reserve} for free corporations and players, affiliation.pilotHeadroomPermille=`
-        + `${regAff.pilotHeadroomPermille}) - registry load truncates and pilot writes are refused`);
+        + `${regAff.pilotHeadroomPermille}) - registry load truncates and pilot writes are refused (W336)`);
     }
   }
   const nms = config.nemesis;
@@ -16666,7 +18597,7 @@ function resolveConfig(input) {
   const fm = config.fame;
   if (fm && fm.enabled !== true) {
     const fmSub = ["localEnabled", "noticesEnabled", "dockDenyEnabled", "marketTaxEnabled", "marketBrokerEnabled",
-      "bountyEnabled", "newsEnabled", "bountyHighsecEnabled", "bountyHighsecConcordSpawnEnabled"]
+      "bountyEnabled", "newsEnabled", "bountyHighsecEnabled", "bountyHighsecConcordSpawnEnabled", "bountyHullCapEnabled"]
       .filter((k) => fm[k] === true);
     if (fmSub.length > 0) warnings.push(`fame.${fmSub.join(", fame.")} without fame.enabled - no effect`);
   }
@@ -16716,6 +18647,11 @@ function resolveConfig(input) {
     if (fm.bountyHighsecEnabled === true && fm.bountyEnabled !== true) {
       warnings.push("fame.bountyHighsecEnabled without fame.bountyEnabled - no effect (no fame bounty rows)");
     }
+    if (fm.bountyEnabled === true && fm.bountyMinHeatTier !== ""
+      && !(config.corpMemory && config.corpMemory.enabled === true)) {
+      warnings.push(`fame.bountyMinHeatTier=${fm.bountyMinHeatTier} without corpMemory.enabled - the gate stays`
+        + " closed, no fame hunters (W380)");
+    }
   }
   const lcs = config.localContacts;
   if (lcs && lcs.enabled === true && (!lp || lp.enabled !== true || config.modules.virtualCorps.enabled !== true)) {
@@ -16735,6 +18671,27 @@ function resolveConfig(input) {
   if (ofs && ofs.maxPerSystemPerDay > ofs.maxPerDay) {
     warnings.push(`officerSpawns.maxPerSystemPerDay=${ofs.maxPerSystemPerDay} above maxPerDay=${ofs.maxPerDay}`
       + " - the day limit caps every system");
+  }
+  const srf = config.siteReinforcements;
+  if (srf && srf.enabled === true) {
+    if (!(srf.band1MaxStanding > srf.band2MaxStanding && srf.band2MaxStanding > srf.band3MaxStanding)) {
+      errors.push(`siteReinforcements.band1MaxStanding=${srf.band1MaxStanding} band2MaxStanding=`
+        + `${srf.band2MaxStanding} band3MaxStanding=${srf.band3MaxStanding} - the band thresholds must fall`);
+    }
+    for (const band of SITE_REINF_SCHEMA.BANDS) {
+      if (srf[`band${band}MinCount`] > srf[`band${band}MaxCount`]) {
+        errors.push(`siteReinforcements.band${band}MinCount=${srf[`band${band}MinCount`]} above band${band}MaxCount=`
+          + `${srf[`band${band}MaxCount`]}`);
+      }
+    }
+    if (!(config.standings && config.standings.pirateKillChargeRaw > 0)) {
+      warnings.push("siteReinforcements.enabled with standings.pirateKillChargeRaw=0 - pirate kills do not lower "
+        + "the standing, so the waves come only to pilots who already have a low standing");
+    }
+    if (srf.maxPerSystemPerDay > srf.maxPerDay) {
+      warnings.push(`siteReinforcements.maxPerSystemPerDay=${srf.maxPerSystemPerDay} above maxPerDay=${srf.maxPerDay}`
+        + " - the day limit caps every system");
+    }
   }
   const cw = config.crews;
   if (cw && cw.enabled === true && !isModuleEnabled(config, "virtualCorps")) {
@@ -17168,6 +19125,7 @@ function isStandingsEnabled(config) {
 }
 
 module.exports = {
+  CIVIL_PROJECTION_TICK_WARN_TOTAL,
   ENV_PREFIX,
   DEFAULT_DB_FILE,
   RESERVED_ENV,
@@ -17177,6 +19135,8 @@ module.exports = {
   MAX_ENV_FILE_WARNINGS,
   VENDOR_CONTRACT_LIMIT_CORP,
   VENDOR_CONTRACT_LIMIT_CHARACTER,
+  VENDOR_CONTRACT_LIMIT_CORP_SKILLED,
+  VENDOR_CONTRACT_LIMIT_CHARACTER_SKILLED,
   contractLimitNotes,
   LIVE_HULL_GROUPS,
   TYPE_PARSERS,

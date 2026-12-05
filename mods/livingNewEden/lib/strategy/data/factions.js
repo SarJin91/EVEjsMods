@@ -1,6 +1,8 @@
 "use strict";
 
-const FACTION_REGISTRY_VERSION = 19;
+const { ALLIANCE_SLOT_IDS } = require("../../util/allianceSlots");
+
+const FACTION_REGISTRY_VERSION = 21;
 
 const FACTIONS_V1 = Object.freeze([
   Object.freeze({
@@ -426,6 +428,21 @@ const FACTIONS_V1 = Object.freeze([
       "corporationID 1000441 Deathless Wraiths; " +
       "active invader, hq Zarzakh 30100000, home Zarzakh 10001000, deathless-invader-v1",
   }),
+  ...ALLIANCE_SLOT_IDS.map((factionId) => Object.freeze({
+    factionId,
+    kind: "alliance",
+    requiresFlag: "allianceFactions",
+    ownerCorporationId: null,
+    hqSystemId: null,
+    homeRegionIds: Object.freeze([]),
+    doctrineId: "alliance-territorial-v2",
+    maxActiveFronts: 1,
+    initialResourceUnits: 0,
+    initialReserveUnits: 0,
+    allies: Object.freeze([]),
+    startStations: Object.freeze([]),
+    origin: "population alliance slot; binding, home and corporation come from the dynamic overlay",
+  })),
 ]);
 
 module.exports = { FACTION_REGISTRY_VERSION, FACTIONS_V1 };

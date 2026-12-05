@@ -28,6 +28,7 @@ const { fleetsAround, unknownDisabledTools } = require("./tools/catalog");
 const { createPortraitSync, portraitDirOf } = require("./portrait");
 const { createShipAiVoice, voicedDeliver, observerUrlOf } = require("./voice");
 const { voiceReplyText } = require("./voice/replies");
+const { builtinI18n, textsFor, textsOfLang } = require("../i18n/index");
 
 const PERCENT = 10;
 const PRESENCE_UNKNOWN_NAME = "Unknown";
@@ -56,7 +57,6 @@ function snapshotSensors(deps, M, playerId, rec, lastEventOf) {
   return out;
 }
 
-const FAIL_REPLY = "LNE: !ai unavailable (HANDLER_FAILED)";
 const MAX_REASON = 60;
 const LOAD_PAGE = 256;
 const INVITE_REASON = "your ship AI";
@@ -97,6 +97,8 @@ function startShipAi(deps) {
   };
   const section = d.config && d.config.shipAi;
   if (!section || section.enabled !== true) return { ok: false, reason: "disabled_by_config" };
+  const i18n = d.i18n && typeof d.i18n.forCharacter === "function" ? d.i18n : builtinI18n();
+  const txOf = (playerId) => textsOfLang(i18n, i18n.forCharacter(playerId));
   const parsed = S.shipAiSettingsOf(d.config);
   if (!parsed.ok) return { ok: false, reason: "INVALID_SETTINGS", detail: parsed.detail };
   const settings = parsed.settings;
@@ -534,30 +536,29 @@ function startShipAi(deps) {
       autostartServer: Boolean(A && A.autostartEnabled) };
   }
 
-  function switchQuiet(playerId, quiet) {
+  function switchQuiet(playerId, quiet, tx = txOf(playerId)) {
     try {
-      if (!aiOf.has(playerId)) return "type !ai first, I have no channel to you yet";
+      if (!aiOf.has(playerId)) return tx.t("chat.ai.first");
       const r = applySwitch(playerId, "quiet", quiet);
-      if (!r.ok) return r.reason === "NO_PAIR" ? "type !ai first, I have no channel to you yet"
-        : "the switch failed (QUIET_FAILED)";
-      return quiet ? "I will keep quiet until you type !ai talk, captain"
-        : "I am back, captain. I will speak up when something happens";
+      if (!r.ok) return r.reason === "NO_PAIR" ? tx.t("chat.ai.first")
+        : tx.t("chat.ai.switchFailed", { reason: "QUIET_FAILED" });
+      return tx.t(quiet ? "chat.ai.quietOn" : "chat.ai.quietOff");
     } catch (err) {
       log(`shipAi: quiet switch failed - ${codeOf(err)}`);
-      return "the switch failed (HANDLER_FAILED)";
+      return tx.t("chat.ai.switchFailed", { reason: "HANDLER_FAILED" });
     }
   }
 
-  function calloutDiagLines(diag) {
+  function calloutDiagLines(diag, tx) {
     const c = diag.counters;
     const n = (k) => (Number.isSafeInteger(c[k]) ? c[k] : 0);
     const s = diag.sector;
-    return [`callouts ${diag.on ? "on" : "off"}: ${n("callouts")} lines (attack ${n("calloutAttack")}, grid `
-      + `${n("calloutGrid")}, wave ${n("calloutWave")}, system ${n("calloutSystem")}, inbound ${n("calloutInbound")}), `
-      + `suppressed ${n("calloutSuppressed")}, sensor failed ${n("calloutSensorFailed")}, scan truncated `
-      + `${n("calloutScanTruncated")}`,
-    s ? `last sector read ${Math.round(s.agoMs / MS_PER_SECOND)} s ago: ${s.npcs} NPC, ${s.inRange} in range, `
-      + `${s.hostile} hostile, ${s.noFaction} without faction` : "no sector read yet"];
+    return [tx.t("chat.ai.calloutDiag", { state: tx.t(diag.on ? "chat.ai.on" : "chat.ai.off"), callouts: n("callouts"),
+      attack: n("calloutAttack"), grid: n("calloutGrid"), wave: n("calloutWave"), system: n("calloutSystem"),
+      inbound: n("calloutInbound"), suppressed: n("calloutSuppressed"), sensorFailed: n("calloutSensorFailed"),
+      scanTruncated: n("calloutScanTruncated") }),
+    s ? tx.t("chat.ai.sectorRead", { seconds: Math.round(s.agoMs / MS_PER_SECOND), npcs: s.npcs, inRange: s.inRange,
+      hostile: s.hostile, noFaction: s.noFaction }) : tx.t("chat.ai.noSectorRead")];
   }
 
   function wingDiagLines(playerId) {
@@ -570,16 +571,16 @@ function startShipAi(deps) {
       M.wingHpMaxPerLine);
   }
 
-  function runAlertCommand(playerId, cmd) {
+  function runAlertCommand(playerId, cmd, tx = txOf(playerId)) {
     try {
-      if (!aiOf.has(playerId)) return ["type !ai first, I have no channel to you yet"];
+      if (!aiOf.has(playerId)) return [tx.t("chat.ai.first")];
       if (cmd.kind === "wing") return wingDiagLines(playerId);
       const scan = cmd.kind === "scan" || cmd.kind === "scanMode";
       if (cmd.kind === "alertsMode" || cmd.kind === "scanMode") {
         const r = applySwitch(playerId, scan ? "scan" : "alerts", cmd.mode);
         if (!r.ok) {
-          return [r.reason === "NO_PAIR" ? "type !ai first, I have no channel to you yet"
-            : "the switch failed (ALERTS_FAILED)"];
+          return [r.reason === "NO_PAIR" ? tx.t("chat.ai.first")
+            : tx.t("chat.ai.switchFailed", { reason: "ALERTS_FAILED" })];
         }
       }
       const modes = proactive.alertModesOf(playerId);
@@ -587,12 +588,12 @@ function startShipAi(deps) {
         : (modes.calloutMode === "off" ? "ALERTS_OFF" : "ALERTS_ON");
       const lines = [staticLine(kind, M.language, playerId, personaOf(playerId).preset)];
       if (cmd.kind === "alerts" && typeof proactive.calloutDiagOf === "function") {
-        lines.push(...calloutDiagLines(proactive.calloutDiagOf(playerId)));
+        lines.push(...calloutDiagLines(proactive.calloutDiagOf(playerId), tx));
       }
       return lines;
     } catch (err) {
       log(`shipAi: alerts switch failed - ${codeOf(err)}`);
-      return ["the switch failed (HANDLER_FAILED)"];
+      return [tx.t("chat.ai.switchFailed", { reason: "HANDLER_FAILED" })];
     }
   }
 
@@ -628,27 +629,28 @@ function startShipAi(deps) {
     }
   }
 
-  function runAutostartCommand(playerId, cmd) {
-    const first = "type !ai first, I have no channel to you yet";
+  function runAutostartCommand(playerId, cmd, tx = txOf(playerId)) {
+    const first = tx.t("chat.ai.first");
     try {
       if (!aiOf.has(playerId)) return [first];
       if (cmd.kind === "autoMode") {
         const r = cmd.target === "all" ? writeAutostart(playerId, { room: cmd.on, voice: cmd.on })
           : applySwitch(playerId, cmd.target === "room" ? "autoRoom" : "autoVoice", cmd.on);
-        if (!r.ok) return [r.reason === "NO_PAIR" ? first : "the switch failed (AUTOSTART_FAILED)"];
+        if (!r.ok) {
+          return [r.reason === "NO_PAIR" ? first : tx.t("chat.ai.switchFailed", { reason: "AUTOSTART_FAILED" })];
+        }
       }
       const prefs = autostartByPlayer.get(playerId) || { room: false, voice: false };
-      const onOff = (v) => (v ? "on" : "off");
-      const serverOff = A && A.autostartEnabled ? "" : " - the autostart is off on this server";
-      return [`autostart: room ${onOff(prefs.room)}, voice ${onOff(prefs.voice)} (after login: the invitation and `
-        + `the voice link)${serverOff}`];
+      const onOff = (v) => tx.t(v ? "chat.ai.on" : "chat.ai.off");
+      const serverOff = A && A.autostartEnabled ? "" : tx.t("chat.ai.autostartServerOff");
+      return [tx.t("chat.ai.autostart", { room: onOff(prefs.room), voice: onOff(prefs.voice), serverOff })];
     } catch (err) {
       log(`shipAi: autostart command failed - ${codeOf(err)}`);
-      return ["the switch failed (HANDLER_FAILED)"];
+      return [tx.t("chat.ai.switchFailed", { reason: "HANDLER_FAILED" })];
     }
   }
 
-  function runMailCommand(playerId, cmd) {
+  function runMailCommand(playerId, cmd, tx = txOf(playerId)) {
     try {
       if (cmd.kind === "mailMode") {
         if (!mail.available()) return [mail.statusLine(playerId)];
@@ -660,7 +662,7 @@ function startShipAi(deps) {
       return [mail.statusLine(playerId)];
     } catch (err) {
       log(`shipAi: mail command failed - ${codeOf(err)}`);
-      return ["mail unavailable (HANDLER_FAILED)"];
+      return [tx.t("chat.ai.mailUnavailable", { reason: "HANDLER_FAILED" })];
     }
   }
 
@@ -745,7 +747,7 @@ function startShipAi(deps) {
     }
   }
 
-  const refusalReply = (reason) => `LNE: !ai failed (${safeReason(reason)})`;
+  const refusalReply = (reason, tx) => tx.t("chat.ai.refused", { reason: safeReason(reason) });
 
   function inviteForAutostart(playerId) {
     const id = ensureIdentity({ store, repo, settings, identities: seam.identities, nowMs: () => clock.now() },
@@ -775,12 +777,12 @@ function startShipAi(deps) {
     return { ok: true, name: id.name };
   }
 
-  function openRoom(playerId) {
+  function openRoom(playerId, tx) {
     const r = inviteForAutostart(playerId);
-    if (r.ok) return `${r.name}: invitation sent, accept it to talk`;
-    if (r.reason === "IDENTITY_LIMIT") return `${settings.defaultName}: no free ship AI on this server (IDENTITY_LIMIT)`;
-    if (r.reason === "NOT_PRIVATE") return `${r.name}: the private channel is off on this server (shipAi.channel=local)`;
-    return refusalReply(r.reason);
+    if (r.ok) return tx.t("chat.ai.invited", { name: r.name });
+    if (r.reason === "IDENTITY_LIMIT") return tx.t("chat.ai.identityLimit", { name: settings.defaultName });
+    if (r.reason === "NOT_PRIVATE") return tx.t("chat.ai.notPrivateChannel", { name: r.name });
+    return refusalReply(r.reason, tx);
   }
 
   function voiceLinkForAutostart(playerId, characterName) {
@@ -791,55 +793,45 @@ function startShipAi(deps) {
   }
 
   function handle(rec, text, ctx) {
-    if (state !== S.STATE.RUNNING) return `LNE: !ai unavailable (${state.toUpperCase()})`;
-    if (!rec || !isId(rec.characterId)) return "LNE: !ai unavailable (NO_CHARACTER)";
+    const tx = textsFor(i18n, ctx);
+    if (state !== S.STATE.RUNNING) return tx.t("chat.ai.unavailable", { reason: state.toUpperCase() });
+    if (!rec || !isId(rec.characterId)) return tx.t("chat.ai.unavailable", { reason: "NO_CHARACTER" });
     const playerId = rec.characterId;
     const name = nameOf(playerId);
     if (!S.isAllowed(settings.allow, playerId)) {
       counters.denied += 1;
-      return `${name}: the ship AI is not enabled for you on this server`;
+      return tx.t("chat.ai.notAllowed", { name });
     }
     if (!ctx || ctx.transport !== S.TRANSPORT_PRIVATE) {
       counters.refusedNotPrivate += 1;
-      return `${name}: private chat only on this chat path (NOT_PRIVATE)`;
+      return tx.t("chat.ai.notPrivate", { name });
     }
     const now = clock.now();
     const last = lastAt.get(playerId);
     if (last !== undefined && now - last < settings.minIntervalMs) {
-      return `${name}: wait ${Math.ceil((settings.minIntervalMs - (now - last)) / 1000)}s before the next !ai`;
+      return tx.t("chat.ai.wait", { name, seconds: Math.ceil((settings.minIntervalMs - (now - last)) / 1000) });
     }
     for (const [id, at] of lastAt) {
       if (now - at >= settings.minIntervalMs) lastAt.delete(id);
     }
     lastAt.set(playerId, now);
     const cmd = parseAiCommand(text);
-    if (!cmd || cmd.kind === "help") {
-      return `${name}: !ai - invitation to our private channel; !ai <text> - a word to me; !ai memory | remember `
-        + "<text> | forget <#id|text> | forget all - what I remember; !ai name <name> - rename me; !ai quiet | talk - "
-        + "I keep quiet / speak up on my own; !ai mail on | quiet | off | <n> [question] - your EVE mail; "
-        + "!ai voice [on] | off | status - my lines read aloud in your browser; "
-        + "!ai persona [list | <name> | custom <text> | reset] - my personality; "
-        + "!ai alerts on | off - hostile callouts; !ai scan on | off - automatic d-scan; "
-        + "!ai wing - the HP alerts of your ship wing copies (state); "
-        + "!ai mute [<kind>] | unmute <kind> | unmute all - silence one kind of my lines; "
-        + "!ai auto [on | off | room on|off | voice on|off] - the invitation and the voice link by myself after login; "
-        + "!ai help - this text";
-    }
+    if (!cmd || cmd.kind === "help") return tx.t("chat.ai.help", { name });
     if (cmd.kind === "voice") {
       return `${name}: ${runVoiceCommand(playerId, cmd, typeof rec.name === "string" ? rec.name : null)
         .join(lineBreak)}`;
     }
     if (MEMORY_KINDS.includes(cmd.kind)) {
-      const lines = runMemoryCommand(playerId, cmd);
+      const lines = runMemoryCommand(playerId, cmd, tx);
       return `${nameOf(playerId)}: ${lines.join(" | ")}`;
     }
-    if (QUIET_KINDS.includes(cmd.kind)) return `${name}: ${switchQuiet(playerId, cmd.kind === "quiet")}`;
+    if (QUIET_KINDS.includes(cmd.kind)) return `${name}: ${switchQuiet(playerId, cmd.kind === "quiet", tx)}`;
     if (PERSONA_KINDS.includes(cmd.kind)) return `${name}: ${runPersonaCommand(playerId, cmd).join(" | ")}`;
-    if (ALERT_KINDS.includes(cmd.kind)) return `${name}: ${runAlertCommand(playerId, cmd).join(" | ")}`;
+    if (ALERT_KINDS.includes(cmd.kind)) return `${name}: ${runAlertCommand(playerId, cmd, tx).join(" | ")}`;
     if (MUTE_KINDS_CMD.includes(cmd.kind)) return `${name}: ${runMuteCommand(playerId, cmd).join(" | ")}`;
-    if (AUTO_KINDS.includes(cmd.kind)) return `${name}: ${runAutostartCommand(playerId, cmd).join(" | ")}`;
+    if (AUTO_KINDS.includes(cmd.kind)) return `${name}: ${runAutostartCommand(playerId, cmd, tx).join(" | ")}`;
     if (MAIL_KINDS.includes(cmd.kind)) {
-      const lines = runMailCommand(playerId, cmd);
+      const lines = runMailCommand(playerId, cmd, tx);
       return `${name}: ${lines ? lines.join(" | ")
         : staticLine("ACK", M.language, playerId, personaOf(playerId).preset)}`;
     }
@@ -848,30 +840,30 @@ function startShipAi(deps) {
       conversation.onMessage(playerId, cmd.text);
       return `${name}: ${staticLine("ACK", M.language, playerId, personaOf(playerId).preset)}`;
     }
-    return openRoom(playerId);
+    return openRoom(playerId, tx);
   }
 
   const forgetDeadline = new Map();
   const renamedAt = new Map();
 
-  function rename(playerId, wanted) {
-    if (wanted === "") return ["usage: !ai name <name> (2-24 letters, spaces or hyphens)"];
+  function rename(playerId, wanted, tx) {
+    if (wanted === "") return [tx.t("chat.ai.renameUsage")];
     const pair = aiOf.get(playerId);
-    if (!pair) return ["type !ai first, I have no channel to you yet"];
+    if (!pair) return [tx.t("chat.ai.first")];
     const checked = validateName(wanted, M);
-    if (!checked.ok) return [`I cannot take that name (${checked.reason})`];
+    if (!checked.ok) return [tx.t("chat.ai.badName", { reason: checked.reason })];
     const now = clock.now();
     const last = renamedAt.get(playerId);
     if (last !== undefined && now - last < M.renameCooldownMs) {
-      return [`one new name per ${Math.ceil(M.renameCooldownMs / MS_PER_MINUTE)} min, `
-        + `wait ${Math.ceil((M.renameCooldownMs - (now - last)) / MS_PER_MINUTE)} min`];
+      return [tx.t("chat.ai.renameWait", { per: Math.ceil(M.renameCooldownMs / MS_PER_MINUTE),
+        wait: Math.ceil((M.renameCooldownMs - (now - last)) / MS_PER_MINUTE) })];
     }
     const written = seam.identities.writeCharacter(buildAiRecord({ aiId: pair.aiId, name: checked.name,
       corporationId: settings.corporationId, bio: settings.bio, identityKey: S.identityKeyOf(playerId) }));
     const flushed = written && written.ok ? seam.identities.flush(["characters"]) : null;
     if (!flushed || !flushed.ok) {
       log(`shipAi: rename refused - ${safeReason((written && !written.ok ? written : flushed || {}).reason)}`);
-      return ["the rename failed (RENAME_FAILED)"];
+      return [tx.t("chat.ai.renameFailed")];
     }
     const res = store.transaction("shipAi.rename", (db) => repo.updateName(db, { playerId, name: checked.name,
       nowMs: now }));
@@ -881,7 +873,7 @@ function startShipAi(deps) {
         corporationId: settings.corporationId, bio: settings.bio, identityKey: S.identityKeyOf(playerId) }));
       const backFlushed = back && back.ok ? seam.identities.flush(["characters"]) : null;
       if (!backFlushed || !backFlushed.ok) log("shipAi: rename rollback failed - RECORD_NOT_RESTORED");
-      return ["the rename failed (RENAME_FAILED)"];
+      return [tx.t("chat.ai.renameFailed")];
     }
     for (const [id, at] of renamedAt) {
       if (now - at >= M.renameCooldownMs) renamedAt.delete(id);
@@ -890,54 +882,53 @@ function startShipAi(deps) {
     register(playerId, pair.aiId, checked.name);
     counters.renames += 1;
     log("shipAi: AI renamed for a player");
-    return [`call me ${checked.name} from now on`];
+    return [tx.t("chat.ai.renamed", { name: checked.name })];
   }
 
-  function runMemoryCommand(playerId, cmd) {
+  function runMemoryCommand(playerId, cmd, tx = txOf(playerId)) {
     counters.memoryCommands += 1;
     try {
-      if (cmd.kind === "name") return rename(playerId, cmd.name);
+      if (cmd.kind === "name") return rename(playerId, cmd.name, tx);
       const wipe = cmd.kind === "forgetAll" || cmd.kind === "forgetAllConfirm";
-      if (!memory.enabled && !wipe) return ["my long memory is off on this server"];
+      if (!memory.enabled && !wipe) return [tx.t("chat.ai.memoryOff")];
       const now = clock.now();
       if (cmd.kind === "memory") {
         const r = memory.list(playerId);
-        if (!r.ok) return [`memory unavailable (${r.reason})`];
-        if (r.facts.length === 0) return ["I keep no facts about you yet"];
+        if (!r.ok) return [tx.t("chat.ai.memoryUnavailable", { reason: r.reason })];
+        if (r.facts.length === 0) return [tx.t("chat.ai.noFacts")];
         return r.facts.map((f) => `#${f.id} ${f.category}: ${f.content}`);
       }
       if (cmd.kind === "remember") {
-        if (cmd.text === "") return ["usage: !ai remember <text> (or <category>: <text>)"];
+        if (cmd.text === "") return [tx.t("chat.ai.rememberUsage")];
         const r = memory.remember(playerId, cmd.text);
-        return [r.ok ? `noted (#${r.id})` : `I cannot keep that (${r.reason})`];
+        return [r.ok ? tx.t("chat.ai.noted", { id: r.id }) : tx.t("chat.ai.cannotKeep", { reason: r.reason })];
       }
       if (cmd.kind === "forget") {
-        if (cmd.id === undefined && cmd.text === "") return ["usage: !ai forget <#id|text> or !ai forget all"];
+        if (cmd.id === undefined && cmd.text === "") return [tx.t("chat.ai.forgetUsage")];
         const r = memory.forget(playerId, cmd.id !== undefined ? cmd.id : cmd.text);
-        if (!r.ok) return [`forget failed (${r.reason})`];
-        return [r.deleted > 0 ? `forgotten (${r.deleted})` : "I keep no such fact"];
+        if (!r.ok) return [tx.t("chat.ai.forgetFailed", { reason: r.reason })];
+        return [r.deleted > 0 ? tx.t("chat.ai.forgotten", { count: r.deleted }) : tx.t("chat.ai.noSuchFact")];
       }
       if (cmd.kind === "forgetAll") {
         for (const [id, at] of forgetDeadline) {
           if (at < now) forgetDeadline.delete(id);
         }
         forgetDeadline.set(playerId, now + M.forgetConfirmMs);
-        return [`this deletes our conversation and everything I remember about you. Type !ai forget all confirm `
-          + `within ${Math.ceil(M.forgetConfirmMs / MS_PER_SECOND)} s`];
+        return [tx.t("chat.ai.forgetAllAsk", { seconds: Math.ceil(M.forgetConfirmMs / MS_PER_SECOND) })];
       }
       const deadline = forgetDeadline.get(playerId);
       forgetDeadline.delete(playerId);
-      if (deadline === undefined || now > deadline) return ["type !ai forget all first"];
+      if (deadline === undefined || now > deadline) return [tx.t("chat.ai.forgetAllFirst")];
       const r = memory.forgetAll(playerId);
       if (r.ok) {
         proactive.forget(playerId);
         watch.forget(playerId);
         dscanWatch.forget(playerId);
       }
-      return [r.ok ? "done, I remember nothing about you now" : `forget failed (${r.reason})`];
+      return [r.ok ? tx.t("chat.ai.forgotAll") : tx.t("chat.ai.forgetFailed", { reason: r.reason })];
     } catch (err) {
       log(`shipAi: memory command failed - ${codeOf(err)}`);
-      return ["memory unavailable (HANDLER_FAILED)"];
+      return [tx.t("chat.ai.memoryUnavailable", { reason: "HANDLER_FAILED" })];
     }
   }
 
@@ -970,7 +961,7 @@ function startShipAi(deps) {
   let installed;
   try {
     installed = adapter.installChatCommand({ name: S.COMMAND_NAME, match: (t) => S.COMMAND_RE.test(String(t)),
-      handle, failReply: FAIL_REPLY });
+      handle, failReply: (ctx) => textsFor(i18n, ctx).t("chat.ai.unavailable", { reason: "HANDLER_FAILED" }) });
   } catch (err) {
     installed = { ok: false, reason: codeOf(err) };
   }

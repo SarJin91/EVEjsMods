@@ -8,6 +8,7 @@ const { labelOf: worldLabelOf } = require("./world/choose");
 const { incursionLabelOf } = require("./incursion/label");
 const WC = require("./world/catalog");
 const { LAYER, layerOfRow } = require("./layer");
+const { printableText } = require("../util/text");
 
 const REF_PREFIX = Object.freeze({ [LAYER.HEAVY]: "hv:", [LAYER.POWER]: "pw:", [LAYER.WORLD]: "an:",
   [LAYER.INCURSION]: "in:" });
@@ -22,10 +23,7 @@ const ROW_LEN = Object.freeze({ ref: 64, kind: 24, title: 80, reward: 60, state:
 
 const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
-function clip(value, max) {
-  const text = String(value ?? "").replace(/[^\x20-\x7e]/g, "?");
-  return text.length > max ? text.slice(0, max) : text;
-}
+const clip = printableText;
 
 function safe(fn, fallback) {
   try {

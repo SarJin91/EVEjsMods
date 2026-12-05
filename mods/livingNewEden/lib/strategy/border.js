@@ -4,14 +4,23 @@ const { ownSpaceBelt } = require("./ai/border");
 
 const off = (reason) => Object.freeze({ ok: true, mode: "off", reason });
 const MAX_DETAIL = 120;
+const EMPIRE_REACH_KEY = "empireMaxReachJumps";
+
+function beltDepthOf(key, depth, settings) {
+  const E = settings.empireBelt;
+  if (key !== EMPIRE_REACH_KEY || !E || E.enabled !== true || !Number.isSafeInteger(E.maxJumps)) return depth;
+  return Math.min(depth, E.maxJumps);
+}
 
 function createBorderIndex(deps) {
   const registry = deps.registry;
   const settings = deps.settings || {};
   const logger = deps.logger && typeof deps.logger.log === "function" ? deps.logger : { log() {} };
   const cache = new WeakMap();
+  const fullCache = new WeakMap();
   const lineCache = new WeakMap();
   const homeCache = new WeakMap();
+  const ownSpaceCache = new WeakMap();
   const logged = new Set();
 
   function log(line) {
@@ -21,11 +30,11 @@ function createBorderIndex(deps) {
     }
   }
 
-  function compute(graph, f, entry, doctrine) {
+  function compute(graph, f, entry, doctrine, capped) {
     const key = doctrine.borderReachKey;
     const depth = key === null || key === undefined ? undefined : (settings.reach || {})[key];
     if (!Number.isSafeInteger(depth)) return off("BORDER_KEY_UNKNOWN");
-    const jumps = Math.max(0, Math.min(depth, settings.routeMaxJumps));
+    const jumps = Math.max(0, Math.min(capped ? beltDepthOf(key, depth, settings) : depth, settings.routeMaxJumps));
     const r = ownSpaceBelt({ factionId: f, ownSpace: doctrine.ownSpace, homeRegionIds: entry.homeRegionIds,
       systemsOfClass: (c) => graph.getSystemsBySecClass(c), getSystem: (id) => graph.getSystem(id),
       neighbors: (id) => graph.getNeighbors(id), maxJumps: jumps, maxSystems: settings.maxBfsSystems,
@@ -36,6 +45,14 @@ function createBorderIndex(deps) {
   }
 
   function beltOf(factionId) {
+    return beltWith(factionId, true);
+  }
+
+  function fullBeltOf(factionId) {
+    return beltWith(factionId, false);
+  }
+
+  function beltWith(factionId, capped) {
     try {
       if (settings.enabled !== true) return off("DISABLED");
       const f = Number(factionId);
@@ -47,15 +64,16 @@ function createBorderIndex(deps) {
       if (!doctrine.ownSpace) return off("NO_OWN_SPACE");
       const graph = typeof deps.getGraph === "function" ? deps.getGraph() : null;
       if (!graph) return Object.freeze({ ok: false, reason: "GRAPH_NOT_READY" });
-      let byFaction = cache.get(graph);
+      const store = capped ? cache : fullCache;
+      let byFaction = store.get(graph);
       if (!byFaction) {
         byFaction = new Map();
-        cache.set(graph, byFaction);
+        store.set(graph, byFaction);
       }
       if (byFaction.has(f)) return byFaction.get(f);
-      const belt = compute(graph, f, entry, doctrine);
+      const belt = compute(graph, f, entry, doctrine, capped);
       byFaction.set(f, belt);
-      if (belt.mode === "ready" && !logged.has(f)) {
+      if (capped && belt.mode === "ready" && !logged.has(f)) {
         logged.add(f);
         log(`strategy: ${f} border belt=${belt.reach.size} sources=${belt.sources} jumps=${belt.jumps} `
           + `captures=${belt.captures}`);
@@ -130,7 +148,41 @@ function createBorderIndex(deps) {
     }
   }
 
-  return Object.freeze({ beltOf, lineOf, homeSpaceCountOf });
+  function ownSpaceOf(factionId) {
+    try {
+      const f = Number(factionId);
+      const entry = registry && typeof registry.getFaction === "function" ? registry.getFaction(f) : null;
+      if (!entry) return off("NOT_IN_REGISTRY");
+      const doctrine = registry.getDoctrine(entry.doctrineId);
+      if (!doctrine) return off("NO_DOCTRINE");
+      const space = doctrine.ownSpace;
+      if (!space || !Array.isArray(space.secClasses) || space.secClasses.length === 0) return off("NO_OWN_SPACE");
+      const graph = typeof deps.getGraph === "function" ? deps.getGraph() : null;
+      if (!graph) return Object.freeze({ ok: false, reason: "GRAPH_NOT_READY" });
+      let byFaction = ownSpaceCache.get(graph);
+      if (!byFaction) {
+        byFaction = new Map();
+        ownSpaceCache.set(graph, byFaction);
+      }
+      if (byFaction.has(f)) return byFaction.get(f);
+      const bands = { highsec: new Set(), lowsec: new Set() };
+      for (const c of new Set(space.secClasses)) {
+        if (!Object.prototype.hasOwnProperty.call(bands, c)) continue;
+        for (const id of graph.getSystemsBySecClass(c) || []) {
+          const v = graph.getSystem(id);
+          if (v && v.factionId === f) bands[c].add(id);
+        }
+      }
+      const out = Object.freeze({ ok: true, mode: "ready", highsec: bands.highsec, lowsec: bands.lowsec });
+      byFaction.set(f, out);
+      return out;
+    } catch (err) {
+      return Object.freeze({ ok: false, reason: "BORDER_FAILED",
+        detail: String((err && err.message) || err).slice(0, MAX_DETAIL) });
+    }
+  }
+
+  return Object.freeze({ beltOf, fullBeltOf, lineOf, homeSpaceCountOf, ownSpaceOf });
 }
 
 module.exports = { createBorderIndex };

@@ -159,4 +159,94 @@ module.exports = function register({ test }) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("HPS5 ringSegments: two sessions in the ring, verdict only from the timeline window", () => {
+    const t0 = Date.UTC(2026, 10, 24, 12, 0, 0);
+    const e = (i, mb, chars) => [t0 + i * 60000, mb * MB, 5, chars];
+    const ring = [e(0, 4900, 0), e(1, 4900, 0), e(2, 5500, 1), e(3, 5600, 1), e(4, 5100, 0), e(5, 5100, 0),
+      e(6, 5700, 1), e(7, 5800, 2), e(8, 5150, 0), e(9, 5150, 0)];
+    const latest = { process: { heap: { afterMajor: { ring } } } };
+
+    const whole = hps.ringSegments(latest, null);
+    assert.strictEqual(whole.window, null);
+    assert.strictEqual(whole.verdict.status, "retained");
+    assert.strictEqual(whole.verdict.deltaMb, 250);
+    assert.strictEqual(whole.warnings.length, 1);
+    assert.ok(whole.warnings[0].startsWith("2 segments with characters > 0"), whole.warnings[0]);
+
+    const timeline = { startedAtIso: new Date(t0 + 4 * 60000 - 1000).toISOString(),
+      reads: [{ n: 0, atMs: t0 + 4 * 60000 }, { n: 1, atMs: t0 + 9 * 60000 + 500 }] };
+    const r = hps.ringSegments(latest, timeline);
+    assert.strictEqual(r.ok, true, JSON.stringify(r));
+    assert.strictEqual(r.segments.length, 5);
+    assert.deepStrictEqual(r.window, { startIso: timeline.startedAtIso,
+      endIso: new Date(t0 + 9 * 60000 + 500).toISOString(), entries: 6 });
+    assert.deepStrictEqual(r.warnings, []);
+    assert.strictEqual(r.verdict.status, "released");
+    assert.strictEqual(r.verdict.deltaMb, 50);
+    assert.strictEqual(r.verdict.baselineBytes, 5100 * MB);
+    assert.strictEqual(r.verdict.playBytes, 5800 * MB);
+
+    const noStart = hps.ringSegments(latest, { reads: timeline.reads });
+    assert.strictEqual(noStart.window, null);
+    assert.strictEqual(noStart.verdict.status, "retained");
+    assert.strictEqual(noStart.warnings.length, 2);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lne-hps-"));
+    try {
+      const lf = path.join(dir, "latest.json");
+      const tl = path.join(dir, "t.json");
+      fs.writeFileSync(lf, JSON.stringify(latest));
+      fs.writeFileSync(tl, JSON.stringify(timeline));
+      const lines = [];
+      assert.strictEqual(hps.main(["ring", lf, "--timeline", tl], (l) => lines.push(l)), 0);
+      assert.ok(lines.some((l) => l.startsWith(`- window: ${timeline.startedAtIso}`)), lines.join("\n"));
+      assert.ok(lines.some((l) => l.startsWith("verdict: released")), lines.join("\n"));
+      const plain = [];
+      assert.strictEqual(hps.main(["ring", lf], (l) => plain.push(l)), 0);
+      assert.ok(plain.some((l) => l.startsWith("- warning: 2 segments")), plain.join("\n"));
+      assert.ok(plain.some((l) => l.startsWith("verdict: retained")), plain.join("\n"));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("HPS6 ringSegments: warnings for an empty window and for a ring that ends before the last read", () => {
+    const t0 = Date.UTC(2026, 10, 24, 12, 0, 0);
+    const e = (i, mb, chars) => [t0 + i * 60000, mb * MB, 5, chars];
+    const ring = [e(0, 4900, 0), e(1, 4900, 0), e(2, 5500, 1), e(3, 5600, 1), e(4, 5100, 0)];
+    const latest = { process: { heap: { afterMajor: { ring } } } };
+
+    const later = { startedAtIso: new Date(t0 + 10 * 60000).toISOString(),
+      reads: [{ n: 0, atMs: t0 + 10 * 60000 + 500 }, { n: 1, atMs: t0 + 15 * 60000 }] };
+    const empty = hps.ringSegments(latest, later);
+    assert.strictEqual(empty.window.entries, 0);
+    assert.strictEqual(empty.verdict.status, "no-play");
+    assert.strictEqual(empty.warnings.length, 1, JSON.stringify(empty.warnings));
+    assert.ok(empty.warnings[0].startsWith("no ring entry in the timeline window"), empty.warnings[0]);
+
+    const short = { startedAtIso: new Date(t0 - 1000).toISOString(),
+      reads: [{ n: 0, atMs: t0 + 500 }, { n: 1, atMs: t0 + 5 * 60000 }, { n: 2, atMs: t0 + 9 * 60000 }] };
+    const cut = hps.ringSegments(latest, short);
+    assert.strictEqual(cut.window.entries, 5);
+    assert.strictEqual(cut.warnings.length, 1, JSON.stringify(cut.warnings));
+    assert.ok(cut.warnings[0].startsWith(`the ring ends at ${new Date(t0 + 4 * 60000).toISOString()}`),
+      cut.warnings[0]);
+
+    const full = { startedAtIso: short.startedAtIso, reads: short.reads.slice(0, 2) };
+    assert.deepStrictEqual(hps.ringSegments(latest, full).warnings, []);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lne-hps-"));
+    try {
+      const lf = path.join(dir, "latest.json");
+      const tl = path.join(dir, "t.json");
+      fs.writeFileSync(lf, JSON.stringify(latest));
+      fs.writeFileSync(tl, JSON.stringify(later));
+      const lines = [];
+      assert.strictEqual(hps.main(["ring", lf, "--timeline", tl], (l) => lines.push(l)), 0);
+      assert.ok(lines.some((l) => l.startsWith("- warning: no ring entry")), lines.join("\n"));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 };

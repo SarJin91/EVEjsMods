@@ -6,6 +6,7 @@ const {
 } = require("./schema");
 const { DESTROYED_STATION_STATE } = require("../schema");
 const { createRng } = require("../../util/rng");
+const { isAllianceSlot } = require("../../util/allianceSlots");
 
 const UPWELL_KIND = "upwell";
 
@@ -33,6 +34,7 @@ const DESTROYED = Object.freeze({ kind: DESIRED_KINDS.DESTROYED });
 
 function desiredStructure(station, now, cfg, states) {
   if (!station || station.kind !== UPWELL_KIND || !isId(station.typeId)) return ABSENT;
+  if (isAllianceSlot(station.ownerCorporationId)) return ABSENT;
   if (station.state === DESTROYED_STATION_STATE) return DESTROYED;
   const map = Object.prototype.hasOwnProperty.call(STATE_MAP, station.state) ? STATE_MAP[station.state] : null;
   if (map === null) return Object.freeze({ kind: DESIRED_KINDS.UNMAPPED, state: String(station.state) });
@@ -49,7 +51,7 @@ function desiredStructure(station, now, cfg, states) {
     stateEndsAt: running && map.after !== null ? until : null,
     condition: map.condition,
     upkeepState: states.upkeep.FULL_POWER,
-    docking: cfg.dockingAccess,
+    docking: typeof station.docking === "string" ? station.docking : cfg.dockingAccess,
     quantumCore: cfg.quantumCore === true,
     name: typeof station.name === "string" && station.name !== "" ? station.name : null,
   });

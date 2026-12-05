@@ -846,7 +846,7 @@ module.exports = ({ test }) => {
       "getEntitySurfaceDistance:mining", "getEntitySurfaceDistance:spawn",
       "getEntitySurfaceDistance:twinControl", "getItemMutationVersion:cargo", "getShipChangePursuitError:board",
       "getSkillMutationVersion:cargo", "getTargetersForEntity:combat",
-      "isBreacherPodTarget:combatBreacher"]);
+      "isBreacherPodTarget:combatBreacher", "listContainerItems:wingRigs"]);
     const hardById = GAME_MODULES.flatMap((m) => m.symbols.filter((s) => s.name === "getEntityByID" && !s.optional)
       .map((s) => s.consumer)).sort();
     assert.deepStrictEqual(hardById, ["active", "combat", "ewar", "mining", "spawn", "twinControl"]);

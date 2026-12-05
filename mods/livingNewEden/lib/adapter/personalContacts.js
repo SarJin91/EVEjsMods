@@ -54,22 +54,22 @@ function readPersonalContactsFrom(characterState, characterId, contactIds) {
   }
 }
 
-function validOps(characterId, ops) {
+function validBatch(ops) {
   if (!Array.isArray(ops) || ops.length === 0 || ops.length > MAX_OPS) return false;
   const seen = new Set();
   for (const op of ops) {
-    if (!op || !isId(op.contactId) || op.contactId === characterId || seen.has(op.contactId)) return false;
+    if (!op || typeof op !== "object" || !isId(op.contactId) || seen.has(op.contactId)) return false;
     seen.add(op.contactId);
-    if (!Array.isArray(op.expect) || op.expect.length === 0) return false;
-    if (op.op === "set") {
-      if (!isRel(op.relationshipId) || !op.expect.every((e) => e === null || isRel(e))) return false;
-    } else if (op.op === "delete") {
-      if (!op.expect.every(isRel)) return false;
-    } else {
-      return false;
-    }
   }
   return true;
+}
+
+function validOp(characterId, op) {
+  if (op.contactId === characterId) return false;
+  if (!Array.isArray(op.expect) || op.expect.length === 0) return false;
+  if (op.op === "set") return isRel(op.relationshipId) && op.expect.every((e) => e === null || isRel(e));
+  if (op.op === "delete") return op.expect.every(isRel);
+  return false;
 }
 
 function decide(contacts, op) {
@@ -84,7 +84,10 @@ function decide(contacts, op) {
 
 function applyPersonalContactsFrom(characterState, characterId, ops) {
   try {
-    if (!isId(characterId) || !validOps(characterId, ops)) return { ok: false, reason: "BAD_OP", permanent: true };
+    if (!isId(characterId) || !validBatch(ops)) return { ok: false, reason: "BAD_OP", permanent: true };
+    const rejected = ops.filter((op) => !validOp(characterId, op)).map((op) => op.contactId);
+    const valid = ops.filter((op) => validOp(characterId, op));
+    if (valid.length === 0) return { ok: true, applied: [], conflicts: [], rejected, written: false };
     const peek = characterState && characterState.peekCharacterRecord;
     const update = characterState && characterState.updateCharacterRecord;
     if (typeof peek !== "function" || typeof update !== "function") {
@@ -93,10 +96,10 @@ function applyPersonalContactsFrom(characterState, characterId, ops) {
     const current = peek.call(characterState, characterId);
     if (!current || typeof current !== "object") return { ok: false, reason: "CHARACTER_NOT_FOUND", permanent: true };
     const before = contactsOf(current);
-    if (!ops.some((op) => decide(before, op) === "apply")) {
-      const conflicts = ops.filter((op) => decide(before, op) === "conflict").map((op) => op.contactId);
-      return { ok: true, applied: ops.map((op) => op.contactId).filter((id) => !conflicts.includes(id)), conflicts,
-        written: false };
+    if (!valid.some((op) => decide(before, op) === "apply")) {
+      const conflicts = valid.filter((op) => decide(before, op) === "conflict").map((op) => op.contactId);
+      return { ok: true, applied: valid.map((op) => op.contactId).filter((id) => !conflicts.includes(id)), conflicts,
+        rejected, written: false };
     }
     let applied = [];
     let conflicts = [];
@@ -109,7 +112,7 @@ function applyPersonalContactsFrom(characterState, characterId, ops) {
         applied = [];
         conflicts = [];
         changed = 0;
-        for (const op of ops) {
+        for (const op of valid) {
           const d = decide(src, op);
           if (d === "conflict") {
             conflicts.push(op.contactId);
@@ -127,10 +130,10 @@ function applyPersonalContactsFrom(characterState, characterId, ops) {
         return record;
       });
     } catch (err) {
-      if (err instanceof NothingToWrite) return { ok: true, applied, conflicts, written: false };
+      if (err instanceof NothingToWrite) return { ok: true, applied, conflicts, rejected, written: false };
       throw err;
     }
-    if (r && r.success === true) return { ok: true, applied, conflicts, written: true };
+    if (r && r.success === true) return { ok: true, applied, conflicts, rejected, written: true };
     const errorMsg = r && typeof r.errorMsg === "string" ? r.errorMsg : "";
     if (errorMsg === "CHARACTER_NOT_FOUND") return { ok: false, reason: "CHARACTER_NOT_FOUND", permanent: true };
     return { ok: false, reason: "WRITE_FAILED", permanent: false, detail: (errorMsg || "no result").slice(0, MAX_DETAIL) };

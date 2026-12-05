@@ -52,7 +52,7 @@ function buildNameIndex(factionsRows, factionNames) {
     else if (index.get(name) !== id) index.set(name, null);
   };
   for (const row of arr(factionsRows)) if (row) add(row.factionId, row.name);
-  if (factionNames instanceof Map) for (const [id, name] of factionNames) add(id, name);
+  if (factionNames instanceof Map) for (const id of factionNames.keys()) add(id, factionNames.get(id));
   return index;
 }
 

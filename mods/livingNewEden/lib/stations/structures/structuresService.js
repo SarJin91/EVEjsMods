@@ -15,11 +15,13 @@ const STATIONS_READY = "ready";
 const PLACEMENT_SEED_KIND = "structurePlacement";
 const COUNTER_NAMES = Object.freeze(["created", "adopted", "updated", "destroyed", "removed", "foreignChange",
   "placementFailed", "skipped", "seamError", "flushFailed", "passDeferred", "recordRefused", "createRefused",
-  "nativeDestroyed", "nativeIgnored", "nativeRefused", "destroyMarkFailed"]);
+  "nativeDestroyed", "nativeIgnored", "nativeRefused", "destroyMarkFailed", "rigsStripped", "rigReceiptRetireFailed",
+  "rigStripFallback"]);
 const MARK_FAILED = "MARK_FAILED";
+const RIG_STRIP_PREFIX = "RIG_STRIP_";
 const NATIVE_TAKEN = Object.freeze(["DESTROYED", "DUPLICATE"]);
 const NATIVE_OP = "NATIVE";
-const METRIC_PASS_MS = "structures.passMs";
+const METRIC_PREFIXES = Object.freeze(["structures", "civilStructures.projection"]);
 const MS_DECIMALS = 1000;
 const MAX_DETAIL = 120;
 const ALL_OPS = Number.MAX_SAFE_INTEGER;
@@ -49,6 +51,13 @@ function createStructuresService(deps) {
   const getSiege = typeof deps.getSiege === "function" ? deps.getSiege : () => null;
   const nowMs = typeof deps.nowMs === "function" ? deps.nowMs : () => performance.now();
   const cfg = Object.freeze({ dockingAccess: settings.dockingAccess, quantumCore: settings.quantumCore === true });
+  const nameOr = (v) => (METRIC_PREFIXES.includes(v) ? v : METRIC_PREFIXES[0]);
+  const metricPrefix = nameOr(deps.metricPrefix);
+  const logTag = nameOr(deps.logTag);
+  const tracksPosition = deps.tracksPosition !== false;
+  const gaugeProjected = deps.gaugeProjected === true;
+  const METRIC_PASS_MS = `${metricPrefix}.passMs`;
+  const METRIC_PROJECTED = `${metricPrefix}.projected`;
 
   const applied = new Map();
   const dirty = new Set();
@@ -58,6 +67,7 @@ function createStructuresService(deps) {
   const placementRetry = new Set();
   const bindings = new Map();
   const removeHold = new Map();
+  const rigStripLogged = new Set();
   let needFull = true;
   let projected = 0;
   let poller = null;
@@ -79,7 +89,7 @@ function createStructuresService(deps) {
     status.seq += 1;
     if (!telemetry || typeof telemetry.count !== "function") return;
     try {
-      telemetry.count(`structures.${name}`, n);
+      telemetry.count(`${metricPrefix}.${name}`, n);
     } catch (_err) {
     }
   }
@@ -88,6 +98,11 @@ function createStructuresService(deps) {
     if (!telemetry || typeof telemetry.observe !== "function") return;
     try {
       telemetry.observe(METRIC_PASS_MS, Math.round(ms * MS_DECIMALS) / MS_DECIMALS);
+    } catch (_err) {
+    }
+    if (!gaugeProjected || typeof telemetry.gauge !== "function") return;
+    try {
+      telemetry.gauge(METRIC_PROJECTED, projected);
     } catch (_err) {
     }
   }
@@ -134,7 +149,7 @@ function createStructuresService(deps) {
   const fingerprintOf = (rec, now) => desiredFingerprint(desiredStructure(rec, now, cfg, states));
 
   function readStations(repository, extraIds) {
-    const tx = store.transaction("structures.read", (db) => {
+    const tx = store.transaction(`${logTag}.read`, (db) => {
       const r = repository.listLiveStations(db);
       if (!r.ok) return r;
       const live = r.records.filter((rec) => rec.kind === UPWELL_KIND);
@@ -154,7 +169,7 @@ function createStructuresService(deps) {
     if (!tx.ok) return { ok: false, reason: tx.reason };
     const value = tx.value;
     if (!value || !value.ok) return { ok: false, reason: reasonOf(value) };
-    if (value.truncated) log("structures: listLiveStations truncated (stations.maxStations) - missing rows looked up");
+    if (value.truncated) log(`${logTag}: listLiveStations truncated (stations.maxStations) - missing rows looked up`);
     return value;
   }
 
@@ -395,10 +410,22 @@ function createStructuresService(deps) {
     if (r.markFailed === true) {
       count("destroyMarkFailed");
       status.lastError = `${OPS.DESTROY}:${MARK_FAILED}`;
-      log(`structures: destroy mark failed station=${op.stationId} structure=${op.structureId}`);
+      log(`${logTag}: destroy mark failed station=${op.stationId} structure=${op.structureId}`);
     }
     note(op.stationId, { structureId: op.structureId, lastOp: OPS.DESTROY, lastError: null, at: now });
     return OUTCOME.DONE;
+  }
+
+  function rigStripFallback(op, r) {
+    const detail = typeof r.detail === "string" ? r.detail : "";
+    if (!detail.startsWith(RIG_STRIP_PREFIX)) return;
+    count("rigStripFallback");
+    status.lastError = `${OPS.REMOVE}:${detail}`;
+    const code = detail.split(":")[0];
+    if (rigStripLogged.has(code)) return;
+    rigStripLogged.add(code);
+    log(`${logTag}: rig strip failed (${detail}) station=${op.stationId} structure=${op.structureId}`
+      + " - destroyed with a wreck");
   }
 
   function execRemove(op, now, ctx) {
@@ -412,6 +439,8 @@ function createStructuresService(deps) {
       ctx.writes += 1;
       projected = Math.max(0, projected - 1);
       count("removed");
+      if (Number.isSafeInteger(r.rigsStripped) && r.rigsStripped > 0) count("rigsStripped", r.rigsStripped);
+      if (r.receiptRetireFailed === true) count("rigReceiptRetireFailed");
       const bound = bindings.get(op.stationId);
       const structureId = bound && bound.structureId === op.structureId ? null : (bound ? bound.structureId : null);
       note(op.stationId, { structureId, lastOp: `${OPS.REMOVE}:${op.reason || "CLEANUP"}`, lastError: null, at: now });
@@ -425,6 +454,7 @@ function createStructuresService(deps) {
       ctx.writes += 1;
       note(op.stationId, { lastOp: `${OPS.REMOVE}:${op.reason || "CLEANUP"}`, lastError: SEAM_REASONS.NOT_EMPTY,
         at: now });
+      rigStripFallback(op, r);
       const destroyed = execDestroy(op, now, ctx);
       if (destroyed !== OUTCOME.DONE) {
         removeHold.set(op.structureId, now);
@@ -455,7 +485,10 @@ function createStructuresService(deps) {
       if (input.ok && input.unknown) full = true;
     }
     if (!full) return input;
-    if (periodic) placementBlocked.clear();
+    if (periodic) {
+      placementBlocked.clear();
+      rigStripLogged.clear();
+    }
     input = fullInput(repository);
     if (input.ok) {
       createWait.clear();
@@ -478,7 +511,7 @@ function createStructuresService(deps) {
       }
       const bound = bindings.get(id);
       if (!bound || bound.structureId !== keep.structureId) note(id, { structureId: keep.structureId });
-      if (rec.evejsItemId === keep.structureId && rec.position !== null) continue;
+      if (rec.evejsItemId === keep.structureId && (rec.position !== null || !tracksPosition)) continue;
       count("adopted");
       ctx.records.set(id, { structureId: keep.structureId, position: keep.position });
     }
@@ -552,7 +585,7 @@ function createStructuresService(deps) {
       count("flushFailed");
       needFull = true;
       status.lastError = `FLUSH:${reasonOf(flushed)}`;
-      log(`structures: flush failed (${reasonOf(flushed)}) - nothing recorded, full reconcile next`);
+      log(`${logTag}: flush failed (${reasonOf(flushed)}) - nothing recorded, full reconcile next`);
       return;
     }
     recordAll(repository, ctx.records, now);
@@ -577,7 +610,7 @@ function createStructuresService(deps) {
 
   function recordAll(repository, records, now) {
     if (records.size === 0) return;
-    const tx = store.transaction("structures.record", (db) => {
+    const tx = store.transaction(`${logTag}.record`, (db) => {
       const out = [];
       for (const [stationId, r] of records) {
         out.push([stationId, repository.recordProjection(db, { stationId, evejsItemId: r.structureId,
@@ -589,14 +622,14 @@ function createStructuresService(deps) {
     if (!tx.ok) {
       count("recordRefused");
       status.lastError = `RECORD:${tx.reason}`;
-      log(`structures: recordProjection transaction failed (${tx.reason}) - retried at the next full reconcile`);
+      log(`${logTag}: recordProjection transaction failed (${tx.reason}) - retried at the next full reconcile`);
       return;
     }
     for (const [stationId, r] of tx.value) {
       if (r.ok) continue;
       count("recordRefused");
       note(stationId, { lastError: `RECORD_${reasonOf(r)}` });
-      log(`structures: recordProjection ${stationId} refused (${reasonOf(r)})`);
+      log(`${logTag}: recordProjection ${stationId} refused (${reasonOf(r)})`);
     }
   }
 
@@ -624,7 +657,7 @@ function createStructuresService(deps) {
       if (status.state !== STATE.RUNNING || (flushed && flushed.ok)) return;
       count("flushFailed");
       status.lastError = `FLUSH:${reasonOf(flushed)}`;
-      log(`structures: cleanup flush failed (${reasonOf(flushed)})`);
+      log(`${logTag}: cleanup flush failed (${reasonOf(flushed)})`);
     };
     return afterValue(seam.flushStructures(), settle, (err) => settle(flushThrew(err)));
   }
@@ -633,7 +666,7 @@ function createStructuresService(deps) {
     count("seamError");
     needFull = true;
     status.lastError = `THREW:${detailOf(err)}`;
-    log(`structures: pass failed - ${detailOf(err)}`);
+    log(`${logTag}: pass failed - ${detailOf(err)}`);
   }
 
   function endPass(passMs) {
@@ -674,7 +707,7 @@ function createStructuresService(deps) {
 
   function start() {
     poller = createPoller({ runPass, intervalMs: settings.passMs, now: () => clock.now(), setTimer: deps.setTimer,
-      onError: (err) => log(`structures: timer error - ${detailOf(err)}`) });
+      onError: (err) => log(`${logTag}: timer error - ${detailOf(err)}`) });
     if (mode === MODE.PROJECT) {
       const sub = seam.subscribeStructureChanges((evt) => {
         if (status.state !== STATE.RUNNING) return;
@@ -682,7 +715,7 @@ function createStructuresService(deps) {
         nudge();
       });
       if (sub && sub.ok) unsubscribe = sub.unsubscribe;
-      else log(`structures: no change listener (${reasonOf(sub)}) - foreign changes wait for the full reconcile`);
+      else log(`${logTag}: no change listener (${reasonOf(sub)}) - foreign changes wait for the full reconcile`);
     }
     const started = poller.start();
     if (started && started.ok === false) return { ok: false, reason: `poller ${reasonOf(started)}` };
@@ -729,4 +762,4 @@ function createStructuresService(deps) {
   return Object.freeze({ start, stop, nudge, runPass, getStatus, getProjection, listBindings, getMode: () => mode });
 }
 
-module.exports = { createStructuresService, MODE, COUNTER_NAMES };
+module.exports = { createStructuresService, MODE, COUNTER_NAMES, METRIC_PREFIXES };

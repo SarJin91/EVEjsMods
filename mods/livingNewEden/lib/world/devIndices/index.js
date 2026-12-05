@@ -2,6 +2,7 @@
 
 const { isModuleEnabled } = require("../../../config");
 const { createPoller } = require("../../presence/poller");
+const { isAllianceSlot } = require("../../util/allianceSlots");
 const { createKillboardRepository } = require("../../killboard/repository");
 const S = require("./schema");
 const { createDevIndicesRepository } = require("./repository");
@@ -109,8 +110,13 @@ function startDevIndices(deps) {
     const getFactionIds = () => {
       const reg = getRegistry();
       const list = reg ? reg.listFactions() : null;
-      return Array.isArray(list) ? list.map((f) => f && f.factionId).filter((id) => Number.isSafeInteger(id) && id > 0)
-        : null;
+      const boundSlot = (id) => {
+        const entry = typeof reg.getFaction === "function" ? reg.getFaction(id) : null;
+        return Boolean(entry) && (typeof reg.isActive !== "function" || reg.isActive(id))
+          && Number.isSafeInteger(entry.hqSystemId) && entry.hqSystemId > 0;
+      };
+      return Array.isArray(list) ? list.map((f) => f && f.factionId).filter((id) => Number.isSafeInteger(id) && id > 0
+        && (!isAllianceSlot(id) || boundSlot(id))) : null;
     };
     const repo = createDevIndicesRepository();
     const memory = createMemoryIndex({ P, clock, secClassOf });
@@ -248,7 +254,7 @@ function startDevIndices(deps) {
     let uninstallCommand = null;
     if (P.commandEnabled) {
       const chat = CMD.createDevChat({ levelsOf, settings: P, clock, isRunning: () => mode !== S.MODES.STOPPED,
-        getGovernor: deps.getGovernor, systemNameOf, bump: (name) => sweep.bump(name), log });
+        getGovernor: deps.getGovernor, systemNameOf, bump: (name) => sweep.bump(name), log, i18n: deps.i18n || null });
       const installed = CMD.installDevCommand(deps.adapter || null, chat);
       if (installed.ok) uninstallCommand = installed.uninstall;
       else log(`!dev not installed - ${installed.reason}${installed.detail ? `:${installed.detail}` : ""}`);
@@ -257,7 +263,7 @@ function startDevIndices(deps) {
     if (invest) {
       const investChat = INV_CMD.createInvestChat({ invest, settings: P, clock, ids: deps.ids,
         isRunning: () => mode !== S.MODES.STOPPED, systemNameOf, secClassOf, controllerNameOf, levelsOf,
-        bump: (name) => sweep.bump(name), log });
+        bump: (name) => sweep.bump(name), log, i18n: deps.i18n || null });
       const installed = INV_CMD.installInvestCommand(adapter, investChat);
       if (installed.ok) uninstallInvest = installed.uninstall;
       else log(`!invest not installed - ${installed.reason}${installed.detail ? `:${installed.detail}` : ""}`);

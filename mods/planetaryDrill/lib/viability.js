@@ -95,6 +95,13 @@ const SOURCE_REQUIREMENTS = Object.freeze([
 ]);
 
 const SHIP = "server/src/services/ship";
+const { LAUNCH_SOURCE_FLAG_NAMES } = require("./vendor");
+
+const LAUNCH_SOURCE_FLAGS_TOKEN = [
+  "const ORBITAL_LAUNCH_SOURCE_FLAGS = new Set([",
+  ...LAUNCH_SOURCE_FLAG_NAMES.map((name) => `  ITEM_FLAGS.${name},`),
+  "]);",
+].join("\n");
 
 const LAUNCH_REQUIREMENTS = Object.freeze([
   Object.freeze({
@@ -108,6 +115,16 @@ const LAUNCH_REQUIREMENTS = Object.freeze([
       once("    normalizeLaunchRequests,"),
       once("    buildOrbitalSpawnState,"),
       once("    if (Array.isArray(entry)) {"),
+      once(LAUNCH_SOURCE_FLAGS_TOKEN),
+      once("    !ORBITAL_LAUNCH_SOURCE_FLAGS.has(toInt(item.flagID, 0))"),
+    ]),
+  }),
+  Object.freeze({
+    key: "itemStoreFlags",
+    file: "server/src/services/inventory/itemStore.js",
+    required: Object.freeze([
+      once("const ITEM_FLAGS = {"),
+      once("  ITEM_FLAGS,\n"),
     ]),
   }),
   Object.freeze({

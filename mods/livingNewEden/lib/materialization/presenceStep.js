@@ -12,6 +12,7 @@ const { relationOf, huntThresholds } = require("../playerHunt/policy");
 const { parseNeutralPolicy, parseSecClassList } = require("../playerHunt/schema");
 const { createSpawnBackoff, failureReasonOf } = require("./spawnBackoff");
 const { isSceneRefusal } = require("./sceneBudget");
+const { NO_FIT_PILOTS } = require("./fitPilots");
 
 const COUNTER_NAMES = Object.freeze(["presenceScans", "presenceScanRefused", "presenceScanTruncated",
   "presenceStarted", "presenceShips", "presenceTrimmed", "presenceRefusedGovernor", "presenceRefusedBudget",
@@ -24,7 +25,7 @@ const COUNTER_NAMES = Object.freeze(["presenceScans", "presenceScanRefused", "pr
   "presenceHostileRefusedSec", "presenceHostileNoSecClass", "presenceHostileRefusedGovernor",
   "presenceHostileSkippedState", "presenceHostileCooled", "presenceHostileStandingUnknown", "presenceHostileOrders",
   "presenceHostileOrderFailed", "presenceHostileRetaliations", "presenceHostileEnded", "presenceHostileWithdrawn",
-  "presenceRefusedBackoff"]);
+  "presenceRefusedBackoff", "presenceExitTackleHeld", "presenceExitTackleBroke"]);
 const WAKE_REFUSAL_COUNTER = Object.freeze({ NO_SEC_CLASS: "presenceHostileNoSecClass",
   SEC_CLASS: "presenceHostileRefusedSec", PASS_LIMIT: "presenceHostileRefusedLimit",
   SYSTEM_LIMIT: "presenceHostileRefusedLimit", GLOBAL_LIMIT: "presenceHostileRefusedLimit" });
@@ -81,6 +82,7 @@ function cursorAfterCut(window, systems, i, whole) {
 
 function createPresenceStep(deps) {
   const { store, clock, npcSpawn, budget, lossTracker } = deps;
+  const fitPilots = deps.fitPilots || NO_FIT_PILOTS;
   const S = deps.settings;
   const H = deps.heldSettings || {};
   const capital = deps.capital && typeof deps.capital.slotsOf === "function" ? deps.capital : null;
@@ -100,8 +102,18 @@ function createPresenceStep(deps) {
   const nowMs = typeof deps.nowMs === "function" ? deps.nowMs : () => performance.now();
   const ownerFactions = new Set((Array.isArray(deps.ownerFactionIds) ? deps.ownerFactionIds : [])
     .filter((id) => Number.isSafeInteger(id) && id > 0));
+  const ownerCorporationOf = typeof deps.ownerCorporationOf === "function" ? deps.ownerCorporationOf
+    : (_factionId, fleetCorporationId) => fleetCorporationId;
+  const ownerOf = (e) => {
+    try {
+      return ownerCorporationOf(e.factionId, Number.isSafeInteger(e.corporationId) ? e.corporationId : null);
+    } catch (_err) {
+      return null;
+    }
+  };
   const P = { exitGraceMs: S.exitGraceMs, maxHeldMs: H.maxHeldMs, holdQuietMs: H.holdQuietMs,
     exitWarpMaxMs: H.exitWarpMaxMs };
+  const tackleGate = H.exitTackleGateEnabled === true;
   const warpSpread = Math.min(S.spawnDistanceMeters, Math.floor(R.EXIT_LAND_METERS / 2));
   const slotsOf = (m) => (capital ? capital.slotsOf([m]) : 1);
   const TP = { transitMinRemainingMs: H.transitMinRemainingMs, transitEndMarginMs: H.transitEndMarginMs };
@@ -395,7 +407,8 @@ function createPresenceStep(deps) {
     const ids = group.flatMap(liveIdsOf);
     let alive = [];
     if (ids.length > 0) {
-      const own = seam.readShips(systemId, ids);
+      const own = tackleGate && group.some((e) => e.phase !== PHASE.VISIBLE)
+        ? seam.readShips(systemId, ids, { tackle: true }) : seam.readShips(systemId, ids);
       if (!own || own.ok !== true) return null;
       alive = own.ships;
     }
@@ -752,16 +765,20 @@ function createPresenceStep(deps) {
     }
     const engaged = newAggression || targets.length > 0;
     if (engaged) e.lastAggressionAt = now;
+    const tackled = tackleGate && facts.alive.some((s) => s && s.scrambled === true);
     const d = R.decideHeld({ now, phase: e.phase, allDestroyed: e.members.every((m) => m.destroyed),
       sceneLoaded: facts.sceneLoaded, alive: facts.alive, lastPlayerSeenAt: e.lastPlayerSeenAt,
-      claimedAt: e.claimedAt, lastAggressionAt: e.lastAggressionAt, newAggression: engaged, exitAt: e.exitAt,
-      exitPoint: e.exitPoint }, P);
+      claimedAt: e.claimedAt, lastAggressionAt: e.lastAggressionAt, newAggression: engaged, tackled,
+      exitAt: e.exitAt, exitPoint: e.exitPoint }, P);
     if (d.action === R.ACTION.END) endEntry(e, d.reason, now);
     else if (d.action === R.ACTION.EXIT) startExit(e, seam, facts.alive, now);
-    else if (e.phase === PHASE.EXITING && engaged) {
+    else if (e.phase === PHASE.EXITING && (engaged || tackled)) {
       e.phase = PHASE.HELD;
       e.exitAt = null;
       e.exitPoint = null;
+      if (tackled) bump("presenceExitTackleBroke");
+    } else if (tackled && e.phase === PHASE.HELD && now - e.lastAggressionAt >= P.holdQuietMs) {
+      bump("presenceExitTackleHeld");
     }
     if (targets.length > 0 && e.phase === PHASE.HELD) hostileOrders(e, seam, facts.alive, targets, now);
   }
@@ -1051,7 +1068,8 @@ function createPresenceStep(deps) {
     const req = [{ memberKey: m.memberKey, factionId: e.factionId, hullGroup: m.hullGroup, typeId: m.typeId }];
     let profile = null;
     for (const ind of industry ? [true] : [false, true]) {
-      const r = safeCall(() => npcSpawn.resolveProfiles(req, { seedPrefix: e.fleetId, invaders, industry: ind }));
+      const r = safeCall(() => npcSpawn.resolveProfiles(req, { seedPrefix: e.fleetId, invaders, industry: ind,
+        ...fitPilots.optionsFor(e.systemId) }));
       if (r && r.ok === true && Array.isArray(r.profiles) && typeof r.profiles[0] === "string") {
         profile = r.profiles[0];
         break;
@@ -1079,12 +1097,12 @@ function createPresenceStep(deps) {
       if (!reserved || reserved.ok !== true) return "BUDGET";
       const spec = { profileId, anchorDescriptor: { kind: e.anchor.kind, itemID: e.anchor.itemId },
         spawnDistanceMeters: e.spawnDistanceMeters, behavior: "search" };
-      if (ownerFactions.has(e.factionId) && Number.isSafeInteger(e.corporationId) && e.corporationId > 0) {
-        spec.ownerId = e.corporationId;
-      }
+      const ownerId = ownerFactions.has(e.factionId) ? ownerOf(e) : null;
+      if (Number.isSafeInteger(ownerId) && ownerId > 0) spec.ownerId = ownerId;
       let r;
       try {
-        r = npcSpawn.spawnShip(e.systemId, spec);
+        r = npcSpawn.spawnShip(e.systemId, fitPilots.specFor(spec, { factionId: e.factionId,
+          seedKey: `${e.fleetId}:${m.memberKey}`, corporationId: e.corporationId }));
       } catch (err) {
         r = { ok: false, reason: "SPAWN_THREW", detail: messageOf(err) };
       }

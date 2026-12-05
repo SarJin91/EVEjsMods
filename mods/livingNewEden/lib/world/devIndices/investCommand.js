@@ -2,20 +2,18 @@
 
 const R = require("./rules");
 const S = require("./schema");
+const { textsFor, textsOfLang } = require("../../i18n/index");
 
 const COMMAND_NAME = "invest";
 const COMMAND_RE = /^!\s*invest(?:\s+([\s\S]*))?$/i;
 const REQUEST_RE = /^(mil|ind|trade)\s+(\S+)$/i;
 const MAX_LINES = 3;
 const CONFIRM_PRUNE_SIZE = 256;
-const TEXT = Object.freeze({
-  usage: "Invest: !invest <mil|ind|trade> <amount> (e.g. 50m, 1.5b), then !invest yes. ISK is spent, no refund.",
-  unsafe: "Invest: only from the Local chat of the game client (UNSAFE_TRANSPORT)",
-  unavailable: "Invest: unavailable", noSystem: "Invest: no system",
-  noRequest: "Invest: no pending request - type !invest <mil|ind|trade> <amount> first",
-  moved: "Invest: you left the system of the request - type the request again",
-  secClass: "Invest: no development index in this system",
-});
+const TEXT_KEY = Object.freeze({ usage: "chat.invest.usage", unsafe: "chat.invest.unsafe",
+  unavailable: "chat.invest.unavailable", noSystem: "chat.invest.noSystem", noRequest: "chat.invest.noRequest",
+  moved: "chat.invest.moved", secClass: "chat.invest.secClass" });
+const EN = textsOfLang(null, "en");
+const TEXT = Object.freeze(Object.fromEntries(Object.entries(TEXT_KEY).map(([k, key]) => [k, EN.t(key)])));
 
 function matchInvestCommand(text) {
   return COMMAND_RE.test(String(text).trim());
@@ -28,6 +26,7 @@ function cut(text, max) {
 function createInvestChat(deps) {
   const { invest, settings: P, clock, ids, isRunning, bump } = deps;
   const log = typeof deps.log === "function" ? deps.log : () => {};
+  const i18n = deps.i18n || null;
   const max = Number.isSafeInteger(P.maxReplyChars) ? P.maxReplyChars : 1000;
   const confirms = new Map();
 
@@ -43,9 +42,9 @@ function createInvestChat(deps) {
     const n = safe(() => (typeof deps.systemNameOf === "function" ? deps.systemNameOf(systemId) : null), null);
     return typeof n === "string" && /^[\x20-\x7e]+$/.test(n) ? n : String(systemId);
   };
-  const controllerOf = (systemId) => {
+  const controllerOf = (systemId, tx) => {
     const n = safe(() => (typeof deps.controllerNameOf === "function" ? deps.controllerNameOf(systemId) : null), null);
-    return typeof n === "string" && /^[\x20-\x7e]+$/.test(n) ? n : "unknown";
+    return typeof n === "string" && /^[\x20-\x7e]+$/.test(n) ? n : tx.t("chat.invest.unknownController");
   };
   const secClassOf = (systemId) => safe(() => (typeof deps.secClassOf === "function" ? deps.secClassOf(systemId)
     : null), null);
@@ -59,35 +58,36 @@ function createInvestChat(deps) {
     for (const [id, c] of confirms) if (now > c.expiresAt) confirms.delete(id);
   }
 
-  function ask(rec, kind, amountText, now) {
+  function ask(rec, kind, amountText, now, tx) {
     const asked = R.parseInvestAmount(amountText);
-    if (asked === null) return TEXT.usage;
-    if (!P.secClasses.includes(secClassOf(rec.systemId))) return TEXT.secClass;
+    if (asked === null) return tx.t(TEXT_KEY.usage);
+    if (!P.secClasses.includes(secClassOf(rec.systemId))) return tx.t(TEXT_KEY.secClass);
     let amount = asked;
     let points = R.investPoints(amount, P);
     if (amount < P.investMinIsk || points < 1) {
       bump("invest.limit");
-      return `Invest: at least ${invest.iskText(Math.max(P.investMinIsk, P.investIskPerPoint))} ISK`;
+      return tx.t("chat.invest.atLeast", { isk: invest.iskText(Math.max(P.investMinIsk, P.investIskPerPoint)) });
     }
     if (amount > P.investMaxIskPerCommand) {
       bump("invest.limit");
-      return `Invest: at most ${invest.iskText(P.investMaxIskPerCommand)} ISK per command`;
+      return tx.t("chat.invest.atMost", { isk: invest.iskText(P.investMaxIskPerCommand) });
     }
     let capped = false;
     const lv = levelsOf(rec.systemId);
+    const atMax = () => tx.t("chat.invest.atMax", { kind: kind.toUpperCase(), system: nameOf(rec.systemId) });
     if (lv) {
       const have = lv[`${kind}Points`];
       const headroom = P.maxPoints - (Number.isSafeInteger(have) ? have : 0);
       if (headroom < 1) {
         bump("invest.atMax");
-        return `Invest: ${kind.toUpperCase()} in ${nameOf(rec.systemId)} is at maximum`;
+        return atMax();
       }
       if (points > headroom) {
         amount = headroom * P.investIskPerPoint;
         points = headroom;
         if (amount < P.investMinIsk) {
           bump("invest.atMax");
-          return `Invest: ${kind.toUpperCase()} in ${nameOf(rec.systemId)} is at maximum`;
+          return atMax();
         }
         capped = true;
         bump("invest.capped");
@@ -97,55 +97,58 @@ function createInvestChat(deps) {
     confirms.set(rec.characterId, Object.freeze({ systemId: rec.systemId, kind, amount, points,
       nonce: ids.next(S.INVEST_ID_PREFIX), expiresAt: now + P.investConfirmMs }));
     bump("invest.requested");
-    return `Invest ${invest.iskText(amount)} ISK in ${nameOf(rec.systemId)} (controller ${controllerOf(rec.systemId)}) `
-      + `for ${kind.toUpperCase()} +${points} points${capped ? " (capped at index maximum)" : ""}? `
-      + `Type !invest yes within ${Math.ceil(P.investConfirmMs / 1000)}s. ISK is spent, no refund.`;
+    return tx.t("chat.invest.ask", { isk: invest.iskText(amount), system: nameOf(rec.systemId),
+      controller: controllerOf(rec.systemId, tx), kind: kind.toUpperCase(), points,
+      capped: capped ? tx.t("chat.invest.capped") : "", seconds: Math.ceil(P.investConfirmMs / 1000) });
   }
 
-  function confirm(rec, now) {
+  function confirm(rec, now, tx) {
     const c = confirms.get(rec.characterId);
     if (!c || now > c.expiresAt) {
       if (c) confirms.delete(rec.characterId);
-      return TEXT.noRequest;
+      return tx.t(TEXT_KEY.noRequest);
     }
-    if (c.systemId !== rec.systemId) return TEXT.moved;
+    if (c.systemId !== rec.systemId) return tx.t(TEXT_KEY.moved);
     const r = invest.request({ characterId: rec.characterId, systemId: c.systemId, kind: c.kind, amount: c.amount,
       nonce: c.nonce, now });
-    if (!r.ok) return `Invest refused (${r.reason})`;
+    if (!r.ok) return tx.t("chat.invest.refused", { reason: r.reason });
     invest.runSaga(r.investId, now).catch((err) => log(`invest saga rejected - ${String((err && err.message) || err)}`));
-    return `Invest: ${invest.iskText(c.amount)} ISK for ${c.kind.toUpperCase()} in ${nameOf(c.systemId)} - processing`;
+    return tx.t("chat.invest.processing", { isk: invest.iskText(c.amount), kind: c.kind.toUpperCase(),
+      system: nameOf(c.systemId) });
   }
 
-  function reply(rec, text, ctx) {
+  function reply(rec, text, ctx, tx) {
     const m = COMMAND_RE.exec(String(text === undefined ? "!invest" : text).trim());
     const arg = m && m[1] ? m[1].trim() : "";
-    if (arg === "" || /^help$/i.test(arg)) return TEXT.usage;
+    if (arg === "" || /^help$/i.test(arg)) return tx.t(TEXT_KEY.usage);
     if (!ctx || ctx.transport !== "xmpp") {
       bump("invest.unsafeTransport");
-      return TEXT.unsafe;
+      return tx.t(TEXT_KEY.unsafe);
     }
-    if (!isRunning()) return TEXT.unavailable;
+    if (!isRunning()) return tx.t(TEXT_KEY.unavailable);
     if (!rec || !Number.isSafeInteger(rec.systemId) || rec.systemId <= 0 || !Number.isSafeInteger(rec.characterId)
       || rec.characterId <= 0) {
-      return TEXT.noSystem;
+      return tx.t(TEXT_KEY.noSystem);
     }
     const now = clock.now();
-    if (/^yes$/i.test(arg)) return confirm(rec, now);
+    if (/^yes$/i.test(arg)) return confirm(rec, now, tx);
     const q = REQUEST_RE.exec(arg);
-    if (!q) return TEXT.usage;
-    return ask(rec, q[1].toLowerCase(), q[2], now);
+    if (!q) return tx.t(TEXT_KEY.usage);
+    return ask(rec, q[1].toLowerCase(), q[2], now, tx);
   }
 
   function handle(rec, text, ctx) {
+    const tx = textsFor(i18n, ctx);
     try {
-      return cut(String(reply(rec, text, ctx)).split("\n").slice(0, MAX_LINES).join("\n"), max);
+      return cut(String(reply(rec, text, ctx, tx)).split("\n").slice(0, MAX_LINES).join("\n"), max);
     } catch (err) {
       log(`!invest failed - ${String((err && err.message) || err).slice(0, 120)}`);
-      return TEXT.unavailable;
+      return tx.t(TEXT_KEY.unavailable);
     }
   }
 
-  return Object.freeze({ handle, failReply: TEXT.unavailable, pendingCount: () => confirms.size });
+  return Object.freeze({ handle, failReply: (ctx) => textsFor(i18n, ctx).t(TEXT_KEY.unavailable),
+    pendingCount: () => confirms.size });
 }
 
 function installInvestCommand(adapter, chat) {

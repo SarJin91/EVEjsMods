@@ -16,6 +16,7 @@ const GM = require("../../gameMaster/schema");
 const WB = require("../../worldBosses/schema").NEWS;
 const NIS = require("../../nativeIncursions/schema");
 const FIS = require("../../factionIncursions/schema");
+const CM = require("../../corpMemory/schema");
 
 const BATTLE_AGGREGATE = "battle";
 const BATTLE_SETTLED = "BATTLE_SETTLED";
@@ -24,7 +25,12 @@ const JOB_DELIVERED = "DELIVERED";
 const TAIL_AGGREGATE_TYPES = Object.freeze([BATTLE_AGGREGATE, ECONOMY.JOB_AGGREGATE, TREASURY.AGGREGATE,
   INVASIONS.AGGREGATE_INVASION, TRUCE.WAR_PAIR_AGGREGATE, BASTIONS.STATION_RETURN_AGGREGATE, BOUNTY.BOUNTY_AGGREGATE,
   SIT.AGGREGATE, SEASONS.AGGREGATE, GM.AGGREGATE, FAME.AGGREGATE, BOUNTY.REVENGE_AGGREGATE, WB.AGGREGATE,
-  NIS.AGGREGATE, FIS.AGGREGATE]);
+  NIS.AGGREGATE, FIS.AGGREGATE, CM.REACTION_AGGREGATE]);
+const CORP_MEMORY_FACTS = Object.freeze({
+  [CM.EVENT_TYPE.CORP_GRUDGE_TIER]: Object.freeze([CM.TIER.VENDETTA, KIND.CORP_VENDETTA, "cmv"]),
+  [CM.EVENT_TYPE.CORP_FAVOR_TIER]: Object.freeze([CM.FAVOR_TIER.HONORED, KIND.FACTION_HONORED, "cmh"]),
+});
+const FACTION_OWNER = "faction";
 const NATIVE_INCURSION_KIND = Object.freeze({ [NIS.OUTCOME.DEFEATED]: KIND.NATIVE_INCURSION_DEFEATED,
   [NIS.OUTCOME.EXPIRED]: KIND.NATIVE_INCURSION_HELD });
 const FACTION_INCURSION_KIND = Object.freeze({ [FIS.OUTCOME.DEFEATED]: KIND.FACTION_INCURSION_DEFEATED,
@@ -357,6 +363,19 @@ function factsOfEntries(entries, ctx) {
         if (!kind || !isId(p.factionId)) continue;
         push({ factKey: FIS.newsKeyOf(p.incursionId), kind, at, systemId: p.targetSystemId,
           data: { v: DATA_VERSION, ...placeOf(p.targetSystemId), factionA: factionOf(p.factionId), factionB: null } });
+      } else if (e.aggregateType === CM.REACTION_AGGREGATE && CORP_MEMORY_FACTS[e.eventType]) {
+        const [tier, kind, prefix] = CORP_MEMORY_FACTS[e.eventType];
+        if (!p || typeof p.tier !== "string" || !isId(p.ownerId) || !isId(e.journalId)) {
+          skip("BAD_PAYLOAD");
+          continue;
+        }
+        if (p.tier !== tier) continue;
+        const factionId = isId(p.factionId) ? p.factionId : 0;
+        const ownerKind = CM.OWNER_KINDS.includes(p.ownerKind) ? p.ownerKind : null;
+        const named = factionId > 0 ? factionId : (ownerKind === FACTION_OWNER ? p.ownerId : 0);
+        push({ factKey: `${prefix}:${e.journalId}`, kind, at, systemId: null,
+          data: { v: DATA_VERSION, systemName: null, regionName: null, factionA: factionOf(named), factionB: null,
+            ownerId: p.ownerId, ownerKind, factionId } });
       }
     } catch (_err) {
       skip("BAD_PAYLOAD");

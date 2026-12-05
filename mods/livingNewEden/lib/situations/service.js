@@ -2,6 +2,7 @@
 
 const { performance } = require("node:perf_hooks");
 const { deriveSeed } = require("../util/rng");
+const { printableText } = require("../util/text");
 const S = require("./schema");
 const R = require("./repository");
 const { CATALOG, kindOf } = require("./catalog");
@@ -28,10 +29,7 @@ const REWARD_TEXT = "Rescue reward";
 const messageOf = (err) => String((err && err.message) || err).slice(0, MAX_DETAIL);
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
 
-function clip(value, max) {
-  const text = String(value ?? "").replace(/[^\x20-\x7e]/g, "?");
-  return text.length > max ? text.slice(0, max) : text;
-}
+const clip = printableText;
 
 const endsOf = (row) => (Number.isSafeInteger(row.endsAt) ? row.endsAt : Number.MAX_SAFE_INTEGER);
 

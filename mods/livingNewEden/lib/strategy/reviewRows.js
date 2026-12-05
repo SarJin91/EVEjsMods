@@ -121,7 +121,14 @@ function advancedStartRows(maxAdvancedDeltas, maxDeltasPerChange) {
   return maxAdvancedDeltas + STOCK_CHANGE_FIXED_ROWS * (chunks - 1);
 }
 
-function reviewRowBound(s, m, p, u, l, c, r, t, d, tr, ty, mg, sf, hv) {
+function beltReleaseRows(s, maxFactionsPerSystem) {
+  const E = s.empireBelt;
+  if (!E || E.enabled !== true || E.releaseEnabled !== true || !Number.isSafeInteger(E.releasePerReview)) return 0;
+  const mfs = Number.isSafeInteger(maxFactionsPerSystem) && maxFactionsPerSystem > 0 ? maxFactionsPerSystem : 0;
+  return E.releasePerReview * (TRIM_SYSTEM_ROWS + mfs);
+}
+
+function reviewRowBound(s, m, p, u, l, c, r, t, d, tr, ty, mg, sf, hv, wf) {
   const hulls = p && p.mobilizeHulls === "required" ? HULL_TAKE_ROWS : 0;
   const F = s.maxFleetsPerOperation;
   const B = blockadeRowsOf(s);
@@ -154,6 +161,8 @@ function reviewRowBound(s, m, p, u, l, c, r, t, d, tr, ty, mg, sf, hv) {
         + REPLENISH_FLEET_ROWS + REPLENISH_FACTION_ROWS) : 0)
       + (l.replenishEnabled === true && l.replenishReturnEnabled === true
         ? (l.maxReplenishReturnsPerReview || 0) * (RETURN_ROWS + B) : 0)
+      + (l.rebalanceEnabled === true ? (l.rebalanceMaxPerReview || 0) * (ROWS.launchWrapper
+        + CONVOY_DISPATCH_BASE_ROWS + B + l.maxCargoItems + l.pruneBatch) : 0)
       + (l.retireEnabled === true || l.strandedReturnEnabled === true ? (l.maxRetiresPerReview || 0) * retire
         : 0) : 0)
     + Math.max(c ? BUILD_PLAN_ROWS * c.maxBuildsPerReview : 0, sf ? SENTRY_BUILD_ROWS * (sf.maxBuildsPerReview || 0) : 0)
@@ -162,6 +171,7 @@ function reviewRowBound(s, m, p, u, l, c, r, t, d, tr, ty, mg, sf, hv) {
     + (t && Number.isSafeInteger(t.wtsOffersPerReview)
       ? WTS_EXTRA_ROWS * (t.wtsOffersPerReview + t.maxCancelsPerReview) : 0)
     + (s.territoryTrimEnabled === true ? TRIM_PLAN_ROWS : 0)
+    + beltReleaseRows(s, wf)
     + (d ? d.maxDefensePerReview * reliefRows(F, B) : 0)
     + (tr ? TRIBUTE_MARKER_ROWS : 0)
     + (hv && hv.swarmEnabled === true ? HIVE_SWARM_MARKER_ROWS : 0)

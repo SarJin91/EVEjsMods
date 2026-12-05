@@ -91,7 +91,8 @@ module.exports = ({ test, skip }) => {
     const service = new ServiceClass();
     assert.strictEqual(service.name, SERVICE_NAME);
     const handlers = Object.getOwnPropertyNames(ServiceClass.prototype).filter((n) => n.startsWith("Handle_"));
-    assert.deepStrictEqual(handlers.sort(), ["Handle_Command", "Handle_GetState", "Handle_Report", "Handle_SetDrones",
+    assert.deepStrictEqual(handlers.sort(), ["Handle_Command", "Handle_GetState", "Handle_GetTexts", "Handle_Report",
+      "Handle_SetDrones",
       "Handle_SetEngage", "Handle_SetFormation"]);
     const session = { characterID: CHAR };
     core.setMirrorEngage = (charId, id, on) => ({ ok: true, state: "ACTIVE", on, charId, id });
@@ -213,7 +214,7 @@ module.exports = ({ test, skip }) => {
       return { ok: true, reason: null, movedStacks: 3, movedQty: 30, movedM3: 1160.4, stop: "LIMIT", pendingStacks: 2,
         left: { NO_ROOM: { stacks: 1, m3: 5 }, TYPE_NOT_ALLOWED: { stacks: 0, m3: 0 }, NOT_OWNER: { stacks: 4 },
           MOVE_FAILED: { stacks: 0 } },
-        ships: [{ shipItemId: 501, skipped: null }, { shipItemId: 502, skipped: "ALREADY_DEPLOYED" }] };
+        ships: [{ shipItemId: 501, skipped: null }, { shipItemId: 502, skipped: "ALREADY_DEPLOYED" }], againInMs: 5000 };
     };
     assert.deepStrictEqual(handlers(core), ["Handle_CollectCargo", "Handle_GetCargo", "Handle_MoveCargo"]);
     const service = new (createShipWingServiceClass(FakeBaseService, channelWith(core)))();
@@ -221,7 +222,8 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual([list.collect, list.collectConfirmMs], [true, 4000]);
     const out = plain(service.callMethod("CollectCargo", [null], session));
     assert.deepStrictEqual(out, { v: 2, ok: true, reason: null, movedStacks: 3, movedQty: 30, movedM3: 1160,
-      stop: "LIMIT", pendingStacks: 2, skippedShips: 1, noRoom: 1, notOwner: 4, typeNotAllowed: 0, moveFailed: 0 });
+      stop: "LIMIT", pendingStacks: 2, skippedShips: 1, noRoom: 1, notOwner: 4, typeNotAllowed: 0, moveFailed: 0,
+      againMs: 5000 });
     assert.deepStrictEqual(calls, [[CHAR, { typeText: null }]]);
     const bad = plain(service.callMethod("CollectCargo", [5], session));
     assert.deepStrictEqual([bad.ok, bad.reason, calls.length], [false, "BAD_ARGS", 1]);

@@ -340,31 +340,24 @@ function register(ctx) {
     assert.strictEqual(v3.gameStore.readPersisted.name, "otherModWrapper");
   });
 
-  test("B6 vendor facts 261108.1: upstream itself reads the character rows (readPersistedPendingCareerCombatOutcomes) → careerCombatItemsRead disabled:obsolete", () => {
-    const norm = (rel) => src(rel).replace(/\r\n/g, "\n");
-    const store = norm("services/inventory/itemStore.js");
-    assert.ok(store.includes("function listPendingCareerCombatOutcomes(characterID) {\n  const result = database.readPersistedPendingCareerCombatOutcomes(characterID);"));
-    assert.ok(!/readPersisted\(ITEMS_TABLE, "\/"\)/.test(store), "no read of the whole items table");
-    const index = norm("gameStore/index.js");
-    assert.ok(index.includes('readPersistedPendingCareerCombatOutcomes: characterID => readPersistedCareerRows("items", characterID),'));
-    const sqlite = norm("gameStore/sqliteStore.js");
-    assert.ok(/^module\.exports = \{[\s\S]*?\n {2}loadExistingCareerRows,/m.test(sqlite));
-    const outcomes = norm("services/inventory/careerCombatOutcomes.js");
-    assert.ok(/const fence = items\.flushCareerCombatOutcomes\(\);\n\s+if \(!fence\?\.success\) return fence;\n\s+const pending = items\.listPendingCareerCombatOutcomes\(characterID\);/.test(outcomes), "fence before the read");
+  test("B6 vendor facts 261130.2: the career system is removed (careerCombatOutcomes.js) → careerCombatItemsRead disabled:obsolete", () => {
+    assert.ok(!fs.existsSync(path.join(SERVER_SRC, "services", "inventory", "careerCombatOutcomes.js")), "careerCombatOutcomes.js removed");
+    const users = listJs(SERVER_SRC).filter((file) => /listPendingCareerCombatOutcomes|readPersistedPendingCareerCombatOutcomes|loadExistingCareerRows/
+      .test(fs.readFileSync(file, "utf8")));
+    assert.deepStrictEqual(users, [], "no caller of the career combat read is left");
 
     const out = capture();
     const v = fakeVendor({ items: new Map() });
-    v.sqliteStore.loadExistingCareerRows = function loadExistingCareerRows() { return {}; };
     const origRead = v.gameStore.readPersisted;
     const origList = v.itemStore.listPendingCareerCombatOutcomes;
     const quiet = Object.fromEntries(loader.POINTS.map((p) => [p.flag, false]));
     const st = createState({ ...combatConfig, ...quiet, prewarmLocations: false }, createRecorder({ slowCallMs: 1e9 }, () => {}),
       { log: out.log, openRowSource: () => assert.fail("open") });
-    patchTarget("sqliteStore", v.sqliteStore, st, SQLITE_FILE);
-    patchTarget("gameStore", v.gameStore, st, "/app/server/src/gameStore/index.js");
-    patchTarget("itemStore", v.itemStore, st, "/app/server/src/services/inventory/itemStore.js");
+    patchTarget("sqliteStore", v.sqliteStore, st, path.join(SERVER_SRC, "gameStore", "sqliteStore.js"));
+    patchTarget("gameStore", v.gameStore, st, path.join(SERVER_SRC, "gameStore", "index.js"));
+    patchTarget("itemStore", v.itemStore, st, path.join(SERVER_SRC, "services", "inventory", "itemStore.js"));
     assert.strictEqual(st.combat.status().disabledReason, "obsolete");
-    assert.deepStrictEqual(out.lines, ["WARN careerCombatItemsRead disabled: obsolete (EveJS reads it itself: sqliteStore.loadExistingCareerRows)"]);
+    assert.deepStrictEqual(out.lines, ["WARN careerCombatItemsRead disabled: obsolete (EveJS removed services/inventory/careerCombatOutcomes.js)"]);
     assert.strictEqual(v.gameStore.readPersisted, origRead);
     assert.strictEqual(v.itemStore.listPendingCareerCombatOutcomes, origList);
     st.gameSeen = true;

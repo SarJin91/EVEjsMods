@@ -1,8 +1,8 @@
 "use strict";
 
 const COLS = "pilot_id, system_id, prev_id, dest_id, home_id, ship_type_id, archetype, intent, state, seq, since_at, "
-  + "due_at, flags, corp_id, group_id, gen, career, xp, wealth";
-const VALUES = "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?";
+  + "due_at, flags, corp_id, group_id, gen, career, xp, wealth, isk";
+const VALUES = "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?";
 
 const cache = new WeakMap();
 
@@ -17,7 +17,8 @@ function stmts(tx) {
       + "home_id = excluded.home_id, ship_type_id = excluded.ship_type_id, archetype = excluded.archetype, "
       + "intent = excluded.intent, state = excluded.state, seq = excluded.seq, since_at = excluded.since_at, "
       + "due_at = excluded.due_at, flags = excluded.flags, corp_id = excluded.corp_id, group_id = excluded.group_id, "
-      + "gen = excluded.gen, career = excluded.career, xp = excluded.xp, wealth = excluded.wealth"),
+      + "gen = excluded.gen, career = excluded.career, xp = excluded.xp, wealth = excluded.wealth, "
+      + "isk = excluded.isk"),
     deleteAbove: tx.prepare("DELETE FROM world_npc_pilots WHERE pilot_id IN "
       + "(SELECT pilot_id FROM world_npc_pilots WHERE pilot_id > ? ORDER BY pilot_id DESC LIMIT ?)"),
     maxId: tx.prepare("SELECT MAX(pilot_id) AS m FROM world_npc_pilots"),
@@ -37,12 +38,13 @@ function rowOf(r) {
     homeId: int(r.home_id), shipTypeId: int(r.ship_type_id), archetype: int(r.archetype), intent: int(r.intent),
     state: int(r.state), seq: int(r.seq), sinceAt: int(r.since_at), dueAt: int(r.due_at), flags: int(r.flags),
     corpId: int(r.corp_id), groupId: int(r.group_id), gen: int(r.gen), career: int(r.career), xp: int(r.xp),
-    wealth: int(r.wealth) };
+    wealth: int(r.wealth), isk: Math.max(0, int(r.isk)) };
 }
 
 const paramsOf = (p) => [int(p.pilotId), int(p.systemId), int(p.prevId), int(p.destId), int(p.homeId),
   int(p.shipTypeId), int(p.archetype), int(p.intent), int(p.state), int(p.seq), int(p.sinceAt), int(p.dueAt),
-  int(p.flags), int(p.corpId), int(p.groupId), int(p.gen), int(p.career), int(p.xp), int(p.wealth)];
+  int(p.flags), int(p.corpId), int(p.groupId), int(p.gen), int(p.career), int(p.xp), int(p.wealth),
+  Math.max(0, int(p.isk))];
 
 function loadAll(tx) {
   return stmts(tx).all.all().map(rowOf);

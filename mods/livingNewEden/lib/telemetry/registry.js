@@ -47,6 +47,7 @@ const CHANNELS = Object.freeze(["tick", "gc", "process", "persistence", "journal
   "modSettings",
   "capsuleSweep",
   "bookmarkSiteWarp",
+  "dscanNames",
   "chatterAi",
   "npcVoices",
   "fame",
@@ -67,10 +68,18 @@ const CHANNELS = Object.freeze(["tick", "gc", "process", "persistence", "journal
   "gameMaster",
   "seasons",
   "corpMemory",
+  "lossReplacement",
+  "prices",
+  "market",
   "population",
   "extraction",
   "capsuleFx",
   "npcHostility",
+  "rhythm",
+  "civilStructures",
+  "i18n",
+  "customsOffices",
+  "realFits",
   "perf"]);
 
 const NAME_RE = /^[a-zA-Z][a-zA-Z0-9]*(\.[a-zA-Z0-9_]+)+$/;

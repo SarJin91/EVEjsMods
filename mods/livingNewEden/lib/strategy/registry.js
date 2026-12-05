@@ -7,11 +7,14 @@ const { CAMPAIGNS_VERSION, CAMPAIGNS_V1 } = require("./data/campaigns");
 const { FACTION_CATALOG_VERSION, FACTION_CATALOG } = require("./data/factionCatalog");
 const { MAX_GROUPS_PER_TAKE } = require("./reviewRows");
 const { strengthOf } = require("./ai/strength");
+const { isAllianceSlot } = require("../util/allianceSlots");
 
-const FACTION_KINDS = Object.freeze(["pirate", "empire", "police", "neutral", "invader", "hive"]);
-const ACTIVE_KINDS = Object.freeze(["pirate", "empire", "police", "invader", "hive", "neutral"]);
+const FACTION_KINDS = Object.freeze(["pirate", "empire", "police", "neutral", "invader", "hive", "alliance"]);
+const ACTIVE_KINDS = Object.freeze(["pirate", "empire", "police", "invader", "hive", "neutral", "alliance"]);
 const STATIONLESS_KINDS = Object.freeze(["invader", "hive"]);
-const FLAGS = Object.freeze(["hive", "drifters"]);
+const DYNAMIC_KINDS = Object.freeze(["alliance"]);
+const ALLIANCE_FLAG = "allianceFactions";
+const FLAGS = Object.freeze(["hive", "drifters", ALLIANCE_FLAG]);
 const ACTIVITIES = Object.freeze(["active", "passive"]);
 const ACTIVE = "active";
 const PASSIVE = "passive";
@@ -153,7 +156,26 @@ const ACTIVE_REQUIRED = Object.freeze(["ownerCorporationId", "hqSystemId", "home
 
 const activityOf = (f) => (f.activity === undefined ? ACTIVE : f.activity);
 
+function dynamicInvariants(f, path) {
+  if (activityOf(f) !== ACTIVE) fail(`${path}.activity`);
+  if (f.requiresFlag !== ALLIANCE_FLAG) fail(`${path}.requiresFlag`);
+  if (!Array.isArray(f.startStations) || f.startStations.length !== 0) fail(`${path}.startStations`);
+  if (f.ownerCorporationId !== null) fail(`${path}.ownerCorporationId`);
+  if (f.hqSystemId !== null) fail(`${path}.hqSystemId`);
+  if (!Array.isArray(f.homeRegionIds) || f.homeRegionIds.length !== 0) fail(`${path}.homeRegionIds`);
+  if (!Array.isArray(f.allies) || f.allies.length !== 0) fail(`${path}.allies`);
+  if (f.corporationRoles !== undefined) fail(`${path}.corporationRoles`);
+  if (f.tributeTo !== undefined) fail(`${path}.tributeTo`);
+  for (const key of ["doctrineId", "maxActiveFronts", "initialResourceUnits", "initialReserveUnits"]) {
+    if (f[key] === undefined) fail(`${path}.${key}`);
+  }
+}
+
 function factionInvariants(f, path) {
+  if (DYNAMIC_KINDS.includes(f.kind)) {
+    dynamicInvariants(f, path);
+    return;
+  }
   if (activityOf(f) === ACTIVE) {
     if (STATIONLESS_KINDS.includes(f.kind)) {
       if (f.startStations === undefined || f.startStations.length !== 0) fail(`${path}.startStations`);
@@ -333,6 +355,15 @@ function doctrineInvariants(d, path) {
     if (d.returnToBase !== true) fail(`${path}.returnToBase`);
     if (d.captureTargets.length !== 1 || d.captureTargets[0] !== "home") fail(`${path}.captureTargets`);
   } else if (d.hive === true) fail(`${path}.hive`);
+  if (DYNAMIC_KINDS.includes(d.kind)) {
+    if (d.canOccupy !== true) fail(`${path}.canOccupy`);
+    if (d.capturesStations !== false) fail(`${path}.capturesStations`);
+    if (d.borderTargets !== false) fail(`${path}.borderTargets`);
+    if (d.borderCaptures !== false) fail(`${path}.borderCaptures`);
+    if (d.ownSpace !== null) fail(`${path}.ownSpace`);
+    if (d.confinedToBelt !== false) fail(`${path}.confinedToBelt`);
+    if (d.targetSecClasses.length !== 1 || d.targetSecClasses[0] !== "nullsec") fail(`${path}.targetSecClasses`);
+  }
   for (const field of ["battleshipTemplates", "calibratedBattleshipTemplates"]) {
     if (d[field] === undefined) continue;
     for (const [role, entries] of Object.entries(d[field])) {
@@ -426,6 +457,7 @@ function build(data, ctx) {
   const stationIds = new Set();
   data.factions.forEach((f, i) => {
     const at = `factions[${i}]`;
+    if (isAllianceSlot(f.factionId) !== DYNAMIC_KINDS.includes(f.kind)) fail(`${at}.factionId`);
     if (activityOf(f) === ACTIVE) {
       const doctrine = doctrines.get(f.doctrineId);
       if (!doctrine || doctrine.kind !== f.kind) fail(`${at}.doctrineId`);
@@ -439,7 +471,7 @@ function build(data, ctx) {
       stationIds.add(s.stationId);
     });
     tributeInvariants(f, at, factions);
-    if (catalog !== null) crossCheck(f, at, catalog);
+    if (catalog !== null && !DYNAMIC_KINDS.includes(f.kind)) crossCheck(f, at, catalog);
   });
 
   const active = ctx.activeCampaignIds === undefined ? [...campaigns.keys()] : ctx.activeCampaignIds;
@@ -584,9 +616,14 @@ function activeSet(sortedFactions, factionById, wanted, enabledFlags) {
   const out = new Set();
   wanted.forEach((factionId, i) => {
     const f = factionById.get(factionId);
-    if (!f || f.activity !== ACTIVE || !flagged(f) || out.has(factionId)) fail(`ctx.activeFactionIds[${i}]`);
+    if (!f || f.activity !== ACTIVE || !flagged(f) || out.has(factionId) || DYNAMIC_KINDS.includes(f.kind)) {
+      fail(`ctx.activeFactionIds[${i}]`);
+    }
     out.add(factionId);
   });
+  for (const f of sortedFactions) {
+    if (DYNAMIC_KINDS.includes(f.kind) && f.activity === ACTIVE && flagged(f)) out.add(f.factionId);
+  }
   return out;
 }
 
@@ -610,6 +647,7 @@ function createFactionRegistry(data, ctx) {
 module.exports = {
   FACTION_KINDS,
   ACTIVE_KINDS,
+  DYNAMIC_KINDS,
   ACTIVITIES,
   STATION_KINDS,
   STRUCTURE_FAMILIES,

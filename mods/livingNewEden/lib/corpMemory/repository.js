@@ -2,16 +2,18 @@
 
 const { TABLE } = require("./schema");
 
-const COLUMNS = "owner_id, character_id, owner_kind, faction_id, heat, heat_at, kills, first_kill_at, last_kill_at, "
-  + "last_victim_id, last_system_id, last_kind, version";
+const COLUMNS = "owner_id, character_id, owner_kind, faction_id, heat, heat_at, kills, thefts, helps, first_at, "
+  + "last_kill_at, last_victim_id, last_theft_at, last_theft_key, favor, favor_at, last_help_at, last_help_key, "
+  + "last_system_id, last_kind, version";
 
 const SQL = Object.freeze({
   loadAll: `SELECT ${COLUMNS} FROM ${TABLE} ORDER BY owner_id, character_id LIMIT ?`,
   get: `SELECT ${COLUMNS} FROM ${TABLE} WHERE owner_id = ? AND character_id = ?`,
-  insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) `
+  insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) `
     + "ON CONFLICT (owner_id, character_id) DO NOTHING",
-  update: `UPDATE ${TABLE} SET owner_kind = ?, faction_id = ?, heat = ?, heat_at = ?, kills = ?, last_kill_at = ?, `
-    + "last_victim_id = ?, last_system_id = ?, last_kind = ?, version = ? "
+  update: `UPDATE ${TABLE} SET owner_kind = ?, faction_id = ?, heat = ?, heat_at = ?, kills = ?, thefts = ?, `
+    + "helps = ?, last_kill_at = ?, last_victim_id = ?, last_theft_at = ?, last_theft_key = ?, favor = ?, "
+    + "favor_at = ?, last_help_at = ?, last_help_key = ?, last_system_id = ?, last_kind = ?, version = ? "
     + "WHERE owner_id = ? AND character_id = ? AND version = ?",
   delete: `DELETE FROM ${TABLE} WHERE owner_id = ? AND character_id = ? AND version = ?`,
   scanAll: `SELECT ${COLUMNS} FROM ${TABLE} ORDER BY owner_id, character_id`,
@@ -27,8 +29,11 @@ function rowOf(r) {
   if (!r) return null;
   return Object.freeze({ ownerId: num(r.owner_id), characterId: num(r.character_id), ownerKind: String(r.owner_kind),
     factionId: num(r.faction_id), heat: num(r.heat), heatAt: num(r.heat_at), kills: num(r.kills),
-    firstKillAt: num(r.first_kill_at), lastKillAt: num(r.last_kill_at), lastVictimId: num(r.last_victim_id),
-    lastSystemId: num(r.last_system_id), lastKind: String(r.last_kind), version: num(r.version) });
+    thefts: num(r.thefts), helps: num(r.helps), firstAt: num(r.first_at), lastKillAt: num(r.last_kill_at),
+    lastVictimId: num(r.last_victim_id), lastTheftAt: num(r.last_theft_at), lastTheftKey: String(r.last_theft_key),
+    favor: num(r.favor), favorAt: num(r.favor_at), lastHelpAt: num(r.last_help_at),
+    lastHelpKey: String(r.last_help_key), lastSystemId: num(r.last_system_id), lastKind: String(r.last_kind),
+    version: num(r.version) });
 }
 
 function loadAll(db, limit) {
@@ -42,15 +47,17 @@ function getInTx(tx, ownerId, characterId) {
 
 function insertInTx(tx, row) {
   const info = tx.prepare(SQL.insert).run(row.ownerId, row.characterId, row.ownerKind, row.factionId, row.heat,
-    row.heatAt, row.kills, row.firstKillAt, row.lastKillAt, row.lastVictimId, row.lastSystemId, row.lastKind,
+    row.heatAt, row.kills, row.thefts, row.helps, row.firstAt, row.lastKillAt, row.lastVictimId, row.lastTheftAt,
+    row.lastTheftKey, row.favor, row.favorAt, row.lastHelpAt, row.lastHelpKey, row.lastSystemId, row.lastKind,
     row.version);
   return Number(info.changes) === 1 ? { ok: true } : { ok: false, reason: "CAS_CONFLICT" };
 }
 
 function updateInTx(tx, row, expectedVersion) {
   const info = tx.prepare(SQL.update).run(row.ownerKind, row.factionId, row.heat, row.heatAt, row.kills,
-    row.lastKillAt, row.lastVictimId, row.lastSystemId, row.lastKind, row.version, row.ownerId, row.characterId,
-    expectedVersion);
+    row.thefts, row.helps, row.lastKillAt, row.lastVictimId, row.lastTheftAt, row.lastTheftKey, row.favor,
+    row.favorAt, row.lastHelpAt, row.lastHelpKey, row.lastSystemId, row.lastKind, row.version, row.ownerId,
+    row.characterId, expectedVersion);
   return Number(info.changes) === 1 ? { ok: true } : { ok: false, reason: "CAS_CONFLICT" };
 }
 

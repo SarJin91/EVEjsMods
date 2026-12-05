@@ -12,6 +12,7 @@ const { readStaticMapFrom } = require("./staticMap");
 const { readPresenceFrom } = require("./sessionPresence");
 const { wrapPresenceNudge } = require("./presenceHooks");
 const { loadMapNames } = require("./mapNames");
+const { createFactionNameOverlay } = require("./factionNames");
 const { resolveSystemFactionsFrom, readSdeBuildFrom } = require("./factionPolicy");
 const { readNpcStationsFrom, listNpcStationsInSystemFrom } = require("./npcStations");
 const { readSystemInteriorFrom } = require("./systemInterior");
@@ -82,7 +83,7 @@ const { loadModsFrom: loadNativeWreckModsFrom, createNativeWrecksFacade } = requ
 const { isTagStore, createTaggedEscrowState, createTaggedWreckStore } = require("./vendorTagViews");
 const { createNpcSpawn, checkNpcSpawnFrom } = require("./npcSpawn");
 const { createSceneNpcBudget } = require("./sceneNpcBudget");
-const { createHuntScene, checkHuntSceneFrom } = require("./huntScene");
+const { createHuntScene, checkHuntSceneFrom, factionResolverOf } = require("./huntScene");
 const { createBeltNavyScene, checkBeltNavySceneFrom } = require("./beltNavyScene");
 const { createNpcHostilityScene, checkNpcHostilitySceneFrom, readNpcStandingRowsFrom } = require("./npcHostilityScene");
 const { createGrudgeScene, checkGrudgeSceneFrom } = require("./grudgeScene");
@@ -90,6 +91,7 @@ const { attackLockOf } = require("./attackLock");
 const miningEncounterSeams = require("./miningEncounters");
 const ambientRatSeams = require("./ambientRats");
 const officerSpawnSeams = require("./officerSpawn");
+const { readCombatSiteFactsFrom } = require("./siteFacts");
 const bountySceneSeams = require("./bountyScene");
 const portraitSeams = require("./portraits");
 const nemesisEwarSeams = require("./nemesisEwar");
@@ -101,9 +103,11 @@ const { createPlayerSovSeam, neutralPlayerHubOf } = require("./playerSov");
 const { createDeployGateTools } = require("./sovDeployGate");
 const { createCapsuleSweepTools } = require("./capsuleSweep");
 const { createBookmarkSiteWarpTools } = require("./bookmarkSiteWarp");
+const { createDscanNamesTools } = require("./dscanNames");
 const liveProfiles = require("./data/liveProfiles");
 const { NAVY_PROFILES_BY_FACTION_ID } = require("./empireNavyCatalog");
 const { CAPSULEER_LIVE_PROFILES } = require("./data/capsuleerLiveProfiles");
+const { ALLIANCE_LIVE_PROFILES } = require("./data/allianceLiveProfiles");
 const { INVADER_LIVE_PROFILES } = require("./data/invaderLiveProfiles");
 const { INDUSTRY_LIVE_PROFILES } = require("./data/industryLiveProfiles");
 const { wrapContractAccepted } = require("./contractHooks");
@@ -118,6 +122,7 @@ const { createPlayerMailAdapter } = require("./playerMail");
 const { creditRewardIskFrom, creditRewardLpFrom } = require("./playerRewards");
 const { rollOfficerLootFrom } = require("./bountyLoot");
 const { createCorpIssuerAuthorityInstaller } = require("./corpContractIssuer");
+const { createContractSkills } = require("./contractSkills");
 const { createStructureSeam } = require("./structures");
 const { createPlayerStructureSeam } = require("./playerStructures");
 const { createPlayerSkyhookSeam } = require("./playerSkyhooks");
@@ -128,8 +133,16 @@ const sentrySeamsModule = require("./sentrySeams");
 const { CONSUMER: GRID_ANCHORS_CONSUMER, UNAVAILABLE: GRID_ANCHORS_UNAVAILABLE,
   createGridAnchorSeam } = require("./gridAnchors");
 const { createVirtualIdentitiesAdapter } = require("./virtualIdentities");
+const { createOrgNameIndex } = require("./orgNameIndex");
 const liveLossHook = require("./liveLossHook");
 const capsuleFx = require("./capsuleFx");
+const fitPilots = require("./fitPilots");
+const fitLoot = require("./fitLoot");
+const customsOwner = require("./customsOwner");
+const customsOwnerScene = require("./customsOwnerScene");
+const customsOfficeDamage = require("./customsOfficeDamage");
+const customsSkyhookGuard = require("./customsSkyhookGuard");
+const customsTaxIncome = require("./customsTaxIncome");
 const dormancyGuard = require("./dormancyGuard");
 const vendorPauses = require("./vendorPauses");
 const capitalProfiles = require("./capitalProfiles");
@@ -178,6 +191,7 @@ const {
 } = require("./sovProjection");
 
 const STANDING_RUNTIME = "services/character/standingRuntime";
+const LANGUAGE_SEAM = "lneI18n";
 const CHARACTER_STATE = "services/character/characterState";
 const WALLET_STATE = "services/account/walletState";
 const LP_WALLET_STATE = "services/corporation/lpWalletState";
@@ -362,6 +376,31 @@ function createAdapter(deps = {}) {
     const registry = requireGame("services/chat/sessionRegistry");
     if (!registry.ok) return { ok: false, reason: registry.reason };
     return readPresenceFrom(registry.exports, opts);
+  }
+
+  function languageOfSession(session) {
+    try {
+      if (!session || typeof session !== "object") return null;
+      const raw = session.languageID;
+      return typeof raw === "string" && raw !== "" ? raw : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function languageOfCharacter(characterId) {
+    try {
+      const disabled = state.report ? state.report.disabledModules : null;
+      if (disabled && hasOwn(disabled, LANGUAGE_SEAM)) return null;
+      if (!Number.isSafeInteger(characterId) || characterId <= 0) return null;
+      const registry = requireGame("services/chat/sessionRegistry");
+      if (!registry.ok || !registry.exports || typeof registry.exports.findSessionByCharacterID !== "function") {
+        return null;
+      }
+      return languageOfSession(registry.exports.findSessionByCharacterID(characterId));
+    } catch (_err) {
+      return null;
+    }
   }
 
   function subscribeSessionNudges(onNudge) {
@@ -654,6 +693,35 @@ function createAdapter(deps = {}) {
       return { installed: false, calls: 0, merged: 0, lastSuppressed: 0, errors: 0 };
     }
   }
+
+  let civilianCrimewatchImpl = null;
+  const civilianCrimewatchCore = () => {
+    if (civilianCrimewatchImpl === null) {
+      const { createCivilianCrimewatch } = require("./civilianCrimewatch");
+      civilianCrimewatchImpl = createCivilianCrimewatch({ requireGame, logger: { log: logAdapter } });
+    }
+    return civilianCrimewatchImpl;
+  };
+  const civilianCrimewatch = Object.freeze({
+    setPolicy(policy) {
+      try {
+        const disabled = policy !== null && state.report ? state.report.disabledModules : null;
+        if (disabled && hasOwn(disabled, "highsecLife.concord")) {
+          return { ok: false, reason: "SEAM_UNAVAILABLE", detail: String(disabled["highsecLife.concord"]) };
+        }
+        return civilianCrimewatchCore().setPolicy(policy);
+      } catch (err) {
+        return { ok: false, reason: "SEAM_UNAVAILABLE", detail: String((err && err.message) || err).slice(0, 200) };
+      }
+    },
+    getStats() {
+      try {
+        return civilianCrimewatchCore().getStats();
+      } catch (_err) {
+        return { installed: false, active: false, counters: Object.freeze({}) };
+      }
+    },
+  });
 
   let incursionNative = null;
   const incursionNativeCore = () => {
@@ -1007,6 +1075,7 @@ function createAdapter(deps = {}) {
       const presentation = requireGame("space/npc/npcPresentation");
       const buildIdentity = presentation.ok && presentation.exports && presentation.exports.buildNpcEntityIdentity;
       if (typeof buildIdentity === "function") tools.resolveNpcBounty = (definition) => buildIdentity(definition, {}).bounty;
+      tools.resolveFactionId = (profile) => factionResolverOf(requireGame)(profile);
       return tools;
     } catch (err) {
       return { ok: false, reason: String((err && err.message) || err) };
@@ -1063,10 +1132,16 @@ function createAdapter(deps = {}) {
 
   const identities = createVirtualIdentitiesAdapter({ requireGame, config: deps.config });
 
+  const factionNameOverlay = createFactionNameOverlay();
+
   function readFactionNames() {
     const names = loadMapNames(deps.mapNamesFile ? { filePath: deps.mapNamesFile } : {});
     if (!names.ok) return names;
-    return { ok: true, names: names.factions };
+    return { ok: true, names: factionNameOverlay.wrap(names.factions) };
+  }
+
+  function setSlotNameSource(fn) {
+    return factionNameOverlay.setSlotNameSource(fn);
   }
 
   let scannerHide = null;
@@ -1257,7 +1332,7 @@ function createAdapter(deps = {}) {
     if (npcSpawn === null) {
       npcSpawn = createNpcSpawn({ requireGame,
         navyProfiles: Object.freeze({ ...NAVY_PROFILES_BY_FACTION_ID, ...CAPSULEER_LIVE_PROFILES,
-          ...factionProfiles.installedNavyTable() }),
+          ...ALLIANCE_LIVE_PROFILES, ...factionProfiles.installedNavyTable() }),
         invaderProfiles: INVADER_LIVE_PROFILES,
         industryProfiles: INDUSTRY_LIVE_PROFILES,
         capitalIndex: () => capitalProfiles.readIndex(),
@@ -1385,6 +1460,31 @@ function createAdapter(deps = {}) {
     return { ok: true, seam: officerSpawnSeam };
   };
 
+  let siteReinforcementSeam = null;
+  const getSiteReinforcementSpawn = () => {
+    const disabled = state.report ? state.report.disabledModules : null;
+    if (disabled && hasOwn(disabled, "siteReinforcements")) {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: `drift_${String(disabled.siteReinforcements)}` };
+    }
+    const base = getOfficerSpawn();
+    if (!base.ok) return base;
+    if (siteReinforcementSeam === null) {
+      siteReinforcementSeam = Object.freeze({
+        factionKeyOf: base.seam.factionKeyOf,
+        spawnRatGroupAtPilot: base.seam.spawnRatGroupAtPilot,
+        readCombatSiteFacts: (instanceId) => {
+          const dungeonRuntime = requireGame("services/dungeon/dungeonRuntime");
+          if (!dungeonRuntime.ok) {
+            return { ok: false, reason: "SEAM_UNAVAILABLE", detail: `dungeonRuntime_${dungeonRuntime.reason}` };
+          }
+          return readCombatSiteFactsFrom(dungeonRuntime.exports, instanceId);
+        },
+        despawn: (systemId, entityIds) => getNpcSpawn().despawn(systemId, entityIds),
+      });
+    }
+    return { ok: true, seam: siteReinforcementSeam };
+  };
+
   let bountyScene = null;
   const nemesisEwar = nemesisEwarSeams.createNemesisEwar({ requireGame });
   const getBountyScene = () => {
@@ -1485,6 +1585,125 @@ function createAdapter(deps = {}) {
     if (!check.ok) return check;
     if (capsuleFxScene === null) capsuleFxScene = capsuleFx.createCapsuleFxScene({ requireGame });
     return { ok: true, seam: capsuleFxScene };
+  }
+
+  let fitPilotSeam = null;
+  function getFitPilotSeam() {
+    const disabled = state.report ? state.report.disabledModules : null;
+    if (disabled && hasOwn(disabled, fitPilots.CONSUMER)) {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: String(disabled[fitPilots.CONSUMER]) };
+    }
+    const check = fitPilots.checkFitPilotSeamFrom(requireGame);
+    if (!check.ok) return check;
+    if (fitPilotSeam === null) fitPilotSeam = fitPilots.createFitPilotSeam({ requireGame });
+    return { ok: true, seam: fitPilotSeam };
+  }
+
+  function resolveLootItemType(typeId) {
+    const loaded = requireGame(fitLoot.ITEM_TYPES_PATH);
+    return loaded.ok ? fitLoot.lootItemTypeFrom(loaded.exports, typeId) : null;
+  }
+
+  function installCustomsOwnerOverlay(resolver, opts) {
+    const disabled = state.report ? state.report.disabledModules : null;
+    if (disabled && hasOwn(disabled, customsOwner.CONSUMER)) {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: String(disabled[customsOwner.CONSUMER]) };
+    }
+    if (state.serverSrc === null) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: "server_src_unknown" };
+    const readFileSync = typeof deps.readFileSync === "function" ? deps.readFileSync : fs.readFileSync;
+    const anchors = customsOwner.checkVendorAnchors((file) => readFileSync(path.join(state.serverSrc, file), "utf8"));
+    if (!anchors.ok) {
+      logAdapter(`adapter: ${customsOwner.CONSUMER} disabled - vendor text drift (${anchors.detail})`);
+      return anchors;
+    }
+    const orbital = requireGame("services/planet/planetOrbitalState");
+    if (!orbital.ok) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: orbital.reason };
+    const identity = requireGame("services/_shared/sessionIdentity");
+    if (!identity.ok) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: identity.reason };
+    const o = opts || {};
+    return customsOwner.installCustomsOwnerOverlay(orbital.exports, identity.exports, resolver,
+      { telemetry: o.telemetry || null, logger: o.logger || { log: logAdapter } });
+  }
+
+  function installCustomsOfficeDamage(contest, opts) {
+    const disabled = state.report ? state.report.disabledModules : null;
+    if (disabled && hasOwn(disabled, customsOfficeDamage.CONSUMER)) {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: String(disabled[customsOfficeDamage.CONSUMER]) };
+    }
+    if (state.serverSrc === null) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: "server_src_unknown" };
+    const readFileSync = typeof deps.readFileSync === "function" ? deps.readFileSync : fs.readFileSync;
+    const anchors = customsOfficeDamage.checkDamageAnchors(
+      (file) => readFileSync(path.join(state.serverSrc, file), "utf8"));
+    if (!anchors.ok) {
+      logAdapter(`adapter: ${customsOfficeDamage.CONSUMER} disabled - vendor text drift (${anchors.detail})`);
+      return anchors;
+    }
+    const orbital = requireGame("services/planet/planetOrbitalState");
+    if (!orbital.ok) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: orbital.reason };
+    const o = opts || {};
+    return customsOfficeDamage.installCustomsOfficeDamage(orbital.exports, contest,
+      { telemetry: o.telemetry || null, logger: o.logger || { log: logAdapter } });
+  }
+
+  function installCustomsSkyhookGuard(guard, opts) {
+    const disabled = state.report ? state.report.disabledModules : null;
+    if (disabled && hasOwn(disabled, customsSkyhookGuard.CONSUMER)) {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: String(disabled[customsSkyhookGuard.CONSUMER]) };
+    }
+    if (state.serverSrc === null) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: "server_src_unknown" };
+    const readFileSync = typeof deps.readFileSync === "function" ? deps.readFileSync : fs.readFileSync;
+    const anchors = customsSkyhookGuard.checkSkyhookGuardAnchors(
+      (file) => readFileSync(path.join(state.serverSrc, file), "utf8"));
+    if (!anchors.ok) {
+      logAdapter(`adapter: ${customsSkyhookGuard.CONSUMER} disabled - vendor text drift (${anchors.detail})`);
+      return anchors;
+    }
+    const replacement = requireGame("services/planet/skyhookOfficeReplacement");
+    if (!replacement.ok) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: replacement.reason };
+    const orbital = requireGame("services/planet/planetOrbitalState");
+    if (!orbital.ok) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: orbital.reason };
+    const o = opts || {};
+    return customsSkyhookGuard.installCustomsSkyhookGuard(replacement.exports, orbital.exports, guard,
+      { telemetry: o.telemetry || null, logger: o.logger || { log: logAdapter } });
+  }
+
+  function installCustomsTaxIncome(sink, opts) {
+    const disabled = state.report ? state.report.disabledModules : null;
+    if (disabled && hasOwn(disabled, customsTaxIncome.CONSUMER)) {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: String(disabled[customsTaxIncome.CONSUMER]) };
+    }
+    if (state.serverSrc === null) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: "server_src_unknown" };
+    const readFileSync = typeof deps.readFileSync === "function" ? deps.readFileSync : fs.readFileSync;
+    const anchors = customsTaxIncome.checkTaxIncomeAnchors(
+      (file) => readFileSync(path.join(state.serverSrc, file), "utf8"));
+    if (!anchors.ok) {
+      logAdapter(`adapter: ${customsTaxIncome.CONSUMER} disabled - vendor text drift (${anchors.detail})`);
+      return anchors;
+    }
+    const settlement = requireGame("services/planet/planetaryCustomsSettlementState");
+    if (!settlement.ok) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: settlement.reason };
+    const o = opts || {};
+    return customsTaxIncome.installCustomsTaxIncome(settlement.exports, sink,
+      { telemetry: o.telemetry || null, logger: o.logger || { log: logAdapter } });
+  }
+
+  let customsSceneSeam = null;
+  function getCustomsOwnerScene() {
+    const disabled = state.report ? state.report.disabledModules : null;
+    if (disabled && hasOwn(disabled, customsOwnerScene.CONSUMER)) {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: String(disabled[customsOwnerScene.CONSUMER]) };
+    }
+    if (customsSceneSeam !== null) return { ok: true, seam: customsSceneSeam };
+    if (state.serverSrc === null) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: "server_src_unknown" };
+    const readFileSync = typeof deps.readFileSync === "function" ? deps.readFileSync : fs.readFileSync;
+    const anchors = customsOwnerScene.checkSceneAnchors(
+      (file) => readFileSync(path.join(state.serverSrc, file), "utf8"));
+    if (!anchors.ok) {
+      logAdapter(`adapter: ${customsOwnerScene.CONSUMER} disabled - vendor text drift (${anchors.detail})`);
+      return anchors;
+    }
+    customsSceneSeam = customsOwnerScene.createCustomsOwnerScene({ requireGame });
+    return { ok: true, seam: customsSceneSeam };
   }
 
   function addNpcWreckListener(fn, opts) {
@@ -1978,7 +2197,12 @@ function createAdapter(deps = {}) {
     }
     const wraps = sentrySeamsModule.checkWraps();
     if (!wraps.ok) return wraps;
-    if (sentrySeam === null) sentrySeam = sentrySeamsModule.createSentrySeam({ requireGame });
+    if (sentrySeam === null) {
+      sentrySeam = sentrySeamsModule.createSentrySeam({ requireGame, fireDisabled: () => {
+        const d = state.report ? state.report.disabledModules : null;
+        return Boolean(d && hasOwn(d, "sentryFire"));
+      } });
+    }
     const check = sentrySeam.checkSeams();
     if (!check.ok) return check;
     const installs = sentrySeamsModule.installState();
@@ -2038,7 +2262,7 @@ function createAdapter(deps = {}) {
   const capturePlayerSov = (systemId, expect) => getPlayerSovSeam().capturePlayerSov(systemId, expect);
   const readSovereigntyTableUpdatedAt = () => getPlayerSovSeam().readSovereigntyTableUpdatedAt();
   const playerSovSeams = () => getPlayerSovSeam().checkSeams();
-  const ORG_NAME_CONSUMERS = Object.freeze(["playerSovNames", "killboard.names"]);
+  const ORG_NAME_CONSUMERS = Object.freeze(["playerSovNames", "killboard.names", "corpMemory.names"]);
   const orgNamesByConsumer = new Map();
   const consumerDrift = (consumer) => {
     const disabled = state.report ? state.report.disabledModules : null;
@@ -2054,6 +2278,19 @@ function createAdapter(deps = {}) {
     }
     return inst.read(spec);
   };
+  let orgNameIndex = null;
+  const getOrgNameIndex = () => {
+    if (orgNameIndex === null) {
+      const corpsCfg = deps.config && deps.config.population && deps.config.population.corps;
+      orgNameIndex = createOrgNameIndex({ requireGame, characterNameKeys: identities.characterNameKeys,
+        now: () => Date.now(), ttlMs: corpsCfg ? corpsCfg.nameIndexTtlMs : undefined,
+        disabledReason: () => consumerDrift("population.orgNames") });
+    }
+    return orgNameIndex;
+  };
+  const orgNameTaken = (spec) => getOrgNameIndex().taken(spec);
+  const orgNameIndexStatus = () => getOrgNameIndex().status();
+  const noteOrgNameTaken = (spec) => getOrgNameIndex().noteTaken(spec);
 
   const killboardSeams = () => {
     const drift = consumerDrift("killboard.vendorKills");
@@ -2120,6 +2357,22 @@ function createAdapter(deps = {}) {
       return bookmarkSiteWarpTools.get();
     } catch (err) {
       return { ok: false, reason: "BOOKMARK_SITE_WARP_UNAVAILABLE",
+        detail: String((err && err.message) || err).slice(0, 120) };
+    }
+  }
+
+  let dscanNamesTools = null;
+  function getDscanNamesTools() {
+    try {
+      if (dscanNamesTools === null) {
+        dscanNamesTools = createDscanNamesTools({ requireGame, disabledReason: () => {
+          const disabled = state.report ? state.report.disabledModules : null;
+          return disabled && hasOwn(disabled, "dscanNames") ? String(disabled.dscanNames) : null;
+        } });
+      }
+      return dscanNamesTools.get();
+    } catch (err) {
+      return { ok: false, reason: "DSCAN_NAMES_UNAVAILABLE",
         detail: String((err && err.message) || err).slice(0, 120) };
     }
   }
@@ -2309,6 +2562,23 @@ function createAdapter(deps = {}) {
   }
 
   const ensureCorpIssuerAuthority = createCorpIssuerAuthorityInstaller(requireGame, logAdapter);
+  const contractSkills = createContractSkills({
+    requireGame,
+    enabled: !(deps.config && deps.config.trade && deps.config.trade.contractSkillsEnabled === false),
+    disabledReason: (consumer) => {
+      const disabled = state.report ? state.report.disabledModules : null;
+      return disabled && hasOwn(disabled, consumer) ? String(disabled[consumer]) : null;
+    },
+  });
+  const ensureContractSkills = (characterId) => contractSkills.ensureContractSkills(characterId);
+  const contractLimitsOf = (characterId) => contractSkills.contractLimitsOf(characterId);
+  const grantIssuerSkills = (payload) => {
+    try {
+      const id = Number(payload && payload.ceoId);
+      if (Number.isSafeInteger(id) && id > 0) contractSkills.ensureContractSkills(id);
+    } catch (_err) {
+    }
+  };
 
   let privateContractFee = null;
   function tradePrivateContractFee() {
@@ -2356,6 +2626,7 @@ function createAdapter(deps = {}) {
     const loaded = requireGame("services/contracts/contractRuntimeState");
     if (!loaded.ok) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: loaded.reason };
     ensureCorpIssuerAuthority();
+    grantIssuerSkills(payload);
     return createWantToBuyFrom(loaded.exports, payload);
   }
 
@@ -2567,6 +2838,7 @@ function createAdapter(deps = {}) {
     const isLoaded = requireGame("services/inventory/itemStore");
     if (!isLoaded.ok) return Promise.resolve({ ok: false, reason: "SEAM_UNAVAILABLE", permanent: false, detail: isLoaded.reason });
     ensureCorpIssuerAuthority();
+    grantIssuerSkills(payload);
     return createWantToSellFrom(crLoaded.exports, isLoaded.exports, payload);
   }
 
@@ -2575,6 +2847,7 @@ function createAdapter(deps = {}) {
     if (!crLoaded.ok) return Promise.resolve({ ok: false, reason: "SEAM_UNAVAILABLE", permanent: false, detail: crLoaded.reason });
     const isLoaded = requireGame("services/inventory/itemStore");
     if (!isLoaded.ok) return Promise.resolve({ ok: false, reason: "SEAM_UNAVAILABLE", permanent: false, detail: isLoaded.reason });
+    grantIssuerSkills(payload);
     return createCourierFrom(crLoaded.exports, isLoaded.exports, payload);
   }
 
@@ -2965,15 +3238,26 @@ function createAdapter(deps = {}) {
       const runtime = requireGame(CHAT_RUNTIME_PATH);
       if (!runtime.ok) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: `chatRuntime_${runtime.reason}` };
       const hook = createChatCommandHook({ chatRuntimeExports: runtime.exports, match: chatCommandMatches,
-        handle: chatCommandDispatch, logger: { log: logAdapter } });
+        handle: chatCommandDispatch, logger: { log: logAdapter }, languageOf: languageOfSession });
       const installed = hook.install();
       if (!installed.ok) return installed;
       chatCommand = hook;
     }
     chatCommands.set(name, Object.freeze({ match: opts.match, handle: opts.handle,
-      failReply: typeof opts.failReply === "string" && opts.failReply ? opts.failReply : null }));
+      failReply: (typeof opts.failReply === "string" && opts.failReply) || typeof opts.failReply === "function"
+        ? opts.failReply : null }));
     return { ok: true };
   }
+
+  const failReplyOf = (entry, ctx) => {
+    if (typeof entry.failReply !== "function") return entry.failReply;
+    try {
+      const out = entry.failReply(ctx);
+      return typeof out === "string" && out.length > 0 ? out : null;
+    } catch (_err) {
+      return null;
+    }
+  };
 
   const chatCommandOf = (text) => {
     for (const entry of chatCommands.values()) {
@@ -2997,7 +3281,7 @@ function createAdapter(deps = {}) {
     } catch (err) {
       logAdapter(`chat command: handler failed - ${String((err && err.message) || err).slice(0, CHAT_LOG_DETAIL)}`);
     }
-    return entry.failReply;
+    return failReplyOf(entry, ctx);
   };
 
   function uninstallChatCommand(name) {
@@ -3215,7 +3499,12 @@ function createAdapter(deps = {}) {
     if (!isObj(doc)) return out;
     if (typeof doc.displayName === "string" && doc.displayName !== "") out.displayName = doc.displayName;
     const fields = isObj(doc.settings) && Array.isArray(doc.settings.fields) ? doc.settings.fields : [];
-    const text = (v) => (typeof v === "string" ? v : null);
+    const text = (v) => {
+      if (typeof v === "string") return v;
+      if (!isObj(v)) return null;
+      if (typeof v.en === "string") return v.en;
+      return Object.values(v).find((e) => typeof e === "string") ?? "";
+    };
     const entries = [];
     for (const field of fields) {
       if (!isObj(field)) continue;
@@ -3435,6 +3724,10 @@ function createAdapter(deps = {}) {
     return fameMarketHook.setSlot(typeof fn === "function" ? fn : null);
   }
 
+  function setCorpMemoryMarketSlot(fn) {
+    return fameMarketHook.setSlot(typeof fn === "function" ? fn : null, "corpMemory");
+  }
+
   function getFameMarketStatus() {
     return fameMarketHook.getStatus();
   }
@@ -3617,6 +3910,8 @@ function createAdapter(deps = {}) {
     onPersistenceOwnerLost,
     subscribeTickSamples,
     readPresence,
+    languageOfSession,
+    languageOfCharacter,
     subscribeSessionNudges,
     subscribeVendorPauses,
     admitSceneNpc,
@@ -3626,6 +3921,7 @@ function createAdapter(deps = {}) {
     resolveSystemFactions,
     readSdeBuild,
     readFactionNames,
+    setSlotNameSource,
     readNpcStations,
     listNpcStationsInSystem,
     readSystemInterior,
@@ -3655,6 +3951,7 @@ function createAdapter(deps = {}) {
     nativeIncursionsParticipants,
     nativeIncursionsVendorBands,
     nativeIncursionsStats,
+    civilianCrimewatch,
     factionIncursionHudSync,
     factionIncursionHudClear,
     factionIncursionHudStats,
@@ -3683,6 +3980,7 @@ function createAdapter(deps = {}) {
     getPlayerSovDeployGateTools,
     getCapsuleSweepTools,
     getBookmarkSiteWarpTools,
+    getDscanNamesTools,
     readPlayerOrgNames,
     killboardSeams,
     readVendorKillsAfter,
@@ -3711,6 +4009,7 @@ function createAdapter(deps = {}) {
     getAmbientRatTools,
     checkAmbientRatSeams,
     getOfficerSpawn,
+    getSiteReinforcementSpawn,
     getBountyScene,
     bountyPortraitSeams,
     ewarProfilesOf,
@@ -3726,6 +4025,13 @@ function createAdapter(deps = {}) {
     bindLiveLossSink,
     addLiveLossListener,
     getCapsuleFxScene,
+    getFitPilotSeam,
+    resolveLootItemType,
+    installCustomsOwnerOverlay,
+    installCustomsOfficeDamage,
+    installCustomsSkyhookGuard,
+    installCustomsTaxIncome,
+    getCustomsOwnerScene,
     addNpcWreckListener,
     readDormancyGuardStats,
     reserveCharacterId: identities.reserveCharacterId,
@@ -3734,6 +4040,9 @@ function createAdapter(deps = {}) {
     pickCharacterName: identities.pickCharacterName,
     characterNameKeys: identities.characterNameKeys,
     noteCharacterNameTaken: identities.noteCharacterNameTaken,
+    orgNameTaken,
+    orgNameIndexStatus,
+    noteOrgNameTaken,
     validateCharacterName: identities.validateCharacterName,
     ensureCorporation: identities.ensureCorporation,
     ensureAlliance: identities.ensureAlliance,
@@ -3743,6 +4052,7 @@ function createAdapter(deps = {}) {
     virtualIdentityEnsureMemberStates: identities.ensureMemberStates,
     freeSagaLeanSeams,
     joinAlliance: identities.joinAlliance,
+    leaveAlliance: identities.leaveAlliance,
     virtualIdentityExists: identities.exists,
     scanVirtualCharacters: identities.scanVirtualCharacters,
     renameVirtualCharacter: identities.renameCharacter,
@@ -3812,6 +4122,8 @@ function createAdapter(deps = {}) {
     freeCorpsContractSeams,
     tradeCreateCourierContract,
     tradeFailCourierContract,
+    ensureContractSkills,
+    contractLimitsOf,
     freeCorpsCourierSeams,
     installSiteScannerHide,
     uninstallSiteScannerHide,
@@ -3839,6 +4151,7 @@ function createAdapter(deps = {}) {
     uninstallDockGate,
     dockGateSeams,
     setFameMarketSlot,
+    setCorpMemoryMarketSlot,
     getFameMarketStatus,
     trigBridgeSeams,
     installTrigBridgeJumpScope,

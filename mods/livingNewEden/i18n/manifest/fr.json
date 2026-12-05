@@ -1,0 +1,221 @@
+{
+  "defaultSuffix": "Par défaut : {value}.",
+  "groups": {
+    "General": "Général",
+    "Modules": "Modules",
+    "Danger": "Danger",
+    "Limits": "Limites",
+    "Load governor": "Régulateur de charge",
+    "Observer": "Observateur"
+  },
+  "fields": {
+    "debug": {
+      "label": "Lignes de log debug",
+      "description": "Affiche des lignes [debug] en plus dans la console. Ne change rien en jeu."
+    },
+    "modules.graph.enabled": {
+      "label": "Module : graphe de l'univers",
+      "description": "Construit la carte des systèmes, portails et régions sur laquelle le mod planifie. Désactivé, ce module est mis en veille."
+    },
+    "modules.world.enabled": {
+      "label": "Module : état du monde",
+      "description": "Garde le territoire, l'influence et l'occupation des factions dans la base de données du mod. Désactivé, ce module est mis en veille."
+    },
+    "modules.fleets.enabled": {
+      "label": "Module : flottes virtuelles",
+      "description": "Déplace les flottes des factions PNJ sur la carte sous forme d'enregistrements, sans faire apparaître de vaisseaux. Désactivé, ce module est mis en veille."
+    },
+    "modules.scheduler.enabled": {
+      "label": "Module : planificateur",
+      "description": "Exécute le travail en attente du mod par petites passes budgétées environ une fois par seconde, hors du tick serveur. Désactivé, ce module est mis en veille."
+    },
+    "modules.strategy.enabled": {
+      "label": "Module : IA stratégique",
+      "description": "Laisse les factions choisir leurs cibles, fronts et ordres de flotte. Désactivé, ce module est mis en veille."
+    },
+    "modules.battle.enabled": {
+      "label": "Module : résolution des batailles",
+      "description": "Règle les combats entre flottes virtuelles loin des joueurs. Désactivé, ce module est mis en veille."
+    },
+    "modules.events.enabled": {
+      "label": "Module : directeur d'événements",
+      "description": "Transforme l'état du monde du mod en événements en jeu près des joueurs. Crée dans le monde du jeu des objets visibles par le joueur. Désactivé par défaut."
+    },
+    "modules.sites.enabled": {
+      "label": "Module : génération de sites",
+      "description": "Fait apparaître des sites de combat dans l'espace selon l'activité des factions. Crée dans le monde du jeu des objets visibles par le joueur. Désactivé par défaut."
+    },
+    "modules.materialization.enabled": {
+      "label": "Module : flottes en direct",
+      "description": "Transforme les flottes virtuelles proches d'un joueur en vrais vaisseaux PNJ dans l'espace. Crée dans le monde du jeu des objets visibles par le joueur. Désactivé par défaut."
+    },
+    "modules.persistence.enabled": {
+      "label": "Module : persistance",
+      "description": "Enregistre l'état du mod dans sa propre base de données dans le dossier de données. Désactivé, ce module est mis en veille."
+    },
+    "modules.telemetry.enabled": {
+      "label": "Module : télémétrie",
+      "description": "Mesure le travail du mod par tick et enregistre ses métriques. Désactivé, ce module est mis en veille."
+    },
+    "modules.presence.enabled": {
+      "label": "Module : présence des joueurs",
+      "description": "Suit les systèmes où des joueurs sont connectés, en lecture seule. Désactivé, ce module est mis en veille."
+    },
+    "modules.virtualCorps.enabled": {
+      "label": "Module : identités virtuelles",
+      "description": "Crée de vraies alliances, corporations et personnages EveJS (hors ligne, accountId 0) pour chaque faction éligible. Crée dans le monde du jeu des objets visibles par le joueur. Désactivé par défaut."
+    },
+    "modules.sovProjection.enabled": {
+      "label": "Module : projection de souveraineté",
+      "description": "Reporte les changements de contrôleur du mod sur la souveraineté native d'EveJS (Sov Hubs, revendications). Crée dans le monde du jeu des objets visibles par le joueur. Désactivé par défaut."
+    },
+    "modules.structures.enabled": {
+      "label": "Module : structures Upwell",
+      "description": "Reporte les stations Upwell des factions sur de vraies structures EveJS. Crée dans le monde du jeu des objets visibles par le joueur. Désactivé par défaut."
+    },
+    "limits.maxVirtualFleets": {
+      "label": "Max. flottes virtuelles",
+      "description": "Nombre maximal de flottes de factions PNJ que le mod garde en même temps sur la carte."
+    },
+    "limits.maxDueEventsPerPass": {
+      "label": "Max. événements dus par passe",
+      "description": "Nombre maximal d'événements dus que le planificateur traite en une passe."
+    },
+    "limits.maxSchedulerWorkMs": {
+      "label": "Travail du planificateur par passe (ms)",
+      "description": "Nombre maximal de millisecondes de temps serveur que le planificateur du mod utilise en une passe."
+    },
+    "limits.maxBattleResolutionsPerPass": {
+      "label": "Max. batailles résolues par passe",
+      "description": "Nombre maximal de combats entre flottes virtuelles réglés en une passe."
+    },
+    "limits.maxLiveMaterializationsPerSystem": {
+      "label": "Max. vaisseaux PNJ en direct par système",
+      "description": "Nombre maximal de vrais vaisseaux PNJ que le mod place dans l'espace dans un même système solaire."
+    },
+    "limits.maxLiveMaterializationsGlobal": {
+      "label": "Max. vaisseaux PNJ en direct au total",
+      "description": "Nombre maximal de vrais vaisseaux PNJ que le mod place dans l'espace dans tout l'univers."
+    },
+    "limits.maxNewSitesPerSystemPerWindow": {
+      "label": "Max. nouveaux sites par système",
+      "description": "Nombre maximal de nouveaux sites de combat que le mod fait apparaître dans un système solaire par fenêtre de temps."
+    },
+    "limits.maxActiveFrontsPerFaction": {
+      "label": "Max. fronts actifs par faction",
+      "description": "Nombre maximal de fronts de guerre sur lesquels une faction PNJ se bat en même temps."
+    },
+    "limits.maxCatchUpEventsPerPass": {
+      "label": "Max. événements de rattrapage par passe",
+      "description": "Nombre maximal d'événements manqués que le mod rejoue par passe après un arrêt du serveur."
+    },
+    "limits.maxSovWritesPerWindow": {
+      "label": "Max. écritures de souveraineté par fenêtre",
+      "description": "Nombre maximal d'écritures de la table de souveraineté autorisées par fenêtre de temps."
+    },
+    "limits.sovWriteWindowMs": {
+      "label": "Fenêtre d'écriture de souveraineté (ms)",
+      "description": "Fenêtre de temps en millisecondes pour le budget d'écriture de souveraineté."
+    },
+    "persistence.busyTimeoutMs": {
+      "label": "Attente base occupée (ms)",
+      "description": "Durée pendant laquelle une écriture en base attend un bref verrou tenu par une autre connexion. Un second processus serveur sur le même fichier est refusé immédiatement."
+    },
+    "persistence.maxRowsPerTransaction": {
+      "label": "Max. lignes par écriture en base",
+      "description": "Nombre maximal de lignes que le mod modifie dans sa base en une transaction."
+    },
+    "persistence.maxWriteMsPerPass": {
+      "label": "Temps d'écriture en base par passe (ms)",
+      "description": "Nombre maximal de millisecondes que le mod passe à écrire sa base en une passe du planificateur."
+    },
+    "wormholes.enabled": {
+      "label": "Itinéraires par wormholes",
+      "description": "Lit les paires de wormholes ouvertes d'EveJS (lecture seule) pour que le mod puisse y planifier des itinéraires. Désactivé : aucune interrogation, itinéraires par portails uniquement."
+    },
+    "standings.enabled": {
+      "label": "Standings pour la lutte contre les pirates",
+      "description": "Tuer des PNJ pirates dans un système tenu par des pirates ou contesté donne un petit bonus de standing auprès de l'empire qui les combat (modifie les standings de votre personnage)."
+    },
+    "telemetry.intervalSeconds": {
+      "label": "Intervalle de télémétrie (s)",
+      "description": "Fréquence à laquelle le mod reconstruit son instantané de métriques et écrit telemetry/latest.json."
+    },
+    "governor.warningP95Ms": {
+      "label": "Alerte p95 du tick (ms)",
+      "description": "p95 de l'intervalle de tick à partir duquel le mod reporte son travail de stratégie (uniquement avec le signal p95 du régulateur)."
+    },
+    "governor.overloadP95Ms": {
+      "label": "Surcharge p95 du tick (ms)",
+      "description": "p95 de l'intervalle de tick à partir duquel le mod n'exécute que les règlements et le travail en direct (uniquement avec le signal p95 du régulateur)."
+    },
+    "governor.emergencyMs": {
+      "label": "Urgence du tick (ms)",
+      "description": "Un seul tick aussi long met en pause un moment tout le travail de fond du mod."
+    },
+    "governor.recoverySeconds": {
+      "label": "Fenêtre de récupération (s)",
+      "description": "Durée pendant laquelle le tick doit rester sain avant que le mod retravaille à plein régime."
+    },
+    "governor.minModeHoldSeconds": {
+      "label": "Durée minimale dans un mode (s)",
+      "description": "Durée minimale avant que le régulateur puisse quitter son mode de charge actuel."
+    },
+    "governor.latenessWarningPercent": {
+      "label": "Alerte de retard du tick (%)",
+      "description": "Part du temps de tick en retard qui fait passer le régulateur en CONSTRAINED."
+    },
+    "governor.latenessOverloadPercent": {
+      "label": "Surcharge de retard du tick (%)",
+      "description": "Part du temps de tick en retard qui fait passer le régulateur en OVERLOADED."
+    },
+    "governor.latenessRecoveryPercent": {
+      "label": "Récupération du retard du tick (%)",
+      "description": "La part de tick en retard doit passer sous cette valeur avant que CONSTRAINED puisse revenir à NORMAL."
+    },
+    "governor.latenessOverloadExitPercent": {
+      "label": "Sortie de surcharge de retard (%)",
+      "description": "La part de tick en retard doit passer sous cette valeur avant que OVERLOADED puisse redescendre."
+    },
+    "observer.enabled": {
+      "label": "Page web d'observation",
+      "description": "Sert une page en lecture seule sur l'état du mod à http://127.0.0.1:26410/ dans votre navigateur. Ne change rien en jeu."
+    },
+    "observer.port": {
+      "label": "Port de l'observateur",
+      "description": "Port TCP de la page d'observation. Sous Docker, définissez plutôt EVEJS_LNE_OBSERVER_PORT dans compose."
+    },
+    "observer.refreshSeconds": {
+      "label": "Rafraîchissement de la page (s)",
+      "description": "Fréquence à laquelle la page d'observation recharge ses données dans le navigateur."
+    },
+    "observer.journalLimit": {
+      "label": "Entrées du journal affichées",
+      "description": "Nombre des entrées les plus récentes du journal que liste la page d'observation."
+    },
+    "observer.galaxyEnabled": {
+      "label": "Carte de la galaxie",
+      "description": "Affiche une carte de la galaxie (systèmes, portails, contrôle du territoire) sur la page d'observation. Ne change rien en jeu."
+    },
+    "observer.galaxyMaxLabels": {
+      "label": "Étiquettes de la carte de la galaxie",
+      "description": "Nombre maximal de noms de systèmes que la carte de la galaxie affiche à la fois en zoom."
+    },
+    "observer.galaxyPlayersEnabled": {
+      "label": "Joueurs sur la carte de la galaxie",
+      "description": "Marque sur la carte d'observation les systèmes avec des joueurs connectés et le nom de leurs personnages. Ne change rien en jeu."
+    },
+    "observer.galaxyPlayersMaxNames": {
+      "label": "Noms de joueurs par système",
+      "description": "Nombre maximal de noms de personnages que la carte de la galaxie liste par système ; 0 n'affiche que les nombres."
+    },
+    "observer.sovProjectionEnabled": {
+      "label": "Calque de projection de souveraineté",
+      "description": "Affiche sur la carte de la galaxie les systèmes avec une souveraineté projetée d'alliances virtuelles. Ne change rien en jeu."
+    },
+    "abyssal.enabled": {
+      "label": "Registre des sorties abyssales",
+      "description": "Enregistre les sorties des joueurs dans l'Abyssal Deadspace (lecture seule : le jeu ne change pas) et les affiche dans le panneau d'observation abyssal-runs. Nécessite la présence. Désactivé : pas de hook, pas de lecture, pas de ligne."
+    }
+  }
+}

@@ -2,6 +2,7 @@
 
 const { WAR_PAIR_ROWS_BOUND } = require("../strategy/truce/schema");
 const { WORLD_BOSS_BATTLE_ROWS_BOUND } = require("../worldBosses/schema");
+const { fleetLedgerRowsOf } = require("../lossReplacement/rowBudget");
 
 const SETTLEMENT_VERSION = 1;
 const SUPPORTED_SETTLEMENT_VERSIONS = Object.freeze([1]);
@@ -25,12 +26,24 @@ function classifyResolverRefusal(reason) {
     ? RESOLVER_REFUSAL_POLICY[reason] : DEFAULT_REFUSAL_POLICY;
 }
 
-function settlementRowBound(input) {
+function settlementRowBound(input, ledgerRowsPerFleet = 0, ledgerFixedRowsPerFleet = 0) {
   let rows = ROWS_PER_BATTLE;
   for (const side of [input.sideA, input.sideB]) {
-    for (const f of side.fleets) rows += ROWS_PER_FLEET + f.composition.length;
+    for (const f of side.fleets) {
+      rows += ROWS_PER_FLEET + f.composition.length
+        + fleetLedgerRowsOf(f.composition.length, ledgerRowsPerFleet, ledgerFixedRowsPerFleet);
+    }
   }
   return rows;
+}
+
+function ledgerRowsLimitOf(limits, where, name = "ledgerRowsPerFleet") {
+  const v = limits[name];
+  if (v === undefined) return 0;
+  if (!Number.isSafeInteger(v) || v < 0) {
+    throw new TypeError(`${where}: limits.${name} must be a non-negative integer, got ${v}`);
+  }
+  return v;
 }
 
 function settlementRowsLimit(config) {
@@ -76,7 +89,7 @@ const compareGroups = (a, b) => {
   return (a.typeId || 0) - (b.typeId || 0);
 };
 
-function planSettlement(input, result) {
+function planSettlement(input, result, ledgerRowsPerFleet = 0, ledgerFixedRowsPerFleet = 0) {
   const destroyed = byFleet(result.destroyedShips);
   const escaped = byFleet(result.escapedShips);
   const surviving = byFleet(result.survivingShips);
@@ -109,7 +122,8 @@ function planSettlement(input, result) {
   if (result.outcome === "A_WIN") winnerSide = "A";
   else if (result.outcome === "B_WIN") winnerSide = "B";
   return { ok: true, fleets, lossRows, sides, winnerSide,
-    winnerFactionId: winnerSide === null ? null : sides[winnerSide].factionId, rowBound: settlementRowBound(input) };
+    winnerFactionId: winnerSide === null ? null : sides[winnerSide].factionId,
+    rowBound: settlementRowBound(input, ledgerRowsPerFleet, ledgerFixedRowsPerFleet) };
 }
 
 module.exports = {
@@ -125,5 +139,6 @@ module.exports = {
   classifyResolverRefusal,
   settlementRowBound,
   settlementRowsLimit,
+  ledgerRowsLimitOf,
   planSettlement,
 };

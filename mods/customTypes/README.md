@@ -144,6 +144,19 @@ Off by default. Shipped packs:
   9 600 s, ME/TE 4 200 s and max 10 runs as the vanilla large battery
   blueprints 2805/2804/2830/2822. Shop: listed, 750 000 000 ISK each
   (`shop.price`).
+- `data/hangar-fleet-rigs.json`: **20 rigs 341650-341669** and **16
+  blueprints 341670-341685** (typeID range 341650-341699, size then tier).
+  12 Ship Maintenance Bay rigs 341650-341661 (Small, Medium, Large, Capital;
+  T1, T2, Elite) for the rig mode of `mods/smbForEveryShip`
+  (`EVEJS_SMB_MODE=rig`, ratios in `EVEJS_SMB_RIG_RATIOS`) and 8 wing rigs
+  341662-341669 (T1 341662/341664/341666/341668 +1 copy, T2
+  341663/341665/341667/341669 +2) for `mods/shipWing`
+  (`EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED=1`). Each rig is a clone of a
+  vanilla rig of the same size with its bonus and drawback set to 0. Each
+  blueprint copies materials, skills, copying, research and times of the
+  source rig blueprint (no invention). Elite rigs have no blueprint. Shop:
+  T1 5 000 000 ISK, T2 50 000 000 ISK. Without the two mods the rigs fit but
+  do nothing.
 
 **Every new or changed pack needs `client\ApplyClientData.bat apply` again**
 (a new pack = a new sha256: the tool rolls back and applies everything).
@@ -417,8 +430,9 @@ types have no market group, a contract needs none.
   filters the live `contractRuntime` rows of the gameStore cache instead of a
   clone of every contract (`listContractRecords`); the result is the same, a
   failed read falls back to `listContractRecords`.
-- How it reaches EveJS: `contractRuntimeState.createContract` / `deleteContract`
-  with a session of the issuer's CEO (3004501 from the SDE). EveJS gives an
+- How it reaches EveJS: `contractRuntimeState.createContract` with a session of
+  a shop issuer (see "Shop issuers" below), `deleteContract` with a session of
+  the issuer's CEO (3004501 from the SDE). EveJS gives an
   NPC corporation no corporation authority, so `lib/shop/issuer.js` wraps
   `corporationAuthority.getPersistedCorporationAuthority` and answers only for
   a session the shop marked with a private symbol (port of the Living New Eden
@@ -426,9 +440,9 @@ types have no market group, a contract needs none.
   `industryRuntimeState.seedBlueprintForOwner` (BPO = ME0/TE0).
 
 Log:
-`[customTypes] shop active - issuer Outer Ring Excavations (1000129), 5 hubs, <n> blueprints, 3 per type`
+`[customTypes] shop active - issuer Outer Ring Excavations (1000129), 5 hubs, <n> blueprints, 3 per type, <i> issuers (capacity C, target T)`
 (or `shop off - <reason>`, `shop: hub <id> skipped - <reason>`), then
-`[customTypes] shop pass: created C, deleted D (expiring E, stale S, excess X), granted G, failed F, live L/T, stock-stale K, busy B, N ms`
+`[customTypes] shop pass: created C, deleted D (expiring E, stale S, excess X), granted G, failed F, live L/T, stock-stale K, busy B[, no-capacity Q], N ms`
 on the first pass and on every pass with actions or failures; after the
 first fill `live T/T`. A failure: `shop: create failed at <station>/<type>: <detail>`
 (one line per reason per pass). Passes that only fail double the interval up
@@ -458,6 +472,35 @@ to `BACKOFF_MAX_MINUTES`.
 | `FIRST_PASS_SECONDS` | `30` | 0-3600, after `bootWorld` |
 | `MAX_ACTIONS_PER_PASS` | `40` | 1-500 (creates + deletes) |
 | `BACKOFF_MAX_MINUTES` | `30` | 1-240 |
+| `MAX_ISSUERS` | `64` | 1-200; ceiling of the shop issuer pool (60 contracts each) |
+| `ISSUER_CREATES_PER_START` | `64` | 0-200; issuers created at one start, `0` = existing pool only |
+
+### Shop issuers
+
+EveJS counts open contracts per issuing character (Corporation Contracting:
+10-60 corporation contracts, 500 in total). The SDE CEO of ORE has no skills
+(limit 10), so the shop lists through a pool of ORE members created by the
+mod: real `characters` records (`accountId: 0`, no ship, no wallet, marked
+`customTypesShopIssuer: { v, corporationID, slot }`) with Corporation
+Contracting, Contracting and Advanced Contracting at 5 (EveJS
+`grantCharacterSkillLevels`). The contract window shows the member's name.
+
+- At start the pool is read from the `characters` table; slots
+  `0 .. ceil(target / 60)` are filled (at most `MAX_ISSUERS`, at most
+  `ISSUER_CREATES_PER_START` new members per start), then one flush of
+  `characters` and `skills`. Missing skills are granted again at every start.
+  Two members with one slot: the lower ID is used, the other is logged as
+  `orphan` and left alone.
+- Capacity = sum of the members' real limits read from EveJS. Capacity 0 =
+  `shop off - no issuer capacity (...)`; capacity below the target only logs
+  `shop: issuer capacity C < target T`. Each pass gives a create to the least
+  loaded member; a create with no free member is counted as `no-capacity`
+  (not a failure). An EveJS `ConTooManyContractsMax` refusal counts as a
+  failure and takes that member out for the rest of the pass.
+- Contracts listed earlier by the CEO stay until they are sold or expire;
+  they do not use pool capacity. Deletes still go through the CEO session
+  (any Contract Manager of the corporation may delete its contracts).
+- The members are not deleted when the shop is turned off.
 
 Changing the issuer: `DELIST=1`, restart, wait for `live 0/0` passes with
 `deleted 0`, then change `ISSUER_CORPORATION_ID` and set `DELIST=0` (contracts

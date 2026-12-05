@@ -264,7 +264,7 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual(delivery.stats(), { ready: true, composed: 1, skipped: 3 });
   });
 
-  test("JB4 readModel: mine first, jumps (-1 last), limits + more, ASCII and length, one source refused", () => {
+  test("JB4 readModel: mine first, jumps (-1 last), limits + more, printable text and length, one source refused", () => {
     const jobs = { ok: true, day: 1, jobs: [
       job({ jobId: "fj:a", systemId: AMARR }),
       job({ jobId: "fj:b", systemId: 30009999, myProgress: 7, myState: "DONE" }),
@@ -281,7 +281,7 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual(s.wars, []);
     assert.deepStrictEqual([s.jobs[0].mine, s.jobs[0].state, s.jobs[0].sysName], ["5/5 done", "DONE", "an unknown system"]);
     assert.strictEqual(s.jobs[1].title.length, 80);
-    assert.ok(s.jobs[1].title.startsWith("Za???? xx"), s.jobs[1].title);
+    assert.ok(s.jobs[1].title.startsWith("Zażółć xx"), s.jobs[1].title);
     assert.deepStrictEqual([s.jobs[2].reward, s.jobs[2].progress, s.jobs[2].endsIn], ["2,000,000 ISK", "1/10 done",
       3600]);
     const w = buildSnapshot({ ...input, jobs: { ok: false, reason: "FRONT_JOBS_UNAVAILABLE" }, wars: { ok: true,
@@ -309,7 +309,7 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual(Object.keys(jb).sort(), [...FACADE_METHODS].sort());
     assert.deepStrictEqual(Object.keys(createUnavailableJobBoard("x")).sort(), [...FACADE_METHODS].sort());
     assert.deepStrictEqual(adapter.calls.ready, [true], "ready after the register");
-    assert.deepStrictEqual(Object.keys(adapter.handlers), ["GetBoard", "Report", "Pin", "Unpin"], "handlers");
+    assert.deepStrictEqual(Object.keys(adapter.handlers), ["GetBoard", "Report", "Pin", "Unpin", "GetTexts"], "handlers");
     const { GetBoard, Report } = adapter.handlers;
     assert.deepStrictEqual(GetBoard({ characterId: 0 }), { v: 1, ok: false, reason: "NO_CHARACTER" });
     const first = GetBoard({ characterId: CHAR, systemId: JITA });

@@ -1,6 +1,7 @@
 "use strict";
 
 const { sessionOf, inWarpOf } = require("./shipTelemetry");
+const { suppressRecording } = require("./dscanNames");
 
 const FULL_SWEEP_RADIANS = Math.PI * 2;
 const MAX_RANGE_REQUEST_METERS = 1e15;
@@ -72,8 +73,8 @@ function readDirectionalScanFrom(mods, playerId, opts) {
     }
     let raw;
     try {
-      raw = proto.Handle_ConeScan.call(Object.create(proto),
-        [FULL_SWEEP_RADIANS, range === null ? MAX_RANGE_REQUEST_METERS : range, ...DIRECTION], s);
+      raw = suppressRecording(() => proto.Handle_ConeScan.call(Object.create(proto),
+        [FULL_SWEEP_RADIANS, range === null ? MAX_RANGE_REQUEST_METERS : range, ...DIRECTION], s));
     } catch (err) {
       return fail(isObj(err) && err.name === ABYSSAL_ERROR_NAME ? "ABYSSAL_BLOCKED" : "SEAM_FAILED");
     }

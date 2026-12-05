@@ -1,0 +1,6 @@
+{
+  "notify.drill.generic": "This drill cannot be launched right now: the server cannot check the planet's resources. The drill stays in your cargo hold.",
+  "notify.drill.p0TooPoor": "{item} cannot be launched at {planet}: the {p0} deposits of this planet are too poor to mine. The drill stays in your cargo hold.",
+  "notify.drill.p0NotOnPlanet": "{item} cannot be launched at {planet}: this planet has no {p0}. {p0} is found on {classes} planets. The drill stays in your cargo hold.",
+  "notify.drill.precheckUnavailable": "{item} cannot be launched right now: the server cannot check the planet's resources. The drill stays in your cargo hold."
+}

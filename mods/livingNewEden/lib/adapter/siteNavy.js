@@ -129,6 +129,17 @@ function wrapSiteSpawnForNavy(originalFn, deps) {
   const decisions = new Map();
   const templates = new Map();
   const passive = d.standingAggroEnabled === true;
+  const fitSite = typeof d.fitSite === "function" ? d.fitSite : null;
+  const fitEligible = new Map();
+
+  function canFit(instanceId) {
+    if (fitSite === null) return false;
+    if (fitEligible.has(instanceId)) return fitEligible.get(instanceId);
+    if (fitEligible.size >= d.maxTrackedSites) fitEligible.delete(fitEligible.keys().next().value);
+    const ok = eligibleInstance(d.readSummary(instanceId)).ok === true;
+    fitEligible.set(instanceId, ok);
+    return ok;
+  }
 
   function note(outcome, reason) {
     if (!onOutcome) return;
@@ -217,33 +228,41 @@ function wrapSiteSpawnForNavy(originalFn, deps) {
   function livingNewEdenSiteNavySpawn(context, selectionResult, options) {
     let call = null;
     try {
-      if (d.enabled() !== true) return originalFn.apply(this, arguments);
+      const navyOn = d.enabled() === true;
+      if (!navyOn && fitSite === null) return originalFn.apply(this, arguments);
       const site = siteSpawnOf(options);
       if (!site) return originalFn.apply(this, arguments);
       const systemId = positiveInt(context && context.systemID);
-      const decision = decisions.has(site.instanceId) ? decisions.get(site.instanceId) : decide(site.instanceId, systemId);
-      if (!decision || decision.navy !== true) return originalFn.apply(this, arguments);
-      const data = selectionResult && selectionResult.data;
-      const rewards = { factionId: decision.factionId, bountyMultiplier: d.bountyMultiplier,
-        resolveBounty: d.resolveNpcBounty };
-      const built = buildNavyDefinitions(data && data.definitions, decision.navyProfiles, d.buildNpcDefinition, rewards);
-      if (!built.ok) {
-        note("failed", built.reason);
-        return originalFn.apply(this, arguments);
+      const decision = !navyOn ? null
+        : decisions.has(site.instanceId) ? decisions.get(site.instanceId) : decide(site.instanceId, systemId);
+      if (!decision || decision.navy !== true) {
+        const fitted = canFit(site.instanceId) ? fitSite(context, selectionResult, options) : null;
+        if (!fitted) return originalFn.apply(this, arguments);
+        call = { fits: true, args: [context, fitted.selection, options] };
+      } else {
+        const data = selectionResult && selectionResult.data;
+        const rewards = { factionId: decision.factionId, bountyMultiplier: d.bountyMultiplier,
+          resolveBounty: d.resolveNpcBounty };
+        const built = buildNavyDefinitions(data && data.definitions, decision.navyProfiles, d.buildNpcDefinition, rewards);
+        if (!built.ok) {
+          note("failed", built.reason);
+          return originalFn.apply(this, arguments);
+        }
+        const selectionID = `${SELECTION_PREFIX}:${decision.factionId}:site:${site.instanceId}`;
+        const navySelection = { ...selectionResult, data: { ...data, definitions: built.definitions, selectionID,
+          selectionName: selectionID } };
+        const navyOptions = { ...options, selectionID, selectionName: selectionID };
+        call = { instanceId: site.instanceId, systemId, factionId: decision.factionId, args: passive
+          ? [{ ...context, preferredTargetID: 0 }, navySelection, { ...navyOptions, preferredTargetID: 0,
+            behaviorOverrides: { ...NAVY_PASSIVE_BEHAVIOR } }]
+          : [context, navySelection, navyOptions] };
       }
-      const selectionID = `${SELECTION_PREFIX}:${decision.factionId}:site:${site.instanceId}`;
-      const navySelection = { ...selectionResult, data: { ...data, definitions: built.definitions, selectionID,
-        selectionName: selectionID } };
-      const navyOptions = { ...options, selectionID, selectionName: selectionID };
-      call = { instanceId: site.instanceId, systemId, factionId: decision.factionId, args: passive
-        ? [{ ...context, preferredTargetID: 0 }, navySelection, { ...navyOptions, preferredTargetID: 0,
-          behaviorOverrides: { ...NAVY_PASSIVE_BEHAVIOR } }]
-        : [context, navySelection, navyOptions] };
     } catch (_err) {
       note("failed", REASON_THREW);
       return originalFn.apply(this, arguments);
     }
     const result = originalFn.call(this, call.args[0], call.args[1], call.args[2]);
+    if (call.fits === true) return result;
     try {
       if (result && result.success === true) {
         note("navy", "CONTROLLER_NAVY");

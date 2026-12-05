@@ -7,8 +7,11 @@ const PERMANENT_ERRORS = Object.freeze({
   STANDING_CHANGE_REQUIRED: "GRANT_INVALID",
 });
 const MAX_DETAIL = 120;
+const SYNTHETIC_FACTION_FIRST = 590001;
+const SYNTHETIC_FACTION_LAST = 590008;
 
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
+const isSyntheticFaction = (v) => v >= SYNTHETIC_FACTION_FIRST && v <= SYNTHETIC_FACTION_LAST;
 
 function messageOf(err) {
   return String((err && err.message) || err).slice(0, MAX_DETAIL);
@@ -20,6 +23,7 @@ function buildStandingGrantCall(grant, data) {
   if (typeof grant.key !== "string" || grant.key.trim() === "" || grant.key.trim() !== grant.key) return bad("key");
   if (!isId(grant.characterId)) return bad("characterId");
   if (!isId(grant.factionId)) return bad("factionId");
+  if (isSyntheticFaction(grant.factionId)) return bad("factionId_synthetic");
   if (typeof grant.rawChange !== "number" || !Number.isFinite(grant.rawChange) || grant.rawChange === 0) {
     return bad("rawChange");
   }

@@ -135,7 +135,7 @@ const SECTION_INTROS = Object.freeze({
   scheduler: "The deadline queue: every event has a due time; one pass handles a bounded number of due events in a bounded time.",
   fleets: "Virtual fleets: faction fleets moved on the map as records, without ships in space.",
   battle: "The battle resolver and settlement. One battle is settled once, either virtually or live.",
-  strategy: "The faction AI. A periodic review per faction picks targets, fronts, operations, patrols, upkeep and tribute.",
+  strategy: "The faction AI. A periodic review per faction picks targets, fronts, operations, patrols, upkeep and tribute. Alliance factions ([[strategy.allianceFactions.enabled]]): with [[population.alliances.identity.enabled]] a slot uses the EveJS alliance and executor corporation of its population alliance, so its live ships, its headquarters station and the sovereignty of its systems show that owner; a change of the identity queues its systems for a new sovereignty check. Panels, news and mails name the slot after its alliance, or `Alliance faction N` while no alliance holds it. Without the identity the slots fight live without an EveJS owner and project no sovereignty, and the boot log warns about it.",
   occupation: "The occupation machine: how a system changes controller through influence, battles and time in each state.",
   liberation: "Player kills on the NPCs of the system holder lower its influence; a holder that stays too low loses the system. ISK and LP payouts are a separate flag.",
   standings: "Standing gains for fighting pirates in pirate-held or contested systems.",
@@ -162,6 +162,7 @@ const SECTION_INTROS = Object.freeze({
   jobBoard: "The LNE Board window in the client (`!board`). Needs the optional `clientHook.js` preload.",
   inGameMap: "The in-game map: `!map` in Local and the map window. The window needs the optional `clientHook.js` preload.",
   modSettings: "The in-game mod settings panel (`!settings`) for allowed characters.",
+  bountyHunters: "Wanted NPC outlaws that move between systems and leave traces on the bounty board. Fresh lead (`bountyHunters.leadEnabled`, off by default): a probe scan up to `bountyHunters.leadScanJumps` jumps (default 2) from the system of a wanted target gives only the scanning pilot a system line `Fresh lead: <name> (L<level>) in <system>, <n> jumps away`. One lead scan per pilot per `bountyHunters.leadScanCooldownMs` (default 1 min); a lead lasts `bountyHunters.leadTtlMs` (default 15 min) or until the target moves. The lead is a `lead` mark on the LNE map with the Bounty layer and a `scan lead` row in the Bounty tab (Route sets a waypoint); a listening post of your corporation adds `post lead` rows for the targets in the systems it watches. A lead names a system, not a position in space, and adds nothing to the directional scanner. The observer layer (`bountyHunters.observerLayerEnabled`) shows blurred traces and lead counts, never the current system of a target. Leads and the scan cooldown live only in memory (a server restart clears them), and the observer layer needs `observer.galaxyEnabled` (on by default).",
 });
 
 const RECOMMENDED = Object.freeze([
@@ -752,6 +753,7 @@ function buildGuide(options = {}) {
     list(inline, [
       "Whole mod off: `EVEJS_LNE_ENABLED=0` (services do not start) or `EVEJS_LNE_NO_INSTALL=1` (no hooks at all).",
       "Mod data: `${EVEJS_DATA_ROOT}/mods/livingNewEden` (Docker: `/var/lib/evejs/mods/livingNewEden`), or `<EveJS folder>/_local/mods/livingNewEden` on a native install. Back it up with the rest of the server data, always with `world.sqlite-wal` and `world.sqlite-shm`.",
+      "Other mods in the settings panel: the `label`, `description` and `group` of a field in `evejs-launcher.mod.json` can be a text or a map of languages (`{ \"en\": ..., \"pl\": ... }`); the panel shows the `en` text, else the first text. `EVEJS_MODS_LANGUAGE` (`auto` or en, pl, de, fr, ru, zh_CN, ja, ko, nl) sets the language of the messages of the small mods.",
     ]),
   ].join("\n");
 

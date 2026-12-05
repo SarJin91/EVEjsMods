@@ -11,6 +11,7 @@ const { planCapitalAttach, byItemKey } = require("./capitalAttach");
 const { postLevelOf } = require("./capitalLevel");
 const { planCapitalEscort, escortDistOf, CAPITAL_ESCORT_NOTE } = require("./capitalEscort");
 const { templateLadderWithDropsOf } = require("./escalation");
+const { addHullDemand, demandGroupsOf, isMissingNote, isScatteredNote } = require("./hullRebalance");
 
 const ACTIVE = "ACTIVE";
 const IDLE = "IDLE";
@@ -45,6 +46,8 @@ function hotSystems(snapshot, params) {
 
 function planGarrisonReinforce({ snapshot, supply, params, ledger, slots, budget, dispatched }) {
   const out = none();
+  const hullDemand = params && params.hullRebalance ? [] : null;
+  if (hullDemand) out.hullDemand = hullDemand;
   const G = params && params.garrison;
   if (!G || !(G.maxPerReview > 0)) return out;
   const kind = (params.kinds || []).find((k) => k.kind === GARRISON_KIND);
@@ -159,6 +162,13 @@ function planGarrisonReinforce({ snapshot, supply, params, ledger, slots, budget
     const holders = (snapshot.stations || []).filter((s) => ledger.pick(t, [s])).map((s) => s.systemId);
     return holders.length > 0 ? bfs(holders, snapshot.neighbors, bfsOpts) : new Map();
   };
+  const farOn = useLedger && G.farFallback > 0 && params.mobilizeFallbackJumps > params.maxAssemblyJumps
+    && typeof snapshot.neighbors === "function";
+  const farOpts = farOn ? { maxJumps: params.mobilizeFallbackJumps,
+    maxSystems: params.mobilizeFallbackMaxSystems ?? params.maxBfsSystems } : null;
+  let farSearches = 0;
+  const demandHulls = (T) => addHullDemand(hullDemand, params, { kind: GARRISON_KIND, systemId: T,
+    groups: demandGroupsOf(template, params.production), maxJumps: params.maxAssemblyJumps });
   const base = { template, composition, mobCost, fit };
   let slot = 0;
   let done = 0;
@@ -210,21 +220,33 @@ function planGarrisonReinforce({ snapshot, supply, params, ledger, slots, budget
     }
     if (step === 0 && useLedger) {
       if (holderReach === null) holderReach = reachOfHolders();
+      let picked = null;
       if (!holderReach.has(T)) {
         const all = (snapshot.stations || []).filter((s) => s.systemId !== T);
         const r = ledger.pickWithNote(template, all, inProduction);
-        note(r.picked ? "GARRISON_HULLS_OUT_OF_REACH" : r.note);
-        continue;
+        if (r.picked && farOn && farSearches < G.farFallback) {
+          farSearches += 1;
+          picked = ledger.pick(template, stationCandidates(snapshot, bfs([T], snapshot.neighbors, farOpts), T));
+        }
+        if (!picked) {
+          note(r.picked ? "GARRISON_HULLS_OUT_OF_REACH" : r.note);
+          if (r.picked || isScatteredNote(r.note)) demandHulls(T);
+          continue;
+        }
+        note("GARRISON_MOBILIZE_FAR");
+      } else {
+        const distT = bfs([T], snapshot.neighbors, bfsOpts);
+        const r = ledger.pickWithNote(template, stationCandidates(snapshot, distT, T), inProduction);
+        if (!r.picked) {
+          note(r.note);
+          if (isScatteredNote(r.note) || isMissingNote(r.note)) demandHulls(T);
+          continue;
+        }
+        picked = r.picked;
       }
-      const distT = bfs([T], snapshot.neighbors, bfsOpts);
-      const r = ledger.pickWithNote(template, stationCandidates(snapshot, distT, T), inProduction);
-      if (!r.picked) {
-        note(r.note);
-        continue;
-      }
-      ledger.take(r.picked.stationId, r.picked.hulls);
+      ledger.take(picked.stationId, picked.hulls);
       resetReach();
-      ({ systemId, stationId, hulls } = r.picked);
+      ({ systemId, stationId, hulls } = picked);
     } else if (step === 0) {
       const distT = dist.has(T) ? bfs([T], snapshot.neighbors, bfsOpts) : new Map();
       systemId = stagingOf(snapshot, supply, distT, T);

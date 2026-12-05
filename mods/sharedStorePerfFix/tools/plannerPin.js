@@ -106,7 +106,7 @@ function status(api, file, pinRows, print) {
     print(`plan of vendor generator without statistics: ${probeText(probes.plain)}`);
     print(`plan of vendor generator with the pin: ${probeText(probes.pinned)}`);
     let verdict;
-    if (probes.plain && probes.plain.reason === "GOOD" && sameTrigger) verdict = current === pinStatOf(pinRows) ? "vendor fixed, would remove pin" : "vendor fixed, nothing to do";
+    if (probes.plain && probes.plain.reason === "GOOD" && sameTrigger) verdict = current === pinStatOf(pinRows) ? "vendor fixed, would remove pin if the live plan stays good without it" : "vendor fixed, nothing to do";
     else if (current === null) verdict = "would pin";
     else if (current === pinStatOf(pinRows)) verdict = "already pinned";
     else verdict = "foreign statistic present, would verify and replace it if the plan is bad";

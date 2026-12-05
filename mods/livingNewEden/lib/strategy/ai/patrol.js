@@ -4,6 +4,7 @@ const { bfs } = require("./bfs");
 const { effectiveIntel, isFresh, ttlOf, describe } = require("./targeting");
 const { gateOn, cooledOf } = require("./attackLossGate");
 const { gateOn: transitGateOn, riskOf, skippedByRisk } = require("./transitRiskGate");
+const { ownSpaceBandOf, pickOwnSpaceTarget, OWN_SPACE_PATROL_PURPOSE } = require("./ownSpacePatrol");
 
 const IDLE = "IDLE";
 const ACTIVE = "ACTIVE";
@@ -19,6 +20,7 @@ const OPEN_OPERATION_STATES = Object.freeze(["PLANNED", "ACTIVE"]);
 const MOVING_STATES = Object.freeze(["TRAVELLING", "RETREATING"]);
 const EMPTY_MAP = new Map();
 const EMPTY_SET = new Set();
+const EMPIRE_KIND = "empire";
 
 const PICKET_OBJECTIVE = "scout";
 
@@ -64,7 +66,9 @@ function returnContext(snapshot, supply) {
 function planPatrols(snapshot, supply, params, used, room, opts) {
   const intents = [];
   const notes = [];
-  const out = () => ({ intents, notes });
+  const O = params && params.ownSpacePatrol ? params.ownSpacePatrol : null;
+  const own = { highsec: 0, lowsec: 0, hubSkipped: 0 };
+  const out = () => (O === null ? { intents, notes } : { intents, notes, ownSpace: { ...own } });
   const P = params && params.patrol;
   if (!P || !(room > 0)) return out();
   if (!snapshot.faction || snapshot.faction.status !== ACTIVE) return out();
@@ -169,11 +173,36 @@ function planPatrols(snapshot, supply, params, used, room, opts) {
       && (typeof snapshot.isPlaying !== "function" || snapshot.isPlaying(c) === true)
       && !(typeof snapshot.isHive === "function" && snapshot.isHive(c) === true);
     const roleOpts = { maxJumps: P.roleMaxJumps, maxSystems: params.maxBfsSystems };
+    const ownOn = O !== null && Boolean(snapshot.entry) && snapshot.entry.kind === EMPIRE_KIND;
+    const ownSpace = ownOn ? snapshot.ownSpaceSystems : null;
+    const hubs = ownOn ? new Set(O.excludeSystemIds || []) : EMPTY_SET;
+    const blocked = (id) => fronts.has(id) || opTargets.has(id) || taken.has(id) || standing.has(id)
+      || lossCooled.has(id);
+    let ownLaunched = 0;
     for (const x of fleets.filter((y) => y.fleetRole === PATROL_ROLE && idleOf(y)).sort(byFleetId)) {
       if (full()) return out();
       if (hive && ctx.homeClaims.has(x.systemId)) continue;
       if (!restedOf(x)) continue;
       const dist = bfs([x.systemId], snapshot.neighbors, roleOpts);
+      if (ownOn && !ownSpace) note("OWN_SPACE_PATROL_OFF");
+      if (ownSpace && ownLaunched < O.maxPerReview) {
+        const band = ownSpaceBandOf(snapshot.seed, x.fleetId, O);
+        if (band !== null) {
+          const picked = pickOwnSpaceTarget(dist, ownSpace[band], blocked, hubs, snapshot.seed, x.fleetId);
+          if (picked.hubSkipped > 0) {
+            note("OWN_SPACE_PATROL_HUB_SKIPPED");
+            own.hubSkipped += picked.hubSkipped;
+          }
+          if (picked.systemId !== null) {
+            taken.add(picked.systemId);
+            launch(x, patrolKind, picked.systemId, { purpose: OWN_SPACE_PATROL_PURPOSE, ownSpaceBand: band });
+            own[band] += 1;
+            ownLaunched += 1;
+            continue;
+          }
+          note("OWN_SPACE_PATROL_NO_TARGET");
+        }
+      }
       const ranked = [[], [], []];
       for (const id of dist.keys()) {
         if (dist.get(id) === 0 || !reach.has(id) || fronts.has(id) || opTargets.has(id) || taken.has(id)

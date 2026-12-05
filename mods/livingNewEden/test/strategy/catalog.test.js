@@ -74,9 +74,10 @@ module.exports = ({ test, skip }) => {
     assert.ok(built.ok, JSON.stringify(built));
     const reg = built.registry;
     assert.strictEqual(FACTION_CATALOG.length, 27);
-    assert.deepStrictEqual(reg.listFactions().map((f) => f.factionId), FACTION_CATALOG.map((e) => e.factionId));
+    const sde = reg.listFactions().filter((f) => f.kind !== "alliance");
+    assert.deepStrictEqual(sde.map((f) => f.factionId), FACTION_CATALOG.map((e) => e.factionId));
     const byId = new Map(FACTION_CATALOG.map((e) => [e.factionId, e]));
-    for (const f of reg.listFactions()) {
+    for (const f of sde) {
       const e = byId.get(f.factionId);
       if (f.ownerCorporationId !== null) {
         assert.ok(e.corporations.some((c) => c.corporationId === f.ownerCorporationId), `${f.factionId} owner`);
@@ -108,7 +109,7 @@ module.exports = ({ test, skip }) => {
     const built = createFactionRegistry(REGISTRY_DATA_V1, CTX);
     assert.ok(built.ok, JSON.stringify(built));
     const reg = built.registry;
-    assert.strictEqual(reg.version.factions, 19);
+    assert.strictEqual(reg.version.factions, 21);
     const amarr = reg.getFaction(500003);
     const [upwell, ...npc] = amarr.startStations;
     assert.deepStrictEqual(plain(upwell), { kind: "upwell", systemId: 30001721, structureFamily: "astrahus" });
@@ -146,7 +147,7 @@ module.exports = ({ test, skip }) => {
     const built = createFactionRegistry(REGISTRY_DATA_V1, CTX);
     assert.ok(built.ok, JSON.stringify(built));
     const reg = built.registry;
-    assert.strictEqual(reg.version.factions, 19);
+    assert.strictEqual(reg.version.factions, 21);
     const serp = reg.getFaction(500020);
     assert.deepStrictEqual(serp.startStations.map(plain), [
       { kind: "upwell", systemId: 30004518, structureFamily: "astrahus" },
@@ -172,7 +173,7 @@ module.exports = ({ test, skip }) => {
     const built = createFactionRegistry(REGISTRY_DATA_V1, CTX);
     assert.ok(built.ok, JSON.stringify(built));
     const reg = built.registry;
-    assert.strictEqual(reg.version.factions, 19);
+    assert.strictEqual(reg.version.factions, 21);
     const soe = reg.getFaction(500016);
     assert.deepStrictEqual([soe.activity, soe.kind, soe.hqSystemId, soe.doctrineId, [...soe.homeRegionIds]],
       ["active", "neutral", 30001978, "soe-territorial-v1", [10000023]]);

@@ -1,6 +1,6 @@
 "use strict";
 
-const { createMapChat, matchMapCommand, FAIL_REPLY } = require("./chat");
+const { createMapChat, matchMapCommand } = require("./chat");
 const { createTrafficTracker } = require("./trafficTracker");
 const { createLossesCache } = require("./losses");
 const { createMapWindow } = require("./window/service");
@@ -71,7 +71,7 @@ function startInGameMap(deps) {
 
   const liveConfig = deps.liveConfig && typeof deps.liveConfig.get === "function" ? deps.liveConfig : null;
   const chat = createMapChat({ settings, frontChatSettings: config.frontChat || {}, observerSettings: config.observer,
-    graphOf, clock, isRunning: () => state === STATE.RUNNING, bump, log,
+    graphOf, clock, isRunning: () => state === STATE.RUNNING, bump, log, i18n: ctx.i18n || null,
     liveSettings: () => {
       const c = liveConfig ? liveConfig.get() : null;
       return c && c.inGameMap ? c.inGameMap : settings;
@@ -85,7 +85,7 @@ function startInGameMap(deps) {
     let installed;
     try {
       installed = adapter.installChatCommand({ name: COMMAND_NAME, match: matchMapCommand, handle: chat.handle,
-        failReply: FAIL_REPLY });
+        failReply: chat.failReply });
     } catch (err) {
       installed = { ok: false, reason: "THREW", detail: messageOf(err) };
     }

@@ -1,5 +1,7 @@
 "use strict";
 
+const { withTexts } = require("../../i18n/content");
+
 const stage = (key, role, kind, tier, slots, repeat, prerequisites, unlock) => Object.freeze({ key, role, kind, tier,
   slots, repeat, prerequisites: Object.freeze(prerequisites), unlock });
 
@@ -20,19 +22,20 @@ const RAIDER_STAGES = Object.freeze([
   stage("hq", "hq", "hideout", 3, 1, false, [], HQ_UNLOCK),
 ]);
 
-const entry = (label, empire, stages) => Object.freeze({ label, empire, stages, completion: COMPLETION });
+const entry = (factionId, empire, stages) => Object.freeze(withTexts({ empire, stages, completion: COMPLETION },
+  { label: `site.incursion.${factionId}.name` }));
 
 const FACTIONS = Object.freeze({
-  500001: entry("Caldari State", true, RAIDER_STAGES),
-  500002: entry("Minmatar Republic", true, RAIDER_STAGES),
-  500003: entry("Amarr Empire", true, RAIDER_STAGES),
-  500004: entry("Gallente Federation", true, RAIDER_STAGES),
-  500010: entry("Guristas", false, RAIDER_STAGES),
-  500011: entry("Angel Cartel", false, RAIDER_STAGES),
-  500012: entry("Blood Raiders", false, RAIDER_STAGES),
-  500020: entry("Serpentis", false, RAIDER_STAGES),
-  500024: entry("Drifters", false, INVADER_STAGES),
-  500026: entry("Triglavian", false, INVADER_STAGES),
+  500001: entry(500001, true, RAIDER_STAGES),
+  500002: entry(500002, true, RAIDER_STAGES),
+  500003: entry(500003, true, RAIDER_STAGES),
+  500004: entry(500004, true, RAIDER_STAGES),
+  500010: entry(500010, false, RAIDER_STAGES),
+  500011: entry(500011, false, RAIDER_STAGES),
+  500012: entry(500012, false, RAIDER_STAGES),
+  500020: entry(500020, false, RAIDER_STAGES),
+  500024: entry(500024, false, INVADER_STAGES),
+  500026: entry(500026, false, INVADER_STAGES),
 });
 
 const FACTION_IDS = Object.freeze(Object.keys(FACTIONS).map(Number).sort((a, b) => a - b));

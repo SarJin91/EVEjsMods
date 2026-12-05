@@ -4,7 +4,9 @@ const assert = require("node:assert");
 
 const P = require("../../lib/playerHunt/policy");
 const S = require("../../lib/playerHunt/schema");
-const { FACTION_KINDS } = require("../../lib/strategy/registry");
+const { FACTION_KINDS: ALL_REGISTRY_KINDS, DYNAMIC_KINDS } = require("../../lib/strategy/registry");
+
+const FACTION_KINDS = ALL_REGISTRY_KINDS.filter((k) => !DYNAMIC_KINDS.includes(k));
 
 const T = Object.freeze({ hostileMax: -5, friendlyMin: 5 });
 const POLICY = S.parseNeutralPolicy("pirate:hostile,invader:hostile,empire:ignore,police:ignore,neutral:ignore");

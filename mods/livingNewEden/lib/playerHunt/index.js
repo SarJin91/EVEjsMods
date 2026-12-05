@@ -3,6 +3,7 @@
 const { isModuleEnabled } = require("../../config");
 const { createHuntRepository, END_ROWS } = require("./huntRepository");
 const { recoverStale } = require("./recovery");
+const { fleetLedgerRowsPerChange } = require("../lossReplacement/rowBudget");
 const { parseNeutralPolicy, parseRoleList, parseObjectKinds, parseSecClassList, repelKey } = require("./schema");
 const { createPursuitWriter } = require("./pursuitWriter");
 const { planRepel } = require("./repel");
@@ -123,9 +124,10 @@ function startPlayerHunt(deps) {
       worldSeed: persistence.worldSeed, repel: createRepelHook(deps.getOccupation, C.claimRepelLossPermille),
       ...(typeof deps.releaseContact === "function" ? { releaseContact: deps.releaseContact } : {}),
       ...(crewsOn ? { getCrews: deps.getCrews, crewMaxRows: config.crews.maxSettleRows } : {}) });
+    const endRows = END_ROWS + crewRows + fleetLedgerRowsPerChange(config);
     const maxRows = store.limits && Number.isSafeInteger(store.limits.maxRowsPerTransaction)
-      ? store.limits.maxRowsPerTransaction : END_ROWS + crewRows;
-    const pageLimit = Math.max(1, Math.min(C.fleetScanMax, Math.floor(maxRows / (END_ROWS + crewRows))));
+      ? store.limits.maxRowsPerTransaction : endRows;
+    const pageLimit = Math.max(1, Math.min(C.fleetScanMax, Math.floor(maxRows / endRows)));
     const bootAt = clock.now();
     let stopped = false;
     const stats = { recovered: 0, recoverFailed: 0, lastError: null };

@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "missionStructureRestore",
   "displayName": "Mission Structure Restore",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "After a server restart, a mission whose objective is a destructible structure from an already spawned wave (for example the Habitation Module in Avenge A Fallen Comrade) gets that structure back when the site is materialized, so destroying it completes the mission. Workaround for an EveJS bug; remove once EveJS fixes it.",
   "kind": "loader",
   "supportedBackends": [
@@ -15,7 +15,7 @@
   "restart": "game_server",
   "compatibility": {
     "evejsVersions": [
-      "261126.2"
+      "261130.2"
     ]
   },
   "updates": {

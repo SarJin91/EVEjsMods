@@ -10,7 +10,37 @@
         "name": "Planetary Drill",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines the planet's highest-quality raw resource (P0) from that planet into its secured bay; Extract moves it to your ship. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents). For a specific P0 use a Planetary Drill variant, e.g. Planetary Drill (Aqueous Liquids)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines the planet's highest-quality raw resource (P0) from that planet into its secured bay; Extract moves it to your ship. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents). For a specific P0 use a Planetary Drill variant, e.g. Planetary Drill (Aqueous Liquids).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der den hochwertigsten Rohstoff (P0) des Planeten von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt ihn in Ihr Schiff. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien). Für einen bestimmten P0 verwenden Sie eine Variante des Planetaren Bohrers, z. B. Planetarer Bohrer (Aqueous Liquids)."
+          },
+          "es": {
+            "name": "Taladro planetario",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae de ese planeta su recurso en bruto (P0) de mayor calidad y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar). Para un P0 concreto, usa una variante del Taladro planetario, por ejemplo «Taladro planetario (Aqueous Liquids)»."
+          },
+          "fr": {
+            "name": "Foreuse planétaire",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource brute (P0) de meilleure qualité de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard). Pour un P0 précis, utilisez une variante de la Foreuse planétaire, par exemple Foreuse planétaire (Aqueous Liquids)."
+          },
+          "ja": {
+            "name": "惑星ドリル",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星で最も品質の高い原料資源（P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。特定のP0を採掘するには、惑星ドリルの各バリエーションを使う。例：惑星ドリル (Aqueous Liquids)。"
+          },
+          "ko": {
+            "name": "행성 드릴",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 가장 품질이 높은 원자재(P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약). 특정 P0를 원하면 행성 드릴 변형을 사용하십시오(예: 행성 드릴 (Aqueous Liquids))."
+          },
+          "ru": {
+            "name": "Планетарный бур",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты сырьевой ресурс (P0) наивысшего качества в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты). Для конкретного P0 используйте вариант планетарного бура, например «Планетарный бур (Aqueous Liquids)»."
+          },
+          "zh": {
+            "name": "行星钻机",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采品质最高的行星原始资源（P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。如需开采特定的 P0，请使用行星钻机的对应型号，例如 行星钻机 (Aqueous Liquids)。"
+          }
+        }
       }
     },
     {
@@ -22,7 +52,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (auto: the planet's highest-quality P0), a launchable Skyhook that mines a planet's raw resource (P0) outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (auto: the planet's highest-quality P0), a launchable Skyhook that mines a planet's raw resource (P0) outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer",
+            "description": "Blaupause des Planetaren Bohrers (automatisch: der hochwertigste P0 des Planeten), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec den Rohstoff (P0) eines Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario",
+            "description": "Plano del Taladro planetario (automático: el P0 de mayor calidad del planeta), un Skyhook lanzable que extrae el recurso en bruto (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire",
+            "description": "Plan de construction de la Foreuse planétaire (automatique : le P0 de meilleure qualité de la planète), un Skyhook lançable qui extrait la ressource brute (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル ブループリント",
+            "description": "惑星ドリル（自動：その惑星で最も品質の高いP0）のブループリント。ソブリンティのあるヌルセク以外で惑星の原料資源（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 블루프린트",
+            "description": "행성 드릴(자동: 행성에서 가장 품질이 높은 P0)의 블루프린트입니다. 주권 널시큐리티 외부에서 행성의 원자재(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур",
+            "description": "Чертёж планетарного бура (авто: P0 планеты наивысшего качества) — запускаемого Skyhook, который добывает сырьевой ресурс планеты (P0) за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机蓝图",
+            "description": "行星钻机的蓝图（自动：该行星品质最高的 P0），这是一种可发射的 Skyhook，可在主权 00 区以外开采行星的原始资源（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -32,7 +92,37 @@
         "name": "Planetary Drill (Microorganisms)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Microorganisms (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Microorganisms is found on Temperate, Ice, Oceanic and Barren planets. At a planet without Microorganisms the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Microorganisms (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Microorganisms is found on Temperate, Ice, Oceanic and Barren planets. At a planet without Microorganisms the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Microorganisms)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Microorganisms (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Microorganisms kommt auf Planeten der Typen Gemäßigt, Eis, Ozean und Unfruchtbar vor. An einem Planeten ohne Microorganisms wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Microorganisms)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Microorganisms (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Microorganisms se encuentra en planetas templados, de hielo, oceánicos y yermos. En un planeta sin Microorganisms el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Microorganisms)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Microorganisms (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Microorganisms se trouve sur les planètes de type tempérée, glace, océanique et stérile. Sur une planète sans Microorganisms, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Microorganisms)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からMicroorganisms（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Microorganismsは温帯、氷、海洋、不毛の惑星に存在する。Microorganismsのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Microorganisms)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Microorganisms(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Microorganisms는 온대, 얼음, 해양, 불모 행성에서 발견됩니다. Microorganisms가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Microorganisms)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Microorganisms (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Microorganisms встречается на умеренных, ледяных, океанических и безжизненных планетах. У планеты без Microorganisms запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Microorganisms)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Microorganisms（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Microorganisms 分布于温和、冰体、海洋和贫瘠行星。在没有 Microorganisms 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -42,7 +132,37 @@
         "name": "Planetary Drill (Base Metals)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Base Metals (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Base Metals is found on Gas, Lava, Barren, Storm and Plasma planets. At a planet without Base Metals the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Base Metals (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Base Metals is found on Gas, Lava, Barren, Storm and Plasma planets. At a planet without Base Metals the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Base Metals)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Base Metals (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Base Metals kommt auf Planeten der Typen Gas, Lava, Unfruchtbar, Sturm und Plasma vor. An einem Planeten ohne Base Metals wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Base Metals)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Base Metals (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Base Metals se encuentra en planetas gaseosos, de lava, yermos, de tormenta y de plasma. En un planeta sin Base Metals el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Base Metals)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Base Metals (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Base Metals se trouve sur les planètes de type gazeuse, lave, stérile, orageuse et plasma. Sur une planète sans Base Metals, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Base Metals)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からBase Metals（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Base Metalsはガス、溶岩、不毛、嵐、プラズマの惑星に存在する。Base Metalsのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Base Metals)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Base Metals(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Base Metals는 가스, 용암, 불모, 폭풍, 플라즈마 행성에서 발견됩니다. Base Metals가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Base Metals)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Base Metals (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Base Metals встречается на газовых, лавовых, безжизненных, штормовых и плазменных планетах. У планеты без Base Metals запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Base Metals)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Base Metals（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Base Metals 分布于气体、熔岩、贫瘠、风暴和等离子行星。在没有 Base Metals 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -52,7 +172,37 @@
         "name": "Planetary Drill (Aqueous Liquids)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Aqueous Liquids (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Aqueous Liquids is found on Temperate, Ice, Gas, Oceanic, Barren and Storm planets. At a planet without Aqueous Liquids the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Aqueous Liquids (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Aqueous Liquids is found on Temperate, Ice, Gas, Oceanic, Barren and Storm planets. At a planet without Aqueous Liquids the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Aqueous Liquids)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Aqueous Liquids (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Aqueous Liquids kommt auf Planeten der Typen Gemäßigt, Eis, Gas, Ozean, Unfruchtbar und Sturm vor. An einem Planeten ohne Aqueous Liquids wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Aqueous Liquids)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Aqueous Liquids (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Aqueous Liquids se encuentra en planetas templados, de hielo, gaseosos, oceánicos, yermos y de tormenta. En un planeta sin Aqueous Liquids el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Aqueous Liquids)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Aqueous Liquids (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Aqueous Liquids se trouve sur les planètes de type tempérée, glace, gazeuse, océanique, stérile et orageuse. Sur une planète sans Aqueous Liquids, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Aqueous Liquids)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からAqueous Liquids（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Aqueous Liquidsは温帯、氷、ガス、海洋、不毛、嵐の惑星に存在する。Aqueous Liquidsのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Aqueous Liquids)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Aqueous Liquids(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Aqueous Liquids는 온대, 얼음, 가스, 해양, 불모, 폭풍 행성에서 발견됩니다. Aqueous Liquids가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Aqueous Liquids)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Aqueous Liquids (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Aqueous Liquids встречается на умеренных, ледяных, газовых, океанических, безжизненных и штормовых планетах. У планеты без Aqueous Liquids запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Aqueous Liquids)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Aqueous Liquids（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Aqueous Liquids 分布于温和、冰体、气体、海洋、贫瘠和风暴行星。在没有 Aqueous Liquids 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -62,7 +212,37 @@
         "name": "Planetary Drill (Noble Metals)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Noble Metals (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Noble Metals is found on Barren and Plasma planets. At a planet without Noble Metals the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Noble Metals (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Noble Metals is found on Barren and Plasma planets. At a planet without Noble Metals the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Noble Metals)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Noble Metals (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Noble Metals kommt auf Planeten der Typen Unfruchtbar und Plasma vor. An einem Planeten ohne Noble Metals wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Noble Metals)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Noble Metals (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Noble Metals se encuentra en planetas yermos y de plasma. En un planeta sin Noble Metals el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Noble Metals)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Noble Metals (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Noble Metals se trouve sur les planètes de type stérile et plasma. Sur une planète sans Noble Metals, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Noble Metals)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からNoble Metals（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Noble Metalsは不毛、プラズマの惑星に存在する。Noble Metalsのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Noble Metals)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Noble Metals(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Noble Metals는 불모, 플라즈마 행성에서 발견됩니다. Noble Metals가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Noble Metals)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Noble Metals (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Noble Metals встречается на безжизненных и плазменных планетах. У планеты без Noble Metals запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Noble Metals)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Noble Metals（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Noble Metals 分布于贫瘠和等离子行星。在没有 Noble Metals 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -72,7 +252,37 @@
         "name": "Planetary Drill (Heavy Metals)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Heavy Metals (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Heavy Metals is found on Ice, Lava and Plasma planets. At a planet without Heavy Metals the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Heavy Metals (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Heavy Metals is found on Ice, Lava and Plasma planets. At a planet without Heavy Metals the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Heavy Metals)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Heavy Metals (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Heavy Metals kommt auf Planeten der Typen Eis, Lava und Plasma vor. An einem Planeten ohne Heavy Metals wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Heavy Metals)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Heavy Metals (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Heavy Metals se encuentra en planetas de hielo, de lava y de plasma. En un planeta sin Heavy Metals el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Heavy Metals)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Heavy Metals (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Heavy Metals se trouve sur les planètes de type glace, lave et plasma. Sur une planète sans Heavy Metals, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Heavy Metals)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からHeavy Metals（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Heavy Metalsは氷、溶岩、プラズマの惑星に存在する。Heavy Metalsのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Heavy Metals)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Heavy Metals(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Heavy Metals는 얼음, 용암, 플라즈마 행성에서 발견됩니다. Heavy Metals가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Heavy Metals)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Heavy Metals (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Heavy Metals встречается на ледяных, лавовых и плазменных планетах. У планеты без Heavy Metals запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Heavy Metals)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Heavy Metals（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Heavy Metals 分布于冰体、熔岩和等离子行星。在没有 Heavy Metals 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -82,7 +292,37 @@
         "name": "Planetary Drill (Planktic Colonies)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Planktic Colonies (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Planktic Colonies is found on Ice and Oceanic planets. At a planet without Planktic Colonies the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Planktic Colonies (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Planktic Colonies is found on Ice and Oceanic planets. At a planet without Planktic Colonies the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Planktic Colonies)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Planktic Colonies (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Planktic Colonies kommt auf Planeten der Typen Eis und Ozean vor. An einem Planeten ohne Planktic Colonies wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Planktic Colonies)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Planktic Colonies (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Planktic Colonies se encuentra en planetas de hielo y oceánicos. En un planeta sin Planktic Colonies el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Planktic Colonies)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Planktic Colonies (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Planktic Colonies se trouve sur les planètes de type glace et océanique. Sur une planète sans Planktic Colonies, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Planktic Colonies)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からPlanktic Colonies（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Planktic Coloniesは氷、海洋の惑星に存在する。Planktic Coloniesのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Planktic Colonies)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Planktic Colonies(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Planktic Colonies는 얼음, 해양 행성에서 발견됩니다. Planktic Colonies가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Planktic Colonies)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Planktic Colonies (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Planktic Colonies встречается на ледяных и океанических планетах. У планеты без Planktic Colonies запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Planktic Colonies)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Planktic Colonies（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Planktic Colonies 分布于冰体和海洋行星。在没有 Planktic Colonies 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -92,7 +332,37 @@
         "name": "Planetary Drill (Complex Organisms)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Complex Organisms (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Complex Organisms is found on Temperate and Oceanic planets. At a planet without Complex Organisms the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Complex Organisms (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Complex Organisms is found on Temperate and Oceanic planets. At a planet without Complex Organisms the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Complex Organisms)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Complex Organisms (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Complex Organisms kommt auf Planeten der Typen Gemäßigt und Ozean vor. An einem Planeten ohne Complex Organisms wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Complex Organisms)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Complex Organisms (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Complex Organisms se encuentra en planetas templados y oceánicos. En un planeta sin Complex Organisms el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Complex Organisms)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Complex Organisms (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Complex Organisms se trouve sur les planètes de type tempérée et océanique. Sur une planète sans Complex Organisms, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Complex Organisms)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からComplex Organisms（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Complex Organismsは温帯、海洋の惑星に存在する。Complex Organismsのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Complex Organisms)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Complex Organisms(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Complex Organisms는 온대, 해양 행성에서 발견됩니다. Complex Organisms가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Complex Organisms)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Complex Organisms (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Complex Organisms встречается на умеренных и океанических планетах. У планеты без Complex Organisms запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Complex Organisms)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Complex Organisms（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Complex Organisms 分布于温和和海洋行星。在没有 Complex Organisms 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -102,7 +372,37 @@
         "name": "Planetary Drill (Carbon Compounds)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Carbon Compounds (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Carbon Compounds is found on Temperate, Oceanic and Barren planets. At a planet without Carbon Compounds the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Carbon Compounds (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Carbon Compounds is found on Temperate, Oceanic and Barren planets. At a planet without Carbon Compounds the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Carbon Compounds)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Carbon Compounds (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Carbon Compounds kommt auf Planeten der Typen Gemäßigt, Ozean und Unfruchtbar vor. An einem Planeten ohne Carbon Compounds wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Carbon Compounds)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Carbon Compounds (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Carbon Compounds se encuentra en planetas templados, oceánicos y yermos. En un planeta sin Carbon Compounds el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Carbon Compounds)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Carbon Compounds (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Carbon Compounds se trouve sur les planètes de type tempérée, océanique et stérile. Sur une planète sans Carbon Compounds, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Carbon Compounds)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からCarbon Compounds（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Carbon Compoundsは温帯、海洋、不毛の惑星に存在する。Carbon Compoundsのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Carbon Compounds)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Carbon Compounds(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Carbon Compounds는 온대, 해양, 불모 행성에서 발견됩니다. Carbon Compounds가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Carbon Compounds)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Carbon Compounds (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Carbon Compounds встречается на умеренных, океанических и безжизненных планетах. У планеты без Carbon Compounds запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Carbon Compounds)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Carbon Compounds（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Carbon Compounds 分布于温和、海洋和贫瘠行星。在没有 Carbon Compounds 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -112,7 +412,37 @@
         "name": "Planetary Drill (Autotrophs)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Autotrophs (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Autotrophs is found on Temperate planets. At a planet without Autotrophs the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Autotrophs (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Autotrophs is found on Temperate planets. At a planet without Autotrophs the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Autotrophs)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Autotrophs (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Autotrophs kommt auf Planeten des Typs Gemäßigt vor. An einem Planeten ohne Autotrophs wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Autotrophs)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Autotrophs (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Autotrophs se encuentra en planetas templados. En un planeta sin Autotrophs el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Autotrophs)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Autotrophs (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Autotrophs se trouve sur les planètes de type tempérée. Sur une planète sans Autotrophs, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Autotrophs)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からAutotrophs（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Autotrophsは温帯の惑星に存在する。Autotrophsのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Autotrophs)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Autotrophs(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Autotrophs는 온대 행성에서 발견됩니다. Autotrophs가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Autotrophs)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Autotrophs (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Autotrophs встречается на умеренных планетах. У планеты без Autotrophs запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Autotrophs)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Autotrophs（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Autotrophs 分布于温和行星。在没有 Autotrophs 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -122,7 +452,37 @@
         "name": "Planetary Drill (Non-CS Crystals)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Non-CS Crystals (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Non-CS Crystals is found on Lava and Plasma planets. At a planet without Non-CS Crystals the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Non-CS Crystals (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Non-CS Crystals is found on Lava and Plasma planets. At a planet without Non-CS Crystals the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Non-CS Crystals)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Non-CS Crystals (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Non-CS Crystals kommt auf Planeten der Typen Lava und Plasma vor. An einem Planeten ohne Non-CS Crystals wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Non-CS Crystals)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Non-CS Crystals (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Non-CS Crystals se encuentra en planetas de lava y de plasma. En un planeta sin Non-CS Crystals el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Non-CS Crystals)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Non-CS Crystals (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Non-CS Crystals se trouve sur les planètes de type lave et plasma. Sur une planète sans Non-CS Crystals, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Non-CS Crystals)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からNon-CS Crystals（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Non-CS Crystalsは溶岩、プラズマの惑星に存在する。Non-CS Crystalsのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Non-CS Crystals)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Non-CS Crystals(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Non-CS Crystals는 용암, 플라즈마 행성에서 발견됩니다. Non-CS Crystals가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Non-CS Crystals)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Non-CS Crystals (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Non-CS Crystals встречается на лавовых и плазменных планетах. У планеты без Non-CS Crystals запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Non-CS Crystals)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Non-CS Crystals（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Non-CS Crystals 分布于熔岩和等离子行星。在没有 Non-CS Crystals 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -132,7 +492,37 @@
         "name": "Planetary Drill (Felsic Magma)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Felsic Magma (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Felsic Magma is found on Lava planets. At a planet without Felsic Magma the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Felsic Magma (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Felsic Magma is found on Lava planets. At a planet without Felsic Magma the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Felsic Magma)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Felsic Magma (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Felsic Magma kommt auf Planeten des Typs Lava vor. An einem Planeten ohne Felsic Magma wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Felsic Magma)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Felsic Magma (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Felsic Magma se encuentra en planetas de lava. En un planeta sin Felsic Magma el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Felsic Magma)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Felsic Magma (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Felsic Magma se trouve sur les planètes de type lave. Sur une planète sans Felsic Magma, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Felsic Magma)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からFelsic Magma（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Felsic Magmaは溶岩の惑星に存在する。Felsic Magmaのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Felsic Magma)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Felsic Magma(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Felsic Magma는 용암 행성에서 발견됩니다. Felsic Magma가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Felsic Magma)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Felsic Magma (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Felsic Magma встречается на лавовых планетах. У планеты без Felsic Magma запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Felsic Magma)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Felsic Magma（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Felsic Magma 分布于熔岩行星。在没有 Felsic Magma 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -142,7 +532,37 @@
         "name": "Planetary Drill (Suspended Plasma)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Suspended Plasma (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Suspended Plasma is found on Lava, Storm and Plasma planets. At a planet without Suspended Plasma the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Suspended Plasma (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Suspended Plasma is found on Lava, Storm and Plasma planets. At a planet without Suspended Plasma the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Suspended Plasma)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Suspended Plasma (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Suspended Plasma kommt auf Planeten der Typen Lava, Sturm und Plasma vor. An einem Planeten ohne Suspended Plasma wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Suspended Plasma)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Suspended Plasma (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Suspended Plasma se encuentra en planetas de lava, de tormenta y de plasma. En un planeta sin Suspended Plasma el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Suspended Plasma)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Suspended Plasma (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Suspended Plasma se trouve sur les planètes de type lave, orageuse et plasma. Sur une planète sans Suspended Plasma, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Suspended Plasma)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からSuspended Plasma（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Suspended Plasmaは溶岩、嵐、プラズマの惑星に存在する。Suspended Plasmaのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Suspended Plasma)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Suspended Plasma(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Suspended Plasma는 용암, 폭풍, 플라즈마 행성에서 발견됩니다. Suspended Plasma가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Suspended Plasma)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Suspended Plasma (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Suspended Plasma встречается на лавовых, штормовых и плазменных планетах. У планеты без Suspended Plasma запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Suspended Plasma)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Suspended Plasma（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Suspended Plasma 分布于熔岩、风暴和等离子行星。在没有 Suspended Plasma 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -152,7 +572,37 @@
         "name": "Planetary Drill (Ionic Solutions)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Ionic Solutions (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Ionic Solutions is found on Gas and Storm planets. At a planet without Ionic Solutions the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Ionic Solutions (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Ionic Solutions is found on Gas and Storm planets. At a planet without Ionic Solutions the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Ionic Solutions)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Ionic Solutions (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Ionic Solutions kommt auf Planeten der Typen Gas und Sturm vor. An einem Planeten ohne Ionic Solutions wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Ionic Solutions)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Ionic Solutions (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Ionic Solutions se encuentra en planetas gaseosos y de tormenta. En un planeta sin Ionic Solutions el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Ionic Solutions)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Ionic Solutions (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Ionic Solutions se trouve sur les planètes de type gazeuse et orageuse. Sur une planète sans Ionic Solutions, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Ionic Solutions)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からIonic Solutions（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Ionic Solutionsはガス、嵐の惑星に存在する。Ionic Solutionsのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Ionic Solutions)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Ionic Solutions(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Ionic Solutions는 가스, 폭풍 행성에서 발견됩니다. Ionic Solutions가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Ionic Solutions)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Ionic Solutions (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Ionic Solutions встречается на газовых и штормовых планетах. У планеты без Ionic Solutions запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Ionic Solutions)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Ionic Solutions（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Ionic Solutions 分布于气体和风暴行星。在没有 Ionic Solutions 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -162,7 +612,37 @@
         "name": "Planetary Drill (Noble Gas)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Noble Gas (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Noble Gas is found on Ice, Gas and Storm planets. At a planet without Noble Gas the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Noble Gas (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Noble Gas is found on Ice, Gas and Storm planets. At a planet without Noble Gas the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Noble Gas)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Noble Gas (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Noble Gas kommt auf Planeten der Typen Eis, Gas und Sturm vor. An einem Planeten ohne Noble Gas wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Noble Gas)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Noble Gas (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Noble Gas se encuentra en planetas de hielo, gaseosos y de tormenta. En un planeta sin Noble Gas el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Noble Gas)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Noble Gas (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Noble Gas se trouve sur les planètes de type glace, gazeuse et orageuse. Sur une planète sans Noble Gas, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Noble Gas)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からNoble Gas（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Noble Gasは氷、ガス、嵐の惑星に存在する。Noble Gasのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Noble Gas)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Noble Gas(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Noble Gas는 얼음, 가스, 폭풍 행성에서 발견됩니다. Noble Gas가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Noble Gas)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Noble Gas (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Noble Gas встречается на ледяных, газовых и штормовых планетах. У планеты без Noble Gas запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Noble Gas)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Noble Gas（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Noble Gas 分布于冰体、气体和风暴行星。在没有 Noble Gas 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -172,7 +652,37 @@
         "name": "Planetary Drill (Reactive Gas)",
         "iconID": 26063,
         "marketGroupID": null,
-        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Reactive Gas (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Reactive Gas is found on Gas planets. At a planet without Reactive Gas the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents)."
+        "description": "Launch it for Corporation (Station Manager role) at a planet outside sovereignty nullsec: it becomes a Skyhook that mines Reactive Gas (raw planetary resource, P0) from that planet into its secured bay; Extract moves it to your ship. Reactive Gas is found on Gas planets. At a planet without Reactive Gas the launch is refused and the drill stays in your cargo hold - check the planet type first. The mined resource cannot be changed after launch; scooping the Skyhook gives back a plain Orbital Skyhook. In sovereignty nullsec it is an ordinary Skyhook (vanilla reagents).",
+        "translations": {
+          "de": {
+            "name": "Planetarer Bohrer (Reactive Gas)",
+            "description": "Setzen Sie ihn für die Corporation (Rolle Station Manager) an einem Planeten außerhalb von Souveränitäts-Nullsec aus: Er wird zu einem Skyhook, der Reactive Gas (planetarer Rohstoff, P0) von diesem Planeten in seinen gesicherten Hangar abbaut; Extract verschiebt den Rohstoff in Ihr Schiff. Reactive Gas kommt auf Planeten des Typs Gas vor. An einem Planeten ohne Reactive Gas wird das Aussetzen abgelehnt und der Bohrer bleibt in Ihrem Frachtraum - prüfen Sie zuerst den Planetentyp. Der abgebaute Rohstoff kann nach dem Aussetzen nicht geändert werden; wird der Skyhook eingesammelt, erhalten Sie einen einfachen Orbital Skyhook zurück. In Souveränitäts-Nullsec ist er ein gewöhnlicher Skyhook (Standard-Reagenzien)."
+          },
+          "es": {
+            "name": "Taladro planetario (Reactive Gas)",
+            "description": "Lánzalo con «Launch for Corporation» (requiere el rol Station Manager) junto a un planeta fuera del espacio nulo con soberanía: se convierte en un Skyhook que extrae Reactive Gas (recurso planetario en bruto, P0) de ese planeta y lo guarda en su bodega protegida; «Extract» lo traslada a tu nave. Reactive Gas se encuentra en planetas gaseosos. En un planeta sin Reactive Gas el lanzamiento se rechaza y el taladro permanece en tu bodega de carga; comprueba antes el tipo de planeta. El recurso extraído no se puede cambiar después del lanzamiento; al recoger el Skyhook recuperas un Orbital Skyhook normal. En el espacio nulo con soberanía es un Skyhook normal (reactivos estándar)."
+          },
+          "fr": {
+            "name": "Foreuse planétaire (Reactive Gas)",
+            "description": "Lancez-la pour la corporation (rôle Station Manager) à une planète hors du nullsec sous souveraineté : elle devient un Skyhook qui extrait la ressource Reactive Gas (ressource planétaire brute, P0) de cette planète vers sa soute sécurisée ; Extract la transfère vers votre vaisseau. Reactive Gas se trouve sur les planètes de type gazeuse. Sur une planète sans Reactive Gas, le lancement est refusé et la foreuse reste dans votre soute - vérifiez d'abord le type de planète. La ressource extraite ne peut pas être changée après le lancement ; récupérer le Skyhook rend un Orbital Skyhook simple. Dans le nullsec sous souveraineté, c'est un Skyhook ordinaire (réactifs standard)."
+          },
+          "ja": {
+            "name": "惑星ドリル (Reactive Gas)",
+            "description": "ソブリンティのあるヌルセク以外の惑星で、コーポレーション用に発射する（Station Managerロールが必要）。発射するとSkyhookになり、その惑星からReactive Gas（惑星の原料資源、P0）を採掘して保護ベイに貯める。「抽出」で自分の艦船に移す。Reactive Gasはガスの惑星に存在する。Reactive Gasのない惑星では発射が拒否され、ドリルはカーゴホールドに残る。先に惑星タイプを確認すること。採掘する資源は発射後に変更できない。Skyhookを回収すると通常のOrbital Skyhookに戻る。ソブリンティのあるヌルセクでは通常のSkyhook（バニラの試薬）として機能する。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Reactive Gas)",
+            "description": "주권 널시큐리티 외부의 행성에서 Launch for Corporation(Station Manager 역할 필요)으로 사출하십시오. 사출하면 Skyhook이 되어 해당 행성에서 Reactive Gas(행성 원자재, P0)를 채굴하여 보안 저장고에 보관합니다. Extract로 함선에 옮길 수 있습니다. Reactive Gas는 가스 행성에서 발견됩니다. Reactive Gas가 없는 행성에서는 사출이 거부되며 드릴은 화물칸에 남습니다. 먼저 행성 유형을 확인하십시오. 사출 후에는 채굴 자원을 변경할 수 없습니다. Skyhook을 회수하면 일반 Orbital Skyhook으로 돌아옵니다. 주권 널시큐리티에서는 일반 Skyhook으로 작동합니다(기본 시약)."
+          },
+          "ru": {
+            "name": "Планетарный бур (Reactive Gas)",
+            "description": "Выпустите его через «Launch for Corporation» (нужна роль Station Manager) у планеты за пределами суверенного нулевого сектора: он станет Skyhook, который добывает с этой планеты Reactive Gas (сырьевой планетарный ресурс, P0) в свой защищённый отсек; команда «Extract» переносит ресурс на ваш корабль. Reactive Gas встречается на газовых планетах. У планеты без Reactive Gas запуск отклоняется, и бур остаётся в грузовом отсеке — сначала проверьте тип планеты. После запуска добываемый ресурс изменить нельзя; при подборе Skyhook вы получите обычный Orbital Skyhook. В суверенном нулевом секторе это обычный Skyhook (стандартные реагенты)."
+          },
+          "zh": {
+            "name": "行星钻机 (Reactive Gas)",
+            "description": "在主权 00 区以外的行星上以军团名义发射（需要 Station Manager 职权）：它会成为一座 Skyhook，从该行星开采 Reactive Gas（行星原始资源，P0）并存入其安全舱；使用“提取”将资源转移到你的舰船。Reactive Gas 分布于气体行星。在没有 Reactive Gas 的行星上，发射会被拒绝，钻机会留在你的货柜舱中——请先确认行星类型。发射后无法更改开采的资源；收回该 Skyhook 会得到一个普通的 Orbital Skyhook。在主权 00 区，它是一座普通的 Skyhook（原版试剂）。"
+          }
+        }
       }
     },
     {
@@ -184,7 +694,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Microorganisms), a launchable Skyhook that mines Microorganisms (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Microorganisms), a launchable Skyhook that mines Microorganisms (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Microorganisms)",
+            "description": "Blaupause des Planetaren Bohrers (Microorganisms), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Microorganisms (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Microorganisms)",
+            "description": "Plano del Taladro planetario (Microorganisms), un Skyhook lanzable que extrae Microorganisms (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Microorganisms)",
+            "description": "Plan de construction de la Foreuse planétaire (Microorganisms), un Skyhook lançable qui extrait la ressource Microorganisms (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Microorganisms) ブループリント",
+            "description": "惑星ドリル (Microorganisms) のブループリント。ソブリンティのあるヌルセク以外の惑星からMicroorganisms（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Microorganisms) 블루프린트",
+            "description": "행성 드릴 (Microorganisms)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Microorganisms(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Microorganisms)",
+            "description": "Чертёж планетарного бура (Microorganisms) — запускаемого Skyhook, который добывает Microorganisms (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Microorganisms) 蓝图",
+            "description": "行星钻机 (Microorganisms) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Microorganisms（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -196,7 +736,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Base Metals), a launchable Skyhook that mines Base Metals (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Base Metals), a launchable Skyhook that mines Base Metals (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Base Metals)",
+            "description": "Blaupause des Planetaren Bohrers (Base Metals), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Base Metals (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Base Metals)",
+            "description": "Plano del Taladro planetario (Base Metals), un Skyhook lanzable que extrae Base Metals (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Base Metals)",
+            "description": "Plan de construction de la Foreuse planétaire (Base Metals), un Skyhook lançable qui extrait la ressource Base Metals (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Base Metals) ブループリント",
+            "description": "惑星ドリル (Base Metals) のブループリント。ソブリンティのあるヌルセク以外の惑星からBase Metals（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Base Metals) 블루프린트",
+            "description": "행성 드릴 (Base Metals)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Base Metals(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Base Metals)",
+            "description": "Чертёж планетарного бура (Base Metals) — запускаемого Skyhook, который добывает Base Metals (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Base Metals) 蓝图",
+            "description": "行星钻机 (Base Metals) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Base Metals（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -208,7 +778,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Aqueous Liquids), a launchable Skyhook that mines Aqueous Liquids (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Aqueous Liquids), a launchable Skyhook that mines Aqueous Liquids (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Aqueous Liquids)",
+            "description": "Blaupause des Planetaren Bohrers (Aqueous Liquids), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Aqueous Liquids (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Aqueous Liquids)",
+            "description": "Plano del Taladro planetario (Aqueous Liquids), un Skyhook lanzable que extrae Aqueous Liquids (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Aqueous Liquids)",
+            "description": "Plan de construction de la Foreuse planétaire (Aqueous Liquids), un Skyhook lançable qui extrait la ressource Aqueous Liquids (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Aqueous Liquids) ブループリント",
+            "description": "惑星ドリル (Aqueous Liquids) のブループリント。ソブリンティのあるヌルセク以外の惑星からAqueous Liquids（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Aqueous Liquids) 블루프린트",
+            "description": "행성 드릴 (Aqueous Liquids)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Aqueous Liquids(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Aqueous Liquids)",
+            "description": "Чертёж планетарного бура (Aqueous Liquids) — запускаемого Skyhook, который добывает Aqueous Liquids (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Aqueous Liquids) 蓝图",
+            "description": "行星钻机 (Aqueous Liquids) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Aqueous Liquids（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -220,7 +820,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Noble Metals), a launchable Skyhook that mines Noble Metals (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Noble Metals), a launchable Skyhook that mines Noble Metals (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Noble Metals)",
+            "description": "Blaupause des Planetaren Bohrers (Noble Metals), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Noble Metals (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Noble Metals)",
+            "description": "Plano del Taladro planetario (Noble Metals), un Skyhook lanzable que extrae Noble Metals (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Noble Metals)",
+            "description": "Plan de construction de la Foreuse planétaire (Noble Metals), un Skyhook lançable qui extrait la ressource Noble Metals (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Noble Metals) ブループリント",
+            "description": "惑星ドリル (Noble Metals) のブループリント。ソブリンティのあるヌルセク以外の惑星からNoble Metals（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Noble Metals) 블루프린트",
+            "description": "행성 드릴 (Noble Metals)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Noble Metals(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Noble Metals)",
+            "description": "Чертёж планетарного бура (Noble Metals) — запускаемого Skyhook, который добывает Noble Metals (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Noble Metals) 蓝图",
+            "description": "行星钻机 (Noble Metals) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Noble Metals（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -232,7 +862,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Heavy Metals), a launchable Skyhook that mines Heavy Metals (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Heavy Metals), a launchable Skyhook that mines Heavy Metals (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Heavy Metals)",
+            "description": "Blaupause des Planetaren Bohrers (Heavy Metals), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Heavy Metals (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Heavy Metals)",
+            "description": "Plano del Taladro planetario (Heavy Metals), un Skyhook lanzable que extrae Heavy Metals (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Heavy Metals)",
+            "description": "Plan de construction de la Foreuse planétaire (Heavy Metals), un Skyhook lançable qui extrait la ressource Heavy Metals (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Heavy Metals) ブループリント",
+            "description": "惑星ドリル (Heavy Metals) のブループリント。ソブリンティのあるヌルセク以外の惑星からHeavy Metals（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Heavy Metals) 블루프린트",
+            "description": "행성 드릴 (Heavy Metals)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Heavy Metals(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Heavy Metals)",
+            "description": "Чертёж планетарного бура (Heavy Metals) — запускаемого Skyhook, который добывает Heavy Metals (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Heavy Metals) 蓝图",
+            "description": "行星钻机 (Heavy Metals) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Heavy Metals（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -244,7 +904,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Planktic Colonies), a launchable Skyhook that mines Planktic Colonies (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Planktic Colonies), a launchable Skyhook that mines Planktic Colonies (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Planktic Colonies)",
+            "description": "Blaupause des Planetaren Bohrers (Planktic Colonies), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Planktic Colonies (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Planktic Colonies)",
+            "description": "Plano del Taladro planetario (Planktic Colonies), un Skyhook lanzable que extrae Planktic Colonies (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Planktic Colonies)",
+            "description": "Plan de construction de la Foreuse planétaire (Planktic Colonies), un Skyhook lançable qui extrait la ressource Planktic Colonies (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Planktic Colonies) ブループリント",
+            "description": "惑星ドリル (Planktic Colonies) のブループリント。ソブリンティのあるヌルセク以外の惑星からPlanktic Colonies（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Planktic Colonies) 블루프린트",
+            "description": "행성 드릴 (Planktic Colonies)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Planktic Colonies(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Planktic Colonies)",
+            "description": "Чертёж планетарного бура (Planktic Colonies) — запускаемого Skyhook, который добывает Planktic Colonies (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Planktic Colonies) 蓝图",
+            "description": "行星钻机 (Planktic Colonies) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Planktic Colonies（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -256,7 +946,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Complex Organisms), a launchable Skyhook that mines Complex Organisms (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Complex Organisms), a launchable Skyhook that mines Complex Organisms (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Complex Organisms)",
+            "description": "Blaupause des Planetaren Bohrers (Complex Organisms), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Complex Organisms (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Complex Organisms)",
+            "description": "Plano del Taladro planetario (Complex Organisms), un Skyhook lanzable que extrae Complex Organisms (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Complex Organisms)",
+            "description": "Plan de construction de la Foreuse planétaire (Complex Organisms), un Skyhook lançable qui extrait la ressource Complex Organisms (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Complex Organisms) ブループリント",
+            "description": "惑星ドリル (Complex Organisms) のブループリント。ソブリンティのあるヌルセク以外の惑星からComplex Organisms（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Complex Organisms) 블루프린트",
+            "description": "행성 드릴 (Complex Organisms)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Complex Organisms(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Complex Organisms)",
+            "description": "Чертёж планетарного бура (Complex Organisms) — запускаемого Skyhook, который добывает Complex Organisms (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Complex Organisms) 蓝图",
+            "description": "行星钻机 (Complex Organisms) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Complex Organisms（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -268,7 +988,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Carbon Compounds), a launchable Skyhook that mines Carbon Compounds (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Carbon Compounds), a launchable Skyhook that mines Carbon Compounds (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Carbon Compounds)",
+            "description": "Blaupause des Planetaren Bohrers (Carbon Compounds), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Carbon Compounds (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Carbon Compounds)",
+            "description": "Plano del Taladro planetario (Carbon Compounds), un Skyhook lanzable que extrae Carbon Compounds (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Carbon Compounds)",
+            "description": "Plan de construction de la Foreuse planétaire (Carbon Compounds), un Skyhook lançable qui extrait la ressource Carbon Compounds (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Carbon Compounds) ブループリント",
+            "description": "惑星ドリル (Carbon Compounds) のブループリント。ソブリンティのあるヌルセク以外の惑星からCarbon Compounds（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Carbon Compounds) 블루프린트",
+            "description": "행성 드릴 (Carbon Compounds)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Carbon Compounds(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Carbon Compounds)",
+            "description": "Чертёж планетарного бура (Carbon Compounds) — запускаемого Skyhook, который добывает Carbon Compounds (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Carbon Compounds) 蓝图",
+            "description": "行星钻机 (Carbon Compounds) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Carbon Compounds（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -280,7 +1030,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Autotrophs), a launchable Skyhook that mines Autotrophs (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Autotrophs), a launchable Skyhook that mines Autotrophs (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Autotrophs)",
+            "description": "Blaupause des Planetaren Bohrers (Autotrophs), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Autotrophs (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Autotrophs)",
+            "description": "Plano del Taladro planetario (Autotrophs), un Skyhook lanzable que extrae Autotrophs (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Autotrophs)",
+            "description": "Plan de construction de la Foreuse planétaire (Autotrophs), un Skyhook lançable qui extrait la ressource Autotrophs (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Autotrophs) ブループリント",
+            "description": "惑星ドリル (Autotrophs) のブループリント。ソブリンティのあるヌルセク以外の惑星からAutotrophs（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Autotrophs) 블루프린트",
+            "description": "행성 드릴 (Autotrophs)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Autotrophs(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Autotrophs)",
+            "description": "Чертёж планетарного бура (Autotrophs) — запускаемого Skyhook, который добывает Autotrophs (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Autotrophs) 蓝图",
+            "description": "行星钻机 (Autotrophs) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Autotrophs（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -292,7 +1072,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Non-CS Crystals), a launchable Skyhook that mines Non-CS Crystals (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Non-CS Crystals), a launchable Skyhook that mines Non-CS Crystals (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Non-CS Crystals)",
+            "description": "Blaupause des Planetaren Bohrers (Non-CS Crystals), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Non-CS Crystals (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Non-CS Crystals)",
+            "description": "Plano del Taladro planetario (Non-CS Crystals), un Skyhook lanzable que extrae Non-CS Crystals (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Non-CS Crystals)",
+            "description": "Plan de construction de la Foreuse planétaire (Non-CS Crystals), un Skyhook lançable qui extrait la ressource Non-CS Crystals (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Non-CS Crystals) ブループリント",
+            "description": "惑星ドリル (Non-CS Crystals) のブループリント。ソブリンティのあるヌルセク以外の惑星からNon-CS Crystals（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Non-CS Crystals) 블루프린트",
+            "description": "행성 드릴 (Non-CS Crystals)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Non-CS Crystals(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Non-CS Crystals)",
+            "description": "Чертёж планетарного бура (Non-CS Crystals) — запускаемого Skyhook, который добывает Non-CS Crystals (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Non-CS Crystals) 蓝图",
+            "description": "行星钻机 (Non-CS Crystals) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Non-CS Crystals（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -304,7 +1114,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Felsic Magma), a launchable Skyhook that mines Felsic Magma (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Felsic Magma), a launchable Skyhook that mines Felsic Magma (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Felsic Magma)",
+            "description": "Blaupause des Planetaren Bohrers (Felsic Magma), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Felsic Magma (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Felsic Magma)",
+            "description": "Plano del Taladro planetario (Felsic Magma), un Skyhook lanzable que extrae Felsic Magma (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Felsic Magma)",
+            "description": "Plan de construction de la Foreuse planétaire (Felsic Magma), un Skyhook lançable qui extrait la ressource Felsic Magma (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Felsic Magma) ブループリント",
+            "description": "惑星ドリル (Felsic Magma) のブループリント。ソブリンティのあるヌルセク以外の惑星からFelsic Magma（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Felsic Magma) 블루프린트",
+            "description": "행성 드릴 (Felsic Magma)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Felsic Magma(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Felsic Magma)",
+            "description": "Чертёж планетарного бура (Felsic Magma) — запускаемого Skyhook, который добывает Felsic Magma (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Felsic Magma) 蓝图",
+            "description": "行星钻机 (Felsic Magma) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Felsic Magma（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -316,7 +1156,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Suspended Plasma), a launchable Skyhook that mines Suspended Plasma (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Suspended Plasma), a launchable Skyhook that mines Suspended Plasma (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Suspended Plasma)",
+            "description": "Blaupause des Planetaren Bohrers (Suspended Plasma), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Suspended Plasma (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Suspended Plasma)",
+            "description": "Plano del Taladro planetario (Suspended Plasma), un Skyhook lanzable que extrae Suspended Plasma (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Suspended Plasma)",
+            "description": "Plan de construction de la Foreuse planétaire (Suspended Plasma), un Skyhook lançable qui extrait la ressource Suspended Plasma (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Suspended Plasma) ブループリント",
+            "description": "惑星ドリル (Suspended Plasma) のブループリント。ソブリンティのあるヌルセク以外の惑星からSuspended Plasma（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Suspended Plasma) 블루프린트",
+            "description": "행성 드릴 (Suspended Plasma)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Suspended Plasma(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Suspended Plasma)",
+            "description": "Чертёж планетарного бура (Suspended Plasma) — запускаемого Skyhook, который добывает Suspended Plasma (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Suspended Plasma) 蓝图",
+            "description": "行星钻机 (Suspended Plasma) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Suspended Plasma（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -328,7 +1198,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Ionic Solutions), a launchable Skyhook that mines Ionic Solutions (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Ionic Solutions), a launchable Skyhook that mines Ionic Solutions (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Ionic Solutions)",
+            "description": "Blaupause des Planetaren Bohrers (Ionic Solutions), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Ionic Solutions (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Ionic Solutions)",
+            "description": "Plano del Taladro planetario (Ionic Solutions), un Skyhook lanzable que extrae Ionic Solutions (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Ionic Solutions)",
+            "description": "Plan de construction de la Foreuse planétaire (Ionic Solutions), un Skyhook lançable qui extrait la ressource Ionic Solutions (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Ionic Solutions) ブループリント",
+            "description": "惑星ドリル (Ionic Solutions) のブループリント。ソブリンティのあるヌルセク以外の惑星からIonic Solutions（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Ionic Solutions) 블루프린트",
+            "description": "행성 드릴 (Ionic Solutions)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Ionic Solutions(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Ionic Solutions)",
+            "description": "Чертёж планетарного бура (Ionic Solutions) — запускаемого Skyhook, который добывает Ionic Solutions (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Ionic Solutions) 蓝图",
+            "description": "行星钻机 (Ionic Solutions) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Ionic Solutions（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -340,7 +1240,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Noble Gas), a launchable Skyhook that mines Noble Gas (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Noble Gas), a launchable Skyhook that mines Noble Gas (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Noble Gas)",
+            "description": "Blaupause des Planetaren Bohrers (Noble Gas), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Noble Gas (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Noble Gas)",
+            "description": "Plano del Taladro planetario (Noble Gas), un Skyhook lanzable que extrae Noble Gas (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Noble Gas)",
+            "description": "Plan de construction de la Foreuse planétaire (Noble Gas), un Skyhook lançable qui extrait la ressource Noble Gas (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Noble Gas) ブループリント",
+            "description": "惑星ドリル (Noble Gas) のブループリント。ソブリンティのあるヌルセク以外の惑星からNoble Gas（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Noble Gas) 블루프린트",
+            "description": "행성 드릴 (Noble Gas)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Noble Gas(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Noble Gas)",
+            "description": "Чертёж планетарного бура (Noble Gas) — запускаемого Skyhook, который добывает Noble Gas (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Noble Gas) 蓝图",
+            "description": "行星钻机 (Noble Gas) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Noble Gas（P0）。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -352,7 +1282,37 @@
         "iconID": 26063,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Planetary Drill (Reactive Gas), a launchable Skyhook that mines Reactive Gas (P0) from a planet outside sovereignty nullsec. See the item description."
+        "description": "Blueprint of the Planetary Drill (Reactive Gas), a launchable Skyhook that mines Reactive Gas (P0) from a planet outside sovereignty nullsec. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Planetarer Bohrer (Reactive Gas)",
+            "description": "Blaupause des Planetaren Bohrers (Reactive Gas), eines aussetzbaren Skyhooks, der außerhalb von Souveränitäts-Nullsec Reactive Gas (P0) von einem Planeten abbaut. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Taladro planetario (Reactive Gas)",
+            "description": "Plano del Taladro planetario (Reactive Gas), un Skyhook lanzable que extrae Reactive Gas (P0) de un planeta fuera del espacio nulo con soberanía. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Foreuse planétaire (Reactive Gas)",
+            "description": "Plan de construction de la Foreuse planétaire (Reactive Gas), un Skyhook lançable qui extrait la ressource Reactive Gas (P0) d'une planète hors du nullsec sous souveraineté. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "惑星ドリル (Reactive Gas) ブループリント",
+            "description": "惑星ドリル (Reactive Gas) のブループリント。ソブリンティのあるヌルセク以外の惑星からReactive Gas（P0）を採掘する、発射可能なSkyhook。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "행성 드릴 (Reactive Gas) 블루프린트",
+            "description": "행성 드릴 (Reactive Gas)의 블루프린트입니다. 주권 널시큐리티 외부의 행성에서 Reactive Gas(P0)를 채굴하는 사출형 Skyhook입니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Планетарный бур (Reactive Gas)",
+            "description": "Чертёж планетарного бура (Reactive Gas) — запускаемого Skyhook, который добывает Reactive Gas (P0) с планеты за пределами суверенного нулевого сектора. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "行星钻机 (Reactive Gas) 蓝图",
+            "description": "行星钻机 (Reactive Gas) 的蓝图，这是一种可发射的 Skyhook，可在主权 00 区以外的行星上开采 Reactive Gas（P0）。详见物品描述。"
+          }
+        }
       }
     }
   ],

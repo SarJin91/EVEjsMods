@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "scenePerfFix",
   "displayName": "Scene Performance Fix",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Speeds up busy solar systems: wrecks that are not moving are left out of the per-tick movement planning (which otherwise grows with the square of the object count), and item-type lookups by name, done for every NPC wreck, are remembered. No gameplay change.",
   "kind": "loader",
   "supportedBackends": [
@@ -15,7 +15,7 @@
   "restart": "game_server",
   "compatibility": {
     "evejsVersions": [
-      "261126.2"
+      "261130.2"
     ]
   },
   "settings": {
@@ -31,8 +31,28 @@
     "fields": [
       {
         "id": "skipInertWrecks",
-        "label": "Skip resting wrecks",
-        "description": "Leave wrecks that are not moving out of the movement planning of the system's tick. A wreck being tractored or pushed is still moved normally. Default: on.",
+        "label": {
+          "en": "Skip resting wrecks",
+          "pl": "Pomijaj nieruchome wraki",
+          "de": "Ruhende Wracks überspringen",
+          "fr": "Ignorer les épaves immobiles",
+          "ru": "Пропускать неподвижные обломки",
+          "zh_CN": "跳过静止的残骸",
+          "ja": "静止している残骸をスキップ",
+          "ko": "정지한 잔해 건너뛰기",
+          "nl": "Stilliggende wrakken overslaan"
+        },
+        "description": {
+          "en": "Leave wrecks that are not moving out of the movement planning of the system's tick. A wreck being tractored or pushed is still moved normally. Default: on.",
+          "pl": "Wraki, które się nie poruszają, nie biorą udziału w planowaniu ruchu w ticku systemu. Wrak przyciągany wiązką ściągającą lub popychany nadal porusza się normalnie. Domyślnie: włączony.",
+          "de": "Wracks, die sich nicht bewegen, werden bei der Bewegungsplanung im Tick des Systems ausgelassen. Ein Wrack, das per Traktorstrahl gezogen oder geschoben wird, bewegt sich weiterhin normal. Standard: an.",
+          "fr": "Exclut les épaves immobiles de la planification des mouvements du tick du système. Une épave tractée ou poussée se déplace toujours normalement. Par défaut : activé.",
+          "ru": "Неподвижные обломки не участвуют в планировании движения в тике системы. Обломок, который тянут лучом захвата или толкают, по-прежнему движется как обычно. По умолчанию: вкл.",
+          "zh_CN": "在星系 tick 的移动规划中排除不移动的残骸。被牵引或被推动的残骸仍正常移动。默认：开。",
+          "ja": "動いていない残骸を星系の tick の移動計画から除外します。トラクタービームで引かれている、または押されている残骸は通常どおり移動します。既定値: オン",
+          "ko": "움직이지 않는 잔해를 성계 tick의 이동 계획에서 제외합니다. 트랙터 빔으로 끌거나 밀리는 잔해는 평소대로 이동합니다. 기본값: 켜짐.",
+          "nl": "Wrakken die niet bewegen worden overgeslagen in de bewegingsplanning van de tick van het systeem. Een wrak dat met een tractorstraal wordt getrokken of wordt geduwd, beweegt nog steeds normaal. Standaard: aan."
+        },
         "type": "boolean",
         "default": true,
         "restart": "game_server",
@@ -43,8 +63,28 @@
       },
       {
         "id": "cacheItemNameLookups",
-        "label": "Remember item lookups by name",
-        "description": "Remember the result of looking up an item type by name (done for every destroyed NPC to pick its wreck). Default: on.",
+        "label": {
+          "en": "Remember item lookups by name",
+          "pl": "Zapamiętuj wyszukiwanie przedmiotów po nazwie",
+          "de": "Gegenstandssuche nach Namen merken",
+          "fr": "Mémoriser les recherches d'objets par nom",
+          "ru": "Запоминать поиск предметов по имени",
+          "zh_CN": "缓存按名称查找物品的结果",
+          "ja": "名前によるアイテム検索を記憶",
+          "ko": "이름으로 아이템 조회 결과 기억",
+          "nl": "Opzoeken van items op naam onthouden"
+        },
+        "description": {
+          "en": "Remember the result of looking up an item type by name (done for every destroyed NPC to pick its wreck). Default: on.",
+          "pl": "Zapamiętuje wynik wyszukania typu przedmiotu po nazwie (wykonywanego dla każdego zniszczonego NPC, aby wybrać jego wrak). Domyślnie: włączony.",
+          "de": "Merkt sich das Ergebnis der Suche nach einem Gegenstandstyp anhand des Namens (wird für jeden zerstörten NPC ausgeführt, um sein Wrack zu wählen). Standard: an.",
+          "fr": "Mémorise le résultat de la recherche d'un type d'objet par son nom (effectuée pour chaque PNJ détruit afin de choisir son épave). Par défaut : activé.",
+          "ru": "Запоминает результат поиска типа предмета по имени (выполняется для каждого уничтоженного NPC, чтобы выбрать его обломок). По умолчанию: вкл.",
+          "zh_CN": "缓存按名称查找物品类型的结果（每个被摧毁的 NPC 都会执行一次，用于选择其残骸）。默认：开。",
+          "ja": "名前によるアイテムタイプ検索の結果を記憶します（撃破された NPC ごとに残骸を選ぶために実行されます）。既定値: オン",
+          "ko": "이름으로 아이템 유형을 조회한 결과를 기억합니다(파괴된 NPC마다 잔해를 고르기 위해 수행됨). 기본값: 켜짐.",
+          "nl": "Onthoudt het resultaat van het opzoeken van een itemtype op naam (gebeurt voor elke vernietigde NPC om zijn wrak te kiezen). Standaard: aan."
+        },
         "type": "boolean",
         "default": true,
         "restart": "game_server",

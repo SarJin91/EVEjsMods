@@ -15,12 +15,14 @@ function planTerritoryTrim(snapshot, params) {
     if (t.mode === "no_anchors") return { intents: [], notes: ["TRIM_NO_ANCHORS"], cursor: null };
     if (t.mode === "failed") return { intents: [], notes: ["TRIM_FAILED"], cursor: null };
     if (t.mode !== "ready") return OFF;
+    const tb = snapshot.trimBorder;
+    if (tb && tb.mode !== "ready") return { intents: [], notes: ["TRIM_BELT_UNAVAILABLE"], cursor: null };
     const radius = P.startTerritoryJumps;
     const maxJumps = Math.max(radius, Math.min(P.captureRangeFromStationJumps, P.routeMaxJumps));
     const dist = bfs(t.anchors, snapshot.neighbors, { maxJumps, maxSystems: P.maxBfsSystems });
     const cut = dist.size >= P.maxBfsSystems && ![...dist.values()].some((j) => j > radius);
     const theatre = new Set(Array.isArray(snapshot.theatre) ? snapshot.theatre : []);
-    const b = snapshot.border;
+    const b = tb || snapshot.border;
     const belt = b && b.reach instanceof Map ? b.reach : null;
     const home = snapshot.faction ? snapshot.faction.homeSystemId : null;
     const far = (id) => (dist.has(id) ? dist.get(id) : Infinity);

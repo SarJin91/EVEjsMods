@@ -3,6 +3,7 @@
 const { entryOf } = require("./contracts");
 const { priceCourier, courierTexts } = require("./couriers");
 const { CONTRACT_STATES } = require("./schema");
+const { courierFeeOf } = require("./contractFees");
 
 const CS = CONTRACT_STATES;
 const COURIER = "COURIER";
@@ -80,12 +81,15 @@ function createCourierSteps(sh) {
   async function issueCall(a, issue) {
     const { ob, c, texts } = issue;
     const ceo = c.issuer_character_id;
+    const minutesExpire = Math.ceil(sh.ttlOf() / MINUTE_MS);
+    const feeIsk = courierFeeOf(a, c, minutesExpire);
+    if (feeIsk === null) return { kind: "retry", error: "BROKER_FEE_UNKNOWN" };
     if (ob.attempts >= 2) {
       const f = safe(() => a.tradeFindContract({ ownerId: ceo, offerId: c.contract_key }), null);
       if (!f || f.ok !== true) return { kind: "retry", error: `FIND ${reasonOf(f)}` };
       if (f.found === "record" && Number.isSafeInteger(f.contractId) && f.contractId > 0) {
         bump("ctFound");
-        return { kind: "open", contractId: f.contractId };
+        return { kind: "open", contractId: f.contractId, feeIsk };
       }
       if (f.found === "pending") return { kind: "retry", error: "CREATE_PENDING" };
     }
@@ -93,6 +97,12 @@ function createCourierSteps(sh) {
       deltaIsk: c.reward_isk, commandId: fundKeyOf(c), description: fundText(c) }), null);
     if (!fund || fund.ok !== true) {
       return { kind: fund && FUND_PERMANENT.includes(fund.reason) ? "fail" : "retry", error: `FUND ${reasonOf(fund)}` };
+    }
+    if (feeIsk > 0) {
+      const fee = await sh.fees.fund(a, c, feeIsk);
+      if (!fee || fee.ok !== true) {
+        return { kind: fee && FUND_PERMANENT.includes(fee.reason) ? "fail" : "retry", error: `FEE ${reasonOf(fee)}` };
+      }
     }
     const g = safe(() => a.tradeGrantStock({ ownerKind: "character", ownerId: ceo, npcStationId: c.station_id,
       typeId: c.type_id, quantity: c.quantity, packaged: false, key: grantKeyOf(c) }), null);
@@ -104,10 +114,10 @@ function createCourierSteps(sh) {
     const r = await safeAsync(() => a.tradeCreateCourierContract({ offerId: c.contract_key,
       corporationId: c.issuer_corporation_id, ceoId: ceo, npcStationId: c.station_id,
       destinationStationId: c.dest_station_id, typeId: c.type_id, quantity: c.quantity, rewardIsk: c.reward_isk,
-      collateralIsk: c.collateral_isk, numDays: CR().days, minutesExpire: Math.ceil(sh.ttlOf() / MINUTE_MS),
+      collateralIsk: c.collateral_isk, numDays: CR().days, minutesExpire,
       title: texts.title, description: texts.description, grantItemIds: g.itemIds }), null);
     if (r && r.ok === true && Number.isSafeInteger(r.contractId) && r.contractId > 0) {
-      return { kind: "open", contractId: r.contractId };
+      return { kind: "open", contractId: r.contractId, feeIsk };
     }
     const permanent = Boolean(r && r.permanent === true && r.ambiguous !== true);
     return { kind: permanent ? "fail" : "retry", error: `CREATE ${reasonOf(r)}` };
@@ -235,15 +245,20 @@ function createCourierSteps(sh) {
     return later(c, now);
   }
 
-  function abort(a, c, now) {
-    const f = safe(() => a.tradeFindContract({ ownerId: c.issuer_character_id, offerId: c.contract_key }), null);
+  async function abort(a, c, now) {
+    const f = await safeAsync(() => a.tradeFindContract({ ownerId: c.issuer_character_id, offerId: c.contract_key }),
+      null);
     if (!f || f.ok !== true || f.found === "pending") return later(c, now);
+    const feeIsk = courierFeeOf(a, c, Math.ceil(sh.ttlOf() / MINUTE_MS));
     if (f.found === "record" && Number.isSafeInteger(f.contractId) && f.contractId > 0) {
       bump("ctFound");
-      return write(CHECK, (tx) => throwCas(contracts.openInTx(tx, { contractKey: c.contract_key,
-        expectedVersion: c.version, vendorContractId: f.contractId, now, expiresAt: now + sh.ttlOf(),
-        nextCheckAt: now }), SETTLE_CONFLICT, "open"));
+      return write(CHECK, (tx) => {
+        throwCas(contracts.openInTx(tx, { contractKey: c.contract_key, expectedVersion: c.version,
+          vendorContractId: f.contractId, now, expiresAt: now + sh.ttlOf(), nextCheckAt: now }), SETTLE_CONFLICT, "open");
+        sh.fees.chargeInTx(tx, { corps, must }, c, feeIsk || 0, now);
+      });
     }
+    if (!(await sh.fees.unwind(a, c, feeIsk))) return later(c, now);
     const rc = safe(() => a.tradeGrantReceipt(grantKeyOf(c)), null);
     if (rc && rc.ok === true && rc.found === false) {
       return planReturn(a, c, "ISSUE_FAILED", now, { empty: true, refundIsk: c.reward_isk });

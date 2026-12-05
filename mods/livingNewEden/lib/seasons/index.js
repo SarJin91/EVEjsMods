@@ -72,8 +72,7 @@ function mountPlayerParts(deps, S, service, logger) {
   if (S.commandEnabled) {
     const fc = config.frontChat || {};
     const chat = createSeasonChat({ seasons: { current, scoreOf: (id) => service.scoreOf(id) }, clock: deps.clock,
-      settings: { language: config.chatterAi && config.chatterAi.language, maxReplyChars: fc.maxReplyChars,
-        lineBreak: fc.lineBreak }, names, isRunning: () => !service.isStopped(), bump: service.bump, log });
+      settings: { maxReplyChars: fc.maxReplyChars, lineBreak: fc.lineBreak }, i18n: deps.i18n || null, names, isRunning: () => !service.isStopped(), bump: service.bump, log });
     const installed = installSeasonCommand(deps.adapter || null, chat);
     if (installed.ok) undo.push(installed.uninstall);
     else log(`!season not installed - ${installed.reason}${installed.detail ? `:${installed.detail}` : ""}`);

@@ -510,7 +510,7 @@ module.exports = ({ test }) => {
     for (const lang of ["pl", "en"]) assert.ok(STATIC[lang].HELP.join(" ").includes("!ai wing"), `${lang} HELP`);
     const { CATALOG } = require("../../lib/modsHelp/catalog");
     assert.ok(CATALOG.find((e) => e.registryName === "ai").details.includes("!ai wing"));
-    const src = require("node:fs").readFileSync(path.join(MOD_DIR, "lib", "shipAi", "index.js"), "utf8");
+    const src = require("node:fs").readFileSync(path.join(MOD_DIR, "i18n", "en.json"), "utf8");
     assert.ok(/!ai wing - the HP alerts of your ship wing copies/.test(src), "the Local !ai help names !ai wing");
   });
 

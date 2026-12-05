@@ -21,7 +21,7 @@ const PERIOD = BASE.extraction.periodMs;
 const T0 = Date.UTC(2026, 10, 20, 12, 0, 0);
 const B0 = Math.floor((T0 + 1000) / PERIOD);
 const F1 = 500001;
-const CHAIN = Array.from({ length: 6 }, (_, i) => 1001 + i);
+const CHAIN = Array.from({ length: 8 }, (_, i) => 1001 + i);
 
 function cfgOf({ x = {}, p = {}, st = {} } = {}) {
   return { extraction: { ...BASE.extraction, enabled: true, ...x },
@@ -90,7 +90,7 @@ module.exports = ({ test, skip }) => {
   const { loadDriver, withStore } = require("../notices/storeHelper");
   const driver = loadDriver();
   if (!driver.ok) {
-    for (const id of ["UT2", "UT3", "UT4", "UT5"]) skip(`${id} moon/PI transfer`, `driver (${driver.detail})`);
+    for (const id of ["UT2", "UT3", "UT4", "UT5", "UT6"]) skip(`${id} moon/PI transfer`, `driver (${driver.detail})`);
     return;
   }
   const { createJournal } = require("../../lib/persistence/journal");
@@ -218,7 +218,7 @@ module.exports = ({ test, skip }) => {
       assert.strictEqual(h.found(XS.markerKey(F1, B0)), true);
     });
     withStore(driver, ({ store }) => {
-      const far = cfgOf({ x: { fuelEnabled: true, upwellTransferEnabled: true, maxDeliveryJumps: 0 } });
+      const far = cfgOf({ x: { fuelEnabled: true, upwellTransferEnabled: true, maxTransferJumps: 0 } });
       const h = rig(store, far, { "npc-a": ["npc", 1001], "up-b": ["upwell", 1003] });
       h.seed("npc-a", DONOR);
       const v = h.pulse(h.extraction(far), T0 + 1000);
@@ -243,7 +243,7 @@ module.exports = ({ test, skip }) => {
 
   test("UT4 readNeeds: Upwell short -> NPC donor need (viaTransfer, merged), reserve + gives, shortKeys, buy on donor", () => {
     const stations = { "npc-a": ["npc", 1001], "up-b": ["upwell", 1002], "up-c": ["upwell", 1006] };
-    const x = { fuelEnabled: true, maxDeliveryJumps: 2, advancedReserveGroups: "frigate", maxNeedsPerFaction: 256 };
+    const x = { fuelEnabled: true, maxTransferJumps: 2, advancedReserveGroups: "frigate", maxNeedsPerFaction: 256 };
     const off = cfgOf({ x, p: { linesPerUpwellStation: 0 } });
     const on = cfgOf({ x: { ...x, upwellTransferEnabled: true }, p: { linesPerUpwellStation: 0 } });
     const production = () => ({ getAdvanced: () => ({}), activeGroupsByStation: () => ({ ok: true, byStation: new Map() }) });
@@ -332,5 +332,41 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual([hit("xfer:npc-a:up-b:12:out"), hit(XS.transferKey("npc-a", "up-b", 12, "in")),
       hit("xfer:a:b:12:mid")], [["journal-extraction-xfer"], ["journal-extraction-xfer"], []]);
     assert.strictEqual(cls.minAgeOf(BASE), Math.max(BASE.extraction.markerRetentionMs, BASE.extraction.periodMs));
+  });
+
+  test("UT6 maxTransferJumps: donor 7 jumps away (delivery 5, transfer 10 vs 5), same system at 0, noDonorByFaction", () => {
+    assert.strictEqual(BASE.extraction.maxTransferJumps, 10);
+    const FAR = { "npc-a": ["npc", 1001], "up-h": ["upwell", 1008] };
+    const x = { fuelEnabled: true, upwellTransferEnabled: true, maxDeliveryJumps: 5 };
+    const run = (c, stations) => {
+      let out = null;
+      withStore(driver, ({ store }) => {
+        const h = rig(store, c, stations);
+        const recipient = Object.keys(stations).find((id) => stations[id][0] === "upwell");
+        const svc = h.extraction(c);
+        const needs = h.needs(svc);
+        const afterNeeds = svc.getStatus().noDonorByFaction[F1];
+        h.seed("npc-a", DONOR);
+        h.seed(recipient, LOW1_UPWELL);
+        const v = h.pulse(svc, T0 + 1000);
+        out = { needs, afterNeeds, v, xfer: h.keys("xfer:%"), recipient, status: svc.getStatus() };
+      });
+      return out;
+    };
+    const near = run(cfgOf({ x: { ...x, maxTransferJumps: 10 } }), FAR);
+    assert.strictEqual(near.needs.noDonorStations, 0);
+    assert.ok(near.needs.needs.some((n) => n.stationId === "npc-a" && n.viaTransfer > 0), JSON.stringify(near.needs));
+    assert.deepStrictEqual(near.xfer, [XS.transferKey("npc-a", "up-h", B0, "out"), XS.transferKey("npc-a", "up-h", B0, "in")]);
+    assert.deepStrictEqual([near.afterNeeds, near.status.noDonorByFaction[F1], near.v.tally.transferNoDonor], [0, 0, 0]);
+
+    const cut = run(cfgOf({ x: { ...x, maxTransferJumps: 5 } }), FAR);
+    assert.strictEqual(cut.needs.noDonorStations, 1);
+    assert.ok(!cut.needs.needs.some((n) => n.viaTransfer > 0), JSON.stringify(cut.needs));
+    assert.deepStrictEqual(cut.xfer, []);
+    assert.deepStrictEqual([cut.afterNeeds, cut.status.noDonorByFaction[F1], cut.v.tally.transferNoDonor], [1, 1, 1]);
+
+    const same = run(cfgOf({ x: { ...x, maxTransferJumps: 0 } }), { "npc-a": ["npc", 1001], "up-s": ["upwell", 1001] });
+    assert.deepStrictEqual(same.xfer, [XS.transferKey("npc-a", "up-s", B0, "out"), XS.transferKey("npc-a", "up-s", B0, "in")]);
+    assert.deepStrictEqual([same.needs.noDonorStations, same.status.noDonorByFaction[F1]], [0, 0]);
   });
 };

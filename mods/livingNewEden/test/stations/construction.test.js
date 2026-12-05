@@ -64,7 +64,7 @@ function fakeWorld(systems) {
   } } };
 }
 
-const registry = Object.freeze({
+const baseRegistry = Object.freeze({
   getFaction: (id) => ([FACTION_A, FACTION_B].includes(Number(id))
     ? { factionId: Number(id), startStations: [], ownerCorporationId: CORP } : null),
   listFactions: () => [{ factionId: FACTION_A }],
@@ -75,6 +75,7 @@ const registry = Object.freeze({
 
 async function boot(opened, shared, world, opts = {}) {
   const cfg = testConfig(opts);
+  const registry = opts.registry || baseRegistry;
   const journal = createJournal({ clock: shared.clock, maxPayloadBytes: 16384, maxRows: 500 });
   const sr = startScheduler({ config: cfg, persistence: { ok: true, store: opened.store }, clock: shared.clock,
     ids: shared.ids, nowMs: () => 0 });
@@ -98,7 +99,7 @@ async function boot(opened, shared, world, opts = {}) {
   assert.ok(lr.ok, JSON.stringify(lr));
   const cr = startConstruction({ config: cfg, persistence, clock: shared.clock, ids: shared.ids,
     scheduler: sr.scheduler, world, strategy: { registry }, getStations: () => holder.stations, logger,
-    kitsData: opts.kitsData === undefined ? KITS : opts.kitsData });
+    kitsData: opts.kitsData === undefined ? KITS : opts.kitsData, stationCapOf: opts.stationCapOf });
   holder.construction = cr.ok ? cr.construction : null;
   const tx = (fn) => {
     const r = opened.store.transaction("test", fn);
@@ -522,6 +523,39 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual([b.state, b.required], ["ANCHORING", OLD_ASTRAHUS.items]);
     const station = stationOf(env, p.stationId);
     assert.deepStrictEqual([station.state, station.typeId, station.structureFamily], ["ANCHORING", 35832, "astrahus"]);
+    stopAll(env);
+  }));
+
+  needsDriver("CS3 alliance slot without an EveJS corporation: plan and receive pass with the slot id as owner "
+    + "corporation; live + SUPPLYING at stationCapOf -> FACTION_STATION_LIMIT and readOpen.factionCapped",
+  () => H.withStore(driver, async (reopen) => {
+    const shared = H.sharedOf();
+    const SLOT = 590001;
+    const slotRegistry = Object.freeze({ ...baseRegistry,
+      getFaction: (id) => (Number(id) === SLOT ? { factionId: SLOT, startStations: [], ownerCorporationId: null }
+        : baseRegistry.getFaction(id)),
+      isActive: (id) => Number(id) === SLOT || baseRegistry.isActive(id),
+      corporationFor: (id) => (Number(id) === SLOT ? null : baseRegistry.corporationFor(id)) });
+    const ctx = await setup(reopen, shared, { registry: slotRegistry,
+      stationCapOf: (f) => (f === SLOT ? 2 : null) });
+    const env = ctx.env;
+    for (const id of [S.N5, S.N6, S.N7]) ctx.systems.set(id, { controllerFactionId: SLOT, occupationState: "STABLE" });
+    const planSlot = (systemId, key) => env.tx((db) => env.construction.planInTx(db, { factionId: SLOT, systemId,
+      kitId: "mini", at: shared.clock.now() }, key));
+    const capped = () => env.tx((db) => env.construction.readOpen(db, SLOT)).factionCapped;
+    const first = planSlot(S.N6, "cs3:n6");
+    assert.ok(first.ok && !first.duplicate, JSON.stringify(first));
+    const r = env.tx((db) => env.construction.receiveInTx(db, { stationId: first.stationId, factionId: SLOT,
+      convoyId: "cv_cs3", cargo: { [M34]: 3000, [M35]: 1000 }, at: shared.clock.now() }));
+    assert.ok(r.ok && r.anchored, JSON.stringify(r));
+    const st = stationOf(env, first.stationId);
+    assert.deepStrictEqual([st.ownerFactionId, st.ownerCorporationId, st.origin], [SLOT, SLOT, "built"]);
+    assert.strictEqual(capped(), false);
+    const second = planSlot(S.N7, "cs3:n7");
+    assert.ok(second.ok && !second.duplicate, JSON.stringify(second));
+    assert.strictEqual(capped(), true);
+    assert.deepStrictEqual(planSlot(S.N5, "cs3:n5"), { ok: false, reason: "FACTION_STATION_LIMIT" });
+    assert.strictEqual(env.tx((db) => env.construction.readOpen(db, FACTION_A)).factionCapped, false);
     stopAll(env);
   }));
 };

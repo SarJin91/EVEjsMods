@@ -2,6 +2,11 @@
 
 const { DENY_PREFIXES, rangeEndOf } = require("./schema");
 const { getEventType } = require("../scheduler/eventTypes");
+const { RETENTION_CLASS: SITE_REINF_RETENTION_CLASS } = require("../siteReinforcements/schema");
+const { GANK_RETENTION_CLASSES } = require("../highsecLife/gank/schema");
+const { KEY_PREFIX: OFFICER_KEY_PREFIX, DAY_MS: OFFICER_DAY_MS } = require("../officers/schema");
+
+const OFFICER_DAY_KEY_MIN_AGE_DAYS = 2;
 
 const TABLES = Object.freeze(["events", "journal"]);
 
@@ -136,6 +141,13 @@ const CLASSES = Object.freeze([
       const x = config && config.extraction;
       return x ? Math.max(x.markerRetentionMs, x.periodMs) : 0;
     } }),
+  Object.freeze({ id: "journal-customs-tax", table: "journal", prefix: "cxtax:", pattern: /^cxtax:\d+:\d+$/,
+    family: "T", guard: situationGuard }),
+  Object.freeze({ id: "journal-officer-day", table: "journal", prefix: `${OFFICER_KEY_PREFIX}:`,
+    pattern: /^officer:\d+:\d+:(?:hunt|salvage):\S+$/, family: "T", guard: situationGuard,
+    minAgeOf: () => OFFICER_DAY_KEY_MIN_AGE_DAYS * OFFICER_DAY_MS }),
+  SITE_REINF_RETENTION_CLASS,
+  ...GANK_RETENTION_CLASSES,
 ]);
 
 function overlaps(a, b) {

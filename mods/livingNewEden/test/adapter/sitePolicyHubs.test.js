@@ -5,8 +5,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const loader = require("../../loader");
-const { createSitePolicyHubScope, wrapPolicyScope, wrapHubUpgrades, WRAPPED_POLICY_SCOPE, WRAPPED_HUB_UPGRADES } =
-  require("../../lib/adapter/sitePolicyHubs");
+const { createSitePolicyHubScope, wrapPolicyScope, wrapHubUpgrades, readHubUpgradesFromTable, SOVEREIGNTY_TABLE,
+  WRAPPED_POLICY_SCOPE, WRAPPED_HUB_UPGRADES } = require("../../lib/adapter/sitePolicyHubs");
 const { findServerSrcOnDisk } = require("../../lib/adapter/locator");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
@@ -173,18 +173,64 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(wrapHubUpgrades(hub, () => null, scope), { ok: true, wrapped: hub, noop: true });
   });
 
-  test("T5 vendor facts freeze: the policy reads getHubUpgrades through the module object, the pending read "
-    + "skips the settle, the detector loop walks every sov source system", () => {
+  test("T6 sitePolicyHubs without the pending read export: the hook reads installed upgrades from the store table; "
+    + "empty hub FAST, upgraded or missing hub or no store -> original", () => {
+    const hubs = { 1001: { hubID: 1001, solarSystemID: 30000001, installedUpgrades: [], upgradesLastUpdatedMs: 5 },
+      [UPGRADED_HUB]: { hubID: UPGRADED_HUB, solarSystemID: 30000002, installedUpgrades: [{ typeID: 81615 }] } };
+    const reads = [];
+    const store = { read(table, pth) {
+      reads.push(`${table}${pth}`);
+      const key = pth.split("/")[2];
+      return table === SOVEREIGNTY_TABLE && hubs[key] ? { success: true, data: hubs[key] }
+        : { success: false, errorMsg: "ENTRY_NOT_FOUND", data: null };
+    } };
+    const on = loaderHooks({ sitePolicyHubFastPathEnabled: true, siteProjectionEnabled: false });
+    on.ctx.adapter = { requireGame: (rel) => (rel === "gameStore/index" ? { ok: true, exports: store }
+      : { ok: false, reason: "not_in_game_modules" }) };
+    const { sov, calls } = fakeSov();
+    delete sov.getHubUpgradesPendingPersistence;
+    const sites = fakeSites(sov);
+    assert.strictEqual(on.upgradesHook.match(SOV_REQUEST, sov), true);
+    on.upgradesHook.run(sov);
+    on.scopeHook.run(sites);
+    assert.strictEqual(on.ctx.state.sitePolicyHubs, "wrapped");
+    const results = [1001, UPGRADED_HUB, 4242].map((id) => sites.buildRuntimeSystemPolicyContext(id));
+    assert.deepStrictEqual(calls.map((c) => c.args), [[UPGRADED_HUB], [4242]]);
+    assert.deepStrictEqual(results.map((r) => r.hubUpgrades.length), [0, 1, 0]);
+    assert.deepStrictEqual(reads, ["sovereignty/hubs/1001", "sovereignty/hubs/2001", "sovereignty/hubs/4242"]);
+    assert.deepStrictEqual(on.counts, ["world.sitePolicyHubs.FAST:1", "world.sitePolicyHubs.HAS_UPGRADES:1",
+      "world.sitePolicyHubs.NO_HUB:1"]);
+    assert.deepStrictEqual(readHubUpgradesFromTable(store.read, 1001),
+      { hubID: 1001, solarSystemID: 30000001, upgrades: [], lastUpdatedMs: 5 });
+    assert.strictEqual(readHubUpgradesFromTable(store.read, 0), null);
+    assert.strictEqual(readHubUpgradesFromTable(() => ({ success: true, data: { hubID: 7 } }), 7), null,
+      "a record without installedUpgrades is not trusted");
+
+    on.ctx.adapter = null;
+    sites.buildRuntimeSystemPolicyContext(1001);
+    assert.strictEqual(calls.length, 3, "no store -> the original");
+    assert.strictEqual(on.counts[on.counts.length - 1], "world.sitePolicyHubs.FAILED:1");
+  });
+
+  test("T5 vendor facts freeze: the policy reads getHubUpgrades through the module object, the hub table "
+    + "holds installed upgrades, the detector loop walks every sov source system", () => {
     const src = findSrcDir();
     assert.ok(src, "EveJS server/src not found above the mod");
     const policy = fs.readFileSync(path.join(src, "services", "dungeon", "dungeonSiteSpawnPolicy.js"), "utf8");
     assert.ok(policy.includes("sovModernState.getHubUpgrades(hubID)"), "module object call without identity");
     assert.ok(policy.includes("extractHubUpgrades(sovModernState.getHubUpgrades(hubID))"), "only .upgrades consumer");
     const modern = fs.readFileSync(path.join(src, "services", "sovereignty", "sovModernState.js"), "utf8");
-    assert.ok(/module\.exports = \{[\s\S]*\n {2}getHubUpgrades,\r?\n {2}getHubUpgradesPendingPersistence,/.test(modern),
-      "both symbols exported");
-    assert.ok(modern.includes("buildHubUpgradePayloadState(hubID, false)"), "pending read without settle");
+    const exportsBlock = modern.slice(modern.search(/^module\.exports = \{/m));
+    assert.ok(/\n {2}getHubUpgrades,\r?\n/.test(exportsBlock), "getHubUpgrades exported");
+    assert.ok(!exportsBlock.includes("getHubUpgradesPendingPersistence"), "no pending read export, the table read is used");
     assert.ok(modern.includes("if (settleFuel) settleAllHubFuel({ forRead: true });"), "the settle being skipped");
+    assert.ok(modern.includes("const key = String(hubID);") && modern.includes("table.hubs[key] = normalized;"),
+      "hubs keyed by String(hubID) in the table");
+    assert.ok(/installedUpgrades: \[\],\r?\n {6}fuelByTypeID: \{\},/.test(modern), "hub record carries installedUpgrades");
+    const sovConstants = fs.readFileSync(path.join(src, "services", "sovereignty", "sovConstants.js"), "utf8");
+    assert.ok(sovConstants.includes(`SOVEREIGNTY_TABLE = "${SOVEREIGNTY_TABLE}"`), "table name");
+    const sovStore = fs.readFileSync(path.join(src, "services", "sovereignty", "sovStore.js"), "utf8");
+    assert.ok(sovStore.includes("database.write(SOVEREIGNTY_TABLE, \"/\", nextTable)"), "the hub table is the store table");
     const runtime = fs.readFileSync(path.join(src, "services", "dungeon", "dungeonUniverseRuntime.js"), "utf8");
     const start = runtime.indexOf("function buildExplorationDetectorDefinitions(");
     assert.ok(start >= 0, "detector builder exists");

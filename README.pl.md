@@ -10,25 +10,26 @@ się pod EveJS przy starcie i nie zmieniają żadnego pliku EveJS.
 
 | Mod | Wersja | Co robi |
 |---|---|---|
-| [livingNewEden](mods/livingNewEden/README.md) | 0.3.0 | Żywy wszechświat: frakcje NPC trzymają terytorium, przesuwają floty, prowadzą gospodarkę i wojny, kiedy grasz; ruch cywilny, górnicy, ratterzy i eksploratorzy wypełniają systemy wokół ciebie. |
-| [shipWing](mods/shipWing/README.md) | 0.3.0 | Kopie zafitowanych statków z Ship Maintenance Bay twojego obecnego statku (dowolny kadłub) lecą za tobą jako skrzydło; w doku pokazuje zawartość SMB tylko do odczytu. Wersja testowa, domyślnie wyłączona. |
-| [hotPathPerf](mods/hotPathPerf/README.md) | 0.24.3 | Mierzy wolne wywołania EveJS; opcjonalne poprawki długich zawieszeń serwera. |
-| [sharedStorePerfFix](mods/sharedStorePerfFix/README.md) | 1.2.1 | Zapis tabeli struktur przy starcie zostaje liniowy (jedna statystyka planera SQLite), a zapisy lustra suwerenności bez zmian są pomijane. Obejście błędów EveJS, nie zmienia danych. |
-| [scenePerfFix](mods/scenePerfFix/README.md) | 1.0.0 | Szybsze zatłoczone systemy na starszych wersjach EveJS (stojące wraki, wyszukiwanie po nazwie). Na obecnym EveJS w większości nieaktywny. |
-| [planetaryDrill](mods/planetaryDrill/README.md) | 1.1.1 | Orbital Skyhook poza sov null-sec wydobywa surowiec P0 planety. Wymaga skyhookOrphanFix i customTypes. |
-| [customTypes](mods/customTypes/README.md) | 1.1.1 | Własne typy przedmiotów i blueprinty z paczek danych, z narzędziem do danych klienta. |
-| [blueprintDrops](mods/blueprintDrops/README.md) | 1.0.1 | Wraki NPC mogą zawierać blueprinty; opcjonalnie rezonatory piratów i łupy frakcji. |
-| [dailyGoalsPersist](mods/dailyGoalsPersist/README.md) | 1.0.1 | Postęp i odebrane nagrody celów dziennych przetrwają restart serwera. |
-| [industryOrphanCleanup](mods/industryOrphanCleanup/README.md) | 1.0.1 | Usuwa osierocone rekordy stanu blueprintów po usunięciu postaci. |
-| [marketAllRegions](mods/marketAllRegions/README.md) | 1.0.1 | Okno rynku pokazuje zlecenia ze wszystkich regionów (handel zostaje regionalny). |
-| [missionStructureRestore](mods/missionStructureRestore/README.md) | 1.0.1 | Przywraca struktury-cele misji utracone po restarcie serwera. |
-| [skyhookOrphanFix](mods/skyhookOrphanFix/README.md) | 1.0.1 | Skyhooki poza sov null-sec otwierają okno zamiast błędu 404. |
+| [livingNewEden](mods/livingNewEden/README.md) | 0.4.0 | Żywy wszechświat: frakcje NPC trzymają terytorium, przesuwają floty, prowadzą gospodarkę i wojny, kiedy grasz; ruch cywilny, górnicy, ratterzy i eksploratorzy wypełniają systemy wokół ciebie. |
+| [shipWing](mods/shipWing/README.md) | 0.3.1 | Kopie zafitowanych statków z Ship Maintenance Bay twojego obecnego statku (dowolny kadłub) lecą za tobą jako skrzydło; w doku pokazuje zawartość SMB tylko do odczytu. Wersja testowa, domyślnie wyłączona. |
+| [smbForEveryShip](mods/smbForEveryShip/README.md) | 1.0.0 | Każdy statek dostaje Ship Maintenance Bay o rozmiarze zależnym od objętości kadłuba. Domyślnie wyłączony; klient potrzebuje danych z customTypes. |
+| [hotPathPerf](mods/hotPathPerf/README.md) | 0.31.2 | Mierzy wolne wywołania EveJS; opcjonalne poprawki długich zawieszeń serwera. |
+| [sharedStorePerfFix](mods/sharedStorePerfFix/README.md) | 1.3.3 | Zapis tabeli struktur przy starcie zostaje liniowy (jedna statystyka planera SQLite), a zapisy lustra suwerenności bez zmian są pomijane. Obejście błędów EveJS, nie zmienia danych. |
+| [scenePerfFix](mods/scenePerfFix/README.md) | 1.0.1 | Szybsze zatłoczone systemy na starszych wersjach EveJS (stojące wraki, wyszukiwanie po nazwie). Na obecnym EveJS w większości nieaktywny. |
+| [planetaryDrill](mods/planetaryDrill/README.md) | 1.2.0 | Orbital Skyhook poza sov null-sec wydobywa surowiec P0 planety. Wymaga skyhookOrphanFix i customTypes. |
+| [customTypes](mods/customTypes/README.md) | 1.2.0 | Własne typy przedmiotów i blueprinty z paczek danych, z narzędziem do danych klienta. |
+| [blueprintDrops](mods/blueprintDrops/README.md) | 1.0.2 | Wraki NPC mogą zawierać blueprinty; opcjonalnie rezonatory piratów i łupy frakcji. |
+| [dailyGoalsPersist](mods/dailyGoalsPersist/README.md) | 1.0.2 | Postęp i odebrane nagrody celów dziennych przetrwają restart serwera. |
+| [industryOrphanCleanup](mods/industryOrphanCleanup/README.md) | 1.0.2 | Usuwa osierocone rekordy stanu blueprintów po usunięciu postaci. |
+| [marketAllRegions](mods/marketAllRegions/README.md) | 1.0.2 | Okno rynku pokazuje zlecenia ze wszystkich regionów (handel zostaje regionalny). |
+| [missionStructureRestore](mods/missionStructureRestore/README.md) | 1.0.2 | Przywraca struktury-cele misji utracone po restarcie serwera. |
+| [skyhookOrphanFix](mods/skyhookOrphanFix/README.md) | 1.0.2 | Skyhooki poza sov null-sec otwierają okno zamiast błędu 404. |
 
 Opisy poszczególnych modów (README w folderach) są po angielsku.
 
 ## Wymagania
 
-- EveJS **261126.2** (wersja w `server/package.json`). Inne wersje mogą
+- EveJS **261130.2** (wersja w `server/package.json`). Inne wersje mogą
   działać, ale nie są testowane; każdy mod sprawdza kod EveJS, pod który się
   podpina, i przy niezgodności pozostaje nieaktywny (`DRIFT` w logu).
 - Klient EVE Online w buildzie **3724492** (build obsługiwany przez EveJS).
@@ -68,7 +69,7 @@ folderze moda: zrób jego kopię przed aktualizacją albo użyj zmiennych
    ```
 
    Zachowaj tę kolejność modów z tej kolekcji: sharedStorePerfFix,
-   scenePerfFix, hotPathPerf, shipWing, blueprintDrops, marketAllRegions,
+   scenePerfFix, hotPathPerf, shipWing, smbForEveryShip, blueprintDrops, marketAllRegions,
    dailyGoalsPersist, industryOrphanCleanup, skyhookOrphanFix, customTypes,
    planetaryDrill, missionStructureRestore, livingNewEden (jego `loader.js`
    na końcu).
@@ -150,7 +151,11 @@ każdego zmienianego moda.
   - wizyty cywilnych eksploratorów na publicznych site'ach data i relic;
   - widoczny efekt warpu przy natychmiastowych warpach ruchu cywilnego;
   - poza przylotu przy bramie (statek po skoku stoi odwrócony od pierwszego
-    celu, zanim zrobi align).
+    celu, zanim zrobi align);
+  - nazwy statków ruchu Living New Eden w skanerze kierunkowym (d-scan)
+    (pull request #2 w EVEjsMods);
+  - ładunek w ładowniach cywilnych haulerów (pomysł z pull requesta #3
+    w EVEjsMods).
 
   Nowe zachowania i efekty cywili są domyślnie wyłączone. Szczegółowe
   przypisanie (plik po pliku) jest w

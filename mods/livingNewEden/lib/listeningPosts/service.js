@@ -356,6 +356,19 @@ function createListeningPostService(deps) {
     }
   }
 
+  let corpSystems = { of: null, map: new Map() };
+
+  function watchedSystemsOf(corpId) {
+    try {
+      if (stopped) return { ok: false, reason: "LISTENING_POST_OFF" };
+      if (!isId(corpId)) return { ok: false, reason: "INVALID_INPUT", detail: "corpId" };
+      if (corpSystems.of !== watched) corpSystems = { of: watched, map: corpSystemsOf(watched) };
+      return { ok: true, systemIds: (corpSystems.map.get(corpId) || []).slice(0, S.MAX_QUERY_SYSTEMS) };
+    } catch (err) {
+      return { ok: false, reason: "LISTENING_POST_READ_FAILED", detail: messageOf(err) };
+    }
+  }
+
   const modeNow = () => (stopped ? "off" : "on");
 
   function getStatus() {
@@ -365,7 +378,7 @@ function createListeningPostService(deps) {
   }
 
   return Object.freeze({ onDeparture, onSighting, refreshWatch, watchedSystems: () => [...watched.keys()],
-    markersFor, postsSnapshot: () => posts, getStatus, getMode: modeNow, isStopped: () => stopped,
+    markersFor, watchedSystemsOf, postsSnapshot: () => posts, getStatus, getMode: modeNow, isStopped: () => stopped,
     stop() {
       if (stopped) return;
       stopped = true;

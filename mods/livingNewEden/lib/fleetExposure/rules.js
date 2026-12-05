@@ -91,8 +91,9 @@ function decideHeld(facts, p) {
   if (facts.sceneLoaded !== true || !Array.isArray(facts.alive) || facts.alive.length === 0) {
     return { action: ACTION.END, reason: "SCENE_GONE" };
   }
+  const tackled = facts.tackled === true;
   if (facts.phase === "EXITING") {
-    if (facts.newAggression === true) return { action: ACTION.HOLD };
+    if (tackled || facts.newAggression === true) return { action: ACTION.HOLD };
     if (landed(facts.alive, facts.exitPoint)
       || (Number.isSafeInteger(facts.exitAt) && facts.now - facts.exitAt >= p.exitWarpMaxMs)) {
       return { action: ACTION.END, reason: "QUIET" };
@@ -100,7 +101,9 @@ function decideHeld(facts, p) {
   }
   if (facts.now - facts.lastPlayerSeenAt > p.exitGraceMs) return { action: ACTION.END, reason: "TARGET_GONE" };
   if (facts.now - facts.claimedAt >= p.maxHeldMs) return { action: ACTION.END, reason: "TIMEOUT" };
-  if (facts.phase === "HELD" && facts.now - facts.lastAggressionAt >= p.holdQuietMs) return { action: ACTION.EXIT };
+  if (facts.phase === "HELD" && !tackled && facts.now - facts.lastAggressionAt >= p.holdQuietMs) {
+    return { action: ACTION.EXIT };
+  }
   return { action: ACTION.HOLD };
 }
 

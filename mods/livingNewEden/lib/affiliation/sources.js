@@ -3,6 +3,8 @@
 const VC_PREFIX = "vc:";
 const POP_PREFIX = "pop:";
 const POP_CORP_PREFIX = "pop:corp:";
+const POP_ALLY_PREFIX = "pop:ally:";
+const POP_IDENTITY_PREFIX = "pe:";
 const FREE_ORG_PREFIX = "vc:i:";
 const FREE_ORG_RE = /^vc:i:(\d+):corp:0$/;
 
@@ -74,10 +76,20 @@ function vcSpecs(listed, enrich) {
   return out;
 }
 
+function popAllianceSpec(row) {
+  const spec = { orgKey: POP_ALLY_PREFIX + row.allianceId, kind: "alliance", origin: "population",
+    name: textOrUndefined(row.name), ticker: textOrUndefined(row.ticker) || null, durable: false,
+    state: row.state === "DISSOLVED" ? "CLOSED" : "ACTIVE" };
+  if (isId(row.evejsId)) spec.evejsId = row.evejsId;
+  return spec;
+}
+
 function popCorpSpec(corpRow) {
   const spec = { orgKey: POP_CORP_PREFIX + corpRow.corpId, kind: "corporation", origin: "population",
-    name: textOrUndefined(corpRow.name), ticker: textOrUndefined(corpRow.ticker) || null, allianceOrgKey: null,
+    name: textOrUndefined(corpRow.name), ticker: textOrUndefined(corpRow.ticker) || null,
+    allianceOrgKey: isId(corpRow.allianceId) ? POP_ALLY_PREFIX + corpRow.allianceId : null,
     durable: false, state: corpRow.state === "DISSOLVED" ? "CLOSED" : "ACTIVE" };
+  if (isId(corpRow.evejsId)) spec.evejsId = corpRow.evejsId;
   if (isId(corpRow.regionId)) spec.homeRegionId = corpRow.regionId;
   if (isId(corpRow.homeSystemId)) spec.homeSystemId = corpRow.homeSystemId;
   return spec;
@@ -93,5 +105,14 @@ function popPilotSpec(row, regionOf) {
   return spec;
 }
 
-module.exports = { vcSpecs, popCorpSpec, popPilotSpec, freeOrgKey, freeCorpIdOfKey, VC_PREFIX, POP_PREFIX,
-  POP_CORP_PREFIX, FREE_ORG_PREFIX };
+function popIdentityPilotSpec(p) {
+  const spec = { identityKey: POP_IDENTITY_PREFIX + p.characterId, origin: "character",
+    orgKey: isId(p.corpId) ? POP_CORP_PREFIX + p.corpId : null, evejsCharacterId: p.characterId, durable: false,
+    state: "ACTIVE" };
+  const name = textOrUndefined(p.name);
+  if (name !== undefined) spec.name = name;
+  return spec;
+}
+
+module.exports = { vcSpecs, popCorpSpec, popAllianceSpec, popPilotSpec, popIdentityPilotSpec, freeOrgKey,
+  freeCorpIdOfKey, VC_PREFIX, POP_PREFIX, POP_CORP_PREFIX, POP_ALLY_PREFIX, POP_IDENTITY_PREFIX, FREE_ORG_PREFIX };

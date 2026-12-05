@@ -4,8 +4,6 @@ const ledgerOps = require("./launchLedger");
 const { SKYHOOK_TYPE_ID, pickReagent } = require("./overlay");
 const variants = require("./variants");
 
-const CARGO_HOLD_FLAG = 5;
-
 function toInt(value, fallback = 0) {
   const number = Number(value);
   return Number.isFinite(number) ? Math.trunc(number) : fallback;
@@ -43,13 +41,13 @@ function resolveSource({ sourceItemID, item, intents, drills, targetTypeID = SKY
   return { record, action: "REVERT", reason: "REVERTED" };
 }
 
-function checkVariantLaunch({ variant, nearestPlanetID, planet, resourceTypeIDs, qualities, cfg }) {
+function checkVariantLaunch({ variant, nearestPlanetID, planet, resourceTypeIDs, qualities, cfg, lang = "en", i18n = null }) {
   const planetID = nearestPlanetID == null ? 0 : toInt(nearestPlanetID, 0);
   const refuse = (reason, planetName = "") => ({
     ok: false,
     reason,
     planetID,
-    message: variants.refusalMessage({ variant, planetName, reason }),
+    message: variants.refusalMessage({ variant, planetName, reason, lang, i18n }),
   });
   if (nearestPlanetID == null) return refuse("PRECHECK_UNAVAILABLE");
   if (planetID <= 0) return { ok: true };
@@ -223,9 +221,19 @@ function createLaunchWrapper({
   stats = {},
   isInert = () => false,
   held = new Set(),
+  texts = null,
 }) {
   const logFn = guardLog(rawLogFn);
   const logErrorFn = guardLog(rawLogErrorFn);
+  const i18n = texts && texts.i18n && typeof texts.i18n.t === "function" ? texts.i18n : null;
+  const languageOf = (session) => {
+    if (!i18n || typeof texts.languageOf !== "function") return "en";
+    try {
+      return texts.languageOf(session) || "en";
+    } catch (_error) {
+      return "en";
+    }
+  };
   let busy = false;
   let resolvedStore = null;
   const storeOf = () => {
@@ -240,6 +248,8 @@ function createLaunchWrapper({
     const requests = vendor.normalizeLaunchRequests(rawItemIDs);
     const context = sessionContextOf(session, options);
     if (!context.shipID) return [];
+    const sourceFlags = vendor.launchSourceFlags();
+    if (!(sourceFlags instanceof Set) || sourceFlags.size === 0) return [];
     const owners = [context.characterID, context.corporationID, context.behalfOwnerID].filter((id) => id > 0);
     const found = [];
     for (const request of Array.isArray(requests) ? requests : []) {
@@ -247,14 +257,14 @@ function createLaunchWrapper({
       if (itemID <= 0 || found.some((entry) => entry.itemID === itemID)) continue;
       const item = vendor.findItem(itemID);
       if (!item || !variants.isLaunchType(toInt(item.typeID, 0), cfg)) continue;
-      if (toInt(item.locationID, 0) !== context.shipID || toInt(item.flagID, 0) !== CARGO_HOLD_FLAG) continue;
+      if (toInt(item.locationID, 0) !== context.shipID || !sourceFlags.has(toInt(item.flagID, 0))) continue;
       if (!owners.includes(toInt(item.ownerID, 0))) continue;
       found.push({ itemID, typeID: toInt(item.typeID, 0) });
     }
     return found;
   }
 
-  function precheck(session, candidates) {
+  function precheck(session, candidates, lang) {
     if (!candidates.some((candidate) => variants.variantOf(candidate.typeID))) return { allowed: candidates, verdicts: [] };
     let nearestPlanetID = null;
     let planet = null;
@@ -281,7 +291,7 @@ function createLaunchWrapper({
         allowed.push(candidate);
         continue;
       }
-      const verdict = checkVariantLaunch({ variant, nearestPlanetID, planet, resourceTypeIDs, qualities, cfg });
+      const verdict = checkVariantLaunch({ variant, nearestPlanetID, planet, resourceTypeIDs, qualities, cfg, lang, i18n });
       if (verdict.ok) {
         allowed.push(candidate);
         continue;
@@ -291,17 +301,17 @@ function createLaunchWrapper({
     return { allowed, verdicts };
   }
 
-  function safeRefusalMessage(typeID, reason) {
+  function safeRefusalMessage(typeID, reason, lang) {
     let variant = null;
     try {
       variant = variants.variantOf(typeID);
     } catch (_error) {
       variant = null;
     }
-    return variants.refusalMessage({ variant, planetName: "", reason });
+    return variants.refusalMessage({ variant, planetName: "", reason, lang, i18n });
   }
 
-  function fallbackVerdicts(candidates) {
+  function fallbackVerdicts(candidates, lang) {
     const allowed = [];
     const verdicts = [];
     const launchTypeID = toInt(cfg.launchTypeID, 0);
@@ -311,7 +321,7 @@ function createLaunchWrapper({
         continue;
       }
       const reason = "PRECHECK_UNAVAILABLE";
-      verdicts.push({ candidate, verdict: { reason, planetID: 0, message: safeRefusalMessage(candidate.typeID, reason) } });
+      verdicts.push({ candidate, verdict: { reason, planetID: 0, message: safeRefusalMessage(candidate.typeID, reason, lang) } });
     }
     return { allowed, verdicts };
   }
@@ -419,13 +429,14 @@ function createLaunchWrapper({
     try {
       bump(stats, "launchCalls");
       sweep({ vendor, cfg, store: ledgerStore, now, logFn, logErrorFn, stats, held });
+      const lang = languageOf(session);
       let checked;
       try {
-        checked = precheck(session, candidates);
+        checked = precheck(session, candidates, lang);
       } catch (error) {
         bump(stats, "launchErrors");
         logErrorFn("launch variant pre-check failed - variants refused (PRECHECK_UNAVAILABLE)", error);
-        checked = fallbackVerdicts(candidates);
+        checked = fallbackVerdicts(candidates, lang);
       }
       const refused = checked.verdicts.map(({ candidate, verdict }) => refuseCandidate(candidate, verdict));
       const { converted } = convert(ledgerStore, checked.allowed);
@@ -442,7 +453,6 @@ function createLaunchWrapper({
 }
 
 module.exports = {
-  CARGO_HOLD_FLAG,
   checkVariantLaunch,
   createLaunchWrapper,
   createLedgerStore,

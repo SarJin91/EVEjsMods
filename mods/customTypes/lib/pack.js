@@ -14,7 +14,11 @@ const ACTIVITY_KEYS = Object.freeze([
 ]);
 
 const OVERRIDE_KEYS = Object.freeze(["name", "groupID", "iconID", "basePrice", "published", "marketGroupID",
-  "description", "mass", "volume", "capacity", "radius"]);
+  "description", "mass", "volume", "capacity", "radius", "translations"]);
+const TRANSLATION_KEYS = Object.freeze(["name", "description"]);
+const TRANSLATION_LANGUAGE_RE = /^[a-z]{2}(?:[-_][a-z0-9]{2,8})?$/i;
+const MAX_TRANSLATED_NAME_LENGTH = 100;
+const MAX_TRANSLATED_DESCRIPTION_LENGTH = 3000;
 const PACK_KEYS = Object.freeze(["packID", "version", "types", "blueprints", "icons", "source", "description"]);
 const TYPE_KEYS = Object.freeze(["typeID", "sourceTypeID", "overrides", "dogma"]);
 const DOGMA_KEYS = Object.freeze(["attributes"]);
@@ -45,6 +49,23 @@ function clone(value) {
 
 function unknownKeys(object, allowed) {
   return Object.keys(object).filter((key) => !allowed.includes(key));
+}
+
+function checkTranslations(translations) {
+  if (!isPlainObject(translations)) return "is not an object";
+  for (const [language, text] of Object.entries(translations)) {
+    if (!TRANSLATION_LANGUAGE_RE.test(language)) return `language ${JSON.stringify(language)} is not a client language code`;
+    if (!isPlainObject(text)) return `${language} is not an object`;
+    const unknown = unknownKeys(text, TRANSLATION_KEYS);
+    if (unknown.length > 0) return `${language}: unknown keys ${unknown.join(", ")}`;
+    for (const [key, max] of [["name", MAX_TRANSLATED_NAME_LENGTH], ["description", MAX_TRANSLATED_DESCRIPTION_LENGTH]]) {
+      if (text[key] === undefined) continue;
+      if (typeof text[key] !== "string" || text[key].trim() === "" || text[key].length > max) {
+        return `${language}.${key} must be a non-empty string of at most ${max} characters`;
+      }
+    }
+  }
+  return null;
 }
 
 function dogmaFactsOf(facts) {
@@ -205,6 +226,10 @@ function buildTypeRow(entry, vanilla, claimedTypeIDs, dogmaFacts) {
       return { ok: false, reason: `type ${typeID}: description must be a non-empty string of at most ${MAX_DESCRIPTION_LENGTH} characters` };
     }
     if (Object.prototype.hasOwnProperty.call(row, "description")) row.description = overrides.description;
+  }
+  if (overrides.translations !== undefined) {
+    const problem = checkTranslations(overrides.translations);
+    if (problem) return { ok: false, reason: `type ${typeID}: translations ${problem}` };
   }
   for (const field of POSITIVE_FIELDS) {
     if (overrides[field] === undefined) continue;
@@ -443,6 +468,7 @@ module.exports = {
   SHIP_CATEGORY_ID,
   TYPE_ID_MAX,
   TYPE_ID_MIN,
+  TRANSLATION_KEYS,
   TYPE_KEYS,
   buildPlan,
   loadPackFiles,

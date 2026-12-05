@@ -1,6 +1,7 @@
 "use strict";
 
 const { REWARD_EVENT_CATALOG } = require("./data/eventCatalog");
+const { printableText } = require("../util/text");
 
 const SOURCE = "events";
 const REF_PREFIX = "ev:";
@@ -15,10 +16,7 @@ const REWARD_OF_TYPE = Object.freeze(Object.fromEntries(REWARD_EVENT_CATALOG
 
 const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
-function clip(value, max) {
-  const text = String(value ?? "").replace(/[^\x20-\x7e]/g, "?");
-  return text.length > max ? text.slice(0, max) : text;
-}
+const clip = printableText;
 
 const endsOf = (row) => (Number.isSafeInteger(row.endsAt) ? row.endsAt : Number.MAX_SAFE_INTEGER);
 

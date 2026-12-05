@@ -1,5 +1,7 @@
 "use strict";
 
+const { quoteAt } = require("./tradePricing");
+
 const PERMILLE = 1000;
 const MAX_CEIL_PERMILLE = 2000;
 
@@ -57,7 +59,15 @@ function warQuoteOf(trade, k) {
   return trade.warQuotes && trade.warQuotes[k] && trade.warQuotes[k].ok ? trade.warQuotes[k] : trade.quotes[k];
 }
 
-function warQuoteAt(trade, stationId, k) {
+function indexedView(trade, stationId, k) {
+  const view = { quotes: {}, warQuotes: trade.warQuotes ? {} : trade.warQuotes, stationWarCaps: trade.stationWarCaps };
+  view.quotes[k] = quoteAt(trade, stationId, k, trade.quotes);
+  if (trade.warQuotes) view.warQuotes[k] = quoteAt(trade, stationId, k, trade.warQuotes);
+  return view;
+}
+
+function warQuoteAt(source, stationId, k) {
+  const trade = source.priceIndex ? indexedView(source, stationId, k) : source;
   const caps = trade.stationWarCaps;
   if (!caps) return warQuoteOf(trade, k);
   const warQ = trade.warQuotes && trade.warQuotes[k];

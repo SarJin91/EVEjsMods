@@ -91,8 +91,9 @@ for a Skyhook in space, and chat commands are not used):
 | `MAX_PER_CORPORATION` | `10` | 0 = no limit |
 | `LAUNCH_TYPE_ID` | `340100` | the Planetary Drill (auto) item launched as a Skyhook; `0` = conversion off (also for the variants 340102-340116), otherwise 340000..349999 |
 | `DRILL_ITEMS_ONLY` | `0` | **Danger:** `1` = only Skyhooks launched from the drill item mine (see below) |
+| `LANGUAGE` | `auto` | `auto` or `en`, `pl`, `de`, `fr`, `ru`, `zh_CN`, `ja`, `ko`, `nl`; empty = `auto`; `auto` = `EVEJS_MODS_LANGUAGE` if set, else the player's client language, else English; an invalid value logs a warning and uses `auto` (the mod still runs) |
 
-See `.env.example`. An invalid value: the mod logs it and installs nothing.
+See `.env.example`. An invalid value of any other key: the mod logs it and installs nothing.
 
 ### Stock loss
 
@@ -159,7 +160,7 @@ T-V5; `lib/variants.js`.)
   the launch is found with the EveJS rule of the Skyhook deployment
   (`findNearestPlanetID` of the launch position, `buildOrbitalSpawnState`).
   A planet without the variant's P0, or a server that cannot check the
-  planet, **refuses** the launch: the item stays in the cargo hold unchanged,
+  planet, **refuses** the launch: the item stays in its hold unchanged,
   it is removed from the EveJS request (EveJS is not called at all when
   nothing else is left; result `NO_VALID_ORBITALS`), and the error is appended
   to the EveJS result: `errors` and a `CustomNotify` entry in `response`, the
@@ -171,15 +172,18 @@ T-V5; `lib/variants.js`.)
   per cycle, so the client text says its deposits are too poor to mine. A planet in sov null-sec is not refused: there the
   drill is an ordinary Skyhook.
 - **Launch:** every requested drill item (340100 or a variant, not refused) in
-  the cargo hold of the active ship is turned into 81080 just before the EveJS
-  call; EveJS then deploys an ordinary Skyhook (role Station Manager etc. as
+  a launch hold of the active ship is turned into 81080 just before the EveJS
+  call. Launch holds are the holds EveJS launches orbitals from: cargo hold,
+  fleet hangar and infrastructure hold (`ORBITAL_LAUNCH_SOURCE_FLAGS`; flag
+  values read from `itemStore.ITEM_FLAGS`, a change of the set is a launch
+  DRIFT). A drill in another hold is passed to EveJS unchanged; EveJS then deploys an ordinary Skyhook (role Station Manager etc. as
   for 81080). The object in space is 81080 and keeps the item name. It is
   recorded in the launch ledger (`drills`, with the variant `p0TypeID`).
 - **Revert:** the rest of a stack (EveJS launches one piece, a new itemID) and
   a failed launch (`SKYHOOK_DEPLOYMENT_REQUIRES_STATION_MANAGER`,
   `PLANET_ALREADY_HAS_ORBITAL`, an EveJS exception, ...) go back to the
-  launched item type (340100 or the variant); the cargo view of the pilot is
-  synchronised. The EveJS result is returned unchanged, unless a variant was
+  launched item type (340100 or the variant) in the hold it was launched from;
+  the inventory view of the pilot is synchronised. The EveJS result is returned unchanged, unless a variant was
   refused: the refused items are removed from the request and their errors
   appended.
 - **Saga:** while the EveJS Skyhook deployment saga still holds the source
@@ -218,7 +222,7 @@ relaunched under a new itemID loses its drill status. Default `0`: every
 Skyhook mines, as before.
 
 ```
-[planetaryDrill] v1.1.0 wrapped orbitalLaunchRuntime.launchOrbitalsFromShip (item 340100 and variants 340102-340116 launch as Skyhook 81080, drillItemsOnly=false)
+[planetaryDrill] v1.2.0 wrapped orbitalLaunchRuntime.launchOrbitalsFromShip (item 340100 and variants 340102-340116 launch as Skyhook 81080, drillItemsOnly=false)
 [planetaryDrill] launch source=990001 type=340100->81080 result=LAUNCHED 990001
 [planetaryDrill] launch source=990005 type=340104->81080 result=LAUNCHED 990005
 [planetaryDrill] launch source=990006 type=340104 result=REFUSED reason=P0_NOT_ON_PLANET planet=40242030
@@ -244,7 +248,7 @@ Skyhook mines, as before.
 Log lines:
 
 ```
-[planetaryDrill] v1.1.0 active - wrapped sovStaticData.getSovereigntyStaticSnapshot (probe ok, enabled=true)
+[planetaryDrill] v1.2.0 active - wrapped sovStaticData.getSovereigntyStaticSnapshot (probe ok, enabled=true)
 [planetaryDrill] overlay rev=3 drills=1 planets=[40242000] hash=1a2b3c4d
 [planetaryDrill] skyhook=1000000123 planet=40242000 reagent=2268 mode=P0 amount=15000 pick=variant
 [planetaryDrill] overlay rev=4 drills=3 limited=1 planets=[...] hash=5e6f7a8b

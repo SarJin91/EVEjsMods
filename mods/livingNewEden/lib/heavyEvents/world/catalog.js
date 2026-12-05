@@ -2,6 +2,7 @@
 
 const P = require("../power/schema");
 const W = require("./schema");
+const { withTexts } = require("../../i18n/content");
 
 const g = (hullGroup, count, role) => Object.freeze(role ? { hullGroup, count, role } : { hullGroup, count });
 const list = (...items) => Object.freeze(items);
@@ -13,26 +14,28 @@ const S = P.VISIBILITY.SIGNATURE;
 const OBJ = P.ROLE.OBJECTIVE;
 const HAUL = P.ROLE.HAULER;
 
+const meta = (kind, fields, payout) => Object.freeze(withTexts({ ...fields }, {
+  rewardText: `site.heavy.${kind}.reward`, ...(payout ? { payoutRewardText: `site.heavy.${kind}.payoutReward` } : {}) }));
+
 const META = Object.freeze({
-  [W.KIND.WARCAMP]: Object.freeze({ signal: "strong", ttlPermille: 1000,
-    rewardProfiles: list("power_small", "power_cache", "power_rare"), rewardText: "Faction loot chest" }),
-  [W.KIND.HIDEOUT]: Object.freeze({ signal: "weak", ttlPermille: 1000,
-    rewardProfiles: list("power_cache", "power_rare", "power_rare"), rewardText: "Commander loot chest" }),
-  [W.KIND.STAGING]: Object.freeze({ signal: "strong", ttlPermille: 1000,
-    rewardProfiles: list("power_cache", "power_rare", "power_rare"), rewardText: "Loot chest",
-    payoutRewardText: "Loot chest + defender LP", invaderLoot: true }),
-  [W.KIND.DESERTERS]: Object.freeze({ signal: "strong", ttlPermille: 1000,
-    rewardProfiles: list("power_small", "power_cache", "power_cache"), rewardText: "Faction loot chest" }),
-  [W.KIND.SMUGGLING]: Object.freeze({ signal: "strong", ttlPermille: 750,
-    rewardProfiles: list("power_small", "power_cache", "power_cache"), rewardText: "Loot chest + minerals" }),
-  [W.KIND.FRONTDEPOT]: Object.freeze({ signal: "weak", ttlPermille: 1500,
-    rewardProfiles: list("power_cache", "power_cache", "power_rare"), rewardText: "Supply cache + minerals" }),
-  [W.KIND.WRECKEDCONVOY]: Object.freeze({ signal: "weak", ttlPermille: 1000,
-    rewardProfiles: list("power_small", "power_cache", "power_cache"), rewardText: "Salvaged cargo chest" }),
-  [W.KIND.FLAGWRECK]: Object.freeze({ signal: "weak", ttlPermille: 1000,
-    rewardProfiles: list("power_cache", "power_rare", "power_rare"), rewardText: "Flagship salvage chest" }),
-  [W.KIND.BREACH]: Object.freeze({ signal: "normal", ttlPermille: 1000,
-    rewardProfiles: list("power_cache", "power_rare", "power_rare"), rewardText: "Loot chest", invaderLoot: true }),
+  [W.KIND.WARCAMP]: meta(W.KIND.WARCAMP, { signal: "strong", ttlPermille: 1000,
+    rewardProfiles: list("power_small", "power_cache", "power_rare") }),
+  [W.KIND.HIDEOUT]: meta(W.KIND.HIDEOUT, { signal: "weak", ttlPermille: 1000,
+    rewardProfiles: list("power_cache", "power_rare", "power_rare") }),
+  [W.KIND.STAGING]: meta(W.KIND.STAGING, { signal: "strong", ttlPermille: 1000,
+    rewardProfiles: list("power_cache", "power_rare", "power_rare"), invaderLoot: true }, true),
+  [W.KIND.DESERTERS]: meta(W.KIND.DESERTERS, { signal: "strong", ttlPermille: 1000,
+    rewardProfiles: list("power_small", "power_cache", "power_cache") }),
+  [W.KIND.SMUGGLING]: meta(W.KIND.SMUGGLING, { signal: "strong", ttlPermille: 750,
+    rewardProfiles: list("power_small", "power_cache", "power_cache") }),
+  [W.KIND.FRONTDEPOT]: meta(W.KIND.FRONTDEPOT, { signal: "weak", ttlPermille: 1500,
+    rewardProfiles: list("power_cache", "power_cache", "power_rare") }),
+  [W.KIND.WRECKEDCONVOY]: meta(W.KIND.WRECKEDCONVOY, { signal: "weak", ttlPermille: 1000,
+    rewardProfiles: list("power_small", "power_cache", "power_cache") }),
+  [W.KIND.FLAGWRECK]: meta(W.KIND.FLAGWRECK, { signal: "weak", ttlPermille: 1000,
+    rewardProfiles: list("power_cache", "power_rare", "power_rare") }),
+  [W.KIND.BREACH]: meta(W.KIND.BREACH, { signal: "normal", ttlPermille: 1000,
+    rewardProfiles: list("power_cache", "power_rare", "power_rare"), invaderLoot: true }),
 });
 
 const TIERS = Object.freeze({

@@ -206,6 +206,26 @@ function retireInTx(tx, nem, end, now) {
   return { ok: true, nemesis: readOne(tx, nem.nemesisId) };
 }
 
+function retireFactionInTx(tx, factionId, now, limit) {
+  if (!isId(factionId)) return invalid("factionId");
+  if (!isTime(now)) return invalid("now");
+  if (!isId(limit)) return invalid("limit");
+  const rows = tx.prepare(`SELECT * FROM ${T} WHERE faction_id = ? AND ${OPEN_SQL}
+    ORDER BY nemesis_id LIMIT ?`).all(factionId, limit).map(toNemesis);
+  const retireOpen = tx.prepare(`UPDATE ${T} SET state = '${S.STATES.RETIRED}', open_revenge_id = NULL,
+    ended_at = ?, end_reason = 'faction_retired', updated_at = ?, version = version + 1
+    WHERE nemesis_id = ? AND version = ? AND ${OPEN_SQL}`);
+  let retired = 0;
+  for (const nem of rows) {
+    if (Number(retireOpen.run(now, now, nem.nemesisId, nem.version).changes) !== 1) {
+      return { ok: false, reason: "CAS_LOST" };
+    }
+    retired += 1;
+  }
+  const left = tx.prepare(`SELECT COUNT(*) AS n FROM ${T} WHERE faction_id = ? AND ${OPEN_SQL}`).get(factionId);
+  return { ok: true, retired, remaining: Number(left.n) };
+}
+
 function recoverHuntingInTx(tx, now, cooldownMs) {
   if (!isTime(now)) return invalid("now");
   if (!isTime(cooldownMs)) return invalid("cooldownMs");
@@ -232,5 +252,5 @@ function markLetterSentInTx(tx, nemesisId, seq) {
 }
 
 module.exports = { countsInTx, createNemesisInTx, listOpenNemesisInTx, pruneEndedNemesisInTx, toNemesis,
-  readNemesisInTx, markHuntingInTx, applyEncounterInTx, retireInTx, recoverHuntingInTx,
+  readNemesisInTx, markHuntingInTx, applyEncounterInTx, retireInTx, retireFactionInTx, recoverHuntingInTx,
   listPendingLettersInTx, markLetterSentInTx };

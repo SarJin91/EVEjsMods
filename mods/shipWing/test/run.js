@@ -26,6 +26,8 @@ const TEST_FILES = Object.freeze([
   "core/ewarTask.test.js",
   "core/twinRunning.test.js",
   "core/perfStats.test.js",
+  "core/wingLimit.test.js",
+  "adapter/rigAccess.test.js",
   "adapter/combatAccess.test.js",
   "adapter/droneAccess.test.js",
   "adapter/burstAccess.test.js",
@@ -64,6 +66,7 @@ const TEST_FILES = Object.freeze([
   "config/config.test.js",
   "vendor/facts.test.js",
   "vendor/salvager.test.js",
+  "i18n.test.js",
 ]);
 
 const onlyAt = process.argv.indexOf("--only");

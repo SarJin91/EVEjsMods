@@ -316,7 +316,7 @@ module.exports = ({ test, skip }) => {
       const text = fs.readFileSync(composeFile, "utf8");
       const { env } = readCompose(composeFile);
       const rows = config.SCHEMA.filter((row) => row.key.startsWith("fame."));
-      assert.strictEqual(rows.length, 44);
+      assert.strictEqual(rows.length, 47);
       const missing = rows.filter((row) => !Object.prototype.hasOwnProperty.call(env, row.env)).map((row) => row.env);
       assert.deepStrictEqual(missing, [], `missing in compose env: ${missing.join(", ")}`);
       const noDefault = rows.filter((row) => !text.includes(`\${${row.env}:-`)).map((row) => row.env);

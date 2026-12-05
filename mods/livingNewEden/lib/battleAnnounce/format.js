@@ -1,6 +1,7 @@
 "use strict";
 
 const { OUTCOME } = require("./schema");
+const { sharedText } = require("../i18n/content");
 
 const MAX_LINE = 400;
 const ELLIPSIS = "...";
@@ -19,49 +20,42 @@ function clockOf(at) {
   return Number.isNaN(d.getTime()) ? "--:--" : d.toISOString().slice(11, 16);
 }
 
-const nameOr = (name, fallback) => (typeof name === "string" && name.trim() !== "" ? oneLine(name) : fallback);
+const nameOr = (name, fallbackKey) => (typeof name === "string" && name.trim() !== "" ? oneLine(name)
+  : sharedText(fallbackKey));
+
+function namesOf(o) {
+  const attacker = nameOr(o.attackerName, "battle.unknownAttacker");
+  const system = nameOr(o.systemName, "battle.unknownSystem");
+  const place = o.regionName ? sharedText("battle.place", { system, region: oneLine(o.regionName) }) : system;
+  return { attacker, system, place };
+}
 
 function etaLine(o) {
-  const attacker = nameOr(o.attackerName, "unknown forces");
-  const system = nameOr(o.systemName, "an unknown system");
-  const place = o.regionName ? `${system} (${oneLine(o.regionName)})` : system;
+  const { attacker, place } = namesOf(o);
   const held = typeof o.defenderName === "string" && o.defenderName.trim() !== ""
-    ? `, held by ${oneLine(o.defenderName)}` : "";
+    ? sharedText("battle.held", { defender: oneLine(o.defenderName) }) : "";
   const minutes = Math.max(1, Math.round((o.etaAt - o.now) / MS_PER_MINUTE));
-  return cut(oneLine(`Fleet alert: ${attacker} forces are moving on ${place}${held}. `
-    + `ETA ~${clockOf(o.etaAt)} EVE (in ~${minutes} min).`));
+  return cut(oneLine(sharedText("battle.eta", { attacker, place, held, clock: clockOf(o.etaAt), minutes })));
+}
+
+const END_KEY = Object.freeze({
+  [OUTCOME.ABORTED]: "battle.end.aborted",
+  [OUTCOME.INTERCEPTED]: "battle.end.intercepted",
+  [OUTCOME.CANCELLED]: "battle.end.cancelled",
+  [OUTCOME.NO_FIGHT]: "battle.end.noFight",
+  [OUTCOME.NO_CONTACT]: "battle.end.noContact",
+});
+
+function endKeyOf(o) {
+  if (o.outcome === OUTCOME.SETTLED) {
+    if (o.attackerWon === true) return "battle.end.attackerWon";
+    return o.attackerWon === false ? "battle.end.defended" : "battle.end.over";
+  }
+  return Object.prototype.hasOwnProperty.call(END_KEY, o.outcome) ? END_KEY[o.outcome] : "battle.end.pending";
 }
 
 function endLine(o) {
-  const attacker = nameOr(o.attackerName, "unknown forces");
-  const system = nameOr(o.systemName, "an unknown system");
-  const place = o.regionName ? `${system} (${oneLine(o.regionName)})` : system;
-  let text;
-  switch (o.outcome) {
-    case OUTCOME.SETTLED:
-      if (o.attackerWon === true) text = `Battle report: ${attacker} won the battle at ${place}.`;
-      else if (o.attackerWon === false) text = `Battle report: the attack of ${attacker} on ${system} was beaten off.`;
-      else text = `Battle report: the battle at ${system} is over.`;
-      break;
-    case OUTCOME.ABORTED:
-      text = `Battle report: the battle at ${system} was broken off.`;
-      break;
-    case OUTCOME.INTERCEPTED:
-      text = `Update: the ${attacker} fleet bound for ${system} was intercepted on the way.`;
-      break;
-    case OUTCOME.CANCELLED:
-      text = `Update: the attack of ${attacker} on ${system} was called off.`;
-      break;
-    case OUTCOME.NO_FIGHT:
-      text = `Update: ${attacker} reached ${system} without a fight.`;
-      break;
-    case OUTCOME.NO_CONTACT:
-      text = `Update: ${attacker} forces reached ${system}, no battle so far.`;
-      break;
-    default:
-      text = `Update: no result yet for the attack of ${attacker} on ${system}.`;
-  }
-  return cut(oneLine(text));
+  return cut(oneLine(sharedText(endKeyOf(o), namesOf(o))));
 }
 
 module.exports = { etaLine, endLine, MAX_LINE };

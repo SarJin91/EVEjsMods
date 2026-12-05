@@ -283,6 +283,7 @@ function startTrade(deps) {
     const service = createTradeService({ budgets, offers, config, clock, telemetry: deps.telemetry || null, logger, readStanding,
       catalog, oreTypes: ORE_TYPES_DATA, getLocalResources: () => localRes,
       getExtraction: typeof deps.getExtraction === "function" ? deps.getExtraction : null,
+      getCorpMemory: typeof deps.getCorpMemory === "function" ? deps.getCorpMemory : null,
       sellSeamsOk: () => mode === "run" && sellSeamsOk(adapter) });
     const priceCache = service.getPriceCache();
     const factionNames = readFactionNames(adapter);
@@ -446,6 +447,11 @@ function startTrade(deps) {
         localDrain,
         stationAskDrain: stationAskDrainOf(metered),
         market,
+        regionOf: (systemId) => {
+          const g = universeGraphOf(deps.getGraph);
+          const v = g && typeof g.getSystem === "function" ? g.getSystem(systemId) : null;
+          return v && Number.isSafeInteger(v.regionId) ? v.regionId : null;
+        },
         setTimer: meter.wrapTimer(typeof deps.setTimer === "function" ? deps.setTimer : defaultSetTimer),
       });
     }

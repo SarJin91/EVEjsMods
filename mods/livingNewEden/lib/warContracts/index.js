@@ -10,7 +10,7 @@ const { itemKindsOf } = require("./rules");
 const S = require("./schema");
 const { createPayoutPump } = require("../frontJobs/payoutPump");
 const { STANDING_REASON, STANDING_DATA, ISK_SOURCE } = require("./data");
-const { createWarChat, matchWarCommand, COMMAND_NAME: CHAT_COMMAND_NAME, FAIL_REPLY: CHAT_FAIL_REPLY } = require("./chat");
+const { createWarChat, matchWarCommand, COMMAND_NAME: CHAT_COMMAND_NAME } = require("./chat");
 const { createWarMail } = require("./mail");
 const { registerWarContractsView } = require("./view");
 
@@ -406,7 +406,8 @@ function startWarContracts(deps) {
   let chat = "off";
   const warChat = createWarChat({ settings, frontChatSettings: config.frontChat || {}, listForChat, regionOf, names,
     getGovernor: () => ctx.governor || null, clock, nowMs, isRunning: () => state === STATE.RUNNING,
-    bump: (name) => bump(name), observe: (name, value) => metric("observe", name, value), log });
+    bump: (name) => bump(name), observe: (name, value) => metric("observe", name, value), log,
+    i18n: ctx.i18n || null });
 
   function installChat() {
     if (settings.chatEnabled !== true) return;
@@ -418,7 +419,7 @@ function startWarContracts(deps) {
     let r;
     try {
       r = adapter.installChatCommand({ name: CHAT_COMMAND_NAME, match: matchWarCommand, handle: warChat.handle,
-        failReply: CHAT_FAIL_REPLY });
+        failReply: warChat.failReply });
     } catch (err) {
       r = { ok: false, reason: "THREW", detail: messageOf(err) };
     }

@@ -17,6 +17,8 @@ const { KIND, newsSettingsOf } = require("../../lib/news/schema");
 const { createJournal } = require("../../lib/persistence/journal");
 const { loadDriver, withStore, withStoreAsync } = require("../notices/storeHelper");
 const F = require("./fixture");
+const { setSharedI18n } = require("../../lib/i18n/content");
+const { createLneI18n } = require("../../lib/i18n/index");
 
 const KINDS = validateCatalog(CATALOG_V1).kinds;
 const DRIFTER = KINDS.get("drifter_swarm");
@@ -65,7 +67,8 @@ function rig(store, clock, opts = {}) {
   const beacon = { active: true };
   const sites = { ...fk.sites, listSitesByEvent: (eventId) => ({ ok: true, sites: beacon.active ? [{ slot: 0,
     state: "ACTIVE", siteKey: `${eventId}:0`, position: { x: 1, y: 2, z: 3 }, eventId }] : [] }) };
-  const presence = { observedSystems: () => [5], isObserved: (id) => id === 5, listPresence: () => [] };
+  const presence = { observedSystems: () => [5], isObserved: (id) => id === 5,
+    listPresence: () => opts.presenceList || [] };
   const wrecks = fakeWrecks();
   const wallet = { calls: [], answer: () => ({ ok: true }) };
   const failOnce = new Set();
@@ -79,7 +82,8 @@ function rig(store, clock, opts = {}) {
   const make = (bootAt, env) => createWorldBossService({ store: tstore, journal, repo, worldSeed: 1, bootAt,
     settings: F.settingsFor({ ...ENV, ...(opts.env || {}), ...(env || {}) }), kinds: KINDS, getGraph: () => GRAPH,
     getPresence: () => presence, getOccupation: () => fk.occupation, getSites: () => sites,
-    getWorldRepository: () => fk.worldRepository, getScene: () => scene.seam, getNotices: () => null,
+    getWorldRepository: () => fk.worldRepository, getScene: () => scene.seam, getNotices: () => opts.notices || null,
+    i18n: opts.i18n || null,
     getGovernor: () => ({ admits: () => true }), getWrecks: () => wrecks,
     rewardCreditIsk: (spec) => {
       wallet.calls.push(spec);
@@ -220,7 +224,8 @@ module.exports = ({ test, skip }) => {
         });
       });
 
-    test("WBR3 step BOSS: NO_BOSS / RUNNING / WON / LOST; FULL registry -> gmRefused, start ok; hint lines", () => {
+    test("WBR3 step BOSS: NO_BOSS / RUNNING / WON / LOST; FULL registry -> gmRefused, start ok; English hint lines "
+      + "in pl/ru; ETA mail in the recipient language", () => {
       withStore(driver, ({ store }) => {
         const clock = { now: F.T0 };
         const R = rig(store, clock);
@@ -242,6 +247,15 @@ module.exports = ({ test, skip }) => {
         const hint = R.svc.hintRead();
         assert.deepStrictEqual(hint, { lines: ["A Drifter Swarm Nexus roams Delve."] });
         assert.ok(hint.lines.length <= 3 && hint.lines.every((l) => /^[\x20-\x7E]{1,160}$/.test(l)));
+        for (const language of ["pl", "ru"]) {
+          try {
+            setSharedI18n(createLneI18n({ cfg: { i18n: { language } } }));
+            assert.notStrictEqual(DRIFTER.label, "Drifter Swarm Nexus", language);
+            assert.deepStrictEqual(R.svc.hintRead(), { lines: ["A Drifter Swarm Nexus roams Delve."] }, language);
+          } finally {
+            setSharedI18n(null);
+          }
+        }
         patchRow(store, R, "DEFEATED", { endedAt: clock.now, endReason: "DEFEATED" }, "test:won");
         assert.deepStrictEqual(inTx((tx) => kind.pollInTx(tx, s)), { state: "DONE", outcome: "WON" });
         assert.deepStrictEqual(inTx((tx) => kind.pollInTx(tx, { handle: { bossId: "wb-none" }, now: clock.now })),
@@ -279,6 +293,29 @@ module.exports = ({ test, skip }) => {
         const absent = startWorldBosses({ ...base, gmSteps: null });
         assert.strictEqual(absent.worldBosses.getStatus().counters.gmAbsent, 1);
         absent.worldBosses.stop();
+      });
+      withStore(driver, ({ store }) => {
+        const clock = { now: F.T0 };
+        const queued = [];
+        const notices = { enqueueItemsInTx: (_tx, items) => {
+          queued.push(...items);
+          return { ok: true, inserted: items.length };
+        } };
+        const langs = new Map([[PILOT, "pl"], [PILOT + 1, "ru"], [PILOT + 2, "en"]]);
+        const R = rig(store, clock, { env: { EVEJS_LNE_WORLD_BOSSES_NOTICES_ENABLED: "1",
+          EVEJS_LNE_WORLD_BOSSES_NOTICES_RADIUS_JUMPS: "3", EVEJS_LNE_WORLD_BOSSES_LIVE_ENABLED: "0" },
+        presenceList: [{ systemId: 5, characters: [...langs.keys()].map((characterId) => ({ characterId })) }],
+        notices, i18n: { forCharacter: (id) => langs.get(id) } });
+        R.svc.runPass(raw(store).next_due_at);
+        assert.strictEqual(raw(store).state, "MOVING");
+        const lines = new Map(queued.map((it) => [it.characterId, it.line]));
+        assert.strictEqual(lines.size, 3, JSON.stringify(queued));
+        assert.match(lines.get(PILOT + 2),
+          /^World boss Drifter Swarm Nexus leaves S5 for S\d+, arrival in about \d+ min, 1 jumps from you\.$/);
+        assert.ok(lines.get(PILOT).startsWith("World boss Węzeł roju Drifterów opuszcza S5 i leci do S")
+          && lines.get(PILOT).endsWith("skoki od ciebie: 1."), lines.get(PILOT));
+        assert.ok(lines.get(PILOT + 1).startsWith("Мировой босс Нексус роя Drifter покидает S5"), lines.get(PILOT + 1));
+        for (const line of lines.values()) assert.ok(!line.includes("?") && line.length <= 400, line);
       });
     });
 

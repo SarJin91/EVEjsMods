@@ -78,7 +78,25 @@ function wrapHubUpgrades(originalFn, readPending, scope, onOutcome) {
   return { ok: true, wrapped: mark(livingNewEdenSitePolicyHubUpgrades, WRAPPED_HUB_UPGRADES) };
 }
 
+const SOVEREIGNTY_TABLE = "sovereignty";
+
+function readHubUpgradesFromTable(readTable, hubID) {
+  if (typeof readTable !== "function") throw new Error("STORE_READ_UNAVAILABLE");
+  const id = Number(hubID);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const result = readTable(SOVEREIGNTY_TABLE, `/hubs/${id}`);
+  const hub = result && result.success === true ? result.data : null;
+  if (!hub || typeof hub !== "object" || !Array.isArray(hub.installedUpgrades)) return null;
+  return {
+    hubID: id,
+    solarSystemID: hub.solarSystemID,
+    upgrades: hub.installedUpgrades.length === 0 ? [] : hub.installedUpgrades.slice(),
+    lastUpdatedMs: hub.upgradesLastUpdatedMs || 0,
+  };
+}
+
 module.exports = {
-  createSitePolicyHubScope, wrapPolicyScope, wrapHubUpgrades, COUNTER_NAMES,
+  createSitePolicyHubScope, wrapPolicyScope, wrapHubUpgrades, readHubUpgradesFromTable, SOVEREIGNTY_TABLE,
+  COUNTER_NAMES,
   WRAPPED_POLICY_SCOPE, WRAPPED_HUB_UPGRADES,
 };

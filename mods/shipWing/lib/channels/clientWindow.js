@@ -85,8 +85,13 @@ function rowActive(ship) {
   return codes.length > 0 ? codes : undefined;
 }
 
+/**
+ * Window settings sent in the state. cargoPollMs is present only when above 0, so the default
+ * state stays byte-identical for clients that predate it.
+ */
 function uiOf(config) {
   const c = config && typeof config === "object" ? config : {};
+  const cargoPollMs = intOrNull(c.clientWindowCargoPollMs) || 0;
   return {
     pollMs: intOrNull(c.clientWindowPollMs) || 0,
     hpRefreshMs: intOrNull(c.clientWindowHpRefreshMs) || 0,
@@ -98,6 +103,7 @@ function uiOf(config) {
     hpCriticalPct: intOrNull(c.hpCriticalPct) || 0,
     buttonColors: c.clientWindowButtonColors !== false,
     activeChars: intOrNull(c.clientWindowActiveChars) || 0,
+    ...(cargoPollMs > 0 ? { cargoPollMs } : {}),
   };
 }
 
@@ -114,6 +120,7 @@ function toSnapshot(view, verbs, ui, formations, board = null) {
     return true;
   });
   const activeChars = Math.max(0, intOrNull(u.activeChars) || 0);
+  const cargoPollMs = intOrNull(u.cargoPollMs) || 0;
   const snapshot = {
     v: WIRE_VERSION,
     verbs: [...verbs],
@@ -131,6 +138,7 @@ function toSnapshot(view, verbs, ui, formations, board = null) {
       hpCriticalPct: intOrNull(u.hpCriticalPct) || 0,
       buttonColors: u.buttonColors !== false,
       activeChars,
+      ...(cargoPollMs > 0 ? { cargoPollMs } : {}),
     },
     ships: ships.map((s) => {
       const row = {
@@ -617,13 +625,15 @@ function createClientWindowChannel(deps) {
     bump("cargo.list");
     const ships = (Array.isArray(view.ships) ? view.ships : []).map((s) => ({
       shipItemID: intOrNull(s.shipItemId) || 0, name: shortText(s.name), host: s.host === true,
-      holds: (Array.isArray(s.holds) ? s.holds : []).map((h) => ({
-        flag: intOrNull(h.flag) || 0, kind: String(h.kind || ""), cap: intOrNull(h.capacityM3) || 0,
-        used: intOrNull(h.usedM3) || 0,
-        items: (Array.isArray(h.items) ? h.items : []).map((i) => ({ itemID: intOrNull(i.itemId) || 0,
+      holds: (Array.isArray(s.holds) ? s.holds : []).map((h) => {
+        const items = (Array.isArray(h.items) ? h.items : []).map((i) => ({ itemID: intOrNull(i.itemId) || 0,
           typeID: intOrNull(i.typeId) || 0, name: shortText(i.name), qty: intOrNull(i.qty) || 0,
-          m3: intOrNull(i.m3) || 0 })),
-      })),
+          m3: intOrNull(i.m3) || 0 }));
+        const more = Math.max(0, intOrNull(h.truncated) || 0);
+        return { flag: intOrNull(h.flag) || 0, kind: String(h.kind || ""), cap: intOrNull(h.capacityM3) || 0,
+          used: intOrNull(h.usedM3) || 0, stacks: Math.max(items.length + more, intOrNull(h.stacks) || 0), more,
+          items };
+      }),
     }));
     const result = { v: WIRE_VERSION, ok: true, reason: null, hostShipID: intOrNull(view.hostShipId),
       truncated: intOrNull(view.truncated) || 0, ships };
@@ -655,12 +665,24 @@ function createClientWindowChannel(deps) {
     const left = out && out.left && typeof out.left === "object" ? out.left : {};
     const stacks = (code) => intOrNull(left[code] && left[code].stacks) || 0;
     const ships = out && Array.isArray(out.ships) ? out.ships : [];
-    return { ok: true, result: { v: WIRE_VERSION, ok, reason, movedStacks: intOrNull(out && out.movedStacks) || 0,
+    const result = { v: WIRE_VERSION, ok, reason, movedStacks: intOrNull(out && out.movedStacks) || 0,
       movedQty: intOrNull(out && out.movedQty) || 0, movedM3: intOrNull(out && out.movedM3) || 0,
       stop: textOrNull(out && out.stop), pendingStacks: intOrNull(out && out.pendingStacks) || 0,
       skippedShips: ships.filter((s) => s && typeof s.skipped === "string" && s.skipped !== "").length,
       noRoom: stacks("NO_ROOM"), notOwner: stacks("NOT_OWNER"), typeNotAllowed: stacks("TYPE_NOT_ALLOWED"),
-      moveFailed: stacks("MOVE_FAILED") } };
+      moveFailed: stacks("MOVE_FAILED"), againMs: intOrNull(out && out.againInMs) || 0 };
+    const leftStacks = result.pendingStacks + result.noRoom + result.typeNotAllowed + result.moveFailed;
+    if (out && (result.stop !== null || leftStacks > 0)) {
+      try {
+        if (log && typeof log.log === "function") {
+          log.log(`collect of character ${charId} left cargo in the bay ships: stop=${result.stop || "none"} `
+            + `moved=${result.movedStacks} pending=${result.pendingStacks} noRoom=${result.noRoom} `
+            + `typeNotAllowed=${result.typeNotAllowed} moveFailed=${result.moveFailed}`);
+        }
+      } catch (_err) {
+      }
+    }
+    return { ok: true, result };
   }
 
   function moveCargo(charId, input) {

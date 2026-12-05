@@ -100,6 +100,7 @@ function createUnavailableSovProjection(reason) {
     stop: () => {},
     isProjecting: () => false,
     requestProject: () => Promise.resolve(refusal),
+    requestReproject: () => refusal,
     getStatus: () => Object.freeze({ state: STATE_UNAVAILABLE, reason: refusal.reason }),
     whenReady: Promise.resolve(),
   });
@@ -281,8 +282,9 @@ function createSovProjectionFacade({ adapter, budget, journal, persistence, tele
 
     const logState = logRead || readLog(systemId);
     const log = logState && logState.ok ? logState.log : null;
+    const identityMatches = !virtualIdentity || (Boolean(log) && log.last_alliance === virtualIdentity.allianceId);
     const alreadySynced = Boolean(log) && log.last_controller === controllerFactionId
-      && log.last_seq === modState.phaseSeq;
+      && log.last_seq === modState.phaseSeq && (controllerFactionId === null || identityMatches);
 
     if (alreadySynced) {
       return { action: "NONE", allianceId: null, executorCorpId: null, reason: "ALREADY_SYNCED", skip: true, controllerFactionId, phaseSeq: modState.phaseSeq };
@@ -540,8 +542,17 @@ function createSovProjectionFacade({ adapter, budget, journal, persistence, tele
     if (queue) queue.clear();
   }
 
+  function queueProject(systemId, reason) {
+    if (!queue) return { ok: false, reason: "DEFER_DISABLED" };
+    if (stopped) return { ok: false, reason: "STOPPED" };
+    if (!Number.isSafeInteger(systemId) || systemId <= 0) return { ok: false, reason: "INVALID_SYSTEM" };
+    const queued = deferSystem(systemId, { dueAt: nowMs(), reason: String(reason || "REQUEUED") });
+    return queued ? { ok: true, queued: true } : { ok: false, reason: "DEFER_FULL" };
+  }
+
   return Object.freeze({
     projectSystem,
+    queueProject,
     drainDeferred,
     getDeferStatus,
     getPacerStatus: () => (pacer ? pacer.getStatus() : null),
@@ -669,6 +680,8 @@ function startSovProjection(ctx) {
       }),
       isProjecting: (systemId) => sovProjectionFacade.isProjecting(systemId),
       requestProject: (systemId) => sovProjectionFacade.projectSystem(systemId),
+      requestReproject: (systemId, reason) => (stopped ? { ok: false, reason: "STOPPED" }
+        : sovProjectionFacade.queueProject(systemId, reason)),
       stop(reason) {
         if (stopped) return;
         stopped = true;

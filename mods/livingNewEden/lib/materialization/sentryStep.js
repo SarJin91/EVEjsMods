@@ -8,7 +8,11 @@ const COUNTER_NAMES = Object.freeze(["engaged", "released", "engageFailed", "pro
   "liveKills", "standingDeferred", "proxyCatalogShips", "proxyFlatShips", "engagedLne", "engagedRat",
   "engagedAggressor", "defendScanTruncated", "defendRefuseSkipped", "engagedPlayer", "defendPlayerDeferred",
   "defendPlayerReadFailed"]);
-const KIND_COUNTER = Object.freeze({ [DEFEND_KINDS.LNE]: "engagedLne", [DEFEND_KINDS.RAT]: "engagedRat",
+const FIRE_COUNTER_NAMES = Object.freeze(["engagePending", "activated", "engageNoAmmo", "cycles", "targetHpDrop"]);
+const FIRE_PROBE_DEFAULT = 64;
+const FIRE_PROBE_MAX = 512;
+const NO_AMMO = "NO_AMMO";
+const KIND_COUNTER =Object.freeze({ [DEFEND_KINDS.LNE]: "engagedLne", [DEFEND_KINDS.RAT]: "engagedRat",
   [DEFEND_KINDS.AGGRESSOR]: "engagedAggressor", [DEFEND_KINDS.PLAYER]: "engagedPlayer" });
 const LE_DEFERRED = "deferred";
 const PLAYER = "player";
@@ -38,8 +42,13 @@ function createSentryStep(deps) {
   const pumpMs = Number.isSafeInteger(d.pumpMs) && d.pumpMs > 0 ? d.pumpMs : 0;
   const telemetry = d.telemetry || null;
   const nowMs = typeof d.nowMs === "function" ? d.nowMs : () => 0;
-  const counters = Object.fromEntries(COUNTER_NAMES.map((n) => [n, 0]));
   const intOf = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+  const fireOn = L.fireTelemetryEnabled === true;
+  const fireMax = !fireOn ? 0 : Math.min(FIRE_PROBE_MAX,
+    Number.isSafeInteger(L.fireProbeMaxPerPass) && L.fireProbeMaxPerPass > 0 ? L.fireProbeMaxPerPass : FIRE_PROBE_DEFAULT);
+  const counters = Object.fromEntries((fireOn ? [...COUNTER_NAMES, ...FIRE_COUNTER_NAMES] : COUNTER_NAMES)
+    .map((n) => [n, 0]));
+  const fireMemo = new Map();
   const catalogOn = L.proxyDpsFromCatalog === true && isObj(d.strengthGroups);
   const splitOn = L.proxySplitEnabled === true;
   const defendOn = L.defendEnabled === true;
@@ -129,11 +138,39 @@ function createSentryStep(deps) {
     return isObj(row) && Number.isFinite(row.dps) && row.dps > 0 ? row.dps : 0;
   }
 
+  function classifyEngage(r) {
+    if (!fireOn || !isObj(r)) return;
+    if (r.ok === true) {
+      if (r.pending === true) bump("engagePending");
+      else if (r.alreadyActive !== true) bump("activated");
+    } else if (r.reason === NO_AMMO) {
+      bump("engageNoAmmo");
+    }
+  }
+
+  function measureFire(view, seen) {
+    if (!isObj(view.fire) || !isId(view.itemId)) return;
+    const cur = { targetId: isId(view.targetId) ? view.targetId : null,
+      cycleAtMs: Number.isFinite(view.fire.cycleAtMs) ? view.fire.cycleAtMs : null,
+      targetHp: Number.isFinite(view.fire.targetHp) ? view.fire.targetHp : null };
+    const cycleMs = Number.isFinite(view.fire.cycleMs) && view.fire.cycleMs > 0 ? view.fire.cycleMs : null;
+    const prev = fireMemo.get(view.itemId);
+    seen.add(view.itemId);
+    fireMemo.set(view.itemId, cur);
+    if (!prev || cur.targetId === null || prev.targetId !== cur.targetId) return;
+    if (cur.cycleAtMs === null || prev.cycleAtMs === null || cur.cycleAtMs < prev.cycleAtMs) return;
+    if (cycleMs !== null) bump("cycles", Math.round((cur.cycleAtMs - prev.cycleAtMs) / cycleMs));
+    if (cur.targetHp !== null && prev.targetHp !== null && prev.targetHp > cur.targetHp) {
+      bump("targetHpDrop", Math.round(prev.targetHp - cur.targetHp));
+    }
+  }
+
   function step(now, presence, out) {
     if (stopped) return;
     if (refuseOn) passNo += 1;
     const t0 = nowMs();
     let worked = false;
+    const fireSeen = new Set();
     try {
       const sentries = typeof d.getSentries === "function" ? safeCall(() => d.getSentries()) : null;
       if (!isObj(sentries) || safeCall(() => sentries.getMode()) !== "ready") return;
@@ -169,6 +206,7 @@ function createSentryStep(deps) {
           budget.engages -= 1;
           const r = safeCall(() => seam.engage(systemId, ref.itemId, view.targetId));
           if (!isObj(r) || r.ok !== true) bump("engageFailed");
+          classifyEngage(r);
           return;
         }
         if (view.targetId !== null || view.active) {
@@ -186,6 +224,7 @@ function createSentryStep(deps) {
           tries += 1;
           budget.engages -= 1;
           const r = safeCall(() => seam.engage(systemId, ref.itemId, c.entityId));
+          classifyEngage(r);
           if (isObj(r) && r.ok === true) {
             if (key !== null) refused.delete(key);
             res.engaged += 1;
@@ -323,12 +362,20 @@ function createSentryStep(deps) {
         return out;
       };
 
+      let fireLeft = fireMax;
       for (const { systemId, refs } of systems) {
         const lne = lneBySystem.get(systemId) || [];
-        const scene = safeCall(() => (scanOpts === undefined
+        const readOpts = fireLeft > 0 ? { ...(scanOpts || {}), fireProbeMax: fireLeft } : scanOpts;
+        const scene = safeCall(() => (readOpts === undefined
           ? seam.readSentryScene(systemId, refs.map((r) => r.itemId), lne.map((e) => e.entityId))
-          : seam.readSentryScene(systemId, refs.map((r) => r.itemId), lne.map((e) => e.entityId), scanOpts)));
+          : seam.readSentryScene(systemId, refs.map((r) => r.itemId), lne.map((e) => e.entityId), readOpts)));
+        if (fireLeft > 0 && isObj(scene) && Number.isSafeInteger(scene.fireProbed) && scene.fireProbed > 0) {
+          fireLeft -= scene.fireProbed;
+        }
         if (!isObj(scene) || scene.ok !== true || scene.loaded !== true) continue;
+        if (fireOn && Array.isArray(scene.sentries)) {
+          for (const v of scene.sentries) if (isObj(v)) measureFire(v, fireSeen);
+        }
         res.systems += 1;
         if (defendOn && scene.npcScanTruncated === true) bump("defendScanTruncated");
         const npcs = defendOn && Array.isArray(scene.npcs) ? scene.npcs : [];
@@ -425,6 +472,9 @@ function createSentryStep(deps) {
       if (isObj(out)) out.sentries = res;
     } catch (_err) {
     } finally {
+      if (fireMemo.size > 0) {
+        for (const id of [...fireMemo.keys()]) if (!fireSeen.has(id)) fireMemo.delete(id);
+      }
       if (worked) observe(nowMs() - t0);
     }
   }
@@ -439,4 +489,4 @@ function createSentryStep(deps) {
   });
 }
 
-module.exports = { createSentryStep, COUNTER_NAMES };
+module.exports = { createSentryStep, COUNTER_NAMES, FIRE_COUNTER_NAMES };

@@ -1,12 +1,12 @@
 "use strict";
 
 const { createRng, deriveSeed } = require("../../util/rng");
-const { ARCHETYPE, INTENT, STATE } = require("../schema");
+const { INTENT, STATE } = require("../schema");
 const { dwellMs, dockedDwell, pickWeighted, poolOf, safePoolOf, careerHulls } = require("../rules");
 const { CAREER, CAREER_NAMES, INT32_MAX, identityKey } = require("./schema");
 const { bandHomeOf } = require("./rules");
+const { EARN, earningOf } = require("../earnings");
 
-const ACTIVITY_INTENTS = Object.freeze([INTENT.MINE, INTENT.RAT, INTENT.EXPLORE]);
 const nonNegative = (v) => (v > 0 ? v : 0);
 const validCareer = (c) => c >= 1 && c <= CAREER_NAMES.length;
 
@@ -24,15 +24,15 @@ function accrue(p, next, C, bandIdx, jumped) {
   let xp = nonNegative(p.xp);
   let wealth = nonNegative(p.wealth);
   let event = null;
-  if (next.state === STATE.POD) {
+  const kind = earningOf(p, next, jumped);
+  if (kind === EARN.POD) {
     wealth = Math.max(0, wealth - C.lossOnPod * (validCareer(p.career) ? p.career : 0));
     event = "POD";
-  } else if (p.state === STATE.ACTIVE && ACTIVITY_INTENTS.includes(p.intent)) {
+  } else if (kind === EARN.ACTIVITY) {
     xp += 1;
     wealth += C.earnByBand[bandIdx >= 0 && bandIdx < C.earnByBand.length ? bandIdx : 0];
     event = "ACTIVITY";
-  } else if ((p.archetype === ARCHETYPE.TRADER || p.archetype === ARCHETYPE.COMMUTER) && p.state === STATE.TRAVEL
-    && next.state === STATE.DOCKED && jumped === true) {
+  } else if (kind === EARN.TRADE) {
     xp += 1;
     wealth += C.tradeEarn;
     event = "TRADE";

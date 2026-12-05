@@ -3,7 +3,7 @@
 const Module = require("module");
 const { isMainThread } = require("worker_threads");
 
-const MOD_VERSION = "0.24.3";
+const MOD_VERSION = "0.31.2";
 const LOG_PREFIX = "[hotPathPerf]";
 const INSTALL_FLAG = "__hotPathPerfLoaderInstalled";
 const NO_INSTALL_ENV = "HOTPATH_NO_INSTALL";
@@ -100,6 +100,11 @@ const RETENTION_SYMBOLS = new Set(RETENTION_POINTS.map((p) => p.symbol));
 const PREWARM_POINTS = Object.freeze([
   { symbol: "SpaceRuntime.preloadStartupSolarSystems#prewarm", target: "spaceRuntime", property: "preloadStartupSolarSystems", holder: "exportsPrototype", kind: "preload" },
   { symbol: "ConfigService#prewarmDeps", target: "configService", kind: "deps" },
+]);
+
+const ANOMALY_PREWARM_POINTS = Object.freeze([
+  { symbol: "SpaceRuntime.preloadStartupSolarSystems#anomalyPrewarm", target: "spaceRuntime", property: "preloadStartupSolarSystems", holder: "exportsPrototype", kind: "preload" },
+  { symbol: "DungeonInstanceCacheMgrService#anomalyPrewarmDeps", target: "cacheMgr", kind: "deps" },
 ]);
 
 const CAREER_POINTS = Object.freeze([
@@ -360,6 +365,12 @@ function createState(config, recorder, options = {}) {
     prewarm = createLocationsPrewarm({ config, log: options.log || log, warn: options.warn, now: options.prewarmNow });
   }
   const prewarmPoints = prewarm ? PREWARM_POINTS : [];
+  let anomalyPrewarm = null;
+  if (config.prewarmAnomalyLists === true) {
+    const { createAnomalyListsPrewarm } = require("./lib/anomalyListsPrewarm");
+    anomalyPrewarm = createAnomalyListsPrewarm({ log: options.log || log, warn: options.warn, now: options.anomalyPrewarmNow });
+  }
+  const anomalyPrewarmPoints = anomalyPrewarm ? ANOMALY_PREWARM_POINTS : [];
   let career = null;
   if (config.careerAbyssalRead === true) {
     const { createCareerAbyssalRead } = require("./lib/careerAbyssalRead");
@@ -476,7 +487,7 @@ function createState(config, recorder, options = {}) {
     instanceRef = createDungeonInstanceRef({ config, log: options.log || log, now: options.now, fingerprints: options.instanceRefFingerprints });
   }
   const instanceRefPoints = instanceRef ? DUNGEON_REF_POINTS : [];
-  const all = [...bountyPoints,...prewarmPoints, ...indexPoints, ...retentionPoints, ...careerPoints, ...combatPoints, ...templatePoints,
+  const all = [...bountyPoints,...prewarmPoints, ...anomalyPrewarmPoints, ...indexPoints, ...retentionPoints, ...careerPoints, ...combatPoints, ...templatePoints,
     ...rockPoints, ...structPoints, ...dronePoints, ...tickStructPoints, ...bpReadPoints, ...wreckPoints, ...configMemoPoints,
     ...sovEchoPoints, ...cynoPoints, ...incursionPoints,
     ...careerStandingPoints, ...receiptRetirePoints, ...points];
@@ -494,6 +505,7 @@ function createState(config, recorder, options = {}) {
     index,
     retention,
     prewarm,
+    anomalyPrewarm,
     career,
     combat,
     careerRead,
@@ -926,6 +938,33 @@ function patchPrewarmTarget(key, exportsValue, state) {
   return count;
 }
 
+function patchAnomalyPrewarmPoint(point, exportsValue, anomalyPrewarm) {
+  if (point.kind === "deps") return anomalyPrewarm.setCacheMgr(exportsValue);
+  const holder = holderOf(point, exportsValue);
+  if (!holder || !Object.prototype.hasOwnProperty.call(holder, point.property)) return false;
+  const current = holder[point.property];
+  if (typeof current !== "function") return false;
+  if (current.__hotPathPerfAnomalyPrewarm) return true;
+  holder[point.property] = anomalyPrewarm.wrapPreload(current);
+  return true;
+}
+
+function patchAnomalyPrewarmTarget(key, exportsValue, state) {
+  let count = 0;
+  for (const point of ANOMALY_PREWARM_POINTS) {
+    if (point.target !== key || state.patched.has(point.symbol)) continue;
+    try {
+      if (patchAnomalyPrewarmPoint(point, exportsValue, state.anomalyPrewarm)) {
+        state.patched.add(point.symbol);
+        count += 1;
+      }
+    } catch (error) {
+      console.error(`${LOG_PREFIX} anomaly prewarm patch error (${point.symbol}): ${error && error.message || error}`);
+    }
+  }
+  return count;
+}
+
 function patchCareerPoint(point, exportsValue, feature, dispatch, filename) {
   if (point.kind === "deps") return feature.setDeps(exportsValue, filename);
   const holder = holderOf(point, exportsValue);
@@ -972,14 +1011,32 @@ function markObsolete(feature, reasonOf, markers, key, exportsValue, state) {
   }
 }
 
+const CAREER_COMBAT_OUTCOMES = "/services/inventory/careerCombatOutcomes.js";
+
+function upstreamFileRemoved(filename, rel) {
+  const normalized = String(filename || "").replace(/\\/g, "/");
+  const at = normalized.lastIndexOf("/server/src/");
+  if (at < 0) return false;
+  const fs = require("fs");
+  // A loaded target that is not on disk is a test stand-in, not a real tree to judge.
+  return fs.existsSync(normalized) && !fs.existsSync(normalized.slice(0, at + "/server/src".length) + rel);
+}
+
+function markRemoved(feature, reasonOf, rel, filename, state) {
+  if (!feature || reasonOf(state) || !upstreamFileRemoved(filename, rel)) return;
+  feature.disable("obsolete", `EveJS removed ${rel.slice(1)}`);
+}
+
 function patchCareerTarget(key, exportsValue, state, filename) {
   if (key === "careerAbyssal") state.careerModuleSeen = true;
   markObsolete(state.career, careerDisabledReason, CAREER_OBSOLETE_MARKERS, key, exportsValue, state);
+  markRemoved(state.career, careerDisabledReason, TARGETS.careerAbyssal, filename, state);
   return patchCareerFeature(CAREER_POINTS, state.career, careerDisabledReason, key, exportsValue, state, filename);
 }
 
 function patchCombatTarget(key, exportsValue, state, filename) {
   markObsolete(state.combat, combatDisabledReason, COMBAT_OBSOLETE_MARKERS, key, exportsValue, state);
+  markRemoved(state.combat, combatDisabledReason, CAREER_COMBAT_OUTCOMES, filename, state);
   return patchCareerFeature(COMBAT_POINTS, state.combat, combatDisabledReason, key, exportsValue, state, filename);
 }
 
@@ -1682,7 +1739,9 @@ function checkCareerStandingObsolete(key, state, filename) {
   state.careerStandingObsoleteChecked = true;
   const path = require("path");
   const file = key === "careerStanding" ? filename : path.join(path.dirname(filename), "..", "career", "careerStandingSources.js");
-  if (require("./lib/careerStandingCorpMemo").fixedUpstream(readSourceText(file))) {
+  if (upstreamFileRemoved(filename, TARGETS.careerStanding)) {
+    state.careerStandingMemo.disable("obsolete", `EveJS removed ${TARGETS.careerStanding.slice(1)}`);
+  } else if (require("./lib/careerStandingCorpMemo").fixedUpstream(readSourceText(file))) {
     state.careerStandingMemo.disable("obsolete", "EveJS reads it itself: careerStandingSources.standingEvidence");
   }
 }
@@ -1804,6 +1863,7 @@ function patchInstanceRefTarget(key, exportsValue, state, filename) {
 function patchTarget(key, exportsValue, state, filename, via) {
   const { wrapProperty } = require("./lib/slowCalls");
   let count = state.prewarm ? patchPrewarmTarget(key, exportsValue, state) : 0;
+  if (state.anomalyPrewarm) count += patchAnomalyPrewarmTarget(key, exportsValue, state);
   if (state.index) count += patchIndexTarget(key, exportsValue, state);
   if (state.retention) count += patchRetentionTarget(key, exportsValue, state);
   if (state.career) count += patchCareerTarget(key, exportsValue, state, filename);
@@ -2237,6 +2297,7 @@ function startDriftProbe(state) {
       checkBountyDrift(state);
       checkCareerReprocessingDrift(state);
       checkInstanceRefDrift(state);
+      checkSovBootSkipDrift(state);
       const message = probeMessage(state);
       if (message) log(message);
     } catch (error) {
@@ -2284,13 +2345,401 @@ function installSchedulerQueueHook(schedulerQueue) {
       }
       const key = schedulerQueueTargetOf(filename);
       if (key === "orderedProcessClient") schedulerQueue.patchExports(result);
-      else if (key === "durableScheduler") schedulerQueue.checkDrift();
+      else if (key === "durableScheduler") {
+        schedulerQueue.checkDrift();
+        schedulerQueue.patchSchedulerExports(result);
+      }
       else if (key === "productionScheduler") schedulerQueue.patchProductionRuntime(result);
     } catch (error) {
       console.error(`${LOG_PREFIX} scheduler queue hook error: ${error && error.stack || error}`);
     }
     return result;
   };
+}
+
+const SOV_BOOT_SKIP_TARGETS = Object.freeze({
+  sovSpaceInterop: "/services/sovereignty/sovSpaceInterop.js",
+  sovState: "/services/sovereignty/sovState.js",
+  sovCampaignState: "/services/sovereignty/sovCampaignState.js",
+});
+const SOV_BOOT_SKIP_REQUEST = /sovSpaceInterop|sovState|sovCampaignState/;
+
+function sovBootSkipTargetOf(filename) {
+  const normalized = String(filename || "").replace(/\\/g, "/");
+  const at = normalized.lastIndexOf("/server/src/");
+  if (at < 0) return null;
+  const rel = normalized.slice(at + "/server/src".length);
+  for (const [key, suffix] of Object.entries(SOV_BOOT_SKIP_TARGETS)) {
+    if (rel === suffix) return key;
+  }
+  return null;
+}
+
+function cachedSovBootSkipTargets(cache) {
+  const found = [];
+  for (const filename of Object.keys(cache)) {
+    const key = sovBootSkipTargetOf(filename);
+    if (key) found.push(key);
+  }
+  return found;
+}
+
+function sovBootSkipStateText(skip) {
+  if (!skip) return "off";
+  const s = skip.status();
+  if (s.disabledReason) return `disabled:${s.disabledReason}`;
+  if (!s.attached) return "waiting";
+  return s.dryRun ? "dry-run" : "on";
+}
+
+function checkSovBootSkipDrift(state) {
+  const skip = state.sovBootSkip;
+  if (!skip || !state.gameSeen) return false;
+  const s = skip.status();
+  if (s.disabledReason || s.attached) return false;
+  const missing = [];
+  if (!s.listWrapped) missing.push("sovState");
+  if (!s.syncWrapped) missing.push("sovSpaceInterop");
+  missing.push("sovCampaignState");
+  skip.disable("drift", `DRIFT: not hooked: ${missing.join(", ")}`);
+  return true;
+}
+
+function installSovBootSkipHook(config, options = {}) {
+  if (config.sovBootSkip !== true) return null;
+  const path = require("path");
+  const { createSovBootSkip, createJobsReader } = require("./lib/sovBootSkip");
+  const logFn = options.log || log;
+  const cache = options.cache || Module._cache;
+  const skip = createSovBootSkip({ config, log: logFn, clock: options.clock, yieldFn: options.yieldFn });
+  const cached = cachedSovBootSkipTargets(cache);
+  if (cached.length > 0) {
+    skip.disable("late_wrap", `already loaded: ${cached.join(", ")}`);
+    return skip;
+  }
+  const previousLoad = Module._load;
+  const resolved = new Map();
+  let done = false;
+  const campaignLoaded = (filename) => {
+    const entry = cache[path.join(path.dirname(filename), "sovCampaignState.js")];
+    return Boolean(entry && entry.loaded);
+  };
+  Module._load = function hotPathPerfSovBootSkipLoad(request, parent, isMain) {
+    const result = previousLoad.apply(this, arguments);
+    if (done) return result;
+    try {
+      if (typeof request !== "string" || !SOV_BOOT_SKIP_REQUEST.test(request)) return result;
+      const cacheKey = request + "\u0000" + (parent && parent.filename);
+      let filename = resolved.get(cacheKey);
+      if (filename === undefined) {
+        try {
+          filename = Module._resolveFilename(request, parent, isMain);
+        } catch (_error) {
+          filename = null;
+        }
+        resolved.set(cacheKey, filename);
+      }
+      const key = sovBootSkipTargetOf(filename);
+      if (key === "sovSpaceInterop") skip.patchSovSpaceInterop(result, campaignLoaded(filename));
+      else if (key === "sovState") skip.patchSovState(result, campaignLoaded(filename));
+      else if (key === "sovCampaignState") {
+        const reader = options.readJobs || createJobsReader(filename, { cache, driverOf: options.driverOf });
+        const attached = skip.attachCampaignState(result, reader);
+        if (attached.ok) {
+          const c = config;
+          logFn(`sovBootSkip: armed mode=${c.sovBootSkipDryRun === true ? "dry-run" : "on"} busyMs=${c.sovBootSkipBusyTimeoutMs} mirrorSliceMs=${skip.status().mirrorSliceMs}`);
+        }
+        done = true;
+      }
+      if (skip.status().disabledReason) done = true;
+    } catch (error) {
+      skip.disable("error", error && error.message || error);
+      done = true;
+    }
+    return result;
+  };
+  return skip;
+}
+
+const AUTHORITY_CACHE_TARGETS = Object.freeze({
+  payload: "/services/dungeon/dungeonAuthorityPayload.js",
+  manager: "/contentPacks/contentPackManager.js",
+});
+const AUTHORITY_CACHE_REQUEST = /dungeonAuthorityPayload|contentPackManager/;
+
+function authorityCacheTargetOf(filename) {
+  const normalized = String(filename || "").replace(/\\/g, "/");
+  const at = normalized.lastIndexOf("/server/src/");
+  if (at < 0) return null;
+  const rel = normalized.slice(at + "/server/src".length);
+  for (const [key, suffix] of Object.entries(AUTHORITY_CACHE_TARGETS)) {
+    if (rel === suffix) return key;
+  }
+  return null;
+}
+
+function authorityCacheStateText(cache) {
+  if (!cache) return "off";
+  const s = cache.status();
+  if (s.disabledReason) return `disabled:${s.disabledReason}`;
+  return s.verify ? "verify" : "on";
+}
+
+function installAuthorityCacheHook(config, options = {}) {
+  if (config.authorityCache !== true) return null;
+  const path = require("path");
+  const { createAuthorityCache } = require("./lib/authorityCache");
+  const { resolveDataDir } = require("./config");
+  const logFn = options.log || log;
+  const cache = options.cache || Module._cache;
+  const dir = options.dir || path.join(resolveDataDir(options.env || process.env, __dirname), "authority-cache");
+  const authority = createAuthorityCache({
+    config, log: logFn, clock: options.clock, dir, store: options.store, modVersion: MOD_VERSION,
+    isMainThread: options.isMainThread !== undefined ? options.isMainThread : isMainThread, onBoundary: options.onBoundary,
+  });
+  const loaded = Object.keys(cache).map(authorityCacheTargetOf).filter(Boolean);
+  if (loaded.length > 0) {
+    authority.disable("late_wrap", `already loaded: ${loaded.join(", ")}`);
+    return authority;
+  }
+  const overrides = { tablePathOf: options.tablePathOf, security: options.security };
+  const previousLoad = Module._load;
+  const resolved = new Map();
+  let done = false;
+  Module._load = function hotPathPerfAuthorityCacheLoad(request, parent, isMain) {
+    const result = previousLoad.apply(this, arguments);
+    if (done) return result;
+    try {
+      if (typeof request !== "string" || !AUTHORITY_CACHE_REQUEST.test(request)) return result;
+      const cacheKey = request + "\u0000" + (parent && parent.filename);
+      let filename = resolved.get(cacheKey);
+      if (filename === undefined) {
+        try {
+          filename = Module._resolveFilename(request, parent, isMain);
+        } catch (_error) {
+          filename = null;
+        }
+        resolved.set(cacheKey, filename);
+      }
+      const key = authorityCacheTargetOf(filename);
+      if (key === "payload") authority.patchPayload(result, filename, overrides);
+      else if (key === "manager" && authority.patchManager(result, filename, overrides)) {
+        logFn(`authorityCache: armed hash=${config.authorityCacheHashMode} verify=${config.authorityCacheVerify === true}` +
+          ` keep=${config.authorityCacheKeepFiles} maxMb=${config.authorityCacheMaxMb} dir=${dir}`);
+      }
+      const s = authority.status();
+      if (s.disabledReason || s.applyWrapped) done = true;
+    } catch (error) {
+      authority.disable("error", error && error.message || error);
+      done = true;
+    }
+    return result;
+  };
+  return authority;
+}
+
+const PRELOAD_DIET_TARGETS = Object.freeze({
+  sqliteStore: "/gameStore/sqliteStore.js",
+  gameStore: "/gameStore/index.js",
+  scheduler: "/services/scheduler/productionSchedulerRuntime.js",
+});
+const PRELOAD_DIET_REQUEST = /gameStore|sqliteStore|productionSchedulerRuntime/;
+
+function preloadDietTargetOf(filename) {
+  const normalized = String(filename || "").replace(/\\/g, "/");
+  const at = normalized.lastIndexOf("/server/src/");
+  if (at < 0) return null;
+  const rel = normalized.slice(at + "/server/src".length);
+  for (const [key, suffix] of Object.entries(PRELOAD_DIET_TARGETS)) {
+    if (rel === suffix) return key;
+  }
+  return null;
+}
+
+function preloadDietStateText(feature) {
+  if (!feature) return "off";
+  const s = feature.status();
+  return s.disabledReason ? `disabled:${s.disabledReason}` : "on";
+}
+
+function installPreloadDietHook(config, options = {}) {
+  const readOn = config.dungeonReadCache === true;
+  const skipOn = config.preloadSkip === true;
+  if (!readOn && !skipOn) return null;
+  const path = require("path");
+  const logFn = options.log || log;
+  const cache = options.cache || Module._cache;
+  let readCache = null;
+  let preloadSkip = null;
+  if (readOn) {
+    const { createDungeonReadCache, CACHE_FILE } = require("./lib/dungeonReadCache");
+    const { resolveDataDir } = require("./config");
+    const cacheDbPath = options.cacheDbPath || path.join(resolveDataDir(options.env || process.env, __dirname), CACHE_FILE);
+    readCache = createDungeonReadCache({
+      config, log: logFn, clock: options.clock, cacheDbPath, driverOf: options.driverOf, startWorker: options.startWorker,
+      setTimeout: options.setTimeout,
+    });
+  }
+  if (skipOn) {
+    const { createPreloadSkip } = require("./lib/preloadSkip");
+    preloadSkip = createPreloadSkip({ config, log: logFn, fs: options.fs });
+  }
+  const patched = { sqliteStore: !readCache, gameStore: !preloadSkip, scheduler: !readCache };
+  const apply = (key, exportsValue, filename) => {
+    if (patched[key]) return;
+    patched[key] = true;
+    if (key === "sqliteStore") readCache.patchSqliteStore(exportsValue, filename);
+    else if (key === "gameStore") preloadSkip.patchGameStore(exportsValue);
+    else if (key === "scheduler") readCache.patchScheduler(exportsValue);
+  };
+  for (const filename of Object.keys(cache)) {
+    const key = preloadDietTargetOf(filename);
+    const entry = cache[filename];
+    if (!key || !entry || !entry.loaded) continue;
+    try {
+      if (key === "scheduler" && !patched.scheduler) {
+        patched.scheduler = true;
+        logFn("WARN dungeonReadCache: productionSchedulerRuntime loaded before the hook, no refresh");
+      } else {
+        apply(key, entry.exports, filename);
+      }
+    } catch (error) {
+      logFn(`WARN preload diet patch error: ${error && error.message || error}`);
+    }
+  }
+  const finished = () => patched.sqliteStore && patched.gameStore && patched.scheduler;
+  if (finished()) return { readCache, preloadSkip };
+  const previousLoad = Module._load;
+  const resolved = new Map();
+  Module._load = function hotPathPerfPreloadDietLoad(request, parent, isMain) {
+    const result = previousLoad.apply(this, arguments);
+    if (finished()) return result;
+    try {
+      if (typeof request !== "string" || !PRELOAD_DIET_REQUEST.test(request)) return result;
+      const cacheKey = request + "\u0000" + (parent && parent.filename);
+      let filename = resolved.get(cacheKey);
+      if (filename === undefined) {
+        try {
+          filename = Module._resolveFilename(request, parent, isMain);
+        } catch (_error) {
+          filename = null;
+        }
+        resolved.set(cacheKey, filename);
+      }
+      const key = preloadDietTargetOf(filename);
+      if (key) apply(key, result, filename);
+    } catch (error) {
+      logFn(`WARN preload diet patch error: ${error && error.message || error}`);
+    }
+    return result;
+  };
+  return { readCache, preloadSkip };
+}
+
+const BOOT_TIMELINE_TARGETS = Object.freeze({
+  sqliteStore: "/gameStore/sqliteStore.js",
+  persistenceWorker: "/gameStore/persistenceWorker.js",
+  gameStore: "/gameStore/index.js",
+});
+const BOOT_TIMELINE_REQUEST = /gameStore|sqliteStore|persistenceWorker/;
+const BOOT_TIMELINE_SPANS = Object.freeze({
+  sqliteStore: Object.freeze([["init", "sqliteOpen"]]),
+  persistenceWorker: Object.freeze([["acquireOwner", "lease"], ["startOwnerLease", "lease"], ["recover", "recover"]]),
+  gameStore: Object.freeze([["preloadAll", "preload"]]),
+});
+
+function bootTimelineTargetOf(filename) {
+  const normalized = String(filename || "").replace(/\\/g, "/");
+  const at = normalized.lastIndexOf("/server/src/");
+  if (at < 0) return null;
+  const rel = normalized.slice(at + "/server/src".length);
+  for (const [key, suffix] of Object.entries(BOOT_TIMELINE_TARGETS)) {
+    if (rel === suffix) return key;
+  }
+  return null;
+}
+
+function patchBootTimelineTarget(timeline, key, exportsValue) {
+  if (!exportsValue || (typeof exportsValue !== "object" && typeof exportsValue !== "function")) return [];
+  const missing = [];
+  for (const [property, span] of BOOT_TIMELINE_SPANS[key]) {
+    const current = exportsValue[property];
+    if (typeof current !== "function") {
+      missing.push(property);
+      continue;
+    }
+    exportsValue[property] = timeline.span(span, current);
+  }
+  return missing;
+}
+
+function installBootTimelineHook(config, options = {}) {
+  if (config.bootTimeline !== true) return null;
+  const { createTimeline } = require("./lib/bootTimeline");
+  const logFn = options.log || log;
+  const cache = options.cache || Module._cache;
+  const timeline = createTimeline({ now: options.now });
+  const patched = new Set();
+  const apply = (key, exportsValue) => {
+    if (patched.has(key)) return;
+    patched.add(key);
+    const missing = patchBootTimelineTarget(timeline, key, exportsValue);
+    if (missing.length > 0) logFn(`WARN bootTimeline: DRIFT ${key}.${missing.join(`, ${key}.`)} not timed`);
+  };
+  for (const filename of Object.keys(cache)) {
+    const key = bootTimelineTargetOf(filename);
+    const entry = cache[filename];
+    if (key && entry && entry.loaded) apply(key, entry.exports);
+  }
+  let printed = false;
+  const handle = {
+    timeline,
+    mark(name) {
+      try {
+        timeline.mark(name);
+      } catch (_error) {
+      }
+    },
+    onPhase(phase) {
+      try {
+        timeline.mark(phase);
+        if (phase === "after_owners" && !printed) {
+          printed = true;
+          logFn(timeline.line());
+        }
+      } catch (error) {
+        logFn(`WARN bootTimeline error: ${error && error.message || error}`);
+      }
+    },
+  };
+  const finished = () => patched.size === Object.keys(BOOT_TIMELINE_TARGETS).length;
+  if (finished()) return handle;
+  const previousLoad = Module._load;
+  const resolved = new Map();
+  Module._load = function hotPathPerfBootTimelineLoad(request, parent, isMain) {
+    const result = previousLoad.apply(this, arguments);
+    if (finished()) return result;
+    try {
+      if (typeof request !== "string" || !BOOT_TIMELINE_REQUEST.test(request)) return result;
+      const cacheKey = request + "\u0000" + (parent && parent.filename);
+      let filename = resolved.get(cacheKey);
+      if (filename === undefined) {
+        try {
+          filename = Module._resolveFilename(request, parent, isMain);
+        } catch (_error) {
+          filename = null;
+        }
+        resolved.set(cacheKey, filename);
+      }
+      const key = bootTimelineTargetOf(filename);
+      const entry = key ? Module._cache[filename] : null;
+      if (key && (!entry || entry.loaded)) apply(key, result);
+    } catch (error) {
+      logFn(`WARN bootTimeline patch error: ${error && error.message || error}`);
+    }
+    return result;
+  };
+  return handle;
 }
 
 function maybeStartStallWatch(state) {
@@ -2344,9 +2793,14 @@ function createDueGateOf(config, logFn = log, state = null) {
     staleDropMs: config.schedulerDueGateStaleDropMs,
     maxHeld: config.schedulerDueGateMaxHeld,
     unseenReleaseMs: config.schedulerDueGateUnseenReleaseMs,
+    idleMs: config.schedulerDueGateIdleMs,
+    maxHoldHardMs: config.schedulerDueGateMaxHoldHardMs,
     log: logFn,
     slowCallMs: config.schedulerOwnersSlowCallMs,
-    onPhase: state ? (p) => { if (state.stallWatch) state.stallWatch.setPhase(p); } : undefined,
+    onPhase: state ? (p) => {
+      if (state.bootTimeline) state.bootTimeline.onPhase(p);
+      if (state.stallWatch) state.stallWatch.setPhase(p);
+    } : undefined,
     onBreadcrumb: state ? (label) => { if (state.stallWatch) state.stallWatch.breadcrumb(label); } : undefined,
   });
 }
@@ -2370,6 +2824,12 @@ function install(options = {}) {
     state.stallWatchDeps = options.stallWatchDeps || null;
     state.stallWatchLib = state.stallWatchPending ? require("./lib/stallWatch") : null;
     installHook(state);
+    state.bootTimeline = null;
+    const onBoundary = (name) => { if (state.bootTimeline) state.bootTimeline.mark(name); };
+    state.sovBootSkip = installSovBootSkipHook(config);
+    state.authorityCache = installAuthorityCacheHook(config, { env, onBoundary });
+    state.preloadDiet = installPreloadDietHook(config, { env });
+    state.bootTimeline = installBootTimelineHook(config);
     const dueGate = config.schedulerDueGate === true ? createDueGateOf(config, log, state) : null;
     if (config.schedulerMaxPending > 0 || config.schedulerRequestTimeoutMs > 0 || dueGate) {
       const { createSchedulerQueue } = require("./lib/schedulerQueue");
@@ -2389,6 +2849,7 @@ function install(options = {}) {
       `${state.retention ? `, sceneRetention=on maxTotal=${Math.floor(config.sceneRetentionMaxPinnedTotal)}` +
         ` pinDocked=${config.sceneRetentionPinDocked} pinRecent=${config.sceneRetentionPinRecent}` : ""}` +
       `${state.prewarm ? ", prewarmLocations=on" : ""}` +
+      `${state.anomalyPrewarm ? ", prewarmAnomalyLists=on" : ""}` +
       `${state.career ? `, careerAbyssalRead=on parity=${config.careerAbyssalReadParityCheck}` +
         ` reclassify=${config.careerAbyssalReadReclassifyPerCall} maxKeys=${config.careerAbyssalReadMaxKeys}` : ""}` +
       `${state.combat ? `, careerCombatItemsRead=on parity=${config.careerCombatItemsReadParityCheck}` : ""}` +
@@ -2415,9 +2876,15 @@ function install(options = {}) {
       `${state.schedulerQueue ? `, schedulerMaxPending=${config.schedulerMaxPending}` +
         ` schedulerRequestTimeoutMs=${config.schedulerRequestTimeoutMs}` : ""}` +
       `${state.dueGate ? `, schedulerDueGate=on types=${config.schedulerDueGateTypes}` +
-        ` maxInFlight=${config.schedulerDueGateMaxInFlight} releaseDelayMs=${config.schedulerDueGateReleaseDelayMs}` : ""}` +
+        ` maxInFlight=${config.schedulerDueGateMaxInFlight} releaseDelayMs=${config.schedulerDueGateReleaseDelayMs}` +
+        ` maxHoldMs=${config.schedulerDueGateMaxHoldMs} idleMs=${config.schedulerDueGateIdleMs}` +
+        ` maxHoldHardMs=${config.schedulerDueGateMaxHoldHardMs}` : ""}` +
       `, sovCaptureOwnedEchoSkip=${sovEchoStateText(state)}, cynoBroadcastSessionFilter=${cynoStateText(state)}` +
-      `, incursionTalesMemo=${incursionStateText(state)})`);
+      `, incursionTalesMemo=${incursionStateText(state)}, sovBootSkip=${sovBootSkipStateText(state.sovBootSkip)}` +
+      `, authorityCache=${authorityCacheStateText(state.authorityCache)}` +
+      `, dungeonReadCache=${preloadDietStateText(state.preloadDiet && state.preloadDiet.readCache)}` +
+      `, preloadSkip=${preloadDietStateText(state.preloadDiet && state.preloadDiet.preloadSkip)}` +
+      `, bootTimeline=${state.bootTimeline ? "on" : "off"})`);
     return state;
   } catch (error) {
     console.error(`${LOG_PREFIX} install failed, mod disabled: ${error && error.stack || error}`);
@@ -2433,7 +2900,7 @@ module.exports = {
   serverSrcRootOf, patchFromCache,
   INDEX_POINTS, MOON_OVERLAY_MARKER, missingSymbols, checkIndexDrift,
   RETENTION_POINTS, checkRetentionDrift,
-  PREWARM_POINTS,
+  PREWARM_POINTS, ANOMALY_PREWARM_POINTS,
   CAREER_POINTS, CAREER_REQUIRED, checkCareerDrift,
   COMBAT_POINTS, COMBAT_REQUIRED, checkCombatDrift,
   TEMPLATE_POINTS, TEMPLATE_ROTATE_POINT, TEMPLATE_REQUIRED, checkTemplateDrift, requestPatternFor,
@@ -2453,4 +2920,8 @@ module.exports = {
   TEMPLATE_CALLERS_POINTS, DUNGEON_REF_POINTS, DUNGEON_REF_REQUIRED, checkInstanceRefDrift, readInstanceRefSources,
   probeMessage, install, installedState,
   SCHEDULER_QUEUE_TARGETS, schedulerQueueTargetOf, installSchedulerQueueHook, createDueGateOf, maybeStartStallWatch,
+  SOV_BOOT_SKIP_TARGETS, sovBootSkipTargetOf, installSovBootSkipHook, sovBootSkipStateText, checkSovBootSkipDrift,
+  BOOT_TIMELINE_TARGETS, BOOT_TIMELINE_SPANS, bootTimelineTargetOf, installBootTimelineHook,
+  AUTHORITY_CACHE_TARGETS, authorityCacheTargetOf, authorityCacheStateText, installAuthorityCacheHook,
+  PRELOAD_DIET_TARGETS, preloadDietTargetOf, preloadDietStateText, installPreloadDietHook,
 };

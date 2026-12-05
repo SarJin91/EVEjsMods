@@ -539,7 +539,9 @@ function startLocalPilots(deps) {
     }
     bump("populationNoKey", noKey);
     if (regDemand.length === 0) return { ok: false, info: legacyInfo("NO_KEY") };
-    const r = aff.presentPilots({ demand: regDemand, poolIds: civPool.ids, taken });
+    const own = typeof pop.identityCharacterIds === "function" ? pop.identityCharacterIds() : null;
+    const poolIds = Array.isArray(own) && own.length > 0 ? civPool.ids.concat(own) : civPool.ids;
+    const r = aff.presentPilots({ demand: regDemand, poolIds, taken });
     if (!r || r.ok !== true || !(r.bySystem instanceof Map) || !(r.leases instanceof Map)) {
       return { ok: false, info: legacyInfo((r && r.reason) || "NO_RESULT") };
     }

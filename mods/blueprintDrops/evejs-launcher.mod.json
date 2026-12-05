@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "blueprintDrops",
   "displayName": "Blueprint Drops",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "NPC wrecks have a small chance to hold a blueprint (a copy, a T1 original or a T2 original). Salvaged wrecks keep blueprint copies as copies. Optional, off by default: pirate NET Resonator drops and faction loot tables. The data files are built from the EVE SDE.",
   "kind": "loader",
   "supportedBackends": [
@@ -15,7 +15,7 @@
   "restart": "game_server",
   "compatibility": {
     "evejsVersions": [
-      "261115.2"
+      "261130.2"
     ]
   },
   "updates": {

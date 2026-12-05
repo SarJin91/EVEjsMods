@@ -3,15 +3,20 @@
 const { findMod } = require("../../modsHelp/catalog");
 const { escapeChatText } = require("../../inGameMap/format");
 
-const PREFIX = "LNE settings:";
+const { textsOfLang } = require("../../i18n/index");
+
+const EN = textsOfLang(null, "en");
 const PREFIX_RE = /^!\s*settings/i;
 const MAX_FIND_KEYS = 10;
 const MAX_ECHO_CHARS = 64;
 const ELLIPSIS = "...";
 const PARTIAL_ENTITY_RE = /&[#a-z0-9]*$/i;
-const APPLY_TEXT = Object.freeze({ live: "live", restart: "restart needed" });
-const HELP = `${PREFIX} !settings = panel link | !settings get <mod> <key> | !settings set <mod> <key> <value> | `
-  + "!settings reset <mod> <key> | !settings find <mod> <text> (mod: lne, wing or a mod id)";
+const APPLY_KEY = Object.freeze({ live: "chat.settings.applyLive", restart: "chat.settings.applyRestart" });
+const HELP = EN.t("chat.settings.help");
+
+function txOf(opts) {
+  return opts && opts.tx && typeof opts.tx.t === "function" ? opts.tx : EN;
+}
 
 function modIdOf(word) {
   const hit = findMod(word);
@@ -33,8 +38,8 @@ function parseSettingsCommand(text) {
   return out("help");
 }
 
-function valueText(value) {
-  if (value === null || value === undefined) return "(unset)";
+function valueText(value, tx = EN) {
+  if (value === null || value === undefined) return tx.t("chat.settings.unset");
   if (typeof value === "string") return value === "" ? "\"\"" : value;
   return JSON.stringify(value);
 }
@@ -48,31 +53,37 @@ function fit(text, maxChars) {
   return `${text.slice(0, Math.max(0, maxChars - ELLIPSIS.length)).replace(PARTIAL_ENTITY_RE, "")}${ELLIPSIS}`;
 }
 
-function rangeOf(row) {
+function rangeOf(row, tx) {
   const hasMin = typeof row.min === "number";
   const hasMax = typeof row.max === "number";
-  if (hasMin && hasMax) return `, range ${row.min}-${row.max}`;
-  if (hasMin) return `, range >= ${row.min}`;
-  if (hasMax) return `, range <= ${row.max}`;
-  if (Array.isArray(row.values)) return `, values ${row.values.join("|")}`;
+  if (hasMin && hasMax) return tx.t("chat.settings.rangeBoth", { min: row.min, max: row.max });
+  if (hasMin) return tx.t("chat.settings.rangeMin", { min: row.min });
+  if (hasMax) return tx.t("chat.settings.rangeMax", { max: row.max });
+  if (Array.isArray(row.values)) return tx.t("chat.settings.values", { values: row.values.join("|") });
   return "";
 }
 
 function formatGetReply(row, opts) {
-  const lock = row.locked ? `, locked ${row.lockReason || "?"}` : "";
-  const text = `${row.key} = ${valueText(row.next)} (running ${valueText(row.running)}, source ${row.source || "-"}, `
-    + `default ${valueText(row.default)}${rangeOf(row)}${lock})`;
+  const tx = txOf(opts);
+  const lock = row.locked ? tx.t("chat.settings.locked", { reason: row.lockReason || "?" }) : "";
+  const text = tx.t("chat.settings.get", { key: row.key, next: valueText(row.next, tx),
+    running: valueText(row.running, tx), source: row.source || "-", default: valueText(row.default, tx),
+    range: rangeOf(row, tx), lock });
   return fit(escapeChatText(text), opts.maxReplyChars);
 }
 
 function formatFindReply(page, fragment, opts) {
+  const tx = txOf(opts);
   const lineBreak = String(opts.lineBreak);
-  const head = `${escapeChatText(page.modId)}: `;
-  if (page.total === 0) return fit(`${head}no key matches "${echo(fragment)}"`, opts.maxReplyChars);
-  const lines = [`${head}${page.total} keys match "${echo(fragment)}"`,
-    ...page.rows.slice(0, MAX_FIND_KEYS).map((r) => escapeChatText(`${r.key} = ${valueText(r.next)}`))];
+  const mod = escapeChatText(page.modId);
+  if (page.total === 0) {
+    return fit(tx.t("chat.settings.findNone", { mod, fragment: echo(fragment) }), opts.maxReplyChars);
+  }
+  const lines = [tx.t("chat.settings.findHead", { mod, total: page.total, fragment: echo(fragment) }),
+    ...page.rows.slice(0, MAX_FIND_KEYS).map((r) => escapeChatText(`${r.key} = ${valueText(r.next, tx)}`))];
   let more = page.total - (lines.length - 1);
-  const joined = () => [...lines, ...(more > 0 ? [`${ELLIPSIS} ${more} more`] : [])].join(lineBreak);
+  const joined = () => [...lines, ...(more > 0 ? [tx.t("chat.settings.findMore", { count: more })] : [])]
+    .join(lineBreak);
   while (lines.length > 1 && joined().length > opts.maxReplyChars) {
     lines.pop();
     more += 1;
@@ -81,26 +92,28 @@ function formatFindReply(page, fragment, opts) {
 }
 
 function formatWriteReply(key, result, opts) {
+  const tx = txOf(opts);
   const r = result && typeof result === "object" ? result : { ok: false, reason: "NO_RESULT" };
   const name = escapeChatText(key);
   if (r.ok !== true) {
     const detail = typeof r.detail === "string" && r.detail !== "" ? ` (${escapeChatText(r.detail)})` : "";
-    return fit(`${name}: refused: ${escapeChatText(r.reason || "UNKNOWN")}${detail}`, opts.maxReplyChars);
+    return fit(tx.t("chat.settings.writeRefused", { key: name, reason: escapeChatText(r.reason || "UNKNOWN"), detail }),
+      opts.maxReplyChars);
   }
-  const apply = APPLY_TEXT[r.apply] || escapeChatText(r.apply || "restart");
+  const apply = APPLY_KEY[r.apply] ? tx.t(APPLY_KEY[r.apply]) : escapeChatText(r.apply || "restart");
   const warning = Array.isArray(r.warnings) && r.warnings.length > 0 ? ` - ${escapeChatText(r.warnings[0])}` : "";
-  return fit(`${name}: ok (${apply})${r.changed === false ? ", no change" : ""}${warning}`, opts.maxReplyChars);
+  return fit(tx.t("chat.settings.writeOk", { key: name, apply,
+    noChange: r.changed === false ? tx.t("chat.settings.noChange") : "", warning }), opts.maxReplyChars);
 }
 
 function formatCommandRefusal(command, reason, opts) {
+  const tx = txOf(opts);
   const what = `${echo(command.mod)}${command.key && command.cmd !== "find" ? ` ${echo(command.key)}` : ""}`;
-  if (reason === "UNKNOWN_KEY") {
-    return fit(`${PREFIX} no key ${what} (try !settings find)`, opts.maxReplyChars);
-  }
+  if (reason === "UNKNOWN_KEY") return fit(tx.t("chat.settings.noKey", { what }), opts.maxReplyChars);
   if (reason === "NOT_ENABLED") {
-    return fit(`${PREFIX} mod ${echo(command.mod)} is not in modSettings.mods`, opts.maxReplyChars);
+    return fit(tx.t("chat.settings.notEnabled", { mod: echo(command.mod) }), opts.maxReplyChars);
   }
-  return fit(`${PREFIX} ${what}: refused: ${escapeChatText(reason)}`, opts.maxReplyChars);
+  return fit(tx.t("chat.settings.refused", { what, reason: escapeChatText(reason) }), opts.maxReplyChars);
 }
 
 module.exports = { HELP, MAX_FIND_KEYS, parseSettingsCommand, valueText, formatGetReply, formatFindReply,

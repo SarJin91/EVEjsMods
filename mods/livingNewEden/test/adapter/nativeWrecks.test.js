@@ -378,7 +378,8 @@ module.exports = ({ test }) => {
       for (const s of e.symbols) {
         if (!s.consumers.includes(SALVAGE)) continue;
         salvageSymbols.push(`${e.path}.${s.name}`);
-        assert.ok(s.wrap !== true && s.firstLoad !== true, `${e.path}.${s.name}`);
+        const otherWrap = e.path === "space/npc/npcLoot" && s.consumers.includes("realFits");
+        assert.ok(otherWrap || (s.wrap !== true && s.firstLoad !== true), `${e.path}.${s.name}`);
       }
     }
     const expected = [];

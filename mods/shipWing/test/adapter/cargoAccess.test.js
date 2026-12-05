@@ -478,4 +478,110 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(locked.collect({ isLocked: (id) => id === HOST }), { ok: false, reason: "LOST_UNSETTLED" });
     assert.strictEqual(locked.moves.length, 0);
   });
+
+  function fullHostAfterCollect(extra = {}) {
+    const w = collectRig({ cargoListMaxRows: 6, ...extra });
+    w.rs.set(HOST, { oreHold: 0, cargoCapacity: 60, fleet: 0 });
+    for (let i = 0; i < 8; i += 1) w.items.set(660 + i, stack(660 + i, HOST, CARGO, MODULE, 1));
+    w.out = w.collect();
+    w.real = (loc, flag) => {
+      const all = [...w.items.values()].filter((i) => i.locationID === loc && i.flagID === flag);
+      return { stacks: all.filter((i) => i.ownerID === OWNER).length,
+        used: all.reduce((sum, i) => sum + i.volume * i.stacksize, 0) };
+    };
+    return w;
+  }
+
+  function cargoWindow(core, log = { log() {}, debug() {} }) {
+    const { createClientWindowChannel } = require("../../lib/channels/clientWindow");
+    return createClientWindowChannel({ core: { cargoOn: true, cargoOf: () => ({ ok: false, reason: "X" }), moveCargo: () => ({ ok: false, reason: "X", results: [] }),
+      listWing: () => ({ ships: [] }), onWingChanged: () => () => {}, SUPPORTED_VERBS: [], ...core },
+    config: config(), clock: { now: () => 1 }, timers: { setTimeout: () => ({ unref() {} }), clearTimeout() {} },
+    notify: () => ({ ok: true }), log });
+  }
+
+  test("CW-CA1 cargo list after a collect that filled the host: every hold reports its real stack count and m3, "
+    + "the row budget is shared so a full host leaves rows for the bay ships, the not listed stacks are counted on "
+    + "their own hold and reach the window wire", () => {
+    const w = fullHostAfterCollect();
+    assert.deepStrictEqual([w.out.movedStacks, w.out.stop, w.out.left.NO_ROOM.stacks], [1, "HOST_FULL", 1]);
+    const view = w.access.listBayCargo(OWNER, HOST);
+    for (const ship of view.ships) {
+      for (const hold of ship.holds) {
+        const real = w.real(ship.shipItemId, hold.flag);
+        assert.deepStrictEqual([hold.stacks, hold.usedM3, hold.items.length + hold.truncated],
+          [real.stacks, real.used, real.stacks], `${ship.name} flag ${hold.flag}`);
+      }
+      assert.strictEqual(ship.truncated, ship.holds.reduce((sum, h) => sum + h.truncated, 0));
+    }
+    const host = view.ships[0].holds[0];
+    assert.deepStrictEqual([host.stacks, host.items.length, host.truncated, view.truncated], [10, 3, 7, 7]);
+    const barge = view.ships.find((s) => s.shipItemId === BARGE);
+    assert.deepStrictEqual(barge.holds.map((h) => [h.kind, h.items.map((i) => [i.itemId, i.qty]), h.truncated]),
+      [["mining", [[601, 99]], 0], ["cargo", [[610, 2]], 0]], "the ore that found no room stays listed in the copy");
+    assert.deepStrictEqual(view.ships.find((s) => s.shipItemId === HAULER).holds[0].items.map((i) => i.itemId), [620]);
+
+    const wire = cargoWindow({ cargoOf: () => w.access.listBayCargo(OWNER, HOST) }).getCargo(OWNER).result;
+    assert.deepStrictEqual(wire.ships.map((s) => s.holds.map((h) => [h.stacks, h.more, h.items.length, h.used])),
+      [[[10, 7, 3, 60]], [[1, 0, 1, 990], [1, 0, 1, 15]], [[1, 0, 1, 150]], []]);
+  });
+
+  test("CW-CA2 a collect that leaves cargo behind says so: chat names the full ship and the stacks without room, "
+    + "the window wire carries stop and noRoom, the server log gets one line; a clean collect logs nothing", () => {
+    const w = fullHostAfterCollect();
+    const { formatCollect } = require("../../lib/channels/chat");
+    const text = formatCollect({ ...w.out, reason: null });
+    assert.ok(text.includes("collected 1 stack (10 m3)") && text.includes("not moved: no room there (1 stack, 990 m3)")
+      && text.includes("your ship is full"), text);
+    const lines = [];
+    const log = { log: (line) => lines.push(line), debug() {} };
+    const channel = cargoWindow({ collectOn: true, collectCargo: () => w.out }, log);
+    const wire = channel.collectCargo(OWNER, { typeText: null }).result;
+    assert.deepStrictEqual([wire.ok, wire.movedStacks, wire.stop, wire.noRoom, wire.pendingStacks], [true, 1,
+      "HOST_FULL", 1, 2]);
+    assert.deepStrictEqual(lines, [`collect of character ${OWNER} left cargo in the bay ships: stop=HOST_FULL moved=1 `
+      + "pending=2 noRoom=1 typeNotAllowed=0 moveFailed=0"]);
+    const clean = collectRig();
+    const done = clean.collect();
+    cargoWindow({ collectOn: true, collectCargo: () => done }, log).collectCargo(OWNER, {});
+    assert.strictEqual(lines.length, 1);
+  });
+
+  test("CW-CA3 refresh after a collect equals a reopen: two window reads through the list cache and a read by a "
+    + "fresh access give the same wire", () => {
+    const w = fullHostAfterCollect({ cargoListCacheMaxAgeMs: 60000 });
+    w.deps.getItemMutationVersion = () => 1;
+    w.deps.getSkillMutationVersion = () => 1;
+    const channel = cargoWindow({ cargoOf: () => w.access.listBayCargo(OWNER, HOST) });
+    const refresh = [channel.getCargo(OWNER).result, channel.getCargo(OWNER).result];
+    assert.strictEqual(w.access.stats().counters["cargo.cache.hit"], 1);
+    const fresh = createCargoAccess({ deps: w.deps, config: config({ cargoListMaxRows: 6 }) });
+    const reopen = cargoWindow({ cargoOf: () => fresh.listBayCargo(OWNER, HOST) }).getCargo(OWNER).result;
+    assert.deepStrictEqual(refresh[1], refresh[0]);
+    assert.deepStrictEqual(reopen, refresh[0]);
+  });
+
+  test("CW-CA5 firstShipItemId takes min(its stacks, the row limit) before the round-robin share of the rest; "
+    + "the plain window view keeps the round-robin; a limit-cut collect carries the wait to the chat and the wire",
+  () => {
+    const w = fullHostAfterCollect();
+    const shown = (view) => view.ships.map((s) => [s.shipItemId, s.holds.reduce((sum, h) => sum + h.items.length, 0)]);
+    assert.deepStrictEqual(shown(w.access.listBayCargo(OWNER, HOST, HOST)), [[HOST, 6], [BARGE, 0], [HAULER, 0],
+      [DEPLOYED, 0]]);
+    assert.deepStrictEqual(shown(w.access.listBayCargo(OWNER, HOST, BARGE)), [[HOST, 3], [BARGE, 2], [HAULER, 1],
+      [DEPLOYED, 0]]);
+    assert.deepStrictEqual(shown(w.access.listBayCargo(OWNER, HOST)), [[HOST, 3], [BARGE, 2], [HAULER, 1],
+      [DEPLOYED, 0]]);
+    const big = createCargoAccess({ deps: w.deps, config: config({ cargoListMaxRows: 60 }) });
+    assert.deepStrictEqual(shown(big.listBayCargo(OWNER, HOST, HOST)), [[HOST, 10], [BARGE, 2], [HAULER, 1],
+      [DEPLOYED, 0]]);
+
+    const cut = collectRig().collect({ maxMoves: 2 });
+    const limited = { ...cut, reason: null, againInMs: 5000 };
+    const { formatCollect } = require("../../lib/channels/chat");
+    assert.ok(formatCollect(limited).endsWith("; 1 stacks left (move limit per run) - run it again in 5s."),
+      formatCollect(limited));
+    const wire = cargoWindow({ collectOn: true, collectCargo: () => limited }).collectCargo(OWNER, {}).result;
+    assert.deepStrictEqual([wire.stop, wire.pendingStacks, wire.againMs], ["LIMIT", 1, 5000]);
+  });
 };

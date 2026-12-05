@@ -108,7 +108,8 @@ function startStandings(deps) {
     try {
       service = createStandingsService({ store: persistence.store, journal: persistence.journal,
         repository: world.repository, scheduler, adapter, graph: deps.graph || null, clock, config,
-        pirateIds: pirates.ids, data, telemetry: deps.telemetry || null, logger, nowMs: deps.nowMs });
+        pirateIds: pirates.ids, data, telemetry: deps.telemetry || null, logger, nowMs: deps.nowMs,
+        getHelpSink: deps.getHelpSink });
     } catch (err) {
       return { ok: false, reason: "STANDINGS_START_FAILED", detail: messageOf(err) };
     }

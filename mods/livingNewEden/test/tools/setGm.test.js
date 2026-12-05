@@ -36,15 +36,16 @@ function fakeVendor({ accounts, leaseError = null, lieOnVerify = false }) {
       return { success: true, data };
     },
     shutdown: async () => { calls.shutdowns += 1; return { success: true }; },
+    flushTablesSync: (tables) => {
+      assert.deepStrictEqual(tables, ["accounts"]);
+      calls.flushes += 1;
+      for (const [k, v] of Object.entries(memory)) durable[k] = JSON.parse(JSON.stringify(v));
+      return { success: true, results: [{ table: "accounts", success: true }] };
+    },
   };
   const accountStore = {
     readAccountsTable: () => memory,
     writeAccountRecord: (name, record) => { calls.writes += 1; memory[name] = record; return { success: true }; },
-    flushAccounts: () => {
-      calls.flushes += 1;
-      for (const [k, v] of Object.entries(memory)) durable[k] = JSON.parse(JSON.stringify(v));
-      return { success: true };
-    },
   };
   const vendor = { ok: true, gameStore, accountStore, roleProfiles: { buildPersistedAccountRoleRecord: fakeBuild } };
   return { calls, durable, loadVendor: (role) => { calls.role = role; return vendor; } };
@@ -135,12 +136,14 @@ module.exports = ({ test, skip }) => {
       assert.ok(/module\.exports\s*=\s*\{[\s\S]*\bbuildPersistedAccountRoleRecord,/.test(roles));
       const store = text("services", "login", "accountStore.js");
       const storeExports = store.slice(store.indexOf("module.exports"));
-      for (const name of ["readAccountsTable", "writeAccountRecord", "flushAccounts"]) {
+      for (const name of ["readAccountsTable", "writeAccountRecord"]) {
         assert.ok(new RegExp(`\\b${name},`).test(storeExports), name);
       }
       const gameStore = text("gameStore", "index.js");
       const gsExports = gameStore.slice(gameStore.lastIndexOf("module.exports"));
-      for (const name of ["acquirePersistenceOwnerLease", "readPersisted", "shutdown"]) {
+      const owners = gameStore.slice(gameStore.indexOf("const PRODUCTION_OWNER_ROLES = new Set(["));
+      assert.ok(!owners.slice(0, owners.indexOf("]);")).includes("MAINTENANCE"), "maintenance may save synchronously");
+      for (const name of ["acquirePersistenceOwnerLease", "readPersisted", "shutdown", "flushTablesSync"]) {
         assert.ok(new RegExp(`\\n\\s*${name},`).test(gsExports), name);
       }
       assert.ok(text("network", "tcp", "handshake.js").includes("buildPersistedAccountRoleRecord(rawAccount)"));

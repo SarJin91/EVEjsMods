@@ -14,6 +14,9 @@ const { isFameWantedId } = require("../fame/schema");
 const { assignHuntTargets, CLS_NPC } = require("../npcHostility/assign");
 const { splitHostiles } = require("../npcHostility/owner");
 const { createGangMembers } = require("./gangMembers");
+const { applyHullCap, ladderClassOf, widestLadderClass } = require("./hullCaps");
+const { buildGroupIndex, hullClassOf } = require("../playerHunt/policy");
+const { TYPES } = require("../battle/data/strengthCatalog");
 
 const REVENGE_COUNTER_NAMES = Object.freeze(["revengeCreated", "revengeSkippedOpen", "revengeCreateFailed",
   "revengeExpired", "revengeReady", "revengeWaitNotLocated", "revengeWaitNotInSpace", "revengeWaitSecClass",
@@ -26,7 +29,7 @@ const REVENGE_COUNTER_NAMES = Object.freeze(["revengeCreated", "revengeSkippedOp
   "revengeNemesisOff", "revengeNemesisNoSquad",
   "highsecStarted", "highsecSecurity", "highsecGateConcord", "highsecFull", "concordTimers", "concordSpawned",
   "concordSpawnRefused", "concordNoSpawn", "concordEnded", "revengeNpcSynced", "revengeNpcAssigned",
-  "revengeNpcFailed"]);
+  "revengeNpcFailed", "fameHullCapped", "fameHullCapMapped", "fameHullCapSmbRaised", "fameHullCapSmbFailed"]);
 const HOSTILITY_READY = "ready";
 const WAIT_COUNTERS = Object.freeze({ NOT_LOCATED: "revengeWaitNotLocated", NOT_IN_SPACE: "revengeWaitNotInSpace",
   SEC_CLASS: "revengeWaitSecClass", EXCLUDED_REGION: "revengeWaitRegion", GRAPH_NOT_READY: "revengeWaitGraph",
@@ -75,6 +78,13 @@ function safeCall(fn, fallback) {
   }
 }
 
+function ladderKeyOf(ship, groupIndex) {
+  const cls = safeCall(() => hullClassOf(ship, TYPES, groupIndex), null);
+  const typeRow = ship && TYPES[String(ship.typeId)];
+  const groupId = ship && isId(ship.groupId) ? ship.groupId : (typeRow || {}).groupId;
+  return { cls, key: ladderClassOf(cls, groupId) };
+}
+
 function revengeLineOf(nick, corpName) {
   const gang = typeof corpName === "string" && corpName.trim() !== "" ? corpName.trim() : GANG_FALLBACK;
   return nick ? `${nick} of ${gang} has found you. The gang wants its revenge.`
@@ -98,6 +108,8 @@ function createRevengeStep(deps) {
   const highsecOn = Boolean(H && H.enabled === true);
   const readyHighsec = new Set();
   let concordRefusedLogged = false;
+  const fameCaps = deps.fameHullCaps instanceof Map && deps.fameHullCaps.size > 0 ? deps.fameHullCaps : null;
+  let groupIndex = null;
   const getNpcHostility = typeof deps.getNpcHostility === "function" ? deps.getNpcHostility : () => null;
   const hostilityFlag = P.revengeNpcHostilityEnabled === true;
   let passHostility;
@@ -852,7 +864,7 @@ function createRevengeStep(deps) {
     }
     const live = marked.revenge;
     const levelData = levels[live.hunterLevel];
-    const boss = levelData ? BOSS_SPAWN[levelData.boss] || null : null;
+    let boss = levelData ? BOSS_SPAWN[levelData.boss] || null : null;
     const extra = nemesisSquad && Number.isSafeInteger(nemesisSquad.extraEscorts) && nemesisSquad.extraEscorts > 0
       ? nemesisSquad.extraEscorts : 0;
     let escorts = boss ? escortsOf({ level: live.hunterLevel, seed: live.seed, stayIndex: live.attempts,
@@ -861,6 +873,31 @@ function createRevengeStep(deps) {
       const adapted = safeCall(() => nemesisSquad.escortsFor(escorts), null);
       if (Array.isArray(adapted) && adapted.length === escorts.length
         && adapted.every((e) => e && typeof e.hullClass === "string")) escorts = adapted;
+    }
+    if (fameCaps && boss && isFameWantedId(live.wantedId) && !live.nemesisId) {
+      if (!groupIndex) groupIndex = buildGroupIndex(TYPES);
+      const active = ladderKeyOf(killer, groupIndex);
+      let key = active.key;
+      if (key !== null && key !== active.cls) bump("fameHullCapMapped");
+      if (key !== null) {
+        const stored = typeof hunt.readStoredShips === "function"
+          ? safeCall(() => hunt.readStoredShips(killer.entityId, live.characterId), null) : null;
+        if (stored && stored.ok === true && Array.isArray(stored.ships)) {
+          const keys = stored.ships.map((s) => ladderKeyOf({ typeId: s && s.typeId, groupId: s && s.groupId,
+            capsule: false }, groupIndex).key);
+          const widest = widestLadderClass(key, keys);
+          if (widest.raised) bump("fameHullCapSmbRaised");
+          key = widest.key;
+        } else {
+          bump("fameHullCapSmbFailed");
+        }
+      }
+      const cut = applyHullCap(boss, escorts, (key !== null && fameCaps.get(key)) || null);
+      if (cut.capped) {
+        boss = cut.boss;
+        escorts = cut.escorts;
+        bump("fameHullCapped");
+      }
     }
     const cargo = nemesisSquad && Array.isArray(nemesisSquad.cargo) && nemesisSquad.cargo.length > 0
       ? { cargo: nemesisSquad.cargo } : {};

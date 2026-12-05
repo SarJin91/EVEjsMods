@@ -1,7 +1,8 @@
 "use strict";
 
 const { unknownOverrideTypeIDs } = require("./catalog");
-const { planPass } = require("./plan");
+const { assignIssuers, issuerLimitOf, MAX_SKILL_LEVEL, requiredIssuerCount } = require("./issuers");
+const { planPass, targetOf } = require("./plan");
 const { tagOf } = require("./vendor");
 
 const FILETIME_UNIX_EPOCH_OFFSET = 116444736000000000n;
@@ -10,6 +11,11 @@ const FILETIME_TICKS_PER_HOUR = 3600n * 10000000n;
 
 function fileTimeOfMs(ms) {
   return BigInt(Math.trunc(ms)) * FILETIME_TICKS_PER_MS + FILETIME_UNIX_EPOCH_OFFSET;
+}
+
+function countOf(map, key) {
+  const value = map instanceof Map ? Number(map.get(key)) : 0;
+  return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
 function defaultSetTimer(fn, ms) {
@@ -29,7 +35,7 @@ function createShopRunner(options) {
 
   const state = {
     started: false, active: false, running: false, passes: 0, intervalMs: baseIntervalMs,
-    issuerName: null, ceoID: 0, stations: [],
+    issuerName: null, ceoID: 0, stations: [], issuers: [], capacity: 0, target: 0,
   };
   const stats = { passes: 0, created: 0, deleted: 0, granted: 0, failed: 0 };
 
@@ -64,16 +70,83 @@ function createShopRunner(options) {
       if (!stations.includes(stationID)) logError(`shop: officer hub ${stationID} skipped - not a shop hub`);
     }
     const validOfficerHubs = officerHubs.filter((stationID) => stations.includes(stationID)).length;
+    const target = cfg.delist ? 0 : targetOf({ stations, catalog, perType: cfg.contractsPerType });
+    const pool = preparePool(issuer, target);
+    if (!pool.ok) return pool;
+    if (!cfg.delist && pool.capacity === 0) {
+      return { ok: false, reason: `no issuer capacity (${pool.issuers.length} issuers${pool.detail ? `, ${pool.detail}` : ""})` };
+    }
+    vendor.setShopIssuers(cfg.issuerCorporationID, pool.issuers.map((entry) => entry.characterID));
     const authority = vendor.ensureAuthority();
     if (!authority.ok) return { ok: false, reason: `authority wrap - ${authority.reason}` };
     state.issuerName = issuer.name;
     state.ceoID = issuer.ceoID;
     state.stations = stations;
+    state.issuers = pool.issuers;
+    state.capacity = pool.capacity;
+    state.target = target;
     log(`shop ${cfg.delist ? "DELIST" : "active"} - issuer ${issuer.name} (${cfg.issuerCorporationID}), `
       + `${stations.length} hubs, ${catalog.length} blueprints, ${cfg.contractsPerType} per type`
       + (officerCount > 0 ? `, officer ${officerCount} blueprints at ${validOfficerHubs} hub(s), `
-        + `${cfg.officerContractsPerType} per type` : ""));
+        + `${cfg.officerContractsPerType} per type` : "")
+      + `, ${pool.issuers.length} issuers (capacity ${pool.capacity}, target ${target})`
+      + (pool.created > 0 ? `, created ${pool.created}` : "")
+      + (pool.orphans > 0 ? `, orphan ${pool.orphans}` : ""));
+    if (!cfg.delist && pool.capacity < target) {
+      logError(`shop: issuer capacity ${pool.capacity} < target ${target} - raise MAX_ISSUERS or ISSUER_CREATES_PER_START`);
+    }
     return { ok: true };
+  }
+
+  function preparePool(issuer, target) {
+    const corporationID = cfg.issuerCorporationID;
+    const listed = vendor.listShopIssuers(corporationID);
+    if (!listed.ok) return { ok: false, reason: `issuer pool - ${listed.reason}${listed.detail ? ` (${listed.detail})` : ""}` };
+    for (const characterID of listed.orphans) {
+      logError(`shop: issuer ${characterID} ignored - orphan (duplicate slot)`);
+    }
+    const members = listed.issuers.map((entry) => ({ slot: entry.slot, characterID: entry.characterID }));
+    const need = requiredIssuerCount(target, issuerLimitOf(MAX_SKILL_LEVEL), cfg.maxIssuers);
+    const taken = new Set(members.map((entry) => entry.slot));
+    const missing = [];
+    for (let slot = 0; slot < need; slot += 1) if (!taken.has(slot)) missing.push(slot);
+    const hub = issuer.stationID && vendor.validateStation(issuer.stationID).ok ? issuer.stationID : 0;
+    let created = 0;
+    let touched = false;
+    for (const slot of missing.slice(0, cfg.issuerCreatesPerStart)) {
+      const result = vendor.createShopIssuer({ corporationID, slot, stationID: hub, nowMs: now() });
+      if (result.step !== "reserve" && result.step !== "name") touched = true;
+      if (result.ok) {
+        members.push({ slot, characterID: result.characterID });
+        created += 1;
+        continue;
+      }
+      if (result.characterID) members.push({ slot, characterID: result.characterID });
+      logError(`shop: issuer slot ${slot} not created - ${result.step}: ${result.detail}`);
+      if (result.step !== "skills") break;
+    }
+    for (const member of members) {
+      const granted = vendor.grantIssuerSkills(member.characterID, MAX_SKILL_LEVEL);
+      if (!granted.ok) logError(`shop: issuer ${member.characterID} skills - ${granted.detail}`);
+      else if (granted.changed > 0) touched = true;
+    }
+    if (touched) {
+      const flushed = vendor.flushIssuers();
+      if (!flushed.ok) logError(`shop: issuer flush failed - ${flushed.detail}`);
+    }
+    const issuers = [];
+    let capacity = 0;
+    let detail = null;
+    for (const member of members.sort((left, right) => left.slot - right.slot)) {
+      const limit = vendor.issuerContractLimit(member.characterID);
+      if (!limit.ok) {
+        detail = detail || `limit ${limit.reason}`;
+        continue;
+      }
+      issuers.push({ ...member, limit: limit.limit });
+      capacity += limit.limit;
+    }
+    return { ok: true, issuers, capacity, created, orphans: listed.orphans.length, detail };
   }
 
   function start() {
@@ -94,7 +167,7 @@ function createShopRunner(options) {
     return { ok: true };
   }
 
-  async function execute(plan, catalogByType, report, firstErrors, typeByContract) {
+  async function execute(plan, catalogByType, report, firstErrors, typeByContract, counts, issuerByContract) {
     const noteError = (key, line) => {
       if (firstErrors.has(key)) return;
       firstErrors.add(key);
@@ -105,6 +178,8 @@ function createShopRunner(options) {
       const result = await vendor.deleteListing({ issuer: cfg.issuerCorporationID, ceoID: state.ceoID,
         contractID: action.contractID });
       if (result.ok) {
+        const issuerID = issuerByContract.get(action.contractID);
+        if (counts.has(issuerID)) counts.set(issuerID, Math.max(0, counts.get(issuerID) - 1));
         report.deleted += 1;
         const bucket = action.cause.startsWith("STALE_") ? "STALE" : action.cause;
         causes[bucket] += 1;
@@ -114,52 +189,74 @@ function createShopRunner(options) {
         noteError(`delete:${result.detail}`, `shop: delete failed for contract ${action.contractID}: ${result.detail}`);
       }
     }
-    for (const action of plan.creates) {
-      const entry = catalogByType.get(action.typeID);
-      const runs = entry ? entry.runs : null;
-      const where = `${action.stationID}/${action.typeID}`;
-      const common = { issuer: cfg.issuerCorporationID, stationID: action.stationID, typeID: action.typeID, runs };
-      const stock = vendor.takeStock(common);
-      if (!stock.ok) {
-        report.failed += 1;
-        noteError(`stock:${stock.detail}`, `shop: create failed at ${where}: ${stock.detail}`);
-        continue;
-      }
-      report.stockStale += stock.stale;
-      let itemID = stock.itemID;
-      if (itemID === null) {
-        const granted = vendor.grantBlueprint(common);
-        if (!granted.ok) {
-          report.failed += 1;
-          noteError(`grant:${granted.detail}`, `shop: create failed at ${where}: ${granted.detail}`);
-          continue;
+    const limitOf = new Map(state.issuers.map((issuer) => [issuer.characterID, issuer.limit]));
+    let remaining = plan.creates;
+    while (remaining.length > 0) {
+      const round = remaining;
+      const { assigned, noCapacity } = assignIssuers(round, state.issuers, counts);
+      remaining = [];
+      for (let index = 0; index < assigned.length; index += 1) {
+        const { action, characterID } = assigned[index];
+        const outcome = await createOne(action, characterID, catalogByType, report, noteError);
+        if (outcome === "created") {
+          counts.set(characterID, (counts.get(characterID) || 0) + 1);
+        } else if (outcome === "limit") {
+          counts.set(characterID, limitOf.get(characterID));
+          remaining = round.slice(index);
+          break;
         }
-        report.granted += 1;
-        itemID = granted.itemID;
       }
-      const created = await vendor.createListing({
-        issuer: cfg.issuerCorporationID,
-        ceoID: state.ceoID,
-        accountKey: cfg.issuerAccountKey,
-        stationID: action.stationID,
-        itemID,
-        price: action.price,
-        minutesExpire: cfg.contractDays * 1440,
-        title: action.title,
-        description: `Blueprint sold by ${state.issuerName}. ${tagOf(entry ? entry.kindTag : "o")}`,
-      });
-      if (created.ok) {
-        report.created += 1;
-      } else {
-        report.failed += 1;
-        noteError(`create:${created.detail}`, `shop: create failed at ${where}: ${created.detail}`);
-      }
+      if (remaining.length === 0) report.noCapacity += noCapacity;
     }
     return causes;
   }
 
+  async function createOne(action, characterID, catalogByType, report, noteError) {
+    const entry = catalogByType.get(action.typeID);
+    const runs = entry ? entry.runs : null;
+    const where = `${action.stationID}/${action.typeID}`;
+    const common = { issuer: cfg.issuerCorporationID, stationID: action.stationID, typeID: action.typeID, runs };
+    const stock = vendor.takeStock(common);
+    if (!stock.ok) {
+      report.failed += 1;
+      noteError(`stock:${stock.detail}`, `shop: create failed at ${where}: ${stock.detail}`);
+      return "failed";
+    }
+    report.stockStale += stock.stale;
+    let itemID = stock.itemID;
+    if (itemID === null) {
+      const granted = vendor.grantBlueprint(common);
+      if (!granted.ok) {
+        report.failed += 1;
+        noteError(`grant:${granted.detail}`, `shop: create failed at ${where}: ${granted.detail}`);
+        return "failed";
+      }
+      report.granted += 1;
+      itemID = granted.itemID;
+    }
+    const created = await vendor.createListing({
+      issuer: cfg.issuerCorporationID,
+      issuerCharacterID: characterID,
+      accountKey: cfg.issuerAccountKey,
+      stationID: action.stationID,
+      itemID,
+      price: action.price,
+      minutesExpire: cfg.contractDays * 1440,
+      title: action.title,
+      description: `Blueprint sold by ${state.issuerName}. ${tagOf(entry ? entry.kindTag : "o")}`,
+    });
+    if (created.ok) {
+      report.created += 1;
+      return "created";
+    }
+    report.failed += 1;
+    noteError(`create:${created.detail}`, `shop: create failed at ${where}: ${created.detail}`);
+    return created.limitReached === true ? "limit" : "failed";
+  }
+
   async function runPass() {
-    const report = { ok: false, created: 0, deleted: 0, granted: 0, failed: 0, live: 0, target: 0, ms: 0, stockStale: 0 };
+    const report = { ok: false, created: 0, deleted: 0, granted: 0, failed: 0, live: 0, target: 0, ms: 0, stockStale: 0,
+      noCapacity: 0 };
     if (!state.active || state.running) return { ...report, reason: state.running ? "RUNNING" : "INACTIVE" };
     state.running = true;
     const startedAt = now();
@@ -189,7 +286,11 @@ function createShopRunner(options) {
         report.target = cfg.delist ? 0 : plan.stats.target;
         busy = plan.stats.skippedBusy;
         const typeByContract = new Map((ours.ours || []).map((contract) => [contract.contractID, contract.typeID]));
-        causes = await execute(plan, new Map(catalog.map((entry) => [entry.typeID, entry])), report, new Set(), typeByContract);
+        const issuerByContract = new Map((ours.ours || []).map((contract) => [contract.contractID, contract.issuerID]));
+        const counts = new Map(state.issuers.map((issuer) => [issuer.characterID,
+          countOf(ours.openByIssuer, issuer.characterID) + countOf(ours.pendingByIssuer, issuer.characterID)]));
+        causes = await execute(plan, new Map(catalog.map((entry) => [entry.typeID, entry])), report, new Set(), typeByContract,
+          counts, issuerByContract);
         report.live = Math.max(0, plan.stats.live + report.created - causes.EXCESS - (causes.DELIST - causes.delistUnknown));
         report.ok = report.failed === 0;
       }
@@ -214,7 +315,8 @@ function createShopRunner(options) {
       log(`shop pass: created ${report.created}, deleted ${report.deleted} (expiring ${causes.EXPIRING}, `
         + `stale ${causes.STALE}, excess ${causes.EXCESS}${cfg.delist ? `, delist ${causes.DELIST}` : ""}), `
         + `granted ${report.granted}, failed ${report.failed}, live ${report.live}/${report.target}, `
-        + `stock-stale ${report.stockStale}, busy ${busy}, ${report.ms} ms`);
+        + `stock-stale ${report.stockStale}, busy ${busy}`
+        + `${report.noCapacity > 0 ? `, no-capacity ${report.noCapacity}` : ""}, ${report.ms} ms`);
     }
     return report;
   }

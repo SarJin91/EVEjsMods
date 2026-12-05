@@ -1,5 +1,7 @@
 "use strict";
 
+const { ALLIANCE_SLOT_IDS } = require("../../util/allianceSlots");
+
 const HOSTILITY_V2 = Object.freeze({
   version: 2,
   defaultHostile: true,
@@ -60,9 +62,19 @@ const HOSTILITY_V5 = Object.freeze({
   friendlyPairs: Object.freeze([...HOSTILITY_V4.friendlyPairs, Object.freeze([500016, 500018])]),
 });
 
+const SLOT_FRIENDS = Object.freeze([500001, 500002, 500003, 500004, 500006, 500016, 500027]);
+
+const HOSTILITY_V6 = Object.freeze({
+  version: 6,
+  defaultHostile: true,
+  friendlyBlocs: HOSTILITY_V5.friendlyBlocs,
+  friendlyPairs: Object.freeze([...HOSTILITY_V5.friendlyPairs,
+    ...ALLIANCE_SLOT_IDS.flatMap((slot) => SLOT_FRIENDS.map((other) => Object.freeze([slot, other])))]),
+});
+
 const pairKey = (a, b) => (a < b ? `${a}:${b}` : `${b}:${a}`);
 
-function createHostility(table = HOSTILITY_V5) {
+function createHostility(table = HOSTILITY_V6) {
   const friendly = new Set(table.friendlyPairs.map(([a, b]) => pairKey(a, b)));
   for (const bloc of table.friendlyBlocs || []) {
     for (let i = 0; i < bloc.length; i += 1) {
@@ -77,4 +89,4 @@ function createHostility(table = HOSTILITY_V5) {
   };
 }
 
-module.exports = { HOSTILITY_V2, HOSTILITY_V3, HOSTILITY_V4, HOSTILITY_V5, createHostility, pairKey };
+module.exports = { HOSTILITY_V2, HOSTILITY_V3, HOSTILITY_V4, HOSTILITY_V5, HOSTILITY_V6, createHostility, pairKey };

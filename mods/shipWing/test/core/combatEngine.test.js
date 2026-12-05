@@ -1299,6 +1299,46 @@ module.exports = ({ test }) => {
       Math.min(5000, config().combatOrbitMaxMeters)]);
     assert.deepStrictEqual([today.timeouts, today.fired, today.view.sub, today.view.targetId], [1, 0, "ASSIST", null]);
   });
+
+  test("CE-WP1 warp resume over the real engine: an ATTACK whose target stayed on the old grid resumes as ASSIST "
+    + "without a host target and fires once the host locks; the auto flag survives the pause (ATTACK and ASSIST) "
+    + "and is not counted as armed again", () => {
+    const land = (w, twin, rec) => {
+      w.scene.entities.delete(RAT);
+      w.add(rat(RAT2, { distToHost: 3000 }));
+      return w.tasks.resume(rec, null, { twin, scene: w.scene });
+    };
+    const plain = fakeWorld();
+    const pt = twinEntity(4200000000000090);
+    plain.add(rat());
+    const p = deploy(plain, 561, pt, { order: { targetId: RAT } });
+    assert.strictEqual(plain.tasks.view(561).sub, "ATTACK");
+    assert.strictEqual(plain.tasks.pause(561, "WARP", { record: p.rec, scene: plain.scene }).paused, true);
+    assert.deepStrictEqual(land(plain, pt, p.rec), { ok: true, verb: "attack" });
+    assert.deepStrictEqual(plain.tasks.view(561), { task: "ATTACK", targetId: null, holdM3: 0, sub: "ASSIST",
+      wait: null });
+    assert.strictEqual(plain.tasks.context(561).combat.auto, false);
+    plain.host.activeModuleEffects.set(1, { weaponFamily: "hybridTurret", targetID: RAT2 });
+    step(plain, p.rec, pt, 1000);
+    assert.deepStrictEqual(plain.fired.map((f) => f[2]), [RAT2]);
+    assert.strictEqual(plain.tasks.stats().counters["wingWarp.resume.ok"], 1);
+
+    for (const order of [{ targetId: RAT, source: "window" }, { source: "chat" }]) {
+      const w = withAuto(fakeWorld());
+      const twin = twinEntity(4200000000000091);
+      w.add(rat(RAT, { distToHost: 5000 }));
+      const d = deploy(w, 562, twin, { order });
+      const name = JSON.stringify(order);
+      assert.strictEqual(w.tasks.context(562).combat.auto, true, name);
+      w.tasks.pause(562, "WARP", { record: d.rec, scene: w.scene });
+      assert.strictEqual(w.tasks.context(562).combat.auto, false, `${name}: paused`);
+      assert.deepStrictEqual(land(w, twin, d.rec), { ok: true, verb: "attack" }, name);
+      assert.deepStrictEqual([w.tasks.context(562).combat.auto, w.tasks.view(562).sub,
+        counters(w)["combat.auto.armed"]], [true, "ASSIST", 1], name);
+      step(w, d.rec, twin, 1000);
+      assert.deepStrictEqual([w.fired.map((f) => f[2]), counters(w)["combat.assist.auto"]], [[RAT2], 1], name);
+    }
+  });
 };
 
 module.exports.fixtures = { fakeWorld, twinEntity, record, rat, turrets, DURATION, HOST, OWNER };

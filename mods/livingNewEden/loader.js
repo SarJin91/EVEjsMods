@@ -4,7 +4,7 @@ const Module = require("node:module");
 const workerThreads = require("node:worker_threads");
 const defaultLogger = require("./lib/log");
 
-const MOD_VERSION = "0.3.0";
+const MOD_VERSION = "0.4.0";
 const MOD_DIR = __dirname;
 
 const INSTALL_FLAG = "__livingNewEdenLoaderInstalled";
@@ -223,6 +223,12 @@ function onBooted(ctx, world) {
     ctx.logger.logError("miningEncounters: install failed - mining without waves", err);
   }
   try {
+    installRealFitPilots(ctx);
+  } catch (err) {
+    ctx.state.realFitPilots = "refused";
+    ctx.logger.logError("realFits: post-start install failed - NPC without real fit skills", err);
+  }
+  try {
     ctx.startServices(world, ctx);
   } catch (err) {
     ctx.logger.logError("service start failed - mod not running", err);
@@ -239,6 +245,7 @@ function onBooted(ctx, world) {
   }
   publishCapitalLive(ctx);
   publishBuildInputs(ctx);
+  if (ctx.state.realFitsRuntime) ctx.state.realFitsRuntime.publish();
 }
 
 function projectionEnabled(ctx) {
@@ -270,6 +277,11 @@ function bountyLiveEnabled(c) {
     && Boolean(c.bountyHunters) && c.bountyHunters.enabled === true && c.bountyHunters.liveEnabled === true;
 }
 
+function bountyLeadEnabled(c) {
+  return Boolean(c) && c.enabled === true && Boolean(c.modules && c.modules.world) && c.modules.world.enabled === true
+    && Boolean(c.bountyHunters) && c.bountyHunters.enabled === true && c.bountyHunters.leadEnabled === true;
+}
+
 function situationKillsEnabled(c) {
   return Boolean(c) && c.enabled === true && Boolean(c.modules && c.modules.world) && c.modules.world.enabled === true
     && Boolean(c.situations) && c.situations.enabled === true;
@@ -283,6 +295,11 @@ function seasonKillsEnabled(c) {
 function corpMemoryEnabled(c) {
   return Boolean(c) && c.enabled === true && Boolean(c.modules && c.modules.world) && c.modules.world.enabled === true
     && Boolean(c.corpMemory) && c.corpMemory.enabled === true;
+}
+
+function siteReinforcementsEnabled(c) {
+  return Boolean(c) && c.enabled === true && Boolean(c.modules && c.modules.world) && c.modules.world.enabled === true
+    && Boolean(c.siteReinforcements) && c.siteReinforcements.enabled === true;
 }
 
 function liveLossImportEnabled(ctx) {
@@ -389,6 +406,12 @@ function miningFleetEscortHullsEnabled(ctx) {
   return miningFleetHullsEnabled(ctx) && cfg.config.highsecLife.traffic.miningFleet.escortEnabled === true;
 }
 
+function gankerHullsEnabled(ctx) {
+  const cfg = getConfig(ctx);
+  const g = civilianHullsEnabled(ctx) ? cfg.config.highsecLife.gank : null;
+  return Boolean(g) && g.enabled === true && g.v2Enabled === true && g.liveEnabled === true;
+}
+
 function miningFleetBandHullsEnabled(ctx) {
   const cfg = getConfig(ctx);
   return miningFleetHullsEnabled(ctx) && cfg.config.highsecLife.traffic.miningFleet.bandHullsEnabled === true;
@@ -403,6 +426,95 @@ function noteFactionProfiles(ctx, outcome, detail) {
     const err = detail.error;
     if (err !== undefined) ctx.logger.debug(`factionLiveProfiles build failure: ${(err && err.stack) || err}`);
   }
+}
+
+function realFitProfilesEnabled(ctx) {
+  const cfg = getConfig(ctx);
+  const c = cfg.ok ? cfg.config : null;
+  const r = Boolean(c) && c.enabled === true ? c.realFits : null;
+  return Boolean(r) && r.enabled === true && Boolean(r.profiles) && r.profiles.enabled === true;
+}
+
+function realFitsOf(ctx) {
+  if (!ctx.state.realFitsRuntime) {
+    const cfg = getConfig(ctx);
+    ctx.state.realFitsRuntime = require("./lib/realFits/runtime").createRealFits({
+      config: cfg.ok && cfg.config.enabled === true ? cfg.config.realFits : null,
+      logger: ctx.logger,
+      getTelemetry: () => ctx.telemetry || null,
+    });
+  }
+  return ctx.state.realFitsRuntime;
+}
+
+function nativeFitsEnabled(ctx, sites = false) {
+  const cfg = getConfig(ctx);
+  const c = cfg.ok ? cfg.config : null;
+  const native = realFitProfilesEnabled(ctx) ? c.realFits.native : null;
+  return Boolean(native) && native.enabled === true && (!sites || native.sites === true);
+}
+
+function nativeFitPilotsOf(ctx) {
+  const rf = ctx.state.realFitsRuntime;
+  if (!rf || typeof rf.nativePilots !== "function" || !ctx.persistence) return null;
+  return rf.nativePilots({ worldSeed: ctx.persistence.worldSeed,
+    corporationForRole: (factionId, role) => {
+      const vc = ctx.virtualCorps;
+      return vc && typeof vc.corporationForRole === "function" ? vc.corporationForRole(factionId, role) : null;
+    } });
+}
+
+function realFitLootEnabled(ctx) {
+  const cfg = getConfig(ctx);
+  const c = cfg.ok ? cfg.config : null;
+  const r = Boolean(c) && c.enabled === true ? c.realFits : null;
+  return Boolean(r) && r.enabled === true && Boolean(r.loot) && r.loot.enabled === true;
+}
+
+function installRealFitLoot(ctx, npcLootExports) {
+  if (!realFitLootEnabled(ctx)) {
+    ctx.state.realFitLoot = "disabled";
+    ctx.logger.debug("realFitLoot: not wrapped - disabled by config");
+    return;
+  }
+  const rf = realFitsOf(ctx);
+  const setup = rf.lootSetup();
+  if (!setup.ok) {
+    ctx.state.realFitLoot = "refused";
+    ctx.logger.log(`realFitLoot wrap refused - ${setup.reason}`);
+    return;
+  }
+  const { createRng, randomSeed } = require("./lib/util/rng");
+  const rng = createRng(randomSeed());
+  const r = require("./lib/adapter/fitLoot").install(npcLootExports, {
+    fitOf: setup.fitOf, roll: setup.roll, params: setup.params, metaOf: setup.metaOf,
+    resolveItem: (typeId) => {
+      const adapter = ctx.adapter;
+      return adapter && typeof adapter.resolveLootItemType === "function" ? adapter.resolveLootItemType(typeId) : null;
+    },
+    random: rng.nextFloat,
+    onOutcome: (outcome) => rf.noteLoot(outcome),
+  });
+  if (!r.ok) {
+    ctx.state.realFitLoot = "refused";
+    ctx.logger.log(`realFitLoot wrap refused - ${r.reason}`);
+    return;
+  }
+  ctx.state.realFitLoot = r.alreadyInstalled ? "already_installed" : "wrapped";
+}
+
+function installRealFitPilots(ctx) {
+  if (!realFitProfilesEnabled(ctx)) {
+    ctx.state.realFitPilots = "disabled";
+    return;
+  }
+  const adapter = ctx.adapter;
+  const seam = adapter && typeof adapter.getFitPilotSeam === "function" ? adapter.getFitPilotSeam()
+    : { ok: false, reason: "ADAPTER_UNAVAILABLE" };
+  const rf = realFitsOf(ctx);
+  const r = rf.startPilots(seam);
+  ctx.state.realFitPilots = r.ok ? r.skills : "refused";
+  rf.publish();
 }
 
 function sentriesEnabled(ctx) {
@@ -1163,6 +1275,14 @@ function sitePolicyHubScopeOf(ctx) {
   return ctx.state.sitePolicyHubScopeObject;
 }
 
+function storeReadOf(ctx) {
+  const adapter = ctx.adapter;
+  if (!adapter || typeof adapter.requireGame !== "function") return null;
+  const loaded = adapter.requireGame("gameStore/index");
+  return loaded && loaded.ok === true && typeof loaded.exports.read === "function"
+    ? (table, pth) => loaded.exports.read(table, pth) : null;
+}
+
 function noteSitePolicyHubs(ctx, outcome, names) {
   if (!names.includes(outcome)) return;
   const hooks = ctx.telemetry && ctx.telemetry.hooks;
@@ -1325,8 +1445,22 @@ function noteSiteNavy(ctx, outcome, reason) {
   }
 }
 
+function siteFitStepOf(ctx, tools, spawnTools) {
+  if (!nativeFitsEnabled(ctx, true)) return null;
+  const step = require("./lib/adapter/nativeFits").createSiteFitStep({
+    getPilots: () => nativeFitPilotsOf(ctx),
+    buildNpcDefinition: spawnTools.buildNpcDefinition,
+    resolveNpcBounty: spawnTools.resolveNpcBounty,
+    resolveFactionId: spawnTools.resolveFactionId,
+    resolveSecurityProfile: tools.resolveSecurityProfile,
+    maxTrackedWaves: getConfig(ctx).config.world.siteNavy.maxTrackedSites,
+  });
+  if (!step.ok) ctx.logger.log(`realFits: anomaly waves not fitted - ${step.reason}`);
+  return step.ok ? step.fitSite : null;
+}
+
 function installSiteNavy(ctx) {
-  if (!siteNavyEnabled(ctx)) {
+  if (!siteNavyEnabled(ctx) && !nativeFitsEnabled(ctx, true)) {
     ctx.state.siteNavy = "disabled";
     return;
   }
@@ -1345,6 +1479,11 @@ function installSiteNavy(ctx) {
   const c = getConfig(ctx).config;
   const beltNavy = c.world.beltNavy || {};
   const navyProfiles = selectNavyProfiles(c.world.empireNavyFactions);
+  const fitSite = siteFitStepOf(ctx, tools, spawnTools);
+  if (fitSite === null && !siteNavyEnabled(ctx)) {
+    ctx.state.siteNavy = "disabled";
+    return;
+  }
   const navyTypeIds = new Set();
   for (const byHull of Object.values(navyProfiles)) {
     for (const profileId of Object.values(byHull)) {
@@ -1373,6 +1512,7 @@ function installSiteNavy(ctx) {
     maxTrackedSites: c.world.siteNavy.maxTrackedSites,
     nowMs: () => (ctx.clock ? ctx.clock.now() : 0),
     onOutcome: (outcome, reason) => noteSiteNavy(ctx, outcome, reason),
+    fitSite,
   }));
   if (!installed.ok) {
     ctx.state.siteNavy = "refused";
@@ -1380,7 +1520,10 @@ function installSiteNavy(ctx) {
     return;
   }
   ctx.state.siteNavy = installed.noop ? "already_installed" : "wrapped";
-  ctx.logger.log(`siteNavy: ${ctx.state.siteNavy} - empire navy in combat anomalies of empire nullsec`);
+  if (siteNavyEnabled(ctx)) {
+    ctx.logger.log(`siteNavy: ${ctx.state.siteNavy} - empire navy in combat anomalies of empire nullsec`);
+  }
+  if (fitSite) ctx.logger.log(`realFits: anomaly waves ${ctx.state.siteNavy} - part of the EveJS site rats fly real fits`);
 }
 
 function miningEncountersEnabled(ctx) {
@@ -1564,6 +1707,67 @@ function installBookmarkSiteWarpHook(ctx, serviceClass) {
     + `coordinate bookmark materializes the universe site within ${bookmarkSiteWarpRangeMeters(ctx)} m`);
 }
 
+function dscanNamesFlag(ctx) {
+  const cfg = getConfig(ctx);
+  const c = cfg.ok ? cfg.config : null;
+  return Boolean(c) && c.enabled === true && Boolean(c.dscanNames) && c.dscanNames.enabled === true;
+}
+
+function dscanNamesInt(ctx, key, fallback) {
+  const cfg = getConfig(ctx);
+  const v = cfg.ok && cfg.config.dscanNames ? cfg.config.dscanNames[key] : null;
+  return Number.isSafeInteger(v) && v > 0 ? v : fallback;
+}
+
+function createDscanNamesForLoader(ctx) {
+  const { createDscanNames } = require("./lib/adapter/dscanNames");
+  const { createLogLimiter } = require("./lib/adapter/capsuleSweep");
+  const logLine = createLogLimiter((text) => ctx.logger.log(text), () => dscanNamesInt(ctx, "logIntervalMs", 60000),
+    () => Date.now());
+  return createDscanNames({
+    isEnabled: () => dscanNamesFlag(ctx),
+    toolsOf: () => {
+      const adapter = ctx.adapter;
+      const r = adapter && typeof adapter.getDscanNamesTools === "function" ? adapter.getDscanNamesTools() : null;
+      return r || { ok: false, reason: "DSCAN_NAMES_UNAVAILABLE" };
+    },
+    ttlMsOf: () => dscanNamesInt(ctx, "cacheTtlMs", 15000),
+    maxNamesOf: () => dscanNamesInt(ctx, "maxNamesPerScan", 512),
+    now: () => Date.now(),
+    count: (name, n = 1) => {
+      const hooks = ctx.telemetry && ctx.telemetry.hooks;
+      if (hooks && typeof hooks.onCount === "function") hooks.onCount(`dscanNames.${name}`, n);
+    },
+    logLine,
+  });
+}
+
+function installDscanNamesHook(ctx, serviceClass, which, dscanNamesOf) {
+  const { METHODS, installDscanNames } = require("./lib/adapter/dscanNames");
+  const method = METHODS[which];
+  const stateKey = which === "scan" ? "dscanNamesScan" : "dscanNamesLocations";
+  if (!dscanNamesFlag(ctx)) {
+    ctx.state[stateKey] = "disabled";
+    ctx.logger.log(`dscanNames: disabled - ${method} as the vendor`);
+    return;
+  }
+  const installed = installDscanNames(serviceClass, method,
+    (original) => dscanNamesOf()[which === "scan" ? "wrapScan" : "wrapLocations"](original));
+  if (!installed.ok) {
+    ctx.state[stateKey] = "refused";
+    ctx.logger.log(`dscanNames: refused - ${installed.reason} - ${method} as the vendor`);
+    return;
+  }
+  ctx.state[stateKey] = "wrapped";
+  ctx.logger.log(`dscanNames: ${method} ${installed.alreadyInstalled ? "already wrapped" : "wrapped"} - names of `
+    + `LNE traffic ships from the last d-scan, cache ${dscanNamesInt(ctx, "cacheTtlMs", 15000)} ms`);
+}
+
+function classWithOwnMethod(exports, method) {
+  return typeof exports === "function" && Boolean(exports.prototype)
+    && Object.prototype.hasOwnProperty.call(exports.prototype, method) && typeof exports.prototype[method] === "function";
+}
+
 function onBootModule(ctx, exportsObject, request, parent) {
   try {
     ctx.state.bootstrapFile = ctx.moduleApi._resolveFilename(request, parent);
@@ -1582,6 +1786,8 @@ function onBootModule(ctx, exportsObject, request, parent) {
 }
 
 function buildHooks(ctx) {
+  let dscanNames = null;
+  const dscanNamesOf = () => dscanNames || (dscanNames = createDscanNamesForLoader(ctx));
   return [
     {
       name: "stallDiagTimers",
@@ -1679,8 +1885,7 @@ function buildHooks(ctx) {
       name: "sitePolicyHubUpgrades",
       match(request, exports) {
         return request.includes("sovModernState")
-          && exportHas(exports, "getHubUpgrades", "function")
-          && exportHas(exports, "getHubUpgradesPendingPersistence", "function");
+          && exportHas(exports, "getHubUpgrades", "function");
       },
       run(exports) {
         if (!sitePolicyHubFastPathEnabled(ctx)) {
@@ -1688,9 +1893,12 @@ function buildHooks(ctx) {
           ctx.logger.debug("sitePolicyHubUpgrades: not wrapped - disabled by config");
           return;
         }
-        const { wrapHubUpgrades, COUNTER_NAMES } = require("./lib/adapter/sitePolicyHubs");
+        const { wrapHubUpgrades, readHubUpgradesFromTable, COUNTER_NAMES } = require("./lib/adapter/sitePolicyHubs");
+        const readPending = typeof exports.getHubUpgradesPendingPersistence === "function"
+          ? (hubID) => exports.getHubUpgradesPendingPersistence(hubID)
+          : (hubID) => readHubUpgradesFromTable(storeReadOf(ctx), hubID);
         const wrap = wrapHubUpgrades(exports.getHubUpgrades,
-          (hubID) => exports.getHubUpgradesPendingPersistence(hubID),
+          readPending,
           sitePolicyHubScopeOf(ctx),
           (outcome) => noteSitePolicyHubs(ctx, outcome, COUNTER_NAMES));
         if (!wrap.ok) {
@@ -1852,6 +2060,25 @@ function buildHooks(ctx) {
       },
     },
     {
+      name: "dscanNamesScan",
+      match(request, exports) {
+        return /(^|[\\/])scanMgrService(\.js)?$/.test(request) && classWithOwnMethod(exports, "Handle_ConeScan");
+      },
+      run(exports) {
+        installDscanNamesHook(ctx, exports, "scan", dscanNamesOf);
+      },
+    },
+    {
+      name: "dscanNamesLocations",
+      match(request, exports) {
+        return /(^|[\\/])configService(\.js)?$/.test(request)
+          && classWithOwnMethod(exports, "Handle_GetMultiLocationsEx");
+      },
+      run(exports) {
+        installDscanNamesHook(ctx, exports, "locations", dscanNamesOf);
+      },
+    },
+    {
       name: "empireBeltNavy",
       match(request, exports) {
         return request.includes("beltRatRuntime")
@@ -1897,6 +2124,34 @@ function buildHooks(ctx) {
       },
     },
     {
+      name: "nativeBeltFits",
+      match(request, exports) {
+        return request.includes("beltRatRuntime")
+          && exportHas(exports, "maybeSpawnForSessionArrival", "function")
+          && exportHas(exports, "resolveSecurityProfile", "function");
+      },
+      run(exports) {
+        if (!nativeFitsEnabled(ctx)) {
+          ctx.state.nativeBeltFits = "disabled";
+          return;
+        }
+        const wrap = require("./lib/adapter/nativeFits").wrapBeltSpawnForFits(exports.maybeSpawnForSessionArrival, {
+          getPilots: () => nativeFitPilotsOf(ctx),
+          getNpcSpawnTools: () => (ctx.adapter && typeof ctx.adapter.getNpcSpawnTools === "function"
+            ? ctx.adapter.getNpcSpawnTools() : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
+          resolveSecurityProfile: (systemId) => exports.resolveSecurityProfile(systemId),
+        });
+        if (!wrap.ok) {
+          ctx.state.nativeBeltFits = "refused";
+          ctx.logger.log(`realFits: belt rats not wrapped - ${wrap.reason}`);
+          return;
+        }
+        exports.maybeSpawnForSessionArrival = wrap.wrapped;
+        ctx.state.nativeBeltFits = "wrapped";
+        ctx.logger.log("realFits: belt rats wrapped - part of the EveJS belt rats fly real fits");
+      },
+    },
+    {
       name: "npcKillLiberation",
       match(request, exports) {
         return request.includes("factionKillStandingRuntime")
@@ -1911,7 +2166,7 @@ function buildHooks(ctx) {
           && Boolean(c.liberation) && c.liberation.enabled === true;
         if (!liberationOn && !standingsEnabled(c) && !playerActivityEnabled(c) && !frontJobsEnabled(c)
           && !shipAiKillsEnabled(c) && !bountyLiveEnabled(c) && !situationKillsEnabled(c) && !seasonKillsEnabled(c)
-          && !corpMemoryEnabled(c)) {
+          && !corpMemoryEnabled(c) && !siteReinforcementsEnabled(c)) {
           return;
         }
         const { wrapNpcKillStandingLoss, setNavyKillsLiberate, setKillWrapMounted } =
@@ -1936,7 +2191,9 @@ function buildHooks(ctx) {
       run(exports) {
         const cfg = getConfig(ctx);
         const c = cfg.ok ? cfg.config : null;
-        if (!frontJobsEnabled(c) || c.frontJobs.scanEnabled !== true) {
+        const frontScan = Boolean(frontJobsEnabled(c) && c.frontJobs.scanEnabled === true);
+        const bountyLead = bountyLeadEnabled(c);
+        if (!frontScan && !bountyLead) {
           ctx.state.frontJobsScan = "disabled";
           return;
         }
@@ -2068,7 +2325,8 @@ function buildHooks(ctx) {
             bountyFreighters: freighters,
             ...(civilians ? { civilianRows: true, civilianData: require("./lib/adapter/data/civilianLiveProfiles")
               .civilianDataOf({ pilotHulls: pilotHullsEnabled(ctx), fleetHulls: miningFleetHullsEnabled(ctx),
-                escortHulls: miningFleetEscortHullsEnabled(ctx), bandFleetHulls: miningFleetBandHullsEnabled(ctx) }) }
+                escortHulls: miningFleetEscortHullsEnabled(ctx), bandFleetHulls: miningFleetBandHullsEnabled(ctx),
+                gankerHulls: gankerHullsEnabled(ctx) }) }
               : {}) }),
           onOutcome: (outcome, detail) => noteFactionProfiles(ctx, outcome, detail),
         });
@@ -2079,6 +2337,42 @@ function buildHooks(ctx) {
         }
         const partial = freighters && civilians ? "bounty_civilian" : freighters ? "bounty_only" : "civilian_only";
         ctx.state.factionProfiles = !factions ? partial : r.alreadyInstalled ? "already_installed" : "wrapped";
+      },
+    },
+    {
+      name: "realFitProfiles",
+      match(request, exports) {
+        return request.includes("capitalNpcCatalog") && exportHas(exports, "getCapitalNpcGeneratedRows", "function");
+      },
+      run(exports) {
+        if (!realFitProfilesEnabled(ctx)) {
+          ctx.state.realFitProfiles = "disabled";
+          ctx.logger.debug("realFitProfiles: not wrapped - disabled by config");
+          return;
+        }
+        const r = require("./lib/adapter/fitProfiles").install(exports, {
+          build: () => realFitsOf(ctx).build(),
+          onOutcome: (outcome, detail) => {
+            const rf = realFitsOf(ctx);
+            rf.noteBuild(outcome, detail);
+            rf.publish();
+          },
+        });
+        if (!r.ok) {
+          ctx.state.realFitProfiles = "refused";
+          ctx.logger.log(`realFitProfiles wrap refused - ${r.reason}`);
+          return;
+        }
+        ctx.state.realFitProfiles = r.alreadyInstalled ? "already_installed" : "wrapped";
+      },
+    },
+    {
+      name: "realFitLoot",
+      match(request, exports) {
+        return request.includes("npcLoot") && exportHas(exports, "rollNpcLootEntries", "function");
+      },
+      run(exports) {
+        installRealFitLoot(ctx, exports);
       },
     },
     {
@@ -2224,8 +2518,10 @@ function buildHooks(ctx) {
         const cfg = getConfig(ctx);
         const c = cfg.ok ? cfg.config : null;
         const f = c && c.fame;
-        if (!c || c.enabled !== true || !f || f.enabled !== true
-          || (f.marketTaxEnabled !== true && f.marketBrokerEnabled !== true)
+        const fameOn = !!f && f.enabled === true && (f.marketTaxEnabled === true || f.marketBrokerEnabled === true);
+        const cm = c && c.corpMemory;
+        const corpMemoryMarketOn = !!cm && cm.enabled === true && !!cm.market && cm.market.enabled === true;
+        if (!c || c.enabled !== true || (!fameOn && !corpMemoryMarketOn)
           || (c.modules && c.modules.world && c.modules.world.enabled === false)) {
           ctx.state.fameMarket = "disabled";
           ctx.logger.debug("fameMarket: not wrapped - disabled by config");
@@ -2400,6 +2696,7 @@ function install(deps = {}) {
       playerSovDeployGate: null,
       capsuleSweep: null,
       bookmarkSiteWarp: null,
+      dscanNamesScan: null, dscanNamesLocations: null,
       starmapKills: null,
       essRepositoryFast: null, essRepositoryFastCore: null, essSettlementJobs: null,
       stallDiagTimers: null, stallDiagScheduler: null, stallDiagKillmail: null,

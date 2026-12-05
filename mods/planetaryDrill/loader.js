@@ -5,7 +5,7 @@ const Module = require("node:module");
 const path = require("node:path");
 const { isMainThread } = require("node:worker_threads");
 
-const MOD_VERSION = "1.1.1";
+const MOD_VERSION = "1.2.0";
 const MOD_DIR = __dirname;
 const RUNTIME_ROOT = path.resolve(MOD_DIR, "../..");
 const LOG_PREFIX = "[planetaryDrill]";
@@ -60,6 +60,7 @@ function createRuntime({
   now = Date.now,
   logFn: rawLogFn = log,
   logErrorFn: rawLogErrorFn = logError,
+  texts = null,
 } = {}) {
   const { guardLog } = require("./lib/launch");
   const logFn = guardLog(rawLogFn);
@@ -184,6 +185,7 @@ function createRuntime({
       stats: launchStats,
       held,
       isInert: () => state.launchInert || !accessor.launchReady(),
+      texts,
     });
     Object.defineProperty(wrapped, WRAPPED, { value: true });
     exports.launchOrbitalsFromShip = wrapped;
@@ -322,6 +324,38 @@ function installModuleHook(runtime, runtimeRoot, logErrorFn = logError) {
   return { hookedLoad, previousLoad, pending };
 }
 
+function createTexts({ modDir = MOD_DIR, cfg, environment, logFn = log, logErrorFn = logError } = {}) {
+  try {
+    const i18nLib = require("./lib/i18n");
+    const loaded = i18nLib.loadCatalog(path.join(modDir, "i18n"));
+    if (!loaded.ok) {
+      logErrorFn(`texts: ${loaded.reason} (${loaded.detail}) - built-in English messages`);
+      return null;
+    }
+    for (const problem of loaded.problems) logErrorFn(`texts: ${problem}`);
+    const warned = new Set();
+    const i18n = i18nLib.createI18n({
+      catalog: loaded.catalog,
+      onFallback: (event) => {
+        const id = `${event.kind}:${event.lang || ""}:${event.key || event.param || ""}`;
+        if (event.kind === "fallback" || warned.has(id)) return;
+        warned.add(id);
+        logFn(`texts: ${event.kind} ${event.key || event.param || ""}`);
+      },
+    });
+    const env = environment || {};
+    const languageOf = (session) => i18nLib.resolveLanguage({
+      modOverride: cfg && cfg.language,
+      globalOverride: env.EVEJS_MODS_LANGUAGE,
+      sessionLanguageID: session && session.languageID,
+    });
+    return { i18n, languageOf };
+  } catch (error) {
+    logErrorFn("texts: catalog load failed - built-in English messages", error);
+    return null;
+  }
+}
+
 function install(options = {}) {
   if (!isMainThread) return { active: false, reason: "worker-thread" };
   if (globalThis[INSTALL_FLAG]) return { active: false, reason: "already-installed" };
@@ -337,9 +371,11 @@ function install(options = {}) {
     logErrorFn("invalid configuration - no hooks installed, vanilla skyhooks");
     return { active: false, reason: "invalid-config", config };
   }
+  for (const warning of config.warnings || []) logErrorFn(warning);
   if (!config.enabled) return { active: false, reason: "disabled", config };
 
-  const runtime = createRuntime({ runtimeRoot, cfg: config, logFn, logErrorFn });
+  const texts = createTexts({ cfg: config, environment, logFn, logErrorFn });
+  const runtime = createRuntime({ runtimeRoot, cfg: config, logFn, logErrorFn, texts });
   const hookState = installModuleHook(runtime, runtimeRoot, logErrorFn);
   const api = Object.freeze({
     version: MOD_VERSION,
@@ -380,5 +416,5 @@ module.exports = {
   WRAPPED,
   install,
   installResult,
-  _testing: Object.freeze({ canonicalize, createRuntime, exportHas, installModuleHook }),
+  _testing: Object.freeze({ canonicalize, createRuntime, createTexts, exportHas, installModuleHook }),
 };

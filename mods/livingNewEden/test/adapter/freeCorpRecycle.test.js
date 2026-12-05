@@ -63,8 +63,8 @@ module.exports = ({ test }) => {
   test("RC1 vendor facts of the affiliation / employment history / roster cleanup, GAME_MODULES consumer "
     + "moveFreeCharacterWith order and peek, description no-op, blind adapter", () => {
     const cs = readSource("services/corporation/corporationState.js");
-    const aff = body(cs, "\nfunction setCharacterAffiliation(characterID, corporationID, allianceID = null, "
-      + "{ durable = false } = {}) {", "\nfunction ");
+    const aff = body(cs, "\nfunction setCharacterAffiliation(characterID, corporationID, allianceID = null) {",
+      "\nfunction ");
     const changed = aff.indexOf("corporationChanged &&");
     assert.ok(changed >= 0 && aff.indexOf("employmentHistory.push(", changed) > changed,
       "the history is pushed behind corporationChanged");

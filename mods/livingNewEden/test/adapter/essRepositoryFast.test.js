@@ -63,7 +63,7 @@ function assemble(rows) {
 
 function fakeStore(initial) {
   const s = { cache: { [TABLE]: initial }, writes: [], disk: explode(initial), dirty: false, fullDirty: false,
-    dirtyRows: new Set(), failFlush: false, onWrite: null };
+    dirtyRows: new Set(), failWrite: false, onWrite: null, generation: 0 };
   const markRoot = (paths) => {
     if (!Array.isArray(paths) || paths.length === 0) {
       s.fullDirty = true;
@@ -87,6 +87,7 @@ function fakeStore(initial) {
   s.read = (table, _p) => ({ success: true, errorMsg: null, data: s.cache[table] });
   s.write = function write(table, _p, data, options = {}) {
     s.writes.push({ data, options: arguments[3] });
+    if (s.failWrite) return { success: false, errorMsg: "WRITE_ERROR" };
     const old = s.cache[table];
     const same = old === data;
     const hint = Array.isArray(options.knownChangedPaths) && options.knownChangedPaths.length > 0
@@ -98,10 +99,16 @@ function fakeStore(initial) {
     if (s.onWrite) s.onWrite(old, data, options);
     markRoot(options.knownChangedPaths);
     s.dirty = true;
+    s.generation += 1;
     return OK;
   };
+  s.getTableWriteGeneration = () => s.generation;
   s.flushTableSync = () => {
-    if (s.failFlush) throw new Error("FLUSH_FAILED");
+    const err = new Error("flushTableSync is not allowed in the world process");
+    err.code = "GAMESTORE_SAVE_CALL_REFUSED";
+    throw err;
+  };
+  s.groupSave = () => {
     if (!s.dirty) return OK;
     const rows = explode(s.cache[TABLE]);
     if (s.fullDirty) {
@@ -132,19 +139,7 @@ function vanillaRepository(repository) {
     return { version: 1, systems: {}, funding: {}, settlements: {}, unlocks: {}, losses: {}, ...structuredClone(check(repository.read(TABLE_NAME, "/")) || {}) };
   }
   function write(next) {
-    const previous = read();
     check(repository.write(TABLE_NAME, "/", next));
-    let flush;
-    try {
-      flush = repository.flushTableSync(TABLE_NAME);
-      check(flush);
-    } catch (error) {
-      const restored = repository.write(TABLE_NAME, "/", previous, { force: true });
-      if (restored?.success && flush?.errorMsg === "FLUSH_ERROR") {
-        error.code = "DYNAMIC_RESOURCE_FLUSH_ERROR";
-      }
-      throw error;
-    }
   }
   function mutate(callback) {
     const next = read();
@@ -173,7 +168,8 @@ function initialState() {
 function fastRepository(store, extra = {}) {
   const vanilla = vanillaRepository(store);
   const core = fast.createEssRepositoryFast({ originals: vanilla, tableRepo: store, readPersisted: store.readPersisted,
-    fast: true, parityEvery: 0, ...extra });
+    flushDurable: () => store.groupSave(), writeGeneration: () => store.getTableWriteGeneration(), fast: true,
+    parityEvery: 0, ...extra });
   return { core, repo: { ...vanilla, ...core.api } };
 }
 
@@ -368,6 +364,7 @@ module.exports = ({ test, skip }) => {
     };
     const lost = [];
     runScript(repo, store, (name, s) => {
+      s.groupSave();
       const want = explode(s.cache[TABLE]);
       if (JSON.stringify([...want].sort()) !== JSON.stringify([...s.disk].sort())) lost.push(name);
     });
@@ -390,6 +387,7 @@ module.exports = ({ test, skip }) => {
       f2.mutate((inner) => { inner.funding.n2 = 2; });
     });
     assert.deepStrictEqual(hints, ["none", "hint", "none"], "badKey none, inner hint, outer stale none");
+    s2.groupSave();
     assert.deepStrictEqual(explode(s2.cache[TABLE]), s2.disk);
 
     const s3 = fakeStore({ ...initialState(), unlocks: {} });
@@ -398,13 +396,14 @@ module.exports = ({ test, skip }) => {
     s3.disk.delete(`funding${SEP}receipt:1`);
     f3.repo.mutate((root) => { root.systems[SYS_A].mainValue = 3; });
     assert.strictEqual(f3.core.state(), "disabled:parity");
-    assert.deepStrictEqual(explode(s3.cache[TABLE]), s3.disk, "repaired");
+    s3.groupSave();
+    assert.deepStrictEqual(explode(s3.cache[TABLE]), s3.disk, "repaired by the forced write on the next group save");
     assert.ok(lines.some((l) => l.includes("disabled: parity")), lines.join("\n"));
     assert.doesNotThrow(() => structuredClone(f3.repo.read()), "vendor read (plain objects) after the disable");
   });
 
   test("T2b essRepositoryFast parity repair through flushRepair: a promise with success:false or a rejection -> "
-    + "WARN, no unhandled rejection", async () => {
+    + "WARN, no unhandled rejection; parity waits for the group save and skips when the table moved", async () => {
     const unhandled = [];
     const onUnhandled = (err) => unhandled.push(err);
     process.on("unhandledRejection", onUnhandled);
@@ -427,6 +426,24 @@ module.exports = ({ test, skip }) => {
         ["disabled:parity", [TABLE], ["WARN essRepositoryFast parity repair flush failed (FLUSH_ERROR)"]]);
       assert.deepStrictEqual(await run(() => Promise.reject(new Error("worker gone"))),
         ["disabled:parity", [TABLE], ["WARN essRepositoryFast parity repair flush failed (worker gone)"]]);
+
+      const s = fakeStore(initialState());
+      const saves = [];
+      const f = fastRepository(s, { parityEvery: 1, flushDurable: () => new Promise((resolve) => {
+        saves.push(() => resolve(s.groupSave()));
+      }) });
+      f.repo.mutate((root) => { root.systems[SYS_A].mainValue = 1; });
+      f.repo.mutate((root) => { root.systems[SYS_A].mainValue = 2; });
+      assert.strictEqual(saves.length, 1, "one parity save in flight");
+      saves.shift()();
+      await new Promise((r) => setImmediate(r));
+      assert.deepStrictEqual(f.core.stats().parity, { checks: 0, fails: 0, skipped: 1 },
+        "a write after the save request skips the comparison");
+      f.repo.mutate((root) => { root.systems[SYS_A].mainValue = 3; });
+      saves.shift()();
+      await new Promise((r) => setImmediate(r));
+      assert.deepStrictEqual(f.core.stats().parity, { checks: 1, fails: 0, skipped: 1 });
+      assert.strictEqual(f.core.state(), "on");
       await new Promise((r) => setImmediate(r));
       assert.deepStrictEqual(unhandled, []);
     } finally {
@@ -465,38 +482,24 @@ module.exports = ({ test, skip }) => {
     assert.strictEqual(one.version, 1);
   });
 
-  test("T4 essRepositoryFast rollback, flags off, stats mode: flush throw -> previous generation with force:true; "
+  test("T4 essRepositoryFast refused write, flags off, stats mode: write refusal -> throw, cache kept, no save call; "
     + "off -> no wrap; stats -> vendor result and throw unchanged, counters; handleJob counted", () => {
     const store = fakeStore(initialState());
     const { repo } = fastRepository(store);
     const generation = store.cache[TABLE];
-    store.failFlush = true;
-    assert.throws(() => repo.mutate((root) => { root.systems[SYS_A].mainValue = 5; }), /FLUSH_FAILED/);
-    assert.strictEqual(store.cache[TABLE].systems, generation.systems, "the previous generation is the cache again");
-    assert.strictEqual(store.cache[TABLE].systems[SYS_A].mainValue, 0);
-    assert.deepStrictEqual(store.writes[store.writes.length - 1].options, { force: true });
+    store.failWrite = true;
+    assert.throws(() => repo.mutate((root) => { root.systems[SYS_A].mainValue = 5; }), /WRITE_ERROR/);
+    assert.strictEqual(store.cache[TABLE], generation, "a refused write leaves the cache");
+    assert.strictEqual(store.writes.length, 1, "no retry, no rollback write");
     const vStore = fakeStore(initialState());
-    vStore.failFlush = true;
+    vStore.failWrite = true;
     assert.throws(() => vanillaRepository(vStore).mutate((root) => { root.systems[SYS_A].mainValue = 5; }),
-      /FLUSH_FAILED/);
+      /WRITE_ERROR/);
     assert.deepStrictEqual(vStore.cache[TABLE], store.cache[TABLE]);
-    const flushError = () => ({ success: false, errorMsg: "FLUSH_ERROR", flushed: false });
-    const codeOf = (target) => {
-      try {
-        target.mutate((root) => { root.systems[SYS_A].mainValue = 6; });
-      } catch (err) {
-        return [err.message, err.code];
-      }
-      return null;
-    };
-    const fStore = fakeStore(initialState());
-    fStore.flushTableSync = flushError;
-    const vfStore = fakeStore(initialState());
-    vfStore.flushTableSync = flushError;
-    const retryable = ["FLUSH_ERROR", "DYNAMIC_RESOURCE_FLUSH_ERROR"];
-    assert.deepStrictEqual(codeOf(fastRepository(fStore).repo), retryable);
-    assert.deepStrictEqual(codeOf(vanillaRepository(vfStore)), retryable);
-    assert.strictEqual(fStore.cache[TABLE].systems[SYS_A].mainValue, 0);
+    store.failWrite = false;
+    repo.mutate((root) => { root.systems[SYS_A].mainValue = 6; });
+    assert.strictEqual(store.dirty, true, "the commit leaves the save to the store group");
+    assert.strictEqual(store.disk.get(`systems${SEP}${SYS_A}`).includes("\"mainValue\":0"), true);
 
     const ex = vanillaRepository(fakeStore(initialState()));
     const originalRead = ex.read;
@@ -534,9 +537,17 @@ module.exports = ({ test, skip }) => {
   }
 
   test("T5 essRepositoryFast vendor facts: fingerprints, the table's writers, the requirers of essRepository, sync "
-    + "callbacks, row groups, knownChangedPaths; the loader wraps on the first load only with a flag", () => {
+    + "callbacks, row groups, knownChangedPaths; the loader wraps on the first load only with a flag", async () => {
     const readFile = (p) => fs.readFileSync(p, "utf8");
     assert.deepStrictEqual(fast.fingerprintFiles(src, readFile), { ok: true });
+    const vendorWrite = fast.functionBody(readFile(path.join(src, "services", "dynamic", "essRepository.js")), "write");
+    assert.strictEqual(vendorWrite, "function write(next) {\n  check(repository.write(TABLE_NAME, \"/\", next));\n}",
+      "the vendor write has no save call");
+    const storeIndex = readFile(path.join(src, "gameStore", "index.js")).replace(/\r\n/g, "\n");
+    assert.ok(storeIndex.includes("function flushTableSync(table, options = {}) {\n  if (productionOwner) "
+      + "refuseSaveCall(\"flushTableSync\");"), "sync saves are refused in the world process");
+    assert.ok(/^async function flushTableDurable\(table\) \{\n(.*\n){3} {2}return flushDurable\(\);/m.test(storeIndex),
+      "the durable table save waits for the group save");
     const files = [];
     const walk = (dir) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -590,7 +601,9 @@ module.exports = ({ test, skip }) => {
       const cache = {
         [essFile]: { exports: essExports },
         [path.join(src, "gameStore", "index.js")]: { exports: { read: store.read, write: store.write,
-          readPersisted: store.readPersisted } },
+          readPersisted: store.readPersisted, flushTableSync: store.flushTableSync,
+          flushTableDurable: () => Promise.resolve(store.groupSave()),
+          getTableWriteGeneration: store.getTableWriteGeneration } },
         [path.join(src, "gameStore", "tableRepository.js")]: { exports: { createTableRepository: () => store } },
         [path.join(src, "gameStore", "sqliteStore.js")]: { exports: { rowGroupsFor: () => [...GROUPS] } },
       };
@@ -611,7 +624,9 @@ module.exports = ({ test, skip }) => {
     on.essExports.mutate((root) => { root.systems[SYS_A].mainValue = 8; });
     assert.strictEqual(on.ctx.state.essRepositoryFastCore.state(), "on");
     assert.ok(Array.isArray(on.store.writes[0].options.knownChangedPaths), "commit with a hint");
-    assert.deepStrictEqual(explode(on.store.cache[TABLE]), on.store.disk);
+    await new Promise((r) => setImmediate(r));
+    assert.deepStrictEqual(explode(on.store.cache[TABLE]), on.store.disk, "the parity save put the commit on disk");
+    assert.deepStrictEqual(on.ctx.state.essRepositoryFastCore.stats().parity, { checks: 1, fails: 0, skipped: 0 });
     assert.ok(on.lines.includes("essRepositoryFast: on parityEvery=1"), on.lines.join("\n"));
     const off = runLoader({ fastReadEnabled: false, statsEnabled: false, parityEvery: 0, statsLogMinutes: 15 });
     assert.strictEqual(off.essExports.read, off.original);

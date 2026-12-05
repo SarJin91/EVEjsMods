@@ -266,7 +266,7 @@ module.exports = ({ test }) => {
       });
     });
 
-  test("S4 vendor facts: raid survives normalize, mutateTable clone + throw, flush, initializeRecord, window, "
+  test("S4 vendor facts: raid survives normalize, mutateTable clone + throw, group save, initializeRecord, window, "
     + "SEAM_METHODS = facade", () => {
     const sov = readVendor("services/sovereignty/sovModernState.js");
     assert.ok(bodyOf(sov, "function normalizeSkyhookRecord(").includes("raid: cloneValue(value.raid || null),"));
@@ -276,8 +276,8 @@ module.exports = ({ test }) => {
     assert.ok(mt.includes("mergeSovereigntyTableDefaults(table)")
       && !mt.slice(0, mt.indexOf("writeSovereigntyTable(workingTable)")).includes("try {"));
     const ms = bodyOf(sov, "function mutateSkyhookRaid(skyhookID, mutation) {");
-    assert.ok(ms.includes("database.flushTableSync(\"sovereignty\")") && ms.includes("SKYHOOK_RAID_NOT_DURABLE")
-      && ms.includes("throw new Error(\"SKYHOOK_NOT_FOUND\")"));
+    assert.ok(ms.includes("mutateTable((table) => {") && !ms.includes("flushTableSync")
+      && ms.includes("throw new Error(\"SKYHOOK_NOT_FOUND\")"), "the raid mark is a table write saved by the store group");
     for (const name of ["listRaidSkyhooks", "getRaidSkyhook", "mutateSkyhookRaid"]) {
       assert.match(sov.slice(sov.lastIndexOf("module.exports")), new RegExp(`\\n {2}${name},\\n`), name);
     }

@@ -21,10 +21,10 @@ const SUB6B_OVERRIDE_MODS = Object.freeze(["autopilotJumpZero", "dailyGoalsPersi
   "marketAllRegions", "missionStructureRestore", "skyhookOrphanFix", "planetaryDrill", "customTypes",
   "soloProgressionBalance", "moonOreAnomalies", "blueprintDrops"]);
 const READER_COPIES = Object.freeze(["shipWing", AUD_DIR_NAME, "hotPathPerf", "scenePerfFix", "npcKillsGiveSp",
-  ...SUB6B_OVERRIDE_MODS].map((dir) => path.join(MODS_ROOT, dir, "lib", "settingsOverride.js")));
+  "smbForEveryShip", ...SUB6B_OVERRIDE_MODS].map((dir) => path.join(MODS_ROOT, dir, "lib", "settingsOverride.js")));
 const LNE_READER = path.join(MOD_DIR, "lib", "modSettings", "overrideFile.js");
 const ENTRYPOINT_MODS = Object.freeze(["scenePerfFix", "hotPathPerf", "shipWing", "moonOreAnomalies",
-  "soloProgressionBalance", "autopilotJumpZero", "droneClassBalance", AUD_DIR_NAME, "npcKillsGiveSp", "blueprintDrops",
+  "soloProgressionBalance", "smbForEveryShip", "autopilotJumpZero", "droneClassBalance", AUD_DIR_NAME, "npcKillsGiveSp", "blueprintDrops",
   "marketAllRegions", "dailyGoalsPersist", "industryOrphanCleanup", "skyhookOrphanFix", "customTypes", "planetaryDrill",
   "missionStructureRestore", "livingNewEden"]);
 
@@ -80,9 +80,14 @@ module.exports = ({ test }) => {
       assert.strictEqual(r.ok, true, String(text));
       assert.deepStrictEqual(r.manifest.fields, {}, String(text));
     }
+    fs.writeFileSync(path.join(fake, "evejs-launcher.mod.json"), JSON.stringify({ displayName: "Fake",
+      settings: { fields: [{ key: ["a"], type: "boolean", label: { pl: "Etykieta", en: "Label" },
+        description: { de: "Beschreibung" } }] } }));
+    const mapped = fakeAdapter.loadModConfig("fakeMod", opts).manifest.fields.a;
+    assert.deepStrictEqual([mapped.label, mapped.description, mapped.group], ["Label", "Beschreibung", null]);
   }));
 
-  test("A2 reader copies: shipWing + 4 flat mods + 11 mods have the readOverrideFile text (SHA-1, LF) and "
+  test("A2 reader copies: shipWing + 5 flat mods + 11 mods have the readOverrideFile text (SHA-1, LF) and "
     + "constants of LNE",
     () => {
       const want = sha1(readerText(LNE_READER));
@@ -207,8 +212,8 @@ module.exports = ({ test }) => {
       assert.strictEqual(envProvider.provider.resolve(null).sources.slowCallMs, "env");
     }));
 
-  test("A6/B5 startModSettings default config: 18 providers = the 18 loaded folders, droneClassBalance set LOCKED, "
-    + "validator 18 ok / 33 refused", () =>
+  test("A6/B5 startModSettings default config: 19 providers = the 19 loaded folders, droneClassBalance set LOCKED, "
+    + "validator 19 ok / 33 refused", () =>
     withDir((dir) => {
       const env = { EVEJS_DATA_ROOT: dir };
       const base = resolveConfig({ env, settings: {}, envFile: {}, modDir: MOD_DIR }).config;
@@ -219,10 +224,10 @@ module.exports = ({ test }) => {
         loadModConfig: (d, o) => real.loadModConfig(d, o) };
       const ms = startModSettings({ config, adapter, env, modDir: MOD_DIR }).modSettings;
       const list = ms.listMods();
-      assert.strictEqual(list.length, 18);
+      assert.strictEqual(list.length, 19);
       const served = list.filter((m) => m.provider).map((m) => m.modId).sort();
       assert.deepStrictEqual(served, [...PROVIDER_MODS].sort());
-      assert.strictEqual(served.length, 18);
+      assert.strictEqual(served.length, 19);
       assert.deepStrictEqual([...base.modSettings.mods.split(",")].sort(), [...PROVIDER_MODS].sort());
       assert.deepStrictEqual([...ENTRYPOINT_MODS].sort(), [...PROVIDER_MODS].sort(), "the folders of the entrypoint");
       assert.ok(list.every((m) => m.provider === true && m.loaded === true), JSON.stringify(list));
@@ -235,16 +240,17 @@ module.exports = ({ test }) => {
 
       const of = (csv) => resolveConfig({ env: { EVEJS_LNE_MOD_SETTINGS_MODS: csv }, settings: {}, envFile: {},
         modDir: MOD_DIR });
-      const eighteen = of(ENTRYPOINT_MODS.join(","));
-      assert.strictEqual(eighteen.config.modSettings.mods, ENTRYPOINT_MODS.join(","));
+      const nineteen = of(ENTRYPOINT_MODS.join(","));
+      assert.strictEqual(nineteen.config.modSettings.mods, ENTRYPOINT_MODS.join(","));
       const many = Array.from({ length: 33 }, (_, i) => `mod${i}`).join(",");
       const refused = of(many);
       assert.strictEqual(refused.config.modSettings.mods, base.modSettings.mods);
       assert.ok(refused.warnings.some((w) => w.startsWith("EVEJS_LNE_MOD_SETTINGS_MODS=")), refused.warnings);
     }));
 
-  test("B1 override layer of 8 KEYS mods, moonOreAnomalies, soloProgressionBalance: override > env, bad type -> env, "
-    + "no file = kill switch, same shape; missionStructureRestore as before; customTypes shop untouched", () =>
+  test("B1 override layer of 8 KEYS mods, moonOreAnomalies, soloProgressionBalance, smbForEveryShip: override > env, "
+    + "bad type -> env, no file = kill switch, same shape; missionStructureRestore as before; customTypes shop untouched",
+  () =>
     withDir((dir) => {
       const cases = [
         ["autopilotJumpZero", "warpInDistanceMeters", { EVEJS_AUTOPILOT_JUMP_ZERO_WARP_IN_METERS: "100" }, 100, 200],
@@ -257,6 +263,7 @@ module.exports = ({ test }) => {
         ["customTypes", "cleanup", { EVEJS_CUSTOMTYPES_CLEANUP: "1" }, true, false],
         ["moonOreAnomalies", "verbose", { EVEJS_MOON_ORE_ANOMALIES_VERBOSE: "1" }, true, false],
         ["soloProgressionBalance", "miningYieldScale", { EVEJS_SOLO_MINING_YIELD_SCALE: "6" }, 6, 7],
+        ["smbForEveryShip", "volumeRatio", { EVEJS_SMB_VOLUME_RATIO: "0.5" }, 0.5, 0.8],
       ];
       for (const [mod, key, envPart, envValue, over] of cases) {
         const cfg = modConfig(mod);
@@ -290,15 +297,16 @@ module.exports = ({ test }) => {
       writeOverride(dir, "customTypes", { cleanup: true, SHOP_ENABLED: false, stations: "1" });
       const ctOver = ct.load(ctDir, ctEnv);
       assert.deepStrictEqual([ctOver.cleanup, ctOver.shop], [true, shopNone], "customTypes: the shop is outside");
-      const solo = modConfig("soloProgressionBalance");
-      const soloDir = path.join(MODS_ROOT, "soloProgressionBalance");
-      writeOverride(dir, "soloProgressionBalance", { smbExcludedGroupIds: "29, 30", smbRatioPermille: 0 });
-      const s = solo.load(soloDir, { EVEJS_DATA_ROOT: dir });
-      assert.deepStrictEqual([s.smbExcludedGroupIds, s.smbRatioPermille], [[29, 30], 750]);
-      assert.ok(s.problems.some((p) => p.startsWith("smbRatioPermille")), "out of range = a problem, as from env");
+      const smb = modConfig("smbForEveryShip");
+      const smbDir = path.join(MODS_ROOT, "smbForEveryShip");
+      writeOverride(dir, "smbForEveryShip", { excludedGroupIds: "29, 30", volumeRatio: 0 });
+      const s = smb.load(smbDir, { EVEJS_DATA_ROOT: dir });
+      assert.deepStrictEqual([s.excludedGroupIds, s.volumeRatio], [[29, 30], 0.75]);
+      assert.ok(s.problems.some((p) => p.startsWith("volumeRatio")), "out of range = a problem, as from env");
     }));
 
-  test("B2 flat providers: rows and types, resolve override, locks, solo smbExcludedGroupIds", () =>
+  test("B2 flat providers: rows and types, resolve override, locks, smbForEveryShip excludedGroupIds and volumeRatio",
+  () =>
     withDir((dir) => {
       const env = { EVEJS_DATA_ROOT: dir };
       const adapter = realAdapter();
@@ -306,7 +314,8 @@ module.exports = ({ test }) => {
         ["marketAllRegions", "cacheMaxTypes", 400], ["industryOrphanCleanup", "log", false],
         ["missionStructureRestore", "log", false], ["skyhookOrphanFix", "enabled", false],
         ["planetaryDrill", "cycleSeconds", 600], ["customTypes", "cleanup", true], ["moonOreAnomalies", "verbose", true],
-        ["soloProgressionBalance", "smbExcludedGroupIds", "29,30"], ["blueprintDrops", "chanceSmall", 0.5]];
+        ["soloProgressionBalance", "miningYieldScale", 5], ["smbForEveryShip", "excludedGroupIds", "29,30"],
+        ["blueprintDrops", "chanceSmall", 0.5]];
       const providers = {};
       for (const [modId, key, value] of cases) {
         const made = createProvider(modId, { adapter, env });
@@ -339,11 +348,29 @@ module.exports = ({ test }) => {
       const flResolved = flEnv.provider.resolve(null);
       assert.deepStrictEqual([flResolved.values.factionLootEnabled, flResolved.sources.factionLootEnabled], [true, "env"]);
       const solo = providers.soloProgressionBalance;
-      assert.deepStrictEqual(solo.validate("smbExcludedGroupIds", "29,x"), { ok: false, reason: "BAD_VALUE" });
-      assert.deepStrictEqual(solo.validate("smbExcludedGroupIds", "29,0"), { ok: false, reason: "BAD_VALUE" });
       assert.deepStrictEqual(solo.validate("miningYieldScale", 0), { ok: false, reason: "OUT_OF_RANGE" });
-      assert.strictEqual(solo.resolve(null).values.smbExcludedGroupIds, "29");
-      assert.strictEqual(solo.resolve({ smbRatioPermille: 900 }).values.smbRatioPermille, 900);
+      assert.deepStrictEqual(solo.rows().filter((r) => /^smb/.test(r.key)), [], "no SMB rows in Solo");
+      const smb = providers.smbForEveryShip;
+      assert.deepStrictEqual(smb.rows().map((r) => r.key),
+        ["enabled", "volumeRatio", "excludedGroupIds", "maxCapacityM3", "fittingService", "verbose", "mode",
+          "rigRatios"]);
+      assert.deepStrictEqual(smb.rows().find((r) => r.key === "mode").type, "enum");
+      assert.strictEqual(smb.validate("mode", "rig").ok, true);
+      assert.strictEqual(smb.validate("mode", "rigs").ok, false);
+      assert.strictEqual(smb.validate("rigRatios", "341650:0.5,341653:1.2").ok, true);
+      assert.deepStrictEqual(smb.validate("rigRatios", "341650:abc"), { ok: false, reason: "BAD_VALUE" });
+      assert.strictEqual(smb.resolve({ mode: "rig" }).values.mode, "rig");
+      assert.strictEqual(smb.resolve({ rigRatios: "341653:1.2,341650:0.5" }).values.rigRatios, "341650:0.5,341653:1.2");
+      assert.deepStrictEqual(smb.validate("excludedGroupIds", "29,x"), { ok: false, reason: "BAD_VALUE" });
+      assert.deepStrictEqual(smb.validate("excludedGroupIds", "29,0"), { ok: false, reason: "BAD_VALUE" });
+      assert.deepStrictEqual(smb.validate("volumeRatio", 0.7505), { ok: false, reason: "BAD_VALUE" });
+      assert.deepStrictEqual(smb.validate("volumeRatio", 0), { ok: false, reason: "OUT_OF_RANGE" });
+      assert.deepStrictEqual(smb.validate("volumeRatio", 10.5), { ok: false, reason: "OUT_OF_RANGE" });
+      assert.strictEqual(smb.resolve(null).values.excludedGroupIds, "29");
+      assert.strictEqual(smb.resolve({ volumeRatio: 0.9 }).values.volumeRatio, 0.9);
+      const legacyEnv = createProvider("smbForEveryShip", { adapter, env: { ...env, EVEJS_SOLO_SMB_RATIO_PERMILLE: "900" } });
+      const legacyResolved = legacyEnv.provider.resolve(null);
+      assert.deepStrictEqual([legacyResolved.values.volumeRatio, legacyResolved.sources.volumeRatio], [0.9, "env"]);
       const autopilot = providers.autopilotJumpZero.rows().find((row) => row.key === "warpInDistanceMeters");
       assert.deepStrictEqual([autopilot.type, autopilot.min, autopilot.max], ["number", 0, 1000000]);
       const envMade = createProvider("marketAllRegions",
@@ -403,4 +430,17 @@ module.exports = ({ test }) => {
       assert.deepStrictEqual(p.validate("logMatches", true), { ok: false, reason: "BAD_VALUE" });
       assert.strictEqual(p.dataDir, path.join(dir, "mods", "droneClassBalance"));
     }));
+
+  test("A7 manifest language maps: rowKit.manifestRowExtra resolves label, description and group maps to en", () => {
+    const { manifestRowExtra } = require("../../lib/modSettings/providers/rowKit");
+    const fields = {
+      fake: { label: { en: "Enabled", de: "Aktiviert" }, description: { de: "Nur de" }, group: { en: "Core", pl: "Rdzeń" },
+        type: "boolean" },
+      plain: { label: "Plain", description: "", group: 3, type: "integer" },
+    };
+    const fake = manifestRowExtra(fields, "fake");
+    assert.deepStrictEqual([fake.label, fake.description, fake.group, fake.type], ["Enabled", "Nur de", "Core", "boolean"]);
+    const plain = manifestRowExtra(fields, "plain");
+    assert.deepStrictEqual([plain.label, plain.description, plain.group], ["Plain", null, "plain"]);
+  });
 };

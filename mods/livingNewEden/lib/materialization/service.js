@@ -23,6 +23,7 @@ const { createSentryHoldStep } = require("./sentryHoldStep");
 const { huntThresholds } = require("../playerHunt/policy");
 const { parseNeutralPolicy } = require("../playerHunt/schema");
 const { sceneRefusalOf } = require("./sceneBudget");
+const { NO_FIT_PILOTS } = require("./fitPilots");
 
 const SCENE_SOURCE = "materialization";
 
@@ -129,9 +130,13 @@ function createMaterializationService(deps) {
   const getFleets = typeof deps.getFleets === "function" ? deps.getFleets : () => null;
   const ownerFactions = new Set((Array.isArray(deps.ownerFactionIds) ? deps.ownerFactionIds : [])
     .filter((id) => Number.isSafeInteger(id) && id > 0));
+  const ownerCorporationOf = typeof deps.ownerCorporationOf === "function" ? deps.ownerCorporationOf
+    : (_factionId, fleetCorporationId) => fleetCorporationId;
 
   const capital = createCapitalRules({ settings: S, count: (name, n) => bump(name, n),
     log: (line) => logger.log(line) });
+  const fitPilots = deps.fitPilots && typeof deps.fitPilots.optionsFor === "function"
+    && typeof deps.fitPilots.specFor === "function" ? deps.fitPilots : NO_FIT_PILOTS;
 
   const huntDeps = deps.hunt && typeof deps.hunt === "object" && deps.hunt.settings ? deps.hunt : null;
   const preemptBackoffMs = deps.exposure && deps.exposure.settings ? deps.exposure.settings.preemptBackoffMs : 0;
@@ -145,14 +150,14 @@ function createMaterializationService(deps) {
     despawnAll: (systemId, ids) => despawnAll(systemId, ids), admits: (wc) => admits(wc), telemetry, logger,
     hooks, nowMs, getOwnedShipIds: () => registry.ownedEntityIds(null), capital,
     getLneGroups: () => combatGroups(),
-    attackLockOn: S.attackLockEnabled === true,
+    attackLockOn: S.attackLockEnabled === true, fitPilots,
     spawnBackoff: createSpawnBackoff(S.spawnBackoff) });
   const patrolDeps = deps.patrol && typeof deps.patrol === "object" && deps.patrol.settings ? deps.patrol : null;
   const patrol = patrolDeps === null ? null : createGarrisonStep({ ...patrolDeps, store, clock, npcSpawn,
     budget: lowBudget, maxRetargetsPerPass: S.maxRetargetsPerPass, lossImportOn: deps.lossImportOn === true,
     despawnAll: (systemId, ids) => despawnAll(systemId, ids), admits: (wc) => admits(wc), telemetry, logger,
     hooks, nowMs, capital, getLneGroups: () => combatGroups(),
-    attackLockOn: S.attackLockEnabled === true,
+    attackLockOn: S.attackLockEnabled === true, fitPilots,
     spawnBackoff: createSpawnBackoff(S.spawnBackoff) });
   const exposureDeps = deps.exposure && typeof deps.exposure === "object" && deps.exposure.settings
     ? deps.exposure : null;
@@ -208,10 +213,10 @@ function createMaterializationService(deps) {
     despawnAll: (systemId, ids) => despawnAll(systemId, ids), admits: (wc) => admits(wc),
     getFleetExposure: pd.getFleetExposure, getFleets: pd.getFleets, getHuntScene: pd.getHuntScene,
     getBeltNavyScene: pd.getBeltNavyScene, worldSeed: pd.worldSeed, getOwnedFleetIds: () => ownedFleetIds(),
-    ownerFactionIds: [...ownerFactions], invaderProfiles: S.invaderProfilesEnabled === true,
+    ownerFactionIds: [...ownerFactions], ownerCorporationOf, invaderProfiles: S.invaderProfilesEnabled === true,
     industryProfiles: S.industryProfilesEnabled === true, maxFleetReads: pd.maxFleetReads,
     readStanding: pd.readStanding, getFactionKind: pd.getFactionKind, huntSettings: pd.huntSettings,
-    excludedFactionIds: pd.excludedFactionIds, getGraph: pd.getGraph, telemetry, logger, nowMs,
+    excludedFactionIds: pd.excludedFactionIds, getGraph: pd.getGraph, telemetry, logger, nowMs, fitPilots,
     spawnBackoff: createSpawnBackoff(S.spawnBackoff) });
 
   function bump(name, n = 1) {
@@ -558,7 +563,8 @@ function createMaterializationService(deps) {
     try {
       for (const side of ["A", "B"]) {
         for (const m of pick[side]) {
-          const r = npcSpawn.spawnShip(e.systemId, spawnSpecOf(m, e.anchor, e.owners, e.anchorRadiusMeters));
+          const r = npcSpawn.spawnShip(e.systemId, spawnSpecOf(m, e.anchor, e.owners, e.anchorRadiusMeters,
+            e.battleId));
           if (!r || r.ok !== true) throw new StepError((r && r.reason) || "SPAWN_FAILED", "spawnFailed", r && r.detail);
           if (registry.ownedEntityIds(e.battleId).has(r.entityId) || idsOf(e).includes(r.entityId)
             || newIds.includes(r.entityId)) {
@@ -718,9 +724,9 @@ function createMaterializationService(deps) {
     logLimited(unsupportedLog, now, `materialization: unsupported ${b.battleId} ${reason} ${text}`);
   }
 
-  function profilesOf(b, members) {
+  function profilesOf(b, members, systemId) {
     const options = { seedPrefix: b.battleId, invaders: S.invaderProfilesEnabled === true,
-      industry: S.industryProfilesEnabled === true };
+      industry: S.industryProfilesEnabled === true, ...fitPilots.optionsFor(systemId) };
     let profiles = npcSpawn.resolveProfiles(members.map((m) => ({ memberKey: m.memberKey,
       factionId: m.factionId, hullGroup: m.hullGroup, typeId: m.typeId })), options);
     if (profiles && profiles.ok === true) return { ok: true, profiles: profiles.profiles, fallbacks: 0 };
@@ -791,7 +797,7 @@ function createMaterializationService(deps) {
       garrison = gp;
     }
     const all = [...plan.members, ...garrison.members];
-    const profiles = profilesOf(b, all);
+    const profiles = profilesOf(b, all, systemId);
     if (profiles.ok !== true) return profiles;
     const members = all.map((m, i) => ({ ...m, profileId: profiles.profiles[i] }));
     const wp = planWave(members, { maxShips: Math.min(S.waveMaxShips, S.maxShipsPerBattle),
@@ -822,7 +828,7 @@ function createMaterializationService(deps) {
     const slots = capital.slotsOf(plan.members);
     if (slots > S.maxLiveMaterializationsPerSystem) {
       if (capital.countOf(plan.members) > 0) {
-        const refused = profilesOf(b, plan.members);
+        const refused = profilesOf(b, plan.members, systemId);
         if (refused.ok !== true) return refused;
       }
       return { ok: false, permanent: true, reason: "LIVE_TOO_LARGE",
@@ -841,7 +847,7 @@ function createMaterializationService(deps) {
       garrison = gp;
     }
     const all = [...plan.members, ...garrison.members];
-    const profiles = profilesOf(b, all);
+    const profiles = profilesOf(b, all, systemId);
     if (profiles.ok !== true) return profiles;
     const anchor = anchorFor(b, systemId, garrison.ships > 0);
     if (!anchor || anchor.ok !== true) {
@@ -887,9 +893,10 @@ function createMaterializationService(deps) {
       const r = repo.getFleets(db, ids);
       if (!r || r.ok !== true || !Array.isArray(r.fleets)) return owners;
       for (const f of r.fleets) {
-        if (f && ownerFactions.has(f.factionId) && Number.isSafeInteger(f.corporationId) && f.corporationId > 0) {
-          owners.set(f.fleetId, f.corporationId);
-        }
+        if (!f || !ownerFactions.has(f.factionId)) continue;
+        const ownerId = safeCall(() => ownerCorporationOf(f.factionId,
+          Number.isSafeInteger(f.corporationId) ? f.corporationId : null));
+        if (Number.isSafeInteger(ownerId) && ownerId > 0) owners.set(f.fleetId, ownerId);
       }
       return owners;
     } catch (_err) {
@@ -897,7 +904,7 @@ function createMaterializationService(deps) {
     }
   }
 
-  function spawnSpecOf(m, anchor, owners, radiusMeters) {
+  function spawnSpecOf(m, anchor, owners, radiusMeters, battleId) {
     const radius = Number.isFinite(radiusMeters) && radiusMeters > 0 ? radiusMeters : 0;
     const isCapital = capital.isCapital(m.hullGroup) && capital.distanceMeters !== null;
     const base = isCapital ? capital.distanceMeters : S.anchorDistanceMeters;
@@ -909,7 +916,8 @@ function createMaterializationService(deps) {
       if (ownerId !== undefined) spec.ownerId = ownerId;
       else bump("ownerUnknown");
     }
-    return spec;
+    return fitPilots.specFor(spec, { factionId: m.factionId, seedKey: `${battleId}:${m.memberKey}`,
+      corporationId: null });
   }
 
   function noteMember(entry, m, entityId) {
@@ -927,7 +935,7 @@ function createMaterializationService(deps) {
   function spawnAndGoLive(entry, members, anchor, owners, radiusMeters = 0, reserveKeys = undefined) {
     const capitalIds = new Set();
     for (const m of members) {
-      const spec = spawnSpecOf(m, anchor, owners, radiusMeters);
+      const spec = spawnSpecOf(m, anchor, owners, radiusMeters, entry.battleId);
       const r = npcSpawn.spawnShip(entry.systemId, spec);
       if (!r || r.ok !== true) throw new StepError((r && r.reason) || "SPAWN_FAILED", "spawnFailed", r && r.detail);
       if (registry.ownedEntityIds(entry.battleId).has(r.entityId) || idsOf(entry).includes(r.entityId)) {

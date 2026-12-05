@@ -149,7 +149,7 @@ function startWorldBosses(deps) {
     getBattle: deps.getBattle, getFleetRepository: deps.getFleetRepository, isHostile: deps.isHostile,
     powerTable: P.clash.enabled ? buildPowerTable(expandStrengthGroups(STRENGTH_GROUPS, null,
       capitalPowerOverlayOf(config.strategy))) : null,
-    getScene: deps.getScene, getNotices: deps.getNotices, bootAt,
+    getScene: deps.getScene, getNotices: deps.getNotices, i18n: deps.i18n || null, bootAt,
     getWrecks: deps.getWrecks, rewardCreditIsk: deps.rewardCreditIsk });
     const poller = createPoller({ runPass: () => {
       service.runPass(clock.now());

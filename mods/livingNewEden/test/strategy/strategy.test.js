@@ -96,11 +96,11 @@ module.exports = ({ test, skip }) => {
 
   test("T1 registry: V1 ok, templates of HULL_GROUPS, allies match hostility, three bad variants refused", () => {
     const reg = registry();
-    assert.strictEqual(reg.listFactions().length, 27);
+    assert.strictEqual(reg.listFactions().length, 35);
     assert.deepStrictEqual(reg.listActiveFactions().map((f) => f.factionId),
       [500001, 500002, 500003, 500004, 500006, 500010, 500011, 500012, 500016, 500019, 500020, 500021, 500026,
         500029]);
-    assert.deepStrictEqual(reg.version, { factions: 19, doctrines: 25, campaigns: 1, catalog: 1, activeCount: 14 });
+    assert.deepStrictEqual(reg.version, { factions: 21, doctrines: 27, campaigns: 1, catalog: 1, activeCount: 14 });
     for (const f of reg.listActiveFactions()) {
       const doctrine = reg.getDoctrine(f.doctrineId);
       assert.strictEqual(doctrine.kind, f.kind);
@@ -154,7 +154,7 @@ module.exports = ({ test, skip }) => {
       kinds: [...new Set(all.filter((d) => d.hoardCapped === true).map((d) => d.kind))],
       defaults: all.filter((d) => d.hoardCapped !== true).map((d) => [d.hoardCapped, d.raidsBeyondTheatre])
         .every(([h, r]) => h === false && r === false), refused }, {
-      version: 25, hoard: ["pirate-territorial-v2", "rogue-hive-v1", "sansha-incursion-v1",
+      version: 27, hoard:["pirate-territorial-v2", "rogue-hive-v1", "sansha-incursion-v1",
         "serpentis-territorial-v2", "soe-territorial-v1"],
       reach: { "pirate-territorial-v2": 10, "serpentis-territorial-v2": 10, "sansha-incursion-v1": 6 },
       raids: ["pirate-territorial-v2", "rogue-hive-v1", "serpentis-territorial-v2", "soe-territorial-v1"],
@@ -451,7 +451,7 @@ module.exports = ({ test, skip }) => {
       assert.ok(first.r.ok, JSON.stringify(first.r));
       const st = await first.r.strategy.whenReady();
       assert.deepStrictEqual([st.state, st.seed.created, st.seed.existing, st.seed.orphans], ["running", 14, 0, 0]);
-      assert.ok(first.lines.includes("strategy: running factions=27 active=14 created=14 existing=0 orphans=0 "
+      assert.ok(first.lines.includes("strategy: running factions=35 active=14 created=14 existing=0 orphans=0 "
         + "campaigns=k3-stain(34 systems, ecc 15)"), first.lines.join("\n"));
       const rows = factionRows(store);
       assert.deepStrictEqual(rows.map((r) => [r.faction_id, r.resource_units, r.front_limit]),

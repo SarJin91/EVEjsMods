@@ -371,7 +371,7 @@ module.exports = ({ test, skip }) => {
     const good = resolveConfig({ modDir: MOD_DIR, env: { EVEJS_LNE_SHIP_AI_WORLD_NEWS_KINDS: "SIEGE_STARTED,player_impact" } });
     assert.strictEqual(good.config.shipAi.worldNewsKinds, "SIEGE_STARTED,player_impact");
     const KINDS = ALL_KINDS.filter((k) => k !== "HARVEST_RAID_WARNED" && k !== "HARVEST_RAID_ENDED"
-      && k !== "NATIVE_INCURSION_STARTED" && k !== "NATIVE_INCURSION_ENDED");
+      && k !== "NATIVE_INCURSION_STARTED" && k !== "NATIVE_INCURSION_ENDED" && k !== "GANK_VICTIM");
     assert.deepStrictEqual([...WORLD_NOTICE_KINDS], [...KINDS]);
     assert.ok(KINDS.every((k) => resolveConfig({ modDir: MOD_DIR, env: { EVEJS_LNE_SHIP_AI_WORLD_NEWS_KINDS: k } })
       .config.shipAi.worldNewsKinds === k), "the check copy accepts every KIND");

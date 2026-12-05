@@ -31,12 +31,11 @@ module.exports = ({ test }) => {
     const destruction = read("space", "runtime", "combatDestruction.js");
     const branch = destruction.indexOf("require(\"../FireShow/showIdentity\").isFireShowShip(entity)");
     const shipPath = destruction.lastIndexOf("if (entity.kind === \"ship\") {", branch);
-    const career = destruction.indexOf("snapshotAttackHull(", branch);
     const wreckCall = destruction.indexOf("destroyShipEntityWithWreck", branch);
     const bounty = destruction.indexOf("recordNpcBountyForCombatDestruction(", branch);
     assert.ok(branch > shipPath && shipPath > 0, "show branch inside the ship path");
-    assert.ok(career > branch && wreckCall > branch && bounty > branch, "show branch before career, wreck, bounty");
-    const branchText = destruction.slice(branch, career);
+    assert.ok(wreckCall > branch && bounty > branch, "show branch before wreck, bounty");
+    const branchText = destruction.slice(branch, wreckCall);
     assert.ok(branchText.includes("persistSpaceState: false") && branchText.includes("syntheticShow: true")
       && branchText.includes("return {"), "show branch returns after removing the entity without a wreck");
 

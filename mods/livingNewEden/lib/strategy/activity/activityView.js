@@ -3,6 +3,7 @@
 const { LIVE_FLEET_STATES } = require("../reviewService");
 const { VERDICT_LABEL, judgeFaction, summarizeDecision, decisionText, groupNotes, fmtDuration } = require("./verdict");
 const { TRIBUTE_PURPOSE } = require("../../economy/schema");
+const { DYNAMIC_KINDS } = require("../registry");
 
 const VIEW_ID = "activity";
 const VIEW_ORDER = 26;
@@ -481,14 +482,17 @@ function buildActivityView(deps) {
     const services = serviceStatuses();
     const ai = aiService();
     const activeList = call(() => registry.listActiveFactions(), []) || [];
-    const active = activeList.map((x) => x.factionId);
+    let active = [];
     const tx = store.transaction("observer.activity", (db) => {
       const listed = repository.listFactions(db);
       if (!listed || !listed.ok) return listed || { ok: false, reason: "TX_FAILED" };
+      const withRow = new Set(listed.records.map((r) => r.factionId));
+      const shown = activeList.filter((fx) => !DYNAMIC_KINDS.includes(fx.kind) || withRow.has(fx.factionId));
+      active = shown.map((x) => x.factionId);
       const perFaction = new Map();
       const offensive = new Map();
       const truces = new Map();
-      for (const fx of activeList) {
+      for (const fx of shown) {
         perFaction.set(fx.factionId, readFaction(db, fx.factionId, services, now, st));
         offensive.set(fx.factionId, readOffensive(db, fx.factionId, fx, services));
         if (truceOn) truces.set(fx.factionId, readTruces(db, fx.factionId, now));

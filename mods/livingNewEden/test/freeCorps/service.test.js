@@ -253,8 +253,8 @@ module.exports = ({ test, skip }) => {
       hunting: _hu, wars: _wa, killmails: _km, contracts: _ct, recycle: _rc, structures: _st, whCorps: _wc,
       ...fcSub2 } = def.config.freeCorps;
     assert.deepStrictEqual(fcSub2, { enabled: false, targetCorps: 60, membersMin: 3, membersMax: 8,
-      passMs: 5000, maxCorpsPerPass: 32, maxPassMs: 8, foundingIntervalMs: 60000, maxFoundingsPerPass: 1,
-      maxFoundingOpen: 2, foundingRecheckMs: 30000, foundingStaleMs: 3600000, activeIdleMs: 600000, maxRefused: 50,
+      passMs: 5000, maxCorpsPerPass: 32, maxPassMs: 8, rhythmEnabled: false, rhythmWeightPermille: 1000,
+      foundingIntervalMs: 60000, maxFoundingsPerPass: 1, maxFoundingOpen: 2, foundingRecheckMs: 30000, foundingStaleMs: 3600000, activeIdleMs: 600000, maxRefused: 50,
       registryWrite: false, registryRowsPerTx: 128, registryDrainPerPass: 64, registryPendingMax: 20000,
       bandWeights: "highsec:50,lowsec:30,nullsec:20",
       archetypeWeights: "miner:20,hauler:15,ratter:15,explorer:10,industrialist:10,missioner:15",

@@ -2,8 +2,8 @@
   "schemaVersion": 3,
   "id": "planetaryDrill",
   "displayName": "Planetary Drill (Skyhook outside sov null)",
-  "version": "1.1.1",
-  "description": "A vanilla Orbital Skyhook anchored at a high-sec or low-sec planet mines the P0 of that planet (the best quality one; a Skyhook launched from a Planetary Drill (<P0>) variant item mines that P0) into its secured bay; Extract to cargo works as for sov null-sec Skyhooks. Requires skyhookOrphanFix loaded before it. Switch: EVEJS_PDRILL_ENABLED (mod default off; the Docker compose default is on). DANGER - drill stock is lost when: the mod is switched off (or an EveJS update makes it inert) - at the next sovereignty bootstrap every drill record stays but with empty reagents, so all stock is gone; the P0 of a drill changes (a legacy [PI:] tag in the name, or a lost launch ledger turns a variant drill to auto) - the old P0 stock is gone; the planet has no P0 resources - nothing is mined. Extract first. A WARN line is logged when a drill changes its P0 or leaves the overlay. The Planetary Drill item 340100 and its 15 Planetary Drill (<P0>) variants 340102-340116 (mods/customTypes) launch as an Orbital Skyhook 81080 (EVEJS_PDRILL_LAUNCH_TYPE_ID, 0 = off); a variant launch at a planet without its P0 is refused (the item stays in the cargo hold, client notification); the rest of a stack and a failed launch go back to the launched item type; launched drills are kept in a ledger under EVEJS_DATA_ROOT (mods/planetaryDrill/launch-ledger.json). EVEJS_PDRILL_DRILL_ITEMS_ONLY (default off): when on, only Skyhooks launched from the drill item mine - every Skyhook anchored before stops mining (stock kept, amount 0).",
+  "version": "1.2.0",
+  "description": "A vanilla Orbital Skyhook anchored at a high-sec or low-sec planet mines the best P0 of that planet into its secured bay (a Skyhook launched from a Planetary Drill (<P0>) variant mines that P0); Extract to cargo works as in sov null-sec. Requires skyhookOrphanFix loaded before it. Switch: EVEJS_PDRILL_ENABLED (mod default off; Docker compose default on). DANGER - drill stock is lost when the mod is switched off or made inert by an EveJS update, or when the P0 of a drill changes; a planet without P0 mines nothing. Extract first. The Planetary Drill item 340100 and its variants 340102-340116 (mods/customTypes) launch as an Orbital Skyhook 81080 (EVEJS_PDRILL_LAUNCH_TYPE_ID, 0 = off) from the cargo hold, fleet hangar or infrastructure hold; a variant at a planet without its P0 is refused with a client notification (EVEJS_PDRILL_LANGUAGE). EVEJS_PDRILL_DRILL_ITEMS_ONLY (default off): only Skyhooks launched from a drill item mine. Details: README.md.",
   "kind": "loader",
   "supportedBackends": [
     "native",
@@ -21,7 +21,194 @@
   ],
   "compatibility": {
     "evejsVersions": [
-      "261126.2"
+      "261130.2"
+    ]
+  },
+  "settings": {
+    "schemaVersion": 1,
+    "files": [
+      {
+        "id": "settings",
+        "base": "mod",
+        "path": "settings.json",
+        "format": "json"
+      }
+    ],
+    "fields": [
+      {
+        "id": "language",
+        "label": {
+          "en": "Message language",
+          "pl": "Język komunikatów",
+          "de": "Sprache der Meldungen",
+          "fr": "Langue des messages",
+          "ru": "Язык сообщений",
+          "zh_CN": "消息语言",
+          "ja": "メッセージの言語",
+          "ko": "메시지 언어",
+          "nl": "Taal van meldingen"
+        },
+        "description": {
+          "en": "Language of the drill launch refusals shown in the game. auto = EVEJS_MODS_LANGUAGE if set, else the language of the player's game client, else English. Env: EVEJS_PDRILL_LANGUAGE. Default: auto.",
+          "pl": "Język odmów wystrzelenia wiertła widocznych w grze. auto = EVEJS_MODS_LANGUAGE, jeśli ustawiony, w przeciwnym razie język klienta gry gracza, a w ostateczności angielski. Env: EVEJS_PDRILL_LANGUAGE. Domyślnie: auto.",
+          "de": "Sprache der im Spiel angezeigten Ablehnungen beim Starten eines Bohrers. auto = EVEJS_MODS_LANGUAGE, falls gesetzt, sonst die Sprache des Spielclients des Spielers, sonst Englisch. Env: EVEJS_PDRILL_LANGUAGE. Standard: auto.",
+          "fr": "Langue des refus de lancement du foreur affichés en jeu. auto = EVEJS_MODS_LANGUAGE s'il est défini, sinon la langue du client de jeu du joueur, sinon l'anglais. Env : EVEJS_PDRILL_LANGUAGE. Par défaut : auto.",
+          "ru": "Язык сообщений об отказе в запуске бура, показываемых в игре. auto = EVEJS_MODS_LANGUAGE, если задан, иначе язык игрового клиента игрока, иначе английский. Env: EVEJS_PDRILL_LANGUAGE. По умолчанию: auto.",
+          "zh_CN": "游戏中显示的钻机发射拒绝消息的语言。auto = 若已设置则使用 EVEJS_MODS_LANGUAGE，否则使用玩家游戏客户端的语言，否则使用英语。Env：EVEJS_PDRILL_LANGUAGE。默认：auto。",
+          "ja": "ゲーム内に表示されるドリル発射拒否メッセージの言語。auto = EVEJS_MODS_LANGUAGE が設定されていればそれ、なければプレイヤーのゲームクライアントの言語、それもなければ英語。Env: EVEJS_PDRILL_LANGUAGE。既定値: auto。",
+          "ko": "게임에 표시되는 드릴 발사 거부 메시지의 언어. auto = EVEJS_MODS_LANGUAGE가 설정되어 있으면 그 값, 아니면 플레이어 게임 클라이언트의 언어, 그것도 아니면 영어. Env: EVEJS_PDRILL_LANGUAGE. 기본값: auto.",
+          "nl": "Taal van de weigeringen bij het lanceren van een boor die in het spel worden getoond. auto = EVEJS_MODS_LANGUAGE indien ingesteld, anders de taal van de spelclient van de speler, anders Engels. Env: EVEJS_PDRILL_LANGUAGE. Standaard: auto."
+        },
+        "type": "choice",
+        "default": "auto",
+        "choices": [
+          {
+            "value": "auto",
+            "label": {
+              "en": "Automatic",
+              "pl": "Automatycznie",
+              "de": "Automatisch",
+              "fr": "Automatique",
+              "ru": "Автоматически",
+              "zh_CN": "自动",
+              "ja": "自動",
+              "ko": "자동",
+              "nl": "Automatisch"
+            }
+          },
+          {
+            "value": "en",
+            "label": {
+              "en": "English",
+              "pl": "English",
+              "de": "English",
+              "fr": "English",
+              "ru": "English",
+              "zh_CN": "English",
+              "ja": "English",
+              "ko": "English",
+              "nl": "English"
+            }
+          },
+          {
+            "value": "pl",
+            "label": {
+              "en": "Polski",
+              "pl": "Polski",
+              "de": "Polski",
+              "fr": "Polski",
+              "ru": "Polski",
+              "zh_CN": "Polski",
+              "ja": "Polski",
+              "ko": "Polski",
+              "nl": "Polski"
+            }
+          },
+          {
+            "value": "de",
+            "label": {
+              "en": "Deutsch",
+              "pl": "Deutsch",
+              "de": "Deutsch",
+              "fr": "Deutsch",
+              "ru": "Deutsch",
+              "zh_CN": "Deutsch",
+              "ja": "Deutsch",
+              "ko": "Deutsch",
+              "nl": "Deutsch"
+            }
+          },
+          {
+            "value": "fr",
+            "label": {
+              "en": "Français",
+              "pl": "Français",
+              "de": "Français",
+              "fr": "Français",
+              "ru": "Français",
+              "zh_CN": "Français",
+              "ja": "Français",
+              "ko": "Français",
+              "nl": "Français"
+            }
+          },
+          {
+            "value": "ru",
+            "label": {
+              "en": "Русский",
+              "pl": "Русский",
+              "de": "Русский",
+              "fr": "Русский",
+              "ru": "Русский",
+              "zh_CN": "Русский",
+              "ja": "Русский",
+              "ko": "Русский",
+              "nl": "Русский"
+            }
+          },
+          {
+            "value": "zh_CN",
+            "label": {
+              "en": "简体中文",
+              "pl": "简体中文",
+              "de": "简体中文",
+              "fr": "简体中文",
+              "ru": "简体中文",
+              "zh_CN": "简体中文",
+              "ja": "简体中文",
+              "ko": "简体中文",
+              "nl": "简体中文"
+            }
+          },
+          {
+            "value": "ja",
+            "label": {
+              "en": "日本語",
+              "pl": "日本語",
+              "de": "日本語",
+              "fr": "日本語",
+              "ru": "日本語",
+              "zh_CN": "日本語",
+              "ja": "日本語",
+              "ko": "日本語",
+              "nl": "日本語"
+            }
+          },
+          {
+            "value": "ko",
+            "label": {
+              "en": "한국어",
+              "pl": "한국어",
+              "de": "한국어",
+              "fr": "한국어",
+              "ru": "한국어",
+              "zh_CN": "한국어",
+              "ja": "한국어",
+              "ko": "한국어",
+              "nl": "한국어"
+            }
+          },
+          {
+            "value": "nl",
+            "label": {
+              "en": "Nederlands",
+              "pl": "Nederlands",
+              "de": "Nederlands",
+              "fr": "Nederlands",
+              "ru": "Nederlands",
+              "zh_CN": "Nederlands",
+              "ja": "Nederlands",
+              "ko": "Nederlands",
+              "nl": "Nederlands"
+            }
+          }
+        ],
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "language"
+        ]
+      }
     ]
   },
   "updates": {

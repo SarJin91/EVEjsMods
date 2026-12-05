@@ -22,7 +22,7 @@ const COUNTER_NAMES = Object.freeze(["scans", "scanRefused", "startedConvoy", "s
   "escortCrossings", "escortRefused", "escortTrackFull",
   "ambushRolled", "ambushStarted", "ambushNoFaction", "ambushNoGate", "ambushNoProfile", "ambushSpawnFailed",
   "ambushRefusedBudget", "ambushRefusedGovernor", "ambushEngaged", "ambushEngageFailed", "ambushRetargeted",
-  "ambushCleared", "ambushCarriersLost",
+  "ambushCleared", "ambushCarriersLost", "exitTackleHeld", "exitTackleBroke",
   "factionEscortShips", "factionEscortTrimmed", "factionEscortNoProfile", "factionEscortWakes", "factionEscortOrders",
   "factionEscortOrderFailed", "factionEscortLost", "factionEscortTargetsFull",
   "refusedBackoff", "ambushRefusedBackoff",
@@ -116,6 +116,7 @@ function createExposureStep(deps) {
   const exposeGroups = { [CONVOY]: F.exposeGroupsOf(hullGroups[CONVOY], escortGroups, escortsOn),
     [MINER]: hullGroups[MINER] };
   const warpSpread = Math.min(S.spawnDistanceMeters, Math.floor(R.EXIT_LAND_METERS / 2));
+  const tackleGate = S.exitTackleGateEnabled === true;
 
   const counters = Object.fromEntries(COUNTER_NAMES.map((n) => [n, 0]));
   const entries = new Map();
@@ -437,7 +438,8 @@ function createExposureStep(deps) {
     const ids = liveIdsOf(e);
     let alive = [];
     if (ids.length > 0) {
-      const own = seam.readShips(e.systemId, ids);
+      const own = tackleGate && e.phase !== PHASE.VISIBLE ? seam.readShips(e.systemId, ids, { tackle: true })
+        : seam.readShips(e.systemId, ids);
       if (!own || own.ok !== true) return null;
       alive = own.ships;
     }
@@ -653,16 +655,20 @@ function createExposureStep(deps) {
       }
       const newAggression = facts.sceneLoaded ? newAggressionOf(e, facts.alive) : false;
       if (newAggression) e.lastAggressionAt = now;
+      const tackled = tackleGate && facts.alive.some((s) => s && s.scrambled === true);
       const d = R.decideHeld({ now, phase: e.phase, allDestroyed: e.members.every((m) => m.destroyed),
         sceneLoaded: facts.sceneLoaded, alive: facts.alive, lastPlayerSeenAt: e.lastPlayerSeenAt,
-        claimedAt: e.claimedAt, lastAggressionAt: e.lastAggressionAt, newAggression, exitAt: e.exitAt,
+        claimedAt: e.claimedAt, lastAggressionAt: e.lastAggressionAt, newAggression, tackled, exitAt: e.exitAt,
         exitPoint: e.exitPoint }, P);
       if (d.action === R.ACTION.END) endEntry(e, d.reason, now);
       else if (d.action === R.ACTION.EXIT) startExit(e, seam, facts.alive, now);
-      else if (e.phase === PHASE.EXITING && newAggression) {
+      else if (e.phase === PHASE.EXITING && (newAggression || tackled)) {
         e.phase = PHASE.HELD;
         e.exitAt = null;
         e.exitPoint = null;
+        if (tackled) bump("exitTackleBroke");
+      } else if (tackled && e.phase === PHASE.HELD && now - e.lastAggressionAt >= P.holdQuietMs) {
+        bump("exitTackleHeld");
       }
       stepMinerBeams(e, facts, seam, now);
       stepFactionEscort(e, facts, seam, now);

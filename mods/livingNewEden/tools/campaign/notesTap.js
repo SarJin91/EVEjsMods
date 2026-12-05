@@ -1,6 +1,6 @@
 "use strict";
 
-const KEEP_ARG = Object.freeze(["NO_TARGET", "NO_HULLS", "NO_HULLS_IN_PRODUCTION"]);
+const KEEP_ARG = Object.freeze(["NO_TARGET", "NO_HULLS", "NO_HULLS_IN_PRODUCTION", "NO_HULLS_SCATTERED"]);
 const VIEW_ID = "factions";
 const ACTIVE = "ACTIVE";
 

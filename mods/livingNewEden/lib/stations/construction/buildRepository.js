@@ -256,4 +256,32 @@ function createBuildRepository(deps) {
   });
 }
 
-module.exports = { createBuildRepository, toBuild };
+const RETIRE_ROWS_PER_BUILD = 2;
+const RETIRE_END_REASON = "FACTION_RETIRED";
+
+function retireOpenBuildsOfFactionInTx(builds, tx, factionId, now, limit) {
+  if (txMissing(tx)) return TX_REQUIRED;
+  if (!isId(factionId)) return invalid("factionId");
+  if (!isTime(now)) return invalid("now");
+  if (!isId(limit)) return invalid("limit");
+  const take = Math.floor(limit / RETIRE_ROWS_PER_BUILD);
+  let retired = 0;
+  if (take > 0) {
+    const open = builds.listOpenOfFaction(tx, factionId, take);
+    if (!open.ok) return open;
+    for (const b of open.builds) {
+      const cancel = b.state === S.SUPPLYING;
+      const lostUnits = Object.values(b.delivered).reduce((n, v) => n + Math.max(0, Number(v) || 0), 0);
+      const t = builds.transitionBuild(tx, { stationId: b.stationId, expectedVersion: b.version, from: b.state,
+        to: cancel ? S.CANCELLED : S.FAILED, at: now, patch: { phaseSeq: b.phaseSeq + 1, endedAt: now,
+          endReason: RETIRE_END_REASON, ...(cancel ? { lostUnits } : {}) } }, S.buildEndKey(b.stationId, b.phaseSeq));
+      if (!t.ok) return t;
+      retired += RETIRE_ROWS_PER_BUILD;
+    }
+  }
+  const left = builds.countOpen(tx, { factionId });
+  if (!left.ok) return left;
+  return { ok: true, retired, remaining: left.count };
+}
+
+module.exports = { createBuildRepository, toBuild, retireOpenBuildsOfFactionInTx, RETIRE_END_REASON };

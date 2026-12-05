@@ -12,7 +12,9 @@ const RELEASE_REASONS = Object.freeze({ MANUAL_EDIT: "MANUAL_EDIT", MANUAL_DELET
 const RELATIONSHIP_OF = Object.freeze({ hostile: -10, friendly: 10 });
 const LIVE_SQL = "state <> 'RELEASED'";
 const COUNTER_NAMES = Object.freeze(["set", "removed", "confirmed", "released", "skippedManual", "conflicts",
-  "unknownStanding", "deferred", "failed"]);
+  "unknownStanding", "deferred", "failed", "grudgeDesired", "grudgeNoFaction", "opsDeferred", "opsBlocked",
+  "opsRejected", "grudgeReadFailed"]);
+const BLOCKED_MAX_CHARACTERS = 4096;
 const WORK_CLASS = "MAINTENANCE";
 const MODE = Object.freeze({ FULL: "full", CLEANUP: "cleanup", SEAM_UNAVAILABLE: "seam_unavailable",
   STOPPED: "stopped" });
@@ -35,4 +37,4 @@ function upLocalContacts(db) {
 }
 
 module.exports = { TABLE_NAME, ADDING, OWNED, REMOVING, RELEASED, STATES, DELETE_ROW, LEVELS, RELEASE_REASONS,
-  RELATIONSHIP_OF, LIVE_SQL, COUNTER_NAMES, WORK_CLASS, MODE, upLocalContacts };
+  RELATIONSHIP_OF, LIVE_SQL, COUNTER_NAMES, BLOCKED_MAX_CHARACTERS, WORK_CLASS, MODE, upLocalContacts };

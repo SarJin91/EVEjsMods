@@ -1,0 +1,155 @@
+{
+  "schemaVersion": 3,
+  "id": "smbForEveryShip",
+  "displayName": "SMB for Every Ship",
+  "version": "1.0.0",
+  "description": "Every ship gets a Ship Maintenance Bay: max(type bay, floor(hull volume x volume ratio)). Default ratio 0.75 (Myrmidon 270 000 m3 -> 202 500 m3). Capsules keep no bay. The in-space refit service stays with the ships whose type data has a bay. The client shows the bay after ApplyClientData.bat apply (mods/customTypes). Off by default.",
+  "kind": "loader",
+  "supportedBackends": [
+    "native",
+    "docker"
+  ],
+  "activation": {
+    "strategy": "loader_rename"
+  },
+  "restart": "game_server",
+  "compatibility": {
+    "evejsVersions": [
+      "261130.2"
+    ]
+  },
+  "settings": {
+    "schemaVersion": 1,
+    "files": [
+      {
+        "id": "settings",
+        "base": "mod",
+        "path": "settings.json",
+        "format": "json"
+      }
+    ],
+    "fields": [
+      {
+        "id": "enabled",
+        "label": "Ship Maintenance Bay for every ship",
+        "description": "Every ship (except the excluded groups) gets a Ship Maintenance Bay. BEFORE you turn this off, empty the bays of ships whose type data has no bay: the stored ships stay in the database, but the client does not show them and you cannot board them in space until you turn it on again. For the client to show the bay, keep mods/customTypes/client/dogma-overlays.json on the same ratio and run ApplyClientData.bat apply. EVEJS_SMB_ENABLED in the mod's .env file or in the environment overrides this setting. Default: off.",
+        "group": "SMB for Every Ship",
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "enabled"
+        ]
+      },
+      {
+        "id": "volumeRatio",
+        "label": "Bay size as a fraction of the hull volume",
+        "description": "Bay = max(type bay, floor(hull volume x this ratio)). 0.75 = three quarters of the assembled hull volume. From 0.001 to 10, at most 3 decimals. Use the same value in mods/customTypes/client/dogma-overlays.json. EVEJS_SMB_VOLUME_RATIO overrides this setting. Default: 0.75.",
+        "group": "SMB for Every Ship",
+        "type": "number",
+        "default": 0.75,
+        "minimum": 0.001,
+        "maximum": 10,
+        "step": 0.001,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "volumeRatio"
+        ]
+      },
+      {
+        "id": "excludedGroupIds",
+        "label": "Ship groups without the extra bay",
+        "description": "Comma-separated ship group IDs that keep the bay of their type data. 29 = capsule. EVEJS_SMB_EXCLUDED_GROUP_IDS overrides this setting. Default: 29.",
+        "group": "SMB for Every Ship",
+        "type": "string",
+        "default": "29",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "excludedGroupIds"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "maxCapacityM3",
+        "label": "Bay limit (m3)",
+        "description": "Upper limit of the extended bay in m3. 0 = no limit. The limit never cuts a bay that the type data already has. EVEJS_SMB_MAX_CAPACITY_M3 overrides this setting. Default: 0.",
+        "group": "SMB for Every Ship",
+        "type": "number",
+        "default": 0,
+        "minimum": 0,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "maxCapacityM3"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "fittingService",
+        "label": "Every ship with a bay offers in-space refit",
+        "description": "On = every ship with a bay becomes an in-space refit provider (the EveJS rule for bays). Off = only the ships whose type data has a bay (carriers, Orca and others). EVEJS_SMB_FITTING_SERVICE overrides this setting. Default: off.",
+        "group": "SMB for Every Ship",
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fittingService"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "verbose",
+        "label": "Verbose log",
+        "description": "Logs the bay size of every ship type when it is first read. EVEJS_SMB_VERBOSE overrides this setting. Default: off.",
+        "group": "SMB for Every Ship",
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "verbose"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "mode",
+        "label": "Bay mode (global or rig)",
+        "description": "global = every ship gets the bay from the volume ratio. rig = only a ship with an SMB rig fitted gets a bay, sized by the best SMB rig (see the rig ratios); other ships keep the bay of their type data. The rig types come from mods/customTypes (hangar-fleet-rigs pack). EVEJS_SMB_MODE overrides this setting. Default: global.",
+        "group": "SMB for Every Ship",
+        "type": "string",
+        "default": "global",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "mode"
+        ]
+      },
+      {
+        "id": "rigRatios",
+        "label": "SMB rig ratios (rig mode)",
+        "description": "Comma-separated typeID:ratio pairs. Bay = max(type bay, floor(hull volume x ratio of the best fitted SMB rig)). Ratios from 0.001 to 10, at most 3 decimals. A bad value stops the mod (vanilla SMB) with one log line. EVEJS_SMB_RIG_RATIOS overrides this setting. Default: Small 0.5/0.75/1, Medium 0.6/0.9/1.2, Large 0.75/1.1/1.5, Capital 0.4/0.6/0.8 (T1/T2/Elite).",
+        "group": "SMB for Every Ship",
+        "type": "string",
+        "default": "341650:0.5,341651:0.75,341652:1,341653:0.6,341654:0.9,341655:1.2,341656:0.75,341657:1.1,341658:1.5,341659:0.4,341660:0.6,341661:0.8",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "rigRatios"
+        ],
+        "advanced": true
+      }
+    ]
+  },
+  "updates": {
+    "provider": "github",
+    "repository": "SarJin91/EVEjsMods",
+    "asset": "smbForEveryShip-{version}.zip",
+    "channel": "stable",
+    "tagPrefix": "smbForEveryShip-v",
+    "preserveFiles": []
+  }
+}

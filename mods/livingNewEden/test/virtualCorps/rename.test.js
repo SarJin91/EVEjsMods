@@ -44,6 +44,11 @@ function fakeVendor(records, opts = {}) {
       read: () => { calls.scan += 1; return { success: true, data: records }; },
       flushTablesSync: (tables) => {
         calls.flush.push(tables);
+        if (opts.flushThrows) {
+          const err = new Error("flushTablesSync is not allowed in the world process");
+          if (opts.flushThrows !== true) err.code = opts.flushThrows;
+          throw err;
+        }
         return opts.flushFails ? { success: false, errorMsg: "FLUSH_ERROR" } : { success: true };
       },
     },
@@ -242,5 +247,15 @@ module.exports = ({ test }) => {
     assert.strictEqual(r.v.calls.update, keysBefore, "no new vendor write (no new pick)");
     assert.ok(r.s.tx.includes("virtualCorps.renameSync"));
     assert.strictEqual(r.rows.get("f:500020:corp:0:char:1").name, null);
+  });
+
+  test("R5 adapter flush: a sync save refused by the store owner = ok deferred to the group save; another throw "
+    + "= FLUSH_FAILED", () => {
+    const refused = passAdapter(fakeVendor({}, { flushThrows: "GAMESTORE_SAVE_CALL_REFUSED" }).requireGame);
+    assert.deepStrictEqual(refused.virtualIdentityFlush(["characters"]), { ok: true, deferred: true });
+    const broken = passAdapter(fakeVendor({}, { flushThrows: true }).requireGame);
+    const out = broken.virtualIdentityFlush(["characters"]);
+    assert.strictEqual(out.ok, false);
+    assert.match(out.reason, /^FLUSH_FAILED: /);
   });
 };

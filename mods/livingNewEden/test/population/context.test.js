@@ -292,7 +292,7 @@ module.exports = ({ test }) => {
       const name = path.relative(dir, file).split(path.sep).join("/");
       const code = mask(fs.readFileSync(file, "utf8"), { strings: false });
       if (/\bapplyChange\b/.test(code)) offenders.push(`${name}: applyChange`);
-      if (!/^(corps\/)?repository\.js$/.test(name) && /\b(INSERT|UPDATE)\b/.test(code)) {
+      if (!/^((corps|alliances|identities)\/)?repository\.js$/.test(name) && /\b(INSERT|UPDATE)\b/.test(code)) {
         offenders.push(`${name}: SQL write`);
       }
       for (const m of code.matchAll(/require\(\s*["'`]([^"'`]+)["'`]\s*\)/g)) {
@@ -324,6 +324,12 @@ module.exports = ({ test }) => {
     assert.strictEqual(s.hourPermilleAt(s.hourCurvePermille, NOW), 500);
     assert.strictEqual(s.maxBatchReadIds, 1000);
     const keys = config.SCHEMA.filter((row) => row.key.startsWith("population.context.")).map((row) => row.key);
-    assert.strictEqual(keys.length, 10, keys.join(","));
+    assert.strictEqual(keys.length, 11, keys.join(","));
+    assert.strictEqual(s.activityPermille, undefined);
+    const onConfig = { ...ctx.config, population: { context: { rhythmEnabled: true } } };
+    assert.strictEqual(populationContextSources({ ...ctx, config: onConfig }).activityPermille(1, NOW), null);
+    const withRhythm = populationContextSources({ ...ctx, config: onConfig,
+      rhythm: { available: true, activityPermille: (id) => id * 10 } });
+    assert.strictEqual(withRhythm.activityPermille(7, NOW), 70);
   });
 };

@@ -131,4 +131,34 @@ module.exports = ({ test }) => {
       { entityId: 2, targetId: 0, cls: "none" }], "every ship has an assign row");
     assert.deepStrictEqual(idle.orders, [{ entityId: 1, targetId: 0 }]);
   });
+
+  test("BNA5 grudge: a friend with a grudge is a target, no grudge = the plan without the argument, a grudge "
+    + "target is kept, NPCs before the grudge, a capsule is no target", () => {
+    const players = [player(FRIEND, 1000), player(HOSTILE, 2000), player(FAR, 200000)];
+    const scene = { ships: [ship(1), ship(2)], players };
+    const bare = planGroup(group(), scene, standingOf, P, AT);
+    assert.deepStrictEqual(planGroup(group(), scene, standingOf, P, AT, () => false), bare);
+    assert.deepStrictEqual(planGroup(group(), scene, standingOf, P, AT, undefined), bare);
+    const grudge = (c) => c === FRIEND;
+    const hit = planGroup(group(), scene, standingOf, P, AT, grudge);
+    assert.deepStrictEqual(hit.orders, [{ entityId: 1, targetId: FRIEND * 100 }, { entityId: 2, targetId: HOSTILE * 100 }],
+      "the friend with a grudge is closer, both go by distance");
+
+    const held = { ships: [ship(1, { manualTargetId: FRIEND * 100 })], players: [player(FRIEND, 1000)] };
+    assert.deepStrictEqual(planGroup(group(), held, standingOf, P, AT, grudge).orders, [], "the grudge target is kept");
+    assert.deepStrictEqual(planGroup(group(), held, standingOf, P, AT).orders, [{ entityId: 1, targetId: 0 }],
+      "no grudge: resume");
+
+    const npcs = [{ entityId: 901, distanceMeters: 500, factionId: 500010 }];
+    const layered = planGroup(group(), { ships: [ship(1)], players: [player(FRIEND, 1000)], npcs }, standingOf,
+      { ...P, npcPriority: "afterAggressors" }, AT, grudge);
+    assert.deepStrictEqual(layered.assign, [{ entityId: 1, targetId: 901, cls: "npc" }], "NPCs before the grudge");
+    const noNpc = planGroup(group(), { ships: [ship(1)], players: [player(FRIEND, 1000)], npcs: [] }, standingOf,
+      { ...P, npcPriority: "afterAggressors" }, AT, grudge);
+    assert.deepStrictEqual(noNpc.assign, [{ entityId: 1, targetId: FRIEND * 100, cls: "player" }]);
+
+    const pod = planGroup(group(), { ships: [ship(1)], players: [player(FRIEND, 1000, { capsule: true })] },
+      standingOf, P, AT, grudge);
+    assert.deepStrictEqual(pod.orders, []);
+  });
 };

@@ -3,12 +3,14 @@
 const { defineTable, updateWithVersion, toBind } = require("../persistence/repository");
 const {
   STATIONS_TABLE_NAME, STOCK_TABLE_NAME, STATION_AGGREGATE, EVENT_STATION_CREATED, EVENT_STATION_TRANSITION,
-  EVENT_STATION_STOCK_CHANGED, EVENT_STATION_CAPTURED, EVENT_STATION_PROJECTED, EVENT_STATION_REASSIGNED, STATION_STATES, INITIAL_STATION_STATE, ANCHORING_STATE,
+  EVENT_STATION_STOCK_CHANGED, EVENT_STATION_CAPTURED, EVENT_STATION_PROJECTED, EVENT_STATION_REASSIGNED,
+  EVENT_STATION_OWNER_CORPORATION, STATION_STATES, INITIAL_STATION_STATE, ANCHORING_STATE,
   CREATE_STATES, DESTROYED_STATION_STATE, REINFORCE_STATES, STATION_KINDS, STATION_ORIGINS, ITEM_KINDS, MAX_STATION_ID_LENGTH, MAX_FAMILY_LENGTH,
   MAX_NAME_LENGTH, MAX_QUANTITY_DDL,
   MAX_KEY_LENGTH, MAX_REASON_LENGTH,
 } = require("./schema");
 const { canTransitionStation } = require("./stateMachine");
+const { isAllianceSlot } = require("../util/allianceSlots");
 
 const INITIAL_VERSION = 1;
 const COLUMNS = "station_id, kind, npc_station_id, type_id, structure_family, system_id, owner_faction_id, "
@@ -22,6 +24,9 @@ const LIMIT_NAMES = Object.freeze(["maxPerSystem", "maxPerSystemPerFaction", "ma
 const CREATE_FIELDS = Object.freeze(["stationId", "kind", "npcStationId", "typeId", "structureFamily", "systemId",
   "ownerFactionId", "ownerCorporationId", "name", "position", "origin", "at", "initialState", "stateUntilAt"]);
 const ORIGIN_BUILT = "built";
+const ORIGIN_ALLIANCE = "alliance";
+const allianceOwned = (row) => row.origin === ORIGIN_ALLIANCE
+  || (row.origin === ORIGIN_BUILT && isAllianceSlot(row.ownerFactionId));
 const STOCK_FIELDS = Object.freeze(["stationId", "expectedVersion", "key", "reason", "at", "deltas"]);
 const DELTA_FIELDS = Object.freeze(["itemKind", "itemKey", "delta"]);
 const TRANSITION_FIELDS = Object.freeze(["stationId", "expectedVersion", "from", "to", "key", "reason", "at",
@@ -162,6 +167,10 @@ function createStationRepository(deps) {
       stockTop: db.prepare(`SELECT station_id, item_kind, item_key, quantity FROM (SELECT station_id, item_kind,
         item_key, quantity, row_number() OVER (PARTITION BY station_id ORDER BY quantity DESC, item_kind, item_key)
         AS rn FROM ${K}) WHERE rn <= ? ORDER BY station_id, rn`),
+      stockBySystem: db.prepare(`SELECT s.system_id AS system_id, k.item_kind AS item_kind, k.item_key AS item_key,
+        sum(k.quantity) AS quantity FROM ${T} s LEFT JOIN ${K} k ON k.station_id = s.station_id
+        AND k.item_kind IN (SELECT value FROM json_each(?)) WHERE s.state <> ?
+        GROUP BY s.system_id, k.item_kind, k.item_key ORDER BY s.system_id, k.item_kind, k.item_key LIMIT ?`),
     };
     perDb.set(db, s);
     return s;
@@ -320,6 +329,45 @@ function createStationRepository(deps) {
     if (!Number.isSafeInteger(limit) || limit < 0) return invalid("opts.limit");
     const rows = stmts(tx).stockOf.all(stationId, toBind(limit + 1));
     return { ok: true, items: rows.slice(0, limit).map(toItem), truncated: rows.length > limit };
+  }
+
+  /**
+   * Live station stock summed per region; `regions` lists every region with a live station, stock or not.
+   * @returns {{ok:true, rows:Array<{regionId:number, itemKind:string, itemKey:string, quantity:number}>,
+   *   regions:number[], truncated:boolean}|{ok:false, reason:string}}
+   */
+  function stockByRegionInTx(tx, query) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    const q = isPlainObject(query) ? query : {};
+    const kinds = q.itemKinds;
+    if (!Array.isArray(kinds) || kinds.length === 0 || !kinds.every((k) => ITEM_KINDS.includes(k))) {
+      return invalid("query.itemKinds");
+    }
+    if (typeof q.regionOfSystem !== "function") return invalid("query.regionOfSystem");
+    if (!isId(q.limit)) return invalid("query.limit");
+    const raw = stmts(tx).stockBySystem.all(JSON.stringify([...new Set(kinds)]), DESTROYED_STATION_STATE,
+      toBind(q.limit + 1));
+    const regions = new Set();
+    const sums = new Map();
+    for (const r of raw.slice(0, q.limit)) {
+      let regionId = null;
+      try {
+        regionId = q.regionOfSystem(r.system_id);
+      } catch (_err) {
+        regionId = null;
+      }
+      if (!Number.isSafeInteger(regionId) || regionId < 0) continue;
+      regions.add(regionId);
+      if (r.item_kind === null || r.item_key === null) continue;
+      const key = `${regionId}|${r.item_kind}|${r.item_key}`;
+      const prev = sums.get(key);
+      const quantity = Number(r.quantity) || 0;
+      if (prev) prev.quantity += quantity;
+      else sums.set(key, { regionId, itemKind: r.item_kind, itemKey: r.item_key, quantity });
+    }
+    const rows = [...sums.values()].sort((a, b) => a.regionId - b.regionId || cmp(a.itemKind, b.itemKind)
+      || cmp(a.itemKey, b.itemKey)).map((row) => Object.freeze(row));
+    return { ok: true, rows, regions: [...regions].sort((a, b) => a - b), truncated: raw.length > q.limit };
   }
 
   function getStocks(tx, stationIds, opts) {
@@ -531,6 +579,74 @@ function createStationRepository(deps) {
     return { ok: true, record: result.value.record, lostStock: result.value.lostStock };
   }
 
+  function retireStationInTx(tx, change) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!isPlainObject(change)) return invalid("change");
+    if (!isText(change.stationId, MAX_STATION_ID_LENGTH)) return invalid("change.stationId");
+    if (!isId(change.expectedVersion)) return invalid("change.expectedVersion");
+    if (!isText(change.key, MAX_KEY_LENGTH)) return invalid("change.key");
+    if (!isText(change.reason, MAX_REASON_LENGTH)) return invalid("change.reason");
+    if (!isTime(change.at)) return invalid("change.at");
+    const payload = { stationId: change.stationId, to: DESTROYED_STATION_STATE, reason: change.reason };
+    const result = journal.applyOnce(tx, { key: change.key,
+      aggregate: { type: STATION_AGGREGATE, id: change.stationId }, eventType: EVENT_STATION_TRANSITION,
+      payload }, (db) => {
+      const row = readRow(db, change.stationId);
+      if (!row) return { ok: false, reason: "ROW_NOT_FOUND" };
+      if (!allianceOwned(row)) return { ok: false, reason: "ORIGIN_NOT_ALLIANCE" };
+      if (row.state === DESTROYED_STATION_STATE) return { ok: false, reason: "STATION_DESTROYED" };
+      if (row.version !== change.expectedVersion) {
+        return { ok: false, reason: "VERSION_CONFLICT", expectedVersion: change.expectedVersion,
+          actualVersion: row.version };
+      }
+      const lostStock = wipeStockInTx(db, change.stationId);
+      const updated = updateWithVersion(db, STATIONS_TABLE, change.stationId, change.expectedVersion,
+        { state: DESTROYED_STATION_STATE, destroyed_at: change.at, state_until_at: null, updated_at: change.at });
+      if (!updated.ok) return updated;
+      return { ok: true, lostStock };
+    });
+    if (!result.ok) return unwrapApply(result);
+    if (result.duplicate) return { ok: true, duplicate: true, lostStock: [] };
+    changeCount += 1;
+    count("stations.destroyedWipes");
+    return { ok: true, lostStock: result.value.lostStock };
+  }
+
+  function setOwnerCorporationInTx(tx, change) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!isPlainObject(change)) return invalid("change");
+    if (!isText(change.stationId, MAX_STATION_ID_LENGTH)) return invalid("change.stationId");
+    if (!isId(change.expectedVersion)) return invalid("change.expectedVersion");
+    if (!isId(change.ownerCorporationId)) return invalid("change.ownerCorporationId");
+    if (!isText(change.key, MAX_KEY_LENGTH)) return invalid("change.key");
+    if (!isText(change.reason, MAX_REASON_LENGTH)) return invalid("change.reason");
+    if (!isTime(change.at)) return invalid("change.at");
+    const before = readRow(tx, change.stationId);
+    const payload = { stationId: change.stationId, from: before ? before.ownerCorporationId : null,
+      to: change.ownerCorporationId, reason: change.reason };
+    const result = journal.applyOnce(tx, { key: change.key,
+      aggregate: { type: STATION_AGGREGATE, id: change.stationId }, eventType: EVENT_STATION_OWNER_CORPORATION,
+      payload }, (db) => {
+      const row = readRow(db, change.stationId);
+      if (!row) return { ok: false, reason: "ROW_NOT_FOUND" };
+      if (!allianceOwned(row)) return { ok: false, reason: "ORIGIN_NOT_ALLIANCE" };
+      if (row.state === DESTROYED_STATION_STATE) return { ok: false, reason: "STATION_DESTROYED" };
+      if (row.version !== change.expectedVersion) {
+        return { ok: false, reason: "VERSION_CONFLICT", expectedVersion: change.expectedVersion,
+          actualVersion: row.version };
+      }
+      if (row.ownerCorporationId === change.ownerCorporationId) return { ok: false, reason: "SAME_CORPORATION" };
+      const updated = updateWithVersion(db, STATIONS_TABLE, change.stationId, change.expectedVersion,
+        { owner_corporation_id: change.ownerCorporationId, updated_at: change.at });
+      if (!updated.ok) return updated;
+      return { ok: true, record: readRow(db, change.stationId) };
+    });
+    if (!result.ok) return unwrapApply(result);
+    if (result.duplicate) return { ok: true, duplicate: true };
+    changeCount += 1;
+    return { ok: true, record: result.value.record };
+  }
+
   function validateCapture(change) {
     if (!isPlainObject(change)) return "change";
     const extra = unknownField(change, CAPTURE_FIELDS);
@@ -702,9 +818,12 @@ function createStationRepository(deps) {
     countLiveAll,
     getStock,
     getStocks,
+    stockByRegionInTx,
     summarizeStock,
     applyStockChange,
     transitionStation,
+    retireStationInTx,
+    setOwnerCorporationInTx,
     captureStation,
     reassignOwner,
     wipeStockInTx,

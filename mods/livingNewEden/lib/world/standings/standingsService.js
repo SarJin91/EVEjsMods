@@ -3,6 +3,7 @@
 const { performance } = require("node:perf_hooks");
 const S = require("./schema");
 const R = require("./standingsRules");
+const { isAllianceSlot } = require("../../util/allianceSlots");
 
 const COUNTER_NAMES = Object.freeze(["killsSeen", "granted", "debounced", "dailyCap", "notPirate", "notPirateSystem",
   "noBeneficiary", "noRow", "invalidKill", "applied", "duplicates", "expired", "failed", "keyReused", "transient",
@@ -11,7 +12,7 @@ const COUNTER_NAMES = Object.freeze(["killsSeen", "granted", "debounced", "daily
   "convoyCharged", "convoyDebounced",
   "pirateKillCharged", "pirateKillDebounced",
   "corpGrudgeGranted", "corpGrudgeDebounced", "corpGrudgeDailyCap", "corpGrudgeNotNpcOwner", "corpGrudgeFactsFailed",
-  "corpGrudgeSpilled"]);
+  "corpGrudgeSpilled", "skipAllianceFaction", "helpEmitted", "helpEmitFailed"]);
 const PARAM_KEYS = Object.freeze(["rawChangePerGrant", "debounceWindowMs", "maxGrantsPerCharacterDay",
   "maxGrantsPerPass", "grantMaxAgeMs", "navyPenaltyEnabled", "navyAttackRaw", "navyKillRaw", "navyAttackWindowMs",
   "pirateSideEnabled", "pirateSideRawChangePerGrant", "convoyPenaltyEnabled", "convoyAttackRaw", "convoyKillRaw",
@@ -24,6 +25,7 @@ const PIRATE_OUTCOME_COUNTER = Object.freeze({ GRANTED: "pirateSideGranted", DEB
   NO_PIRATE_BENEFICIARY: "pirateSideNoBeneficiary", NO_ROW: "pirateSideNoRow", KILL_INVALID_INPUT: "invalidKill" });
 const KEY_REUSED_DETAIL = "KEY_REUSED_APPLIED";
 const MAX_DETAIL = 120;
+const MAX_HELP_KEY = 256;
 
 function messageOf(err) {
   return String((err && err.message) || err);
@@ -54,6 +56,7 @@ function createStandingsService(deps) {
   const logger = deps.logger && typeof deps.logger.log === "function" ? deps.logger : { log() {} };
   const telemetry = deps.telemetry || null;
   const nowMs = typeof deps.nowMs === "function" ? deps.nowMs : () => performance.now();
+  const getHelpSink = typeof deps.getHelpSink === "function" ? deps.getHelpSink : () => null;
   const params = Object.freeze(Object.fromEntries(PARAM_KEYS.map((k) => [k, config.standings[k]])));
   const rules = Object.freeze({ pirateIds, data, params });
   const corpParams = corpParamsOf(config);
@@ -95,6 +98,18 @@ function createStandingsService(deps) {
       return ug && typeof ug.getSystem === "function" ? ug.getSystem(systemId) : null;
     } catch (_err) {
       return null;
+    }
+  }
+
+  function emitHelp(kill, out) {
+    try {
+      const sink = getHelpSink();
+      if (!sink || typeof sink.onHelp !== "function") return;
+      const r = sink.onHelp({ characterId: kill.characterId, ownerId: out.factionId, kind: "defense",
+        key: `def:${out.key}`.slice(0, MAX_HELP_KEY), systemId: kill.systemId, atMs: kill.atMs });
+      bump(r && r.ok === true ? "helpEmitted" : "helpEmitFailed");
+    } catch (_err) {
+      bump("helpEmitFailed");
     }
   }
 
@@ -155,7 +170,10 @@ function createStandingsService(deps) {
       }
       bump(OUTCOME_COUNTER[out.outcome] || "invalidKill");
       const outcome = out.outcome === "KILL_INVALID_INPUT" ? "INVALID" : out.outcome;
-      if (outcome === "GRANTED") metric("observe", "world.standings.killMs", Math.round((nowMs() - t0) * 100) / 100);
+      if (outcome === "GRANTED") {
+        metric("observe", "world.standings.killMs", Math.round((nowMs() - t0) * 100) / 100);
+        emitHelp(kill, out);
+      }
       return { ok: true, outcome, ...(outcome === "GRANTED" ? { key: out.key, factionId: out.factionId } : {}) };
     } catch (err) {
       bump("txFailed");
@@ -234,7 +252,10 @@ function createStandingsService(deps) {
       const counter = PIRATE_OUTCOME_COUNTER[out.outcome];
       if (counter) bump(counter);
       const outcome = out.outcome === "KILL_INVALID_INPUT" ? "INVALID" : out.outcome;
-      if (outcome === "GRANTED") metric("observe", "world.standings.killMs", Math.round((nowMs() - t0) * 100) / 100);
+      if (outcome === "GRANTED") {
+        metric("observe", "world.standings.killMs", Math.round((nowMs() - t0) * 100) / 100);
+        emitHelp(kill, out);
+      }
       return { ok: true, outcome, ...(outcome === "GRANTED" ? { key: out.key, factionId: out.factionId } : {}) };
     } catch (err) {
       bump("txFailed");
@@ -473,6 +494,10 @@ function createStandingsService(deps) {
             bump("expired");
             log(`standings: expired (age ${now - decidedAt} ms) ${tag}`);
           } };
+      }
+      if (isAllianceSlot(p.factionId)) {
+        return { ok: true, outcome: "SKIPPED", effect: markFailed(p.journalId, "ALLIANCE_FACTION"),
+          onCommitted: () => bump("skipAllianceFaction") };
       }
       const t0 = nowMs();
       const navy = p.rawChange < 0;

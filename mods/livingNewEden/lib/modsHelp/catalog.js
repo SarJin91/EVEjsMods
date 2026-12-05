@@ -1,7 +1,7 @@
 "use strict";
 
-function line(usage, summary, access = "all") {
-  return Object.freeze({ usage, summary, access });
+function line(usage, summaryKey, access = "all") {
+  return Object.freeze({ usage, summaryKey, access });
 }
 
 function entry(fields) {
@@ -11,18 +11,18 @@ function entry(fields) {
 
 const CATALOG = Object.freeze([
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "front",
-    lines: [line("!front", "war state of this system and its region")] }),
+    lines: [line("!front", "chat.mods.summary.front")] }),
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "jobs",
-    lines: [line("!zlecenia (alias !jobs)", "today's front jobs and your progress")] }),
+    lines: [line("!zlecenia (alias !jobs)", "chat.mods.summary.jobs")] }),
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "war",
-    lines: [line("!kontrakty (alias !war)", "war contracts")] }),
+    lines: [line("!kontrakty (alias !war)", "chat.mods.summary.war")] }),
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "board",
-    lines: [line("!board", "jobs + war window")], details: ["!board (alias !tablica)",
-      "!board auto on|off - open the window at login"] }),
+    lines: [line("!board", "chat.mods.summary.board")], details: ["!board (alias !tablica)",
+      line("!board auto on|off", "chat.mods.summary.boardAuto")] }),
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "map",
-    lines: [line("!map (alias !mapa)", "LNE map at your system (browser)")] }),
+    lines: [line("!map (alias !mapa)", "chat.mods.summary.map")] }),
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "settings",
-    lines: [line("!settings", "mod settings panel (allowed characters only)", "gm")],
+    lines: [line("!settings", "chat.mods.summary.settings", "gm")],
     details: [
       line("!settings get <mod> <key>", "", "gm"),
       line("!settings set <mod> <key> <value>", "", "gm"),
@@ -30,27 +30,27 @@ const CATALOG = Object.freeze([
       line("!settings find <mod> <text>", "", "gm"),
     ] }),
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "npcvoices",
-    lines: [line("!npcvoices", "NPC voice sample")] }),
+    lines: [line("!npcvoices", "chat.mods.summary.npcvoices")] }),
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "ai",
-    lines: [line("!ai", "chat with your ship AI (allowed pilots only)")],
+    lines: [line("!ai", "chat.mods.summary.ai")],
     details: ["!ai help", "!ai <text>", "!ai auto [on|off|room on|off|voice on|off]", "!ai wing"] }),
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "news",
-    lines: [line("!news [off|on]", "newest Scope News; off/on = mails")] }),
+    lines: [line("!news [off|on]", "chat.mods.summary.news")] }),
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "dev",
-    hideWhenOff: true, lines: [line("!dev", "development indices of this system")] }),
+    hideWhenOff: true, lines: [line("!dev", "chat.mods.summary.dev")] }),
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "invest",
-    hideWhenOff: true, lines: [line("!invest <mil|ind|trade> <amount>", "invest ISK in this system (sink)")],
-    details: ["!invest yes - confirm within the time shown"] }),
+    hideWhenOff: true, lines: [line("!invest <mil|ind|trade> <amount>", "chat.mods.summary.invest")],
+    details: [line("!invest yes", "chat.mods.summary.investYes")] }),
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "trigbridge",
-    hideWhenOff: true, lines: [line("!trigbridge status", "Triglavian bridges (diagnostics)", "gm")] }),
+    hideWhenOff: true, lines: [line("!trigbridge status", "chat.mods.summary.trigbridge", "gm")] }),
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "relic",
-    hideWhenOff: true, lines: [line("!relic", "your Jove/Drifter archaeology trail")] }),
+    hideWhenOff: true, lines: [line("!relic", "chat.mods.summary.relic")] }),
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "season",
-    hideWhenOff: true, lines: [line("!season", "galactic season, your points")] }),
+    hideWhenOff: true, lines: [line("!season", "chat.mods.summary.season")] }),
   entry({ mod: "livingNewEden", title: "LNE", aliases: ["lne", "livingneweden"], owner: "lne", registryName: "mods",
-    lines: [line("!mods [mod]", "this list; !mods lne|wing|aud for one mod")] }),
+    lines: [line("!mods [mod]", "chat.mods.summary.mods")] }),
   entry({ mod: "shipWing", title: "Wing", aliases: ["wing", "shipwing"], owner: "external", dirRe: /^shipWing$/,
-    lines: [line("!wing launch|return|status|...", "your ship wing; !mods wing for all")],
+    lines: [line("!wing launch|return|status|...", "chat.mods.summary.wing")],
     details: [
       "!wing launch|return|hold|mine|attack [name]",
       "!wing drones auto|off [name]",
@@ -64,8 +64,8 @@ const CATALOG = Object.freeze([
   entry({ mod: "EveJS-AdvancedUtilityDrones", title: "AUD", aliases: ["aud", "drones"], owner: "external",
     dirRe: /^EveJS-AdvancedUtilityDrones-/,
     lines: [
-      line("!aud mi|sa|cp|cl|h", "utility drones (mining/salvage); !aud h for help"),
-      line("/aud ...", "same commands as slash", "gm"),
+      line("!aud mi|sa|cp|cl|h", "chat.mods.summary.aud"),
+      line("/aud ...", "chat.mods.summary.audSlash", "gm"),
     ],
     details: [
       "!aud mi [command]",

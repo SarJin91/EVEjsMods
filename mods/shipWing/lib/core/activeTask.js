@@ -4,7 +4,7 @@ const { createEntry, isDue, pause, applyCycleResult, createTickBudget } = requir
 const { FAMILY_LAYER, CYCLE_REASON, layerPct: layerPctOf, candidates, pick, allowedIds } = require("./logiPolicy");
 const { distance: centerDistance } = require("../util/vec");
 
-const STOP_REASON = Object.freeze(["FULL", "DISPOSED"]);
+const STOP_REASON = Object.freeze(["FULL", "DISPOSED", "WARP"]);
 const SIDECAR_COUNTER_NAMES = Object.freeze([
   "active.localRep.cycle", "active.localRep.applied", "active.localRep.error", "active.localRep.noAmmo",
   ...STOP_REASON.map((r) => `active.localRep.stop.${r}`),
@@ -393,6 +393,38 @@ function createActiveSidecar(deps) {
     if (a.localRep.some((e) => e.cycling || e.entry.applyAtSimMs !== null)) bump("active.localRep.stop.DISPOSED");
   }
 
+  function pauseSidecar(rt, _reason, ctx = {}) {
+    if (rt && rt.moveLease && rt.moveLease.by === "logi") rt.moveLease = null;
+    const a = rt && rt.active ? rt.active : null;
+    if (!a || a.disposed) return;
+    if (a.localRep.some((e) => e.cycling || e.entry.applyAtSimMs !== null)) bump("active.localRep.stop.WARP");
+    for (const e of a.localRep) {
+      e.entry.applyAtSimMs = null;
+      e.effectState = null;
+    }
+    for (const e of a.remote) {
+      e.entry.applyAtSimMs = null;
+      e.entry.targetId = null;
+      e.effectState = null;
+      e.targetKind = null;
+      e.stuck = null;
+      e.retargetAtSimMs = 0;
+    }
+    const p = a.prop;
+    if (!p || p.on !== true) return;
+    const scene = ctx && ctx.scene ? ctx.scene : null;
+    const record = ctx && ctx.record ? ctx.record : null;
+    const twin = scene && record ? ts.entity(scene, record.twinEntityId) : null;
+    const result = twin ? prop.apply(scene, twin, null, p.state) : null;
+    if (result && result.ok === true) {
+      p.on = false;
+      bump("prop.off");
+    } else {
+      p.on = null;
+      bump("prop.error");
+    }
+  }
+
   function view(rt) {
     const a = rt && rt.active ? rt.active : null;
     if (!a) return null;
@@ -415,12 +447,7 @@ function createActiveSidecar(deps) {
       ...(fromProp && fromProp.counters ? fromProp.counters : {}) } };
   }
 
-  function warpBlocker(rt) {
-    const a = rt && rt.active ? rt.active : null;
-    return a && a.prop && a.prop.on === true ? "PROP" : null;
-  }
-
-  return { name: "active", step, dispose, view, stats, propNow, warpBlocker };
+  return { name: "active", step, pause: pauseSidecar, dispose, view, stats, propNow };
 }
 
 module.exports = { STOP_REASON, SIDECAR_COUNTER_NAMES, LOGI_COUNTER_NAMES, PROP_COUNTER_NAMES, PROP_MOVE_MODES,

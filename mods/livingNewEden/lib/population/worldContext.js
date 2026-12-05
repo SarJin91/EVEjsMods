@@ -2,6 +2,7 @@
 
 const W = require("./data/contextWeights");
 const R = require("./data/standingRules");
+const { OPS_CLASS } = require("./corps/schema");
 
 const PHASE = Object.freeze({ IDLE: "IDLE", BELTS: "BELTS", CONTROL: "CONTROL", GLOBAL: "GLOBAL", SWAP: "SWAP" });
 const BELTS_NONE = 1;
@@ -229,6 +230,8 @@ function createWorldContext(deps) {
 
   const indexOf = (systemId) => (table ? table.indexOf.get(systemId) : undefined);
   const curve = Array.isArray(src.hourCurvePermille) ? src.hourCurvePermille : null;
+  const rhythmOn = C.rhythmEnabled === true && typeof src.activityPermille === "function";
+  let rhythmFallback = 0;
 
   function relAt(b, i, profile) {
     const c = b.ctrlF[i];
@@ -264,14 +267,14 @@ function createWorldContext(deps) {
       const d = profileDanger(systemId, profile, homeId);
       return d < 0 ? 0 : Math.max(0, 1000 - (d * avoidPermille) / 1000);
     },
-    hostileOnRoute(route, profile, homeId, out) {
+    hostileOnRoute(route, profile, homeId, out, exemptId = 0) {
       if (out) out.friendly = 0;
       if (!cur || !cur.ctrlF || !route || route.length === 0) return -1;
       const i0 = indexOf(route[0]);
       let leaving = route[route.length - 1] === homeId || (i0 !== undefined && relAt(cur, i0, profile) === R.REL.HOSTILE);
       for (let k = 1; k < route.length; k += 1) {
         const id = route[k];
-        if (id === homeId) continue;
+        if (id === homeId || (exemptId > 0 && id === exemptId)) continue;
         const i = indexOf(id);
         if (i === undefined) continue;
         const r = relAt(cur, i, profile);
@@ -283,6 +286,34 @@ function createWorldContext(deps) {
         if (out && r === R.REL.FRIENDLY && (pirateByte(cur.ctrlF[i]) || pirateByte(cur.occF[i]))) out.friendly = 1;
       }
       return -1;
+    },
+    opsClassOf(systemId, profile) {
+      const i = indexOf(systemId);
+      if (!cur || !cur.ctrlF || i === undefined) return OPS_CLASS.UNKNOWN;
+      const c = cur.ctrlF[i];
+      const o = cur.occF[i];
+      if (c === 0 && o === 0) return OPS_CLASS.FREE;
+      if (!Number.isSafeInteger(profile) || profile < 0 || st.F === 0) return OPS_CLASS.EXCLUDED;
+      const at = (profile % st.P) * st.F - 1;
+      const hostilePirate = (x) => pirateByte(x) && st.rel[at + x] === R.REL.HOSTILE;
+      if (c !== 0) {
+        return hostilePirate(c) && (o === 0 || o === c || hostilePirate(o)) ? OPS_CLASS.PIRATE : OPS_CLASS.EXCLUDED;
+      }
+      return hostilePirate(o) ? OPS_CLASS.PIRATE : OPS_CLASS.EXCLUDED;
+    },
+    pirateFactionOf(systemId) {
+      const i = indexOf(systemId);
+      if (!cur || !cur.ctrlF || i === undefined) return 0;
+      const c = cur.ctrlF[i];
+      const o = cur.occF[i];
+      if (pirateByte(c)) return st.factionIds[c - 1];
+      return pirateByte(o) ? st.factionIds[o - 1] : 0;
+    },
+    pirateThreatOf(systemId) {
+      const i = indexOf(systemId);
+      if (!cur || !cur.ctrlF || i === undefined) return 0;
+      if (pirateByte(cur.ctrlF[i])) return 2;
+      return pirateByte(cur.occF[i]) ? 1 : 0;
     },
   };
 
@@ -304,7 +335,16 @@ function createWorldContext(deps) {
       if (!belts || i === undefined || belts[i] === 0) return null;
       return belts[i] === BELTS_SOME;
     },
-    hourPermille(now) {
+    hourPermille(now, systemId) {
+      if (rhythmOn) {
+        let p = null;
+        try {
+          p = src.activityPermille(systemId, now);
+        } catch (_err) {
+          rhythmFallback += 1;
+        }
+        if (Number.isSafeInteger(p)) return Math.min(1000, Math.max(0, p));
+      }
       if (!curve || typeof src.hourPermilleAt !== "function") return 1000;
       return safeCall(() => src.hourPermilleAt(curve, now), 1000);
     },
@@ -312,7 +352,8 @@ function createWorldContext(deps) {
 
   function status() {
     return Object.freeze({ phase, lastRefreshAt, dangerSystems: cur ? cur.dangerSystems : 0,
-      attractSystems: Object.freeze(cur ? [...cur.attractSystems] : [0, 0, 0]), beltsRead });
+      attractSystems: Object.freeze(cur ? [...cur.attractSystems] : [0, 0, 0]), beltsRead,
+      ...(rhythmOn ? { rhythmFallback } : {}) });
   }
 
   function approxBytes() {

@@ -374,7 +374,8 @@ module.exports = ({ test }) => {
     assert.ok(!MODULE_NAMES.includes("playerHunt"));
     const entryOf = (p) => GAME_MODULES.find((e) => e.path === p);
     const warpSym = entryOf("space/npc/npcRuntime").symbols.find((s) => s.name === "warpToPoint");
-    assert.deepStrictEqual([...warpSym.consumers], ["playerHunt", "highsecTraffic", "bountyRevenge"]);
+    assert.deepStrictEqual([...warpSym.consumers], ["playerHunt", "highsecTraffic", "bountyRevenge",
+      "highsecLife.gankLive"]);
     assert.ok(warpSym.kind === "export" && warpSym.wrap !== true && warpSym.firstLoad !== true);
     assert.ok(entryOf("space/worldData").symbols.find((s) => s.name === "getCelestialsForSystem").consumers
       .includes("playerHunt"));
@@ -387,7 +388,7 @@ module.exports = ({ test }) => {
     assert.strictEqual(report.modules[0].status, "DRIFT");
     assert.ok(!Object.prototype.hasOwnProperty.call(report.disabledModules, "materialization"));
     assert.ok(formatProbeLog(report).includes("probe DRIFT space/npc/npcRuntime - missing warpToPoint "
-      + "(affects: playerHunt, highsecTraffic, bountyRevenge)"));
+      + "(affects: playerHunt, highsecTraffic, bountyRevenge, highsecLife.gankLive)"));
 
     const blind = createAdapter({ moduleApi: { _cache: {} } });
     const seam = blind.getHuntScene();
@@ -460,7 +461,7 @@ module.exports = ({ test }) => {
     const sym = GAME_MODULES.find((e) => e.path === "space/npc/npcService").symbols
       .find((s) => s.name === "getControllerByEntityID");
     assert.deepStrictEqual([...sym.consumers], ["playerHunt", "beltNavyAggro", "ambientRats", "miningEncounters",
-      "bounty", "populationStandingAggro", "corpGrudgeAggro", "npcHostility"]);
+      "bounty", "populationStandingAggro", "corpGrudgeAggro", "npcHostility", "highsecLife.gankLive", "highsecTraffic"]);
   });
 
   test("HS7 explainShips: entity in the scene / not, controller / none; no scene -> inScene false "
@@ -733,5 +734,35 @@ module.exports = ({ test }) => {
     assert.strictEqual(liveProfiles.LIVE_OPERATOR_KIND, "lne");
     assert.notStrictEqual(liveProfiles.LIVE_DUEL_OPERATOR_KIND, liveProfiles.LIVE_OPERATOR_KIND);
     assert.ok(!Object.prototype.hasOwnProperty.call(liveProfiles.SPAWN_BEHAVIOR, "allowFriendlyNpcTargets"));
+  });
+
+  test("HS-SMB readStoredShips: owner ships under the maintenance bay flag, assembled, no capsule, sorted; "
+    + "seam missing / bad input refused; vendor facts", () => {
+    const calls = [];
+    const rows = [
+      { itemID: 30, typeID: 641, groupID: 27, categoryID: 6, singleton: 1 },
+      { itemID: 10, typeID: 587, groupID: 25, categoryID: 6, singleton: 1 },
+      { itemID: 20, typeID: 670, groupID: liveProfiles.CAPSULE_GROUP_ID, categoryID: 6, singleton: 1 },
+      { itemID: 40, typeID: 587, groupID: 25, categoryID: 6, singleton: 0 },
+      { itemID: 50, typeID: 34, groupID: 18, categoryID: 4, singleton: 1 },
+    ];
+    const itemStore = { ITEM_FLAGS: { SHIP_HANGAR: 90 }, listContainerItems: (...args) => {
+      calls.push(args);
+      return rows;
+    } };
+    const seamWith = (store) => hs.createHuntScene({ data: liveProfiles,
+      requireGame: (rel) => (rel === hs.ITEM_STORE_PATH ? { ok: true, exports: store } : { ok: false }) });
+    const read = seamWith(itemStore).readStoredShips(7001, 9001);
+    assert.deepStrictEqual(calls, [[9001, 7001, 90]]);
+    assert.deepStrictEqual(read, { ok: true, ships: [{ itemId: 10, typeId: 587, groupId: 25 },
+      { itemId: 30, typeId: 641, groupId: 27 }] });
+    assert.deepStrictEqual(seamWith({ ITEM_FLAGS: {}, listContainerItems: itemStore.listContainerItems })
+      .readStoredShips(7001, 9001), { ok: false, reason: "SEAM_UNAVAILABLE" });
+    assert.deepStrictEqual(seamWith(itemStore).readStoredShips(0, 9001), { ok: false, reason: "INVALID_INPUT" });
+    assert.strictEqual(calls.length, 1);
+    assert.ok(readSource("services/inventory/itemStore.js").includes("SHIP_HANGAR: 90"), "SMB flag");
+    const eject = readSource("services/ship/ejectRuntime.js");
+    assert.ok(eject.includes("context.sourceIsShipBay ? ITEM_FLAGS.SHIP_HANGAR : 0"), "stored ship flag");
+    assert.ok(eject.includes("locationID: context.sourceID"), "stored ship under the carrying ship");
   });
 };

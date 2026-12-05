@@ -349,7 +349,7 @@ module.exports = ({ test, skip }) => {
     const seam = structures.createStructureSeam({ requireGame: () => ({ ok: false, reason: "not_booted" }) });
     assert.deepStrictEqual(Object.keys(seam), [...structures.SEAM_METHODS]);
     assert.deepStrictEqual(structures.SEAM_METHODS, [...structures.STATION_SEAM_METHODS,
-      ...structures.SOV_SEAM_METHODS, ...structures.FC_SEAM_METHODS]);
+      ...structures.SOV_SEAM_METHODS, ...structures.FC_SEAM_METHODS, ...structures.CIVIL_SEAM_METHODS]);
     assert.deepStrictEqual(structures.SOV_SEAM_METHODS, ["listSovTaggedStructures", "getSovStructure",
       "createSovTaggedStructure", "updateSovTaggedStructure", "destroySovTaggedStructure", "removeSovTaggedStructure",
       "sovPosition"]);

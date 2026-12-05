@@ -17,7 +17,7 @@ const STOPPED = Object.freeze({ warpish: false, aligning: false, inWarp: false, 
 
 function obs(extra = {}) {
   return { host: ALIGNING, copy: { warpish: false, aligning: false, inWarp: false }, recordState: "ACTIVE",
-    blocker: null, distanceM: 1000, scrambled: false, nowMs: 1000, simNowMs: 1000, budgetLeft: 8, slot: SLOT,
+    distanceM: 1000, scrambled: false, nowMs: 1000, simNowMs: 1000, budgetLeft: 8, slot: SLOT,
     ...extra };
 }
 
@@ -48,11 +48,11 @@ module.exports = ({ test }) => {
     for (const p of slots.values()) {
       assert.ok(Math.hypot(p.x - 1000000, p.y, p.z) <= CFG.formationMaxDistanceMeters + 1, "around the landing point");
     }
-    assert.ok(WARP_COUNTER_NAMES.includes("wingWarp.fallback.BUSY.DRONES"));
+    assert.deepStrictEqual(WARP_COUNTER_NAMES.filter((n) => n.includes("BUSY")), []);
     assert.ok(WARP_COUNTER_NAMES.includes("wingWarp.refused.OTHER"));
   });
 
-  test("WW2 fallbacks and cancel: CANCEL, ALIGN_STOPPED, START_TIMEOUT, TOO_FAR, DUNGEON, BUSY, RETURNING, "
+  test("WW2 fallbacks and cancel: CANCEL, ALIGN_STOPPED, START_TIMEOUT, TOO_FAR, DUNGEON, RETURNING, "
     + "SCRAMBLED, NO_PLAN, no budget holds, catch-up after the delay, EXPIRE", () => {
     const aligned = decide(null, obs(), CFG).next;
     assert.deepStrictEqual(decide(aligned, obs({ host: STOPPED }), CFG), { action: "CANCEL", next: null });
@@ -74,8 +74,6 @@ module.exports = ({ test }) => {
     const reason = (o, state = null) => decide(state, obs(o), CFG).reason;
     assert.strictEqual(reason({ distanceM: 20001 }), "TOO_FAR");
     assert.strictEqual(reason({ host: { ...ALIGNING, dungeon: true } }), "DUNGEON");
-    assert.strictEqual(reason({ blocker: "DRONES" }), "BUSY.DRONES");
-    assert.strictEqual(reason({ blocker: "TASK" }, aligned), "BUSY.TASK");
     assert.strictEqual(reason({ recordState: "RETURNING" }), "RETURNING");
     assert.strictEqual(reason({ host: IN_WARP, scrambled: true }), "SCRAMBLED");
     assert.strictEqual(reason({ host: { ...IN_WARP, key: null } }), "NO_PLAN");

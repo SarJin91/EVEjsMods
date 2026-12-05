@@ -3,6 +3,7 @@
 const { createRng, deriveSeed } = require("../util/rng");
 const { VENTURE_STATES: VS, WAR_STATES, skirmishIdOf } = require("./schema");
 const { resolveSkirmish } = require("./skirmish");
+const { scaledThreshold } = require("../rhythm/curve");
 const D = require("./data/skirmish");
 
 const PERMILLE = 1000;
@@ -57,7 +58,8 @@ function pickPrey(corp, venture, env, S, rng) {
   }
   cands = cands.slice().sort((a, b) => (a.venture_id < b.venture_id ? -1 : a.venture_id > b.venture_id ? 1 : 0));
   const prey = cands.length > 0 ? rng.pick(cands) : null;
-  const engage = prey !== null && rng.nextInt(1, PERMILLE) <= S.hunting.engageChancePermille;
+  const engage = prey !== null && rng.nextInt(1, PERMILLE) <= scaledThreshold(S.hunting.engageChancePermille,
+    typeof env.rhythmPermille === "function" ? env.rhythmPermille(corp.corp_id) : null, S.rhythmWeightPermille);
   let roamSystemId = venture.system_id;
   if (!engage) {
     const area = huntTargets(corp, list, env, S).map((e) => e.systemId).sort((a, b) => a - b);

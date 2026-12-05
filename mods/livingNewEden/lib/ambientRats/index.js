@@ -110,6 +110,7 @@ function startAmbientRats(deps) {
   const getFactionKind = typeof deps.getFactionKind === "function" ? deps.getFactionKind : () => null;
   const getGraphFacade = typeof deps.getGraph === "function" ? deps.getGraph : () => null;
   const getNpcHostility = typeof deps.getNpcHostility === "function" ? deps.getNpcHostility : () => null;
+  const getFitPilots = typeof deps.getFitPilots === "function" ? deps.getFitPilots : () => null;
   const hostilityFlag = S.npcHostilityEnabled === true;
   const baseTables = deps.tables && typeof deps.tables === "object" ? deps.tables : {};
   const highsecNavy = S.highsecNavy === true;
@@ -586,6 +587,18 @@ function startAmbientRats(deps) {
 
   const kindOf = (anchor) => String((anchor && anchor.kind) || "").trim().toLowerCase();
 
+  function fitPickOf(groupKey, band) {
+    let pilots = null;
+    try {
+      pilots = getFitPilots();
+    } catch (_err) {
+      pilots = null;
+    }
+    if (!pilots || typeof pilots.pick !== "function") return null;
+    return (q) => pilots.pick({ factionId: q.factionId, hullGroup: q.hullGroup, band,
+      seedKey: `ambient:${groupKey}:${q.index}` });
+  }
+
   function trySpawn(systemId, now, pass) {
     const elig = eligibilityOf(systemId, now);
     if (!elig.read) {
@@ -635,9 +648,10 @@ function startAmbientRats(deps) {
     const groupKey = `amb:${bootSeq}:${groupSeq}`;
     const { factionId, source, band } = elig.result;
     st.lastSpawnAt = now;
+    const fitPick = fitPickOf(groupKey, band);
     const res = call(() => seam.spawnGroup({ systemId, anchorId: picked.anchor.itemId, factionId, source,
       minCount: undefined, maxCount: S.maxShipsPerGroup, distanceFromSurfaceMeters: S.distanceFromSurfaceMeters,
-      groupKey, random: rng }));
+      groupKey, random: rng, ...(fitPick === null ? {} : { fitPick }) }));
     if (!res || res.ok !== true || !Array.isArray(res.entityIds) || res.entityIds.length === 0) {
       if (res && res.reason === SCENE_NOT_LOADED) bump(`refused.${SCENE_NOT_LOADED}`);
       else fail("spawn", res && (res.detail ? `${res.reason} ${res.detail}` : res.reason));

@@ -20,6 +20,7 @@ const { runOrphanScan } = require("../../lib/economy/trade/orphans");
 const { findTradeContractFrom } = require("../../lib/adapter/tradeContracts");
 const { loadDriver, withStore, withStoreAsync } = require("../notices/storeHelper");
 const H = require("./hunting.test").harness;
+const { vendorPublicBrokerFee } = require("../_support/fakeTradeAdapter");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const IC = require("../../lib/economy/data/industryCatalog");
@@ -589,6 +590,74 @@ module.exports = ({ test, skip }) => {
         });
       }).then(() => {
         assert.deepStrictEqual([ctRows(opened)[0].state, vendor.deletes], ["RETURNING", [9001, 9001]]);
+      });
+    });
+  });
+
+  needsDriver("CT7 public broker fee: the CEO wallet is funded with the fee before the create, the vendor takes it, "
+    + "the corp pays it at OPEN; a refused create defunds the fee once and the corp pays nothing", async () => {
+    const withFee = (vendor) => {
+      vendor.wallet = new Map();
+      vendor.walletCalls = [];
+      vendor.adapter.tradePrivateContractFee = () => ({ ok: true, feeIsk: 10000, publicFee: true });
+      vendor.adapter.tradeAdjustWallet = async ({ ownerId, deltaIsk, commandId }) => {
+        vendor.walletCalls.push(commandId);
+        if (vendor.wallet.has(commandId)) return { ok: true, duplicate: true };
+        const have = vendor.wallet.get(ownerId) || 0;
+        if (have + deltaIsk < 0) return { ok: false, reason: "INSUFFICIENT_FUNDS", permanent: false };
+        vendor.wallet.set(ownerId, have + deltaIsk);
+        vendor.wallet.set(commandId, deltaIsk);
+        return { ok: true, duplicate: false };
+      };
+      const create = vendor.adapter.tradeCreateSellContract;
+      vendor.adapter.tradeCreateSellContract = async (p) => {
+        const fee = vendorPublicBrokerFee({ contractType: 1, price: p.priceIsk, reward: 0,
+          minutesExpire: p.minutesExpire });
+        const have = vendor.wallet.get(p.ownerId) || 0;
+        if (have < fee) return { ok: false, reason: "CONTRACT_CREATE_FAILED", permanent: false,
+          detail: "does not have enough funds." };
+        const r = await create(p);
+        if (r.ok) vendor.wallet.set(p.ownerId, have - fee);
+        return r;
+      };
+      return vendor;
+    };
+    await withStoreAsync(driver, (opened) => {
+      const { S } = planned(opened);
+      const clock = createManualClock(H.T0 + 1000);
+      const vendor = withFee(fakeVendor());
+      const isk0 = corpOf(opened, 2).isk;
+      const { pump, counters } = pumpOf(opened, { clock, vendor, S });
+      return pump.runNow().then((r) => {
+        const row = ctRows(opened)[0];
+        assert.deepStrictEqual([r.issued, row.state], ["issued", "OPEN"], JSON.stringify(r));
+        const exact = vendorPublicBrokerFee({ contractType: 1, price: row.price_isk, reward: 0,
+          minutesExpire: Math.ceil(S.contractTtlMs / 60000) });
+        const fee = Math.ceil(exact);
+        assert.deepStrictEqual(vendor.walletCalls, ["lne:fc:ct:fcv:2:1:fee"]);
+        assert.ok(Math.abs(vendor.wallet.get(CEO) - (fee - exact)) < 1e-6 && fee - exact < 1,
+          `the vendor took the funded fee, a sub-ISK rest stays: ${vendor.wallet.get(CEO)}`);
+        assert.strictEqual(corpOf(opened, 2).isk, isk0 - fee, "the corp pays the fee");
+        assert.deepStrictEqual([counters.ctBrokerFeeIsk, counters.ctBrokerFeeShort || 0], [fee, 0]);
+      });
+    });
+    await withStoreAsync(driver, (opened) => {
+      const { S } = planned(opened);
+      const clock = createManualClock(H.T0 + 1000);
+      const vendor = withFee(fakeVendor());
+      vendor.createResult = { ok: false, reason: "SELL_STACK_SHORT", permanent: true, detail: "short:1" };
+      const isk0 = corpOf(opened, 2).isk;
+      const { pump } = pumpOf(opened, { clock, vendor, S });
+      return pump.runNow().then((r) => {
+        assert.strictEqual(r.issued, "failed");
+        assert.ok(vendor.wallet.get(CEO) > 0, "the fee leg was funded before the refused create");
+        return pump.runNow();
+      }).then(() => pump.runNow()).then(() => {
+        assert.deepStrictEqual(vendor.walletCalls, ["lne:fc:ct:fcv:2:1:fee", "lne:fc:ct:fcv:2:1:fee",
+          "lne:fc:ct:fcv:2:1:feeDefund"]);
+        assert.strictEqual(vendor.wallet.get(CEO), 0, "the fee is defunded");
+        assert.strictEqual(corpOf(opened, 2).isk, isk0, "no fee for a refused contract");
+        assert.strictEqual(ctRows(opened)[0].state, "CLOSED");
       });
     });
   });

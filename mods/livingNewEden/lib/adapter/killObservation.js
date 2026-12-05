@@ -27,6 +27,7 @@ function isSituationShip(entity) {
 const WRAPPED = Symbol.for("livingNewEden.killObservationWrapped");
 const MAX_DETAIL = 120;
 const LIBERATION = "liberation";
+const SITE_REINFORCEMENTS = "siteReinforcements";
 
 let liberation = null;
 let standings = null;
@@ -39,6 +40,7 @@ let bounty = null;
 let situations = null;
 let seasons = null;
 let corpMemory = null;
+let siteReinforcements = null;
 
 const listenerOf = (l) => (l && typeof l.onNpcKill === "function" ? l : null);
 
@@ -104,6 +106,14 @@ function setCorpMemory(c) {
 
 function getCorpMemory() {
   return corpMemory;
+}
+
+function setSiteReinforcements(l) {
+  siteReinforcements = listenerOf(l);
+}
+
+function getSiteReinforcements() {
+  return siteReinforcements;
 }
 
 function setNavyKillsLiberate(on) {
@@ -209,7 +219,7 @@ function observeKill(result, victimEntity, killerCharacterID, options, deps) {
   }
   const listeners = [[LIBERATION, lookup(deps.getLiberation)], ["standings", lookup(deps.getStandings)],
     ["playerActivity", lookup(deps.getPlayerActivity)], ["frontJobs", lookup(deps.getFrontJobs)],
-    ["seasons", lookup(deps.getSeasons)]]
+    ["seasons", lookup(deps.getSeasons)], [SITE_REINFORCEMENTS, lookup(deps.getSiteReinforcements)]]
     .filter(([, l]) => l !== null);
   if (listeners.length === 0) return { skipped: "NO_HANDLER" };
   const characterId = toPositiveInt(killerCharacterID);
@@ -236,11 +246,13 @@ function observeKill(result, victimEntity, killerCharacterID, options, deps) {
   }
   const skipLiberation = owner > 0
     || (navy && !(typeof deps.navyKillsLiberate === "function" && deps.navyKillsLiberate() === true));
+  const siteInstanceId = toPositiveInt(victimEntity && victimEntity.dungeonSiteInstanceID);
   const results = {};
   for (const [name, listener] of listeners) {
     if (name === LIBERATION && skipLiberation) continue;
+    if (name === SITE_REINFORCEMENTS && !siteInstanceId) continue;
     try {
-      results[name] = listener.onNpcKill({ ...kill });
+      results[name] = listener.onNpcKill(name === SITE_REINFORCEMENTS ? { ...kill, siteInstanceId } : { ...kill });
     } catch (err) {
       results[name] = { ok: false, reason: "LISTENER_THREW",
         detail: String((err && err.message) || err).slice(0, MAX_DETAIL) };
@@ -374,6 +386,8 @@ function wrapNpcKillStandingLoss(originalFn, opts = {}) {
     getSituations: typeof opts.getSituations === "function" ? opts.getSituations : getSituations,
     getSeasons: typeof opts.getSeasons === "function" ? opts.getSeasons : getSeasons,
     getCorpMemory: typeof opts.getCorpMemory === "function" ? opts.getCorpMemory : getCorpMemory,
+    getSiteReinforcements: typeof opts.getSiteReinforcements === "function" ? opts.getSiteReinforcements
+      : getSiteReinforcements,
   };
   const wrapped = function livingNewEdenObservedNpcKill(victimEntity, killerCharacterID, options) {
     const result = originalFn.apply(this, arguments);
@@ -405,4 +419,4 @@ module.exports = { wrapNpcKillStandingLoss, observeKill, setLiberation, getLiber
   setPlayerActivity, getPlayerActivity, setFrontJobs, getFrontJobs, setNavyKillsLiberate, navyKillsLiberate, WRAPPED,
   killObservationCounters, observeShipAiKill, setShipAiKills, getShipAiKills, setKillWrapMounted, killWrapMounted,
   setBounty, getBounty, setSituations, getSituations, isSituationShip, setSeasons, getSeasons, setCorpMemory,
-  getCorpMemory, corpKillFactsOf, observeCorpMemoryKill };
+  getCorpMemory, corpKillFactsOf, observeCorpMemoryKill, setSiteReinforcements, getSiteReinforcements };

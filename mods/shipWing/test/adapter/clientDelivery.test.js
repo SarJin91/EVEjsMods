@@ -263,7 +263,7 @@ module.exports = ({ test }) => {
     assert.ok(rpc.length >= 4, rpc.join());
     for (const name of rpc) {
       assert.ok(["GetState", "Command", "SetDrones", "SetEngage", "SetFormation", "Report", "GetCargo", "MoveCargo",
-        "CollectCargo"].includes(name), name);
+        "CollectCargo", "GetTexts"].includes(name), name);
     }
     assert.ok(text.includes("RemoteSvc(SVC).GetCargo()") && text.includes("RemoteSvc(SVC).MoveCargo([item_id], target, "
       + "None, None)"), "the window sends GetCargo and MoveCargo");
@@ -374,7 +374,8 @@ module.exports = ({ test }) => {
     assert.ok(/wanted = wanted\[:cap\]/.test(click), "at most cap ships");
     const command = method("command");
     assert.ok(/self\.take_result\(result\)\s*\n\s+if rest > 0:/.test(command), "the rest note after the result");
-    assert.ok(text.includes("'%d more not sent'"), "note text");
+    assert.ok(text.includes("'notSent': '{count} more not sent'") && command.includes("_sw_f('notSent', count=rest)"),
+      "note text");
   });
 
   test("CD12 (compact window) wing.py: default width 420-480, min <= default; every refusal, client "
@@ -677,7 +678,7 @@ module.exports = ({ test }) => {
       "if last and cargo_on:", "group += self.add_cargo_bar(bar, bool(specs) or formation is not None)",
       "self.fit(bar, group, _SW_BUTTON_HEIGHT)", "self.step = 'rows'"], build);
     const formation = method("add_formation");
-    assert.ok(!formation.includes("parent=self.body") && formation.includes("parent=row, text='Formation:'"));
+    assert.ok(!formation.includes("parent=self.body") && formation.includes("parent=row, text=_sw_f('formation')"));
     assert.ok(/self\.formation_ok = False[\s\S]*control\.Close\(\)[\s\S]*return \[\]/.test(formation),
       "a Formation error closes only its own controls, the bar line lives");
     const cargo = method("add_cargo_bar");
@@ -745,9 +746,9 @@ module.exports = ({ test }) => {
     assert.ok(method(client, "dispose").includes("self.close_cargo('dispose')"));
     assert.ok(method(client, "OnSessionChanged").includes("self.close_cargo('session')"));
     assert.ok(method(client, "OnShipWingState").includes("self.cargo_state(previous)"));
-    assert.ok(method(wing, "poll").includes("self.owner.cargo_state(before)"));
+    assert.ok(method(wing, "poll").includes("self.owner.cargo_state(before, False)"));
     assert.ok(/try:\n\s+self\.cargo\.close\(where\)\n\s+except Exception:/.test(method(client, "close_cargo")));
-    assert.ok(/try:\n\s+self\.cargo\.state_changed\(previous\)\n\s+except Exception as error:/
+    assert.ok(/try:\n\s+self\.cargo\.state_changed\(previous, pushed\)\n\s+except Exception as error:/
       .test(method(client, "cargo_state")));
 
     const cmd = python();
@@ -1179,6 +1180,315 @@ module.exports = ({ test }) => {
       ["To: Host", "Collect", "Refresh"], ["CollectCargo", null]]);
     assert.deepStrictEqual(out.expired, [["To: Host", "Collect", "Refresh"], []], "the arming runs out, no RPC");
     assert.deepStrictEqual(out.one, [["CollectCargo", "GetCargo"], ["To: Host", "Collect", "Refresh"]]);
+  });
+
+  test("CW-CA4 wing.py Cargo window after a collect that filled the host: the head counts every stack of the hold, "
+    + "+N more stacks sits under its own hold (never above the list), the note names the stacks without room and "
+    + "the full ship, Refresh draws the same rows as a reopen; a collect cut by its move or time limit says press "
+    + "Collect again with the wait, the note names stacks no hold takes and refused moves; the client section cap "
+    + "keeps the server count of the holds it skips", () => {
+    const cmd = python();
+    if (!cmd) return;
+    const text = wingText();
+    const dedent = (lines, n) => lines.split("\n").map((l) => l.slice(Math.min(n, l.length - l.trimStart().length)))
+      .join("\n");
+    const start = text.indexOf("\n    PROTO = 1\n");
+    const end = text.indexOf("\n    _sw_previous = getattr(");
+    assert.ok(start > 0 && end > start, "client body");
+    const source = [
+      "import sys, types, json",
+      "_sw_builtins = types.ModuleType('b')",
+      "Q = []",
+      "class U(object):",
+      "    def new(self, f, *a):",
+      "        Q.append((f, a))",
+      "_sw_uthread = U()",
+      "_sw_blue = None",
+      "def drain():",
+      "    while Q:",
+      "        f, a = Q.pop(0)",
+      "        if getattr(f, '__name__', '') != 'loop':",
+      "            f(*a)",
+      "m = types.ModuleType('swfake')",
+      "class Ctl(object):",
+      "    def __init__(self, **kw):",
+      "        self.kw = kw; self.children = []; self.closed = False; self.height = kw.get('height', 0)",
+      "        if kw.get('parent') is not None:",
+      "            kw['parent'].children.append(self)",
+      "    def Close(self):",
+      "        self.closed = True",
+      "    def Flush(self):",
+      "        self.children = []",
+      "class Window(Ctl):",
+      "    opened = {}",
+      "    @classmethod",
+      "    def Open(cls, **kw):",
+      "        w = cls(**kw); w.content = Ctl(); cls.opened[kw['windowID']] = w",
+      "        return w",
+      "    @classmethod",
+      "    def GetIfOpen(cls, windowID=None):",
+      "        w = cls.opened.get(windowID)",
+      "        return w if w is not None and not w.closed else None",
+      "for name in ('Window', 'Container', 'Button', 'Label', 'Combo', 'Checkbox', 'ScrollContainer'):",
+      "    setattr(m, name, Window if name == 'Window' else Ctl)",
+      "m.TOTOP, m.TOLEFT, m.TORIGHT, m.TOALL = 'top', 'left', 'right', 'all'",
+      "sys.modules['swfake'] = m",
+      "_sw_context = {}",
+      dedent(text.slice(start + 1, end), 4),
+      "for table in ('_SW_WINDOW_CLASSES', '_SW_BUTTON_CLASSES', '_SW_SCROLL_CLASSES', '_SW_CONT_CLASSES',",
+      "              '_SW_LABEL_CLASSES', '_SW_CHECKBOX_CLASSES', '_SW_COMBO_CLASSES'):",
+      "    globals()[table] = tuple(('fake', 'swfake', row[2]) for row in globals()[table])",
+      "_SW_LABEL_CLASSES = (('fake', 'swfake', 'Label'),)",
+      "_SW_CONST_MODULES = ('swfake',)",
+      "class Clock(object):",
+      "    t = 1000.0",
+      "    def time(self):",
+      "        return Clock.t",
+      "class Sync(object):",
+      "    def SleepWallclock(self, ms):",
+      "        pass",
+      "class Pyos(object):",
+      "    synchro = Sync()",
+      "class Blue(object):",
+      "    pyos = Pyos()",
+      "_sw_time = Clock()",
+      "_sw_blue = Blue()",
+      "def item(i, name):",
+      "    return {'itemID': i, 'typeID': 1, 'name': name, 'qty': 1, 'm3': 5}",
+      "AFTER = [{'shipItemID': 1, 'name': 'Host', 'host': True, 'holds': [{'flag': 5, 'kind': 'cargo', 'cap': 800,",
+      "          'used': 575, 'stacks': 3, 'more': 1, 'items': [item(11, 'Gyro'), item(12, 'Plate')]}]},",
+      "         {'shipItemID': 2, 'name': 'Worm3', 'host': False, 'holds': [{'flag': 5, 'kind': 'cargo', 'cap': 130,",
+      "          'used': 106, 'stacks': 2, 'more': 2, 'items': []}]}]",
+      "calls = []",
+      "RESULTS = [{'v': WIRE, 'ok': True, 'movedStacks': 1, 'movedM3': 10, 'pendingStacks': 2, 'noRoom': 1,",
+      "            'stop': 'HOST_FULL'},",
+      "           {'v': WIRE, 'ok': True, 'movedStacks': 50, 'movedM3': 300, 'pendingStacks': 8, 'noRoom': 0,",
+      "            'typeNotAllowed': 2, 'moveFailed': 1, 'stop': 'LIMIT', 'againMs': 4500},",
+      "           {'v': WIRE, 'ok': True, 'movedStacks': 3, 'movedM3': 30, 'pendingStacks': 4, 'stop': 'BUDGET'}]",
+      "class Svc(object):",
+      "    after = False",
+      "    def GetCargo(self):",
+      "        calls.append('GetCargo')",
+      "        ships = AFTER if Svc.after else [AFTER[0], dict(AFTER[1], holds=[])]",
+      "        return {'v': WIRE, 'ok': True, 'hostShipID': 1, 'truncated': 3, 'ships': ships, 'collect': True,",
+      "                'collectConfirmMs': 0}",
+      "    def CollectCargo(self, *a):",
+      "        calls.append('CollectCargo')",
+      "        Svc.after = True",
+      "        return RESULTS.pop(0)",
+      "    def Report(self, proto, build, items):",
+      "        pass",
+      "class SM(object):",
+      "    def RemoteSvc(self, name):",
+      "        return Svc()",
+      "    def GetService(self, name):",
+      "        raise RuntimeError()",
+      "def state(cargo):",
+      "    ship = {'shipItemID': 2, 'name': 'Worm3', 'state': 'IN_BAY', 'task': None, 'engage': 'off',",
+      "            'verbs': ['launch'], 'hp': [1000, 1000, 1000], 'drones': {'mode': 'auto', 'out': 0, 'max': 0}}",
+      "    return {'v': WIRE, 'deployed': 0, 'limit': 4, 'verbs': ['launch', 'return'], 'ships': [ship],",
+      "            'formation': {'current': 'sphere', 'options': ['none', 'sphere']}, 'cargo': cargo, 'ui': {}}",
+      "owner = _ShipWingClient({})",
+      "owner.sm = SM()",
+      "setattr(_sw_builtins, _SW_KEY, owner)",
+      "owner.state = state(True)",
+      "owner.window.open(owner.state, [])",
+      "drain()",
+      "[c for c in owner.window.body.children[2].children if 'Crg' in '%s' % c.kw.get('label')][0].kw['func']()",
+      "drain()",
+      "cw = owner.cargo",
+      "def press(text):",
+      "    [b for b in cw.body.children[1].children if b.kw.get('label') == text][0].kw['func']()",
+      "    drain()",
+      "def walk(c, out):",
+      "    for k in c.children:",
+      "        t = k.kw.get('label', k.kw.get('text'))",
+      "        if t is not None:",
+      "            out.append('%s' % t)",
+      "        walk(k, out)",
+      "    return out",
+      "def rows():",
+      "    return walk(cw.body.children[-1], [])",
+      "out = {'before': rows()}",
+      "press('Collect')",
+      "out['collect'] = [cw.note, rows()]",
+      "press('Refresh')",
+      "out['refresh'] = rows()",
+      "cw.close('player')",
+      "cw.cargo_ok = True",
+      "cw.show(owner.generation)",
+      "drain()",
+      "out['reopen'] = rows()",
+      "[b for c in cw.body.children[-1].children for b in [c] + c.children",
+      " if ('%s' % b.kw.get('label')).startswith('[+] Worm3')][0].kw['func']()",
+      "drain()",
+      "out['open'] = rows()",
+      "press('Collect')",
+      "out['again'] = [cw.note]",
+      "_SW_CARGO_SECTION_ROWS = 0",
+      "cw.drawn = None",
+      "press('Collect')",
+      "out['again'].append(cw.note)",
+      "out['capped'] = rows()",
+      "sys.stdout.write(json.dumps(out))",
+    ].join("\n");
+    const r = spawnSync(cmd, ["-I", "-"], { input: source, encoding: "utf8", timeout: 10000, windowsHide: true });
+    assert.strictEqual(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    const host = ["[-] Host (3 stacks, 575/800 m3)", "  cargo 575/800 m3", "   Gyro x1 (5 m3)", "   Plate x1 (5 m3)",
+      "   +1 more stacks"];
+    assert.deepStrictEqual(out.collect, ["collected 1 stacks (10 m3), 2 left, 1 no room, your ship is full",
+      [...host, "[+] Worm3 (2 stacks, 106/130 m3)"]], "no list-wide +N line above the holds");
+    assert.deepStrictEqual(out.before, [...host, "[+] Worm3"]);
+    assert.deepStrictEqual(out.refresh, out.collect[1], "Refresh");
+    assert.deepStrictEqual(out.reopen, out.collect[1], "reopen = Refresh");
+    assert.deepStrictEqual(out.open, [...host, "[-] Worm3 (2 stacks, 106/130 m3)", "  cargo 106/130 m3",
+      "   +2 more stacks"], "the stacks not listed sit under the copy's hold");
+    assert.deepStrictEqual(out.again, ["collected 50 stacks (300 m3), 2 no matching hold, 1 refused by the server, "
+      + "8 left - press Collect again in 5s", "collected 3 stacks (30 m3), 4 left - press Collect again"]);
+    assert.deepStrictEqual(out.capped, ["[-] Host (3 stacks, 575/800 m3)", "Show all", "   ... +3 more",
+      "[-] Worm3 (2 stacks, 106/130 m3)", "Show all", "   ... +2 more"], "a skipped hold keeps its server count");
+  });
+
+  test("CD-CP2 wing.py cargo poll text: Window.poll passes pushed=False, Cargo.state_changed skips the refetch only "
+    + "for a polled state with cargoPollMs, Window.loop ticks the Cargo clock", () => {
+    const text = wingText();
+    assert.match(text, /self\.owner\.cargo_state\(before, False\)\n\s+self\.state_changed\(before\)/);
+    assert.match(text, /def state_changed\(self, before, pushed=True\):[\s\S]*?if not pushed and self\.cargo_poll_ms\(\) > 0:\n\s+return\n\s+gap = /);
+    assert.match(text, /self\.owner\.cargo_watch\(\)\n\s+self\.owner\.cargo_tick\(step\)\n\s+waited \+= step/);
+    assert.match(text, /def cargo_poll_ms\(self\):\n\s+return self\.ui_value\(self\.owner\.state, 'cargoPollMs', 0\)/);
+  });
+
+  test("CD-CP3 wing.py cargo poll run: with cargoPollMs a polled state does not call GetCargo, a push does, "
+    + "cargo_tick calls it once after the steps reach cargoPollMs, a push or move fetch restarts the clock; "
+    + "without cargoPollMs a polled state calls it", () => {
+    const cmd = python();
+    if (!cmd) return;
+    const text = wingText();
+    const dedent = (lines, n) => lines.split("\n").map((l) => l.slice(Math.min(n, l.length - l.trimStart().length)))
+      .join("\n");
+    const start = text.indexOf("\n    PROTO = 1\n");
+    const end = text.indexOf("\n    _sw_previous = getattr(");
+    assert.ok(start > 0 && end > start, "client body");
+    const source = [
+      "import sys, types, json",
+      "_sw_builtins = types.ModuleType('b')",
+      "Q = []",
+      "class U(object):",
+      "    def new(self, f, *a):",
+      "        Q.append((f, a))",
+      "_sw_uthread = U()",
+      "_sw_blue = None",
+      "def drain():",
+      "    while Q:",
+      "        f, a = Q.pop(0)",
+      "        if getattr(f, '__name__', '') != 'loop':",
+      "            f(*a)",
+      "m = types.ModuleType('swfake')",
+      "class Ctl(object):",
+      "    def __init__(self, **kw):",
+      "        self.kw = kw; self.children = []; self.closed = False; self.height = kw.get('height', 0)",
+      "        if kw.get('parent') is not None:",
+      "            kw['parent'].children.append(self)",
+      "    def Close(self):",
+      "        self.closed = True",
+      "    def Flush(self):",
+      "        self.children = []",
+      "class Window(Ctl):",
+      "    opened = {}",
+      "    @classmethod",
+      "    def Open(cls, **kw):",
+      "        w = cls(**kw); w.content = Ctl(); cls.opened[kw['windowID']] = w",
+      "        return w",
+      "    @classmethod",
+      "    def GetIfOpen(cls, windowID=None):",
+      "        w = cls.opened.get(windowID)",
+      "        return w if w is not None and not w.closed else None",
+      "for name in ('Window', 'Container', 'Button', 'Label', 'Combo', 'Checkbox', 'ScrollContainer'):",
+      "    setattr(m, name, Window if name == 'Window' else Ctl)",
+      "m.TOTOP, m.TOLEFT, m.TORIGHT, m.TOALL = 'top', 'left', 'right', 'all'",
+      "sys.modules['swfake'] = m",
+      "_sw_context = {}",
+      dedent(text.slice(start + 1, end), 4),
+      "for table in ('_SW_WINDOW_CLASSES', '_SW_BUTTON_CLASSES', '_SW_SCROLL_CLASSES', '_SW_CONT_CLASSES',",
+      "              '_SW_LABEL_CLASSES', '_SW_CHECKBOX_CLASSES', '_SW_COMBO_CLASSES'):",
+      "    globals()[table] = tuple(('fake', 'swfake', row[2]) for row in globals()[table])",
+      "_SW_LABEL_CLASSES = (('fake', 'swfake', 'Label'),)",
+      "_SW_CONST_MODULES = ('swfake',)",
+      "class Clock(object):",
+      "    t = 1000.0",
+      "    def time(self):",
+      "        return Clock.t",
+      "class Sync(object):",
+      "    def SleepWallclock(self, ms):",
+      "        pass",
+      "class Pyos(object):",
+      "    synchro = Sync()",
+      "class Blue(object):",
+      "    pyos = Pyos()",
+      "_sw_time = Clock()",
+      "_sw_blue = Blue()",
+      "calls = []",
+      "def state(ui):",
+      "    ship = {'shipItemID': 2, 'name': 'Worm3', 'state': 'IN_BAY', 'task': None, 'engage': 'off',",
+      "            'verbs': ['launch'], 'hp': [1000, 1000, 1000], 'drones': {'mode': 'auto', 'out': 0, 'max': 0}}",
+      "    return {'v': WIRE, 'deployed': 0, 'limit': 4, 'verbs': ['launch', 'return'], 'ships': [ship],",
+      "            'formation': {'current': 'sphere', 'options': ['none', 'sphere']}, 'cargo': True, 'ui': ui}",
+      "class Svc(object):",
+      "    ui = {}",
+      "    def GetState(self):",
+      "        calls.append('GetState')",
+      "        return state(Svc.ui)",
+      "    def GetCargo(self):",
+      "        calls.append('GetCargo')",
+      "        return {'v': WIRE, 'ok': True, 'hostShipID': 1, 'truncated': 0, 'ships': []}",
+      "    def Report(self, proto, build, items):",
+      "        pass",
+      "class SM(object):",
+      "    def RemoteSvc(self, name):",
+      "        return Svc()",
+      "    def GetService(self, name):",
+      "        raise RuntimeError()",
+      "owner = _ShipWingClient({})",
+      "owner.sm = SM()",
+      "setattr(_sw_builtins, _SW_KEY, owner)",
+      "Svc.ui = {'cargoPollMs': 10000}",
+      "owner.state = state(Svc.ui)",
+      "owner.window.open(owner.state, [])",
+      "drain()",
+      "[c for c in owner.window.body.children[2].children if 'Crg' in '%s' % c.kw.get('label')][0].kw['func']()",
+      "drain()",
+      "out = {'open': list(calls)}",
+      "def step(fn):",
+      "    del calls[:]",
+      "    Clock.t += 5",
+      "    fn()",
+      "    drain()",
+      "    return list(calls)",
+      "out['poll'] = step(lambda: owner.window.poll(owner.window.generation))",
+      "out['push'] = step(lambda: owner.OnShipWingState(state(Svc.ui)))",
+      "out['ticks'] = [step(lambda: owner.cargo_tick(4000)) for i in range(3)]",
+      "cw = owner.cargo",
+      "out['afterPush'] = [step(lambda: owner.cargo_tick(8000)), step(lambda: owner.OnShipWingState(state(Svc.ui))),",
+      "                    step(lambda: owner.cargo_tick(4000))]",
+      "out['afterMove'] = [step(lambda: owner.cargo_tick(4000)), step(lambda: cw.after_rpc(cw.generation)),",
+      "                    step(lambda: owner.cargo_tick(4000))]",
+      "Svc.ui = {}",
+      "out['oldPoll'] = step(lambda: owner.window.poll(owner.window.generation))",
+      "out['oldTick'] = step(lambda: owner.cargo_tick(60000))",
+      "sys.stdout.write(json.dumps(out))",
+    ].join("\n");
+    const r = spawnSync(cmd, ["-I", "-"], { input: source, encoding: "utf8", timeout: 10000, windowsHide: true });
+    assert.strictEqual(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.deepStrictEqual(out.open, ["GetCargo"], "opening the Cargo window fetches");
+    assert.deepStrictEqual(out.poll, ["GetState"], "polled state with cargoPollMs: no GetCargo");
+    assert.deepStrictEqual(out.push, ["GetCargo"], "push still refetches");
+    assert.deepStrictEqual(out.ticks, [[], [], ["GetCargo"]], "one GetCargo when the steps reach cargoPollMs");
+    assert.deepStrictEqual(out.afterPush, [[], ["GetCargo"], []], "a push fetch restarts the Cargo clock");
+    assert.deepStrictEqual(out.afterMove, [[], ["GetCargo"], []], "a move fetch restarts the Cargo clock");
+    assert.deepStrictEqual(out.oldPoll, ["GetState", "GetCargo"], "without cargoPollMs a polled state refetches");
+    assert.deepStrictEqual(out.oldTick, [], "no own clock without cargoPollMs");
   });
 
   test("CD18 wing.py client build gate: BUILDS holds the server protocol build; run: 3396210 and 3724492 "

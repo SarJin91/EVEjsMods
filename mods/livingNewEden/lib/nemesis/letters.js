@@ -10,6 +10,7 @@ const { deriveSeed } = require("../util/rng");
 const DAY_MS = 86400000;
 const MAX_DETAIL = 160;
 const ASCII_RE = /^[\x20-\x7E]+$/;
+const PRINTABLE_RE = /^[^\x00-\x1F\x7F]+$/;
 const FRAME_FIELD_RE = /\{(nick|gang|title|pilot|body)\}/g;
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
 const messageOf = (err) => String((err && err.message) || err).slice(0, MAX_DETAIL);
@@ -27,14 +28,14 @@ function cleanField(v, fallback) {
   return s !== "" ? s : fallback;
 }
 
-function frameLetter({ kind, nick, gang, title, pilot, body, maxChars }) {
+function frameLetter({ kind, nick, gang, title, pilot, body, maxChars, staticBody }) {
   const frame = L.FRAMES[kind];
   if (typeof frame !== "string" || typeof body !== "string") return null;
-  if (body !== "" && !ASCII_RE.test(body)) return null;
+  if (body !== "" && staticBody !== true && !ASCII_RE.test(body)) return null;
   const fields = { nick: cleanField(nick, L.NICK_FALLBACK), gang: cleanField(gang, GANG_FALLBACK),
     title: cleanField(title, rankTitleOf(1)), pilot: cleanField(pilot, L.PILOT_FALLBACK), body: body.trim() };
   const line = frame.replace(FRAME_FIELD_RE, (_m, k) => fields[k]);
-  return ASCII_RE.test(line) && line.length <= maxChars ? line : null;
+  return PRINTABLE_RE.test(line) && line.length <= maxChars ? line : null;
 }
 
 function buildLetterMessages({ kind, nick, gang, title, factionName, playerHullClass, maxChars }) {
@@ -118,10 +119,12 @@ function createLetterPump(deps) {
     if (list.length === 0) return null;
     const at = deriveSeed(e.seed >>> 0, S.RNG_STREAM_LETTER, e.seq) % list.length;
     for (let i = 0; i < list.length; i += 1) {
-      const line = frameLetter({ kind: e.kind, ...names, body: list[(at + i) % list.length], maxChars: N.letterMaxChars });
+      const line = frameLetter({ kind: e.kind, ...names, body: list[(at + i) % list.length], maxChars: N.letterMaxChars,
+        staticBody: true });
       if (line !== null) return line;
     }
-    const long = frameLetter({ kind: e.kind, ...names, body: list[at], maxChars: Number.MAX_SAFE_INTEGER });
+    const long = frameLetter({ kind: e.kind, ...names, body: list[at], maxChars: Number.MAX_SAFE_INTEGER,
+      staticBody: true });
     return long ? long.slice(0, N.letterMaxChars).trimEnd() : null;
   }
 

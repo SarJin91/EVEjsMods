@@ -6,8 +6,10 @@ const { createBattleRepository } = require("./battleRepository");
 const { createCooldownRepository } = require("./cooldownRepository");
 const { createSettlement } = require("./settlement");
 const { settlementRowsLimit } = require("./settlementPlan");
+const { fleetLedgerRowsPerChange, insuranceRowsPerChange } = require("../lossReplacement/rowBudget");
 const { buildResolverParams } = require("./resolverParams");
 const { createStrengthCatalog } = require("./strength");
+const { strengthSourceOf } = require("./fitStrength");
 const { createHostility } = require("./data/hostility");
 const { SELF_TEST_INPUT, CONTACT_CHECK_ROWS } = require("./data/contactRules");
 const { createContactService, CONTACT_EVENT, RESOLUTION_EVENT, resolveKey } = require("./contactService");
@@ -227,14 +229,24 @@ function startBattle(deps) {
     }
     const builtParams = buildResolverParams(config);
     if (!builtParams.ok) return { ok: false, reason: "BATTLE_PARAMS_INVALID", detail: builtParams.detail };
-    const made = createStrengthCatalog(undefined, { groupConfidence: S.strengthGroupConfidence,
-      unknownTypeConfidence: S.strengthUnknownTypeConfidence });
-    if (!made.ok) return { ok: false, reason: "BATTLE_CATALOG_INVALID", detail: made.detail };
+    const catalogParams = { groupConfidence: S.strengthGroupConfidence,
+      unknownTypeConfidence: S.strengthUnknownTypeConfidence };
     const resolver = deps.resolver || require("./resolverInternalV1");
     const params = builtParams.params;
+    const runSelfTest = (cat) => resolver.resolve({ ...SELF_TEST_INPUT,
+      maxResolutionMs: Math.min(SELF_TEST_INPUT.maxResolutionMs, S.maxResolutionMs) }, cat, params);
+    let source = (typeof deps.strengthSourceOf === "function" ? deps.strengthSourceOf : strengthSourceOf)(config);
+    let made = createStrengthCatalog(source.data, catalogParams);
+    let selfTest = made.ok ? runSelfTest(made.catalog) : null;
+    if (source.state === "applied" && (!made.ok || !selfTest || selfTest.ok !== true)) {
+      source = { state: "rejected", data: undefined,
+        reason: (made.ok ? selfTest && selfTest.reason : made.reason) || "FIT_STRENGTH_INVALID",
+        detail: (made.ok ? selfTest && selfTest.detail : made.detail) || "no result" };
+      made = createStrengthCatalog(undefined, catalogParams);
+      selfTest = made.ok ? runSelfTest(made.catalog) : null;
+    }
+    if (!made.ok) return { ok: false, reason: "BATTLE_CATALOG_INVALID", detail: made.detail };
     const catalog = made.catalog;
-    const selfTest = resolver.resolve({ ...SELF_TEST_INPUT, maxResolutionMs: Math.min(SELF_TEST_INPUT.maxResolutionMs,
-      S.maxResolutionMs) }, catalog, params);
     if (!selfTest || selfTest.ok !== true) {
       return { ok: false, reason: selfTest && selfTest.reason === "CATALOG_INVALID" ? "BATTLE_CATALOG_INVALID"
         : "BATTLE_PARAMS_INVALID", detail: `self-test: ${(selfTest && selfTest.detail) || "no result"}` };
@@ -258,13 +270,23 @@ function startBattle(deps) {
       metrics.count(name, n);
     };
     const isActive = () => state === STATE_READY;
+    if (source.state === "applied") {
+      logger.log(`battle: fit strength overlay ${catalog.header.methodVersion} on ${source.applied} types `
+        + `(fields ${source.fields.join(",")}, sourceHash ${String(source.sourceHash).slice(0, 16)})`);
+      bump("fitStrength.types", source.applied);
+    } else if (source.state === "rejected") {
+      logger.log(`battle: fit strength overlay rejected ${source.reason}: ${source.detail}; using strength-v2`);
+      bump("fitStrength.rejected");
+    }
     const settlementRows = settlementRowsLimit(config);
+    const ledgerRowsPerFleet = fleetLedgerRowsPerChange(config);
+    const ledgerFixedRowsPerFleet = insuranceRowsPerChange(config);
     const battleRepository = createBattleRepository({ journal: persistence.journal, fleetRepository: fleets.repository,
       clock, ids, worldSeed: persistence.worldSeed, onCount,
       limits: { maxFleetsPerSide: S.maxFleetsPerSide, maxCompositionEntries: config.fleets.maxCompositionEntries,
         maxShipsPerFleet: config.fleets.maxShipsPerFleet, maxResolutionMs: S.maxResolutionMs,
         maxInputBytes: S.maxInputBytes, maxResultBytes: S.maxResultBytes, maxListLimit: S.maxListLimit,
-        maxSettlementRows: settlementRows } });
+        maxSettlementRows: settlementRows, ledgerRowsPerFleet, ledgerFixedRowsPerFleet } });
     const cooldownRepository = createCooldownRepository({ journal: persistence.journal, clock });
 
     const currentGraph = () => {
@@ -305,7 +327,8 @@ function startBattle(deps) {
       getDevIndices: typeof deps.getDevIndices === "function" && config.devIndices
         && config.devIndices.enabled === true && config.devIndices.garrisonEnabled === true ? deps.getDevIndices
         : undefined,
-      limits: { maxFleetsPerSide: S.maxFleetsPerSide, maxSettlementRows: settlementRows },
+      limits: { maxFleetsPerSide: S.maxFleetsPerSide, maxSettlementRows: settlementRows, ledgerRowsPerFleet,
+        ledgerFixedRowsPerFleet },
       isHostile: createHostility(), bump, logger, isActive });
 
     const wrecks = deps.wrecks || null;
@@ -344,7 +367,8 @@ function startBattle(deps) {
       ...(worldBossesOn ? [lazyWorldBossesConsequence(deps.getWorldBosses)] : [])];
     const settlement = createSettlement({ journal: persistence.journal, battleRepository,
       fleetRepository: fleets.repository, travel: fleets.travel, getGraph: currentGraph, worldRepository,
-      limits: { maxResultBytes: S.maxResultBytes, maxSettlementRows: settlementRows,
+      limits: { maxResultBytes: S.maxResultBytes, maxSettlementRows: settlementRows, ledgerRowsPerFleet,
+        ledgerFixedRowsPerFleet,
         retreatSearchMaxJumps: S.retreatSearchMaxJumps, retreatSearchMaxSystems: S.retreatSearchMaxSystems,
         retreatMaxCandidates: S.retreatMaxCandidates }, consequences, onCount });
     const live = createLiveBridge({ journal: persistence.journal, battleRepository,
@@ -498,7 +522,7 @@ function startBattle(deps) {
     const getStatus = () => Object.freeze({ state, reason: stopReason, seq, counters: Object.freeze({ ...counters }),
       presencePolicy: presencePolicy(), quota, consequences: Object.freeze(consequences.map((c) => c.name)),
       lastQuarantine: settlement.getCounters().lastQuarantine, lastRefusal: settlement.getCounters().lastRefusal,
-      recentSettled: Object.freeze([...recentSettled]) });
+      recentSettled: Object.freeze([...recentSettled]), strengthMethod: catalog.header.methodVersion });
 
     let viewHandle = null;
     const views = deps.views;

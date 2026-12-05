@@ -2,6 +2,7 @@
 
 const { TIER } = require("./schema");
 const { bountyLevelOf } = require("./rules");
+const { TIER_ORDER: HEAT_TIER_ORDER } = require("../corpMemory/schema");
 
 const BOUNTY_SEC_CLASSES = Object.freeze(["lowsec", "nullsec"]);
 const SPACE = "space";
@@ -16,6 +17,10 @@ function planFameBounty(pair, facts, p) {
   const now = facts ? facts.now : NaN;
   if (!Number.isSafeInteger(pair.enemySince) || !Number.isSafeInteger(now)
     || now - pair.enemySince < p.bountyDelayAfterTierMs) return wait("DELAY");
+  if (typeof p.bountyMinHeatTier === "string" && p.bountyMinHeatTier !== "") {
+    const rank = HEAT_TIER_ORDER.indexOf(facts.heatTier);
+    if (rank < 0 || rank < HEAT_TIER_ORDER.indexOf(p.bountyMinHeatTier)) return wait("COLD");
+  }
   const located = facts.located;
   if (!located || !Number.isSafeInteger(located.systemId) || located.systemId <= 0) return wait("NOT_LOCATED");
   if (located.state !== SPACE) return wait("NOT_IN_SPACE");

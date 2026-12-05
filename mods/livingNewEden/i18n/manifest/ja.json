@@ -1,0 +1,221 @@
+{
+  "defaultSuffix": "デフォルト: {value}。",
+  "groups": {
+    "General": "一般",
+    "Modules": "モジュール",
+    "Danger": "危険",
+    "Limits": "上限",
+    "Load governor": "負荷ガバナー",
+    "Observer": "オブザーバー"
+  },
+  "fields": {
+    "debug": {
+      "label": "デバッグログ行",
+      "description": "コンソールウィンドウに追加の [debug] 行を出力します。ゲームには影響しません。"
+    },
+    "modules.graph.enabled": {
+      "label": "モジュール: 宇宙グラフ",
+      "description": "MOD が計画に使うシステム、ゲート、リージョンのマップを構築します。オフにするとこのモジュールは休止します。"
+    },
+    "modules.world.enabled": {
+      "label": "モジュール: 世界状態",
+      "description": "勢力の領域、影響力、占領状態を MOD 独自のデータベースに保持します。オフにするとこのモジュールは休止します。"
+    },
+    "modules.fleets.enabled": {
+      "label": "モジュール: 仮想フリート",
+      "description": "NPC 勢力のフリートを艦船を生成せずにレコードとしてマップ上で移動させます。オフにするとこのモジュールは休止します。"
+    },
+    "modules.scheduler.enabled": {
+      "label": "モジュール: スケジューラ",
+      "description": "MOD の期限付き処理を、サーバーティックとは別に約 1 秒ごとの小さな予算付きパスで実行します。オフにするとこのモジュールは休止します。"
+    },
+    "modules.strategy.enabled": {
+      "label": "モジュール: 戦略 AI",
+      "description": "勢力が目標、前線、フリートへの命令を選べるようにします。オフにするとこのモジュールは休止します。"
+    },
+    "modules.battle.enabled": {
+      "label": "モジュール: 戦闘解決",
+      "description": "プレイヤーから離れた場所での仮想フリート同士の戦闘を決着させます。オフにするとこのモジュールは休止します。"
+    },
+    "modules.events.enabled": {
+      "label": "モジュール: イベントディレクター",
+      "description": "MOD の世界状態をプレイヤー付近のゲーム内イベントに変換します。プレイヤーに見えるオブジェクトをゲーム世界に作成します。デフォルトでオフ。"
+    },
+    "modules.sites.enabled": {
+      "label": "モジュール: サイト生成",
+      "description": "勢力の活動に応じて宇宙に戦闘サイトを生成します。プレイヤーに見えるオブジェクトをゲーム世界に作成します。デフォルトでオフ。"
+    },
+    "modules.materialization.enabled": {
+      "label": "モジュール: ライブフリート",
+      "description": "プレイヤー付近の仮想フリートを宇宙空間の実際の NPC 艦船に変換します。プレイヤーに見えるオブジェクトをゲーム世界に作成します。デフォルトでオフ。"
+    },
+    "modules.persistence.enabled": {
+      "label": "モジュール: 永続化",
+      "description": "MOD の状態をデータフォルダ内の独自データベースに保存します。オフにするとこのモジュールは休止します。"
+    },
+    "modules.telemetry.enabled": {
+      "label": "モジュール: テレメトリ",
+      "description": "ティックごとの MOD の処理量を計測し、メトリクスを書き出します。オフにするとこのモジュールは休止します。"
+    },
+    "modules.presence.enabled": {
+      "label": "モジュール: プレイヤー所在",
+      "description": "ログイン中のプレイヤーがいるシステムを追跡します (読み取り専用)。オフにするとこのモジュールは休止します。"
+    },
+    "modules.virtualCorps.enabled": {
+      "label": "モジュール: 仮想アイデンティティ",
+      "description": "条件を満たす勢力ごとに実際の EveJS アライアンス、コーポレーション、キャラクター (オフライン、accountId 0) を作成します。プレイヤーに見えるオブジェクトをゲーム世界に作成します。デフォルトでオフ。"
+    },
+    "modules.sovProjection.enabled": {
+      "label": "モジュール: ソブリンティ投影",
+      "description": "MOD の支配者変更を EveJS ネイティブのソブリンティ (Sov Hub、クレーム) に反映します。プレイヤーに見えるオブジェクトをゲーム世界に作成します。デフォルトでオフ。"
+    },
+    "modules.structures.enabled": {
+      "label": "モジュール: Upwell ストラクチャ",
+      "description": "勢力の Upwell ステーションを実際の EveJS ストラクチャに反映します。プレイヤーに見えるオブジェクトをゲーム世界に作成します。デフォルトでオフ。"
+    },
+    "limits.maxVirtualFleets": {
+      "label": "仮想フリートの最大数",
+      "description": "MOD が同時にマップ上に保持する NPC 勢力フリートの最大数。"
+    },
+    "limits.maxDueEventsPerPass": {
+      "label": "パスごとの期限イベント最大数",
+      "description": "スケジューラが 1 パスで処理する期限到来イベントの最大数。"
+    },
+    "limits.maxSchedulerWorkMs": {
+      "label": "パスごとのスケジューラ処理時間 (ms)",
+      "description": "MOD のスケジューラが 1 パスで使用するサーバー時間の最大ミリ秒数。"
+    },
+    "limits.maxBattleResolutionsPerPass": {
+      "label": "パスごとの戦闘解決最大数",
+      "description": "1 パスで決着させる仮想フリート同士の戦闘の最大数。"
+    },
+    "limits.maxLiveMaterializationsPerSystem": {
+      "label": "システムごとのライブ NPC 艦船最大数",
+      "description": "MOD が 1 つのソーラーシステムの宇宙空間に配置する実際の NPC 艦船の最大数。"
+    },
+    "limits.maxLiveMaterializationsGlobal": {
+      "label": "ライブ NPC 艦船の合計最大数",
+      "description": "MOD が宇宙全体に配置する実際の NPC 艦船の最大数。"
+    },
+    "limits.maxNewSitesPerSystemPerWindow": {
+      "label": "システムごとの新規サイト最大数",
+      "description": "MOD が 1 つのソーラーシステムに時間枠ごとに生成する新規戦闘サイトの最大数。"
+    },
+    "limits.maxActiveFrontsPerFaction": {
+      "label": "勢力ごとの有効前線最大数",
+      "description": "1 つの NPC 勢力が同時に戦う戦争前線の最大数。"
+    },
+    "limits.maxCatchUpEventsPerPass": {
+      "label": "パスごとの追いつきイベント最大数",
+      "description": "サーバー停止後に MOD が 1 パスで再生する見逃したイベントの最大数。"
+    },
+    "limits.maxSovWritesPerWindow": {
+      "label": "時間枠ごとのソブリンティ書き込み最大数",
+      "description": "時間枠ごとに許可されるソブリンティテーブルのフラッシュ最大数。"
+    },
+    "limits.sovWriteWindowMs": {
+      "label": "ソブリンティ書き込み時間枠 (ms)",
+      "description": "ソブリンティ書き込み予算の時間枠 (ミリ秒)。"
+    },
+    "persistence.busyTimeoutMs": {
+      "label": "データベースのビジー待機 (ms)",
+      "description": "別の接続による短いロックをデータベース書き込みが待つ時間。同じファイルを使う 2 つ目のサーバープロセスは即座に拒否されます。"
+    },
+    "persistence.maxRowsPerTransaction": {
+      "label": "データベース書き込みごとの最大行数",
+      "description": "MOD が 1 トランザクションでデータベース内で変更する最大行数。"
+    },
+    "persistence.maxWriteMsPerPass": {
+      "label": "パスごとのデータベース書き込み時間 (ms)",
+      "description": "MOD が 1 回のスケジューラパスでデータベースの書き込みに費やす最大ミリ秒数。"
+    },
+    "wormholes.enabled": {
+      "label": "ワームホール経由のルート",
+      "description": "EveJS の開いているワームホールのペアを読み取り (読み取り専用)、MOD がそれを通るルートを計画できるようにします。オフ: ポーリングなし、ルートはゲートのみ。"
+    },
+    "standings.enabled": {
+      "label": "海賊との戦闘による好感度",
+      "description": "海賊支配下または係争中のシステムで海賊 NPC を倒すと、彼らと戦っている帝国からの好感度がわずかに上がります (キャラクターの好感度を書き込みます)。"
+    },
+    "telemetry.intervalSeconds": {
+      "label": "テレメトリ間隔 (s)",
+      "description": "MOD がメトリクスのスナップショットを再構築し telemetry/latest.json を書き出す頻度。"
+    },
+    "governor.warningP95Ms": {
+      "label": "ティック p95 警告 (ms)",
+      "description": "MOD が戦略処理を延期するティック間隔の p95 (ガバナーシグナル p95 の場合のみ)。"
+    },
+    "governor.overloadP95Ms": {
+      "label": "ティック p95 過負荷 (ms)",
+      "description": "MOD が決着処理とライブ処理のみを実行するティック間隔の p95 (ガバナーシグナル p95 の場合のみ)。"
+    },
+    "governor.emergencyMs": {
+      "label": "ティック緊急 (ms)",
+      "description": "この長さの単一ティックが発生すると、MOD のバックグラウンド処理をすべて一時停止します。"
+    },
+    "governor.recoverySeconds": {
+      "label": "回復時間枠 (s)",
+      "description": "MOD が再び全速で動作するまでに、ティックが正常であり続ける必要がある時間。"
+    },
+    "governor.minModeHoldSeconds": {
+      "label": "モードの最小維持時間 (s)",
+      "description": "ガバナーが現在の負荷モードから下がれるようになるまでの最小時間。"
+    },
+    "governor.latenessWarningPercent": {
+      "label": "ティック遅延警告 (%)",
+      "description": "ガバナーを CONSTRAINED にするティック遅延時間の割合。"
+    },
+    "governor.latenessOverloadPercent": {
+      "label": "ティック遅延過負荷 (%)",
+      "description": "ガバナーを OVERLOADED にするティック遅延時間の割合。"
+    },
+    "governor.latenessRecoveryPercent": {
+      "label": "ティック遅延回復 (%)",
+      "description": "CONSTRAINED が NORMAL に戻るには、ティック遅延の割合がこの値を下回る必要があります。"
+    },
+    "governor.latenessOverloadExitPercent": {
+      "label": "ティック遅延過負荷の解除 (%)",
+      "description": "OVERLOADED が下がるには、ティック遅延の割合がこの値を下回る必要があります。"
+    },
+    "observer.enabled": {
+      "label": "Web オブザーバーページ",
+      "description": "MOD の状態を示す読み取り専用ページをブラウザの http://127.0.0.1:26410/ で提供します。ゲームには影響しません。"
+    },
+    "observer.port": {
+      "label": "オブザーバーポート",
+      "description": "オブザーバーページの TCP ポート。Docker では代わりに compose で EVEJS_LNE_OBSERVER_PORT を設定してください。"
+    },
+    "observer.refreshSeconds": {
+      "label": "ページ更新 (s)",
+      "description": "ブラウザのオブザーバーページがデータを再読み込みする頻度。"
+    },
+    "observer.journalLimit": {
+      "label": "表示するジャーナル件数",
+      "description": "オブザーバーページに表示する最新ジャーナルエントリの件数。"
+    },
+    "observer.galaxyEnabled": {
+      "label": "銀河マップ",
+      "description": "オブザーバーページに銀河のマップ (システム、ゲート、領域支配) を表示します。ゲームには影響しません。"
+    },
+    "observer.galaxyMaxLabels": {
+      "label": "銀河マップのラベル",
+      "description": "ズーム時に銀河マップが同時に描画するシステム名の最大数。"
+    },
+    "observer.galaxyPlayersEnabled": {
+      "label": "銀河マップ上のプレイヤー",
+      "description": "オブザーバーマップ上でログイン中のプレイヤーがいるシステムとそのキャラクター名を表示します。ゲームには影響しません。"
+    },
+    "observer.galaxyPlayersMaxNames": {
+      "label": "システムごとのプレイヤー名",
+      "description": "銀河マップがシステムごとに表示するキャラクター名の最大数。0 で人数のみ表示。"
+    },
+    "observer.sovProjectionEnabled": {
+      "label": "ソブリンティ投影レイヤー",
+      "description": "仮想アライアンスのソブリンティ投影があるシステムを銀河マップに表示します。ゲームには影響しません。"
+    },
+    "abyssal.enabled": {
+      "label": "アビサル探索の記録",
+      "description": "プレイヤーの Abyssal Deadspace 探索を記録し (読み取り専用: ゲームは変わりません)、オブザーバーパネル abyssal-runs に表示します。プレイヤー所在モジュールが必要です。オフ: フックなし、読み取りなし、記録なし。"
+    }
+  }
+}

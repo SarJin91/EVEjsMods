@@ -86,6 +86,9 @@ function createCorpRepository() {
         AND isk_balance >= ?`),
       members: db.prepare(`UPDATE ${T} SET member_ids_json = ?, updated_at = ?, version = version + 1
         WHERE corp_slot = ? AND version = ? AND state = 'ACTIVE'`),
+      byCorporation: db.prepare(`SELECT * FROM ${T} WHERE corporation_id = ?`),
+      debitPremium: db.prepare(`UPDATE ${T} SET isk_balance = isk_balance - ?, updated_at = ?, version = version + 1
+        WHERE corp_slot = ? AND version = ? AND state = 'ACTIVE' AND isk_balance >= ?`),
     };
     perDb.set(db, s);
     return s;
@@ -188,6 +191,23 @@ function createCorpRepository() {
     return after(tx, c.slot, info, { ok: false, reason: "WALLET_REFUSED" });
   }
 
+  function getCorpByCorporationInTx(tx, corporationId) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!isId(corporationId)) return invalid("corporationId");
+    const row = stmts(tx).byCorporation.get(toBind(corporationId));
+    return { ok: true, corp: row ? toCorp(row) : null };
+  }
+
+  function debitPremium(tx, change) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    const c = change || {};
+    if (!isId(c.slot) || !isVersion(c.expectedVersion)) return invalid("slot/expectedVersion");
+    if (!isId(c.amount) || !isCount(c.at)) return invalid("amount/at");
+    const info = stmts(tx).debitPremium.run(toBind(c.amount), toBind(c.at), toBind(c.slot),
+      toBind(c.expectedVersion), toBind(c.amount));
+    return after(tx, c.slot, info, { ok: false, reason: "WALLET_REFUSED" });
+  }
+
   function setMembers(tx, change) {
     if (txMissing(tx)) return TX_REQUIRED;
     const c = change || {};
@@ -204,7 +224,8 @@ function createCorpRepository() {
     return { ok: false, reason: "VERSION_CONFLICT" };
   }
 
-  return Object.freeze({ createCorp, getCorp, listCorps, activate, refuse, credit, debitForFleet, setMembers });
+  return Object.freeze({ createCorp, getCorp, listCorps, activate, refuse, credit, debitForFleet, setMembers,
+    getCorpByCorporationInTx, debitPremium });
 }
 
 module.exports = { createCorpRepository, toCorp };

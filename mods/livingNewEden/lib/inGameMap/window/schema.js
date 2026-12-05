@@ -17,7 +17,8 @@ const COUNTER_NAMES = Object.freeze(["reports", "reportSuppressed", "probesSent"
   "mapCacheHits", "mapStaleSources", "mapTruncSys", "mapTruncMk",
   "opens", "openNoSession", "openFallbackLink",
   "mapCorpMarkReads", "mapCorpMarkHits", "mapCorpMarkRefused",
-  "wantedReads", "wantedUnchanged", "wantedRefused", "mapBountyMerged", "mapBountyRefused"]);
+  "wantedReads", "wantedUnchanged", "wantedRefused", "mapBountyMerged", "mapBountyRefused",
+  "mapLeadMerged", "wantedLeadRows", "leadRefused", "leadOff"]);
 const SCOPES = Object.freeze(["here", "region", "galaxy"]);
 const NOTIFY_OPEN = "OnLneMapOpen";
 const PART_MAP = "map";
@@ -25,7 +26,7 @@ const MAP_NAMES = Object.freeze({ code: "<lne-map>", stub: "<lne-map-stub>", tag
 const MAP_READY_ITEM = "m.ready=1";
 const ITEM_PREFIX = Object.freeze({ mapProbe: "p.", map: "m." });
 const MAP_BUILD_FAIL_STEPS = Object.freeze(["class", "window", "parent", "layout"]);
-const MAP_WORK_CLASS = "MAINTENANCE";
+const MAP_WORK_CLASS = "LIVE";
 
 function asciiOf(value, max) {
   const text = String(value ?? "").replace(/\s/g, "_").replace(/[^\x20-\x7e]/g, "?");

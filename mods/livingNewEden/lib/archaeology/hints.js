@@ -1,7 +1,9 @@
 "use strict";
 
-const { THEMES, TEXTS, LORE } = require("./data/themes");
+const { THEMES, LORE_KEYS, TEXT_FIELDS } = require("./data/themes");
 const { deterministicUnit } = require("../util/rng");
+const { templateIn } = require("../i18n/content");
+const { LANGUAGES } = require("../i18n.js");
 
 const MAX_LINE = 400;
 const ELLIPSIS = "...";
@@ -9,8 +11,11 @@ const PLACEHOLDERS = Object.freeze(["theme", "n", "N", "system", "region", "host
   "state", "lore", "closes"]);
 const PLACEHOLDER_RE = /\{([A-Za-z]+)\}/g;
 
-const textsOf = (language) => TEXTS[language === "pl" ? "pl" : "en"];
-const langOf = (language) => (language === "pl" ? "pl" : "en");
+const langOf = (language) => (typeof language === "string" && LANGUAGES.includes(language) ? language : "en");
+const textsOf = (language) => {
+  const lang = langOf(language);
+  return Object.fromEntries(TEXT_FIELDS.map((f) => [f, templateIn(lang, `archaeology.text.${f}`)]));
+};
 const pad = (n) => String(n).padStart(2, "0");
 
 function cut(text, max) {
@@ -51,19 +56,27 @@ function hintLine(spec) {
     hostile: spec.hostile ? t.hostile : "", r: spec.radiusJumps, deadline: formatUtc(spec.deadlineAt) }), MAX_LINE);
 }
 
+const RELIC_KIND_KEY = Object.freeze({ NULL: "chat.relic.kind.null", HOSTILE_NULL: "chat.relic.kind.hostileNull",
+  WH: "chat.relic.kind.wh" });
+const RELIC_STATE_KEY = Object.freeze({ REVEALED: "chat.relic.state.revealed", SITE_PENDING: "chat.relic.state.waiting",
+  SITE_ACTIVE: "chat.relic.state.awake", FOUND: "chat.relic.state.found" });
+
 function relicReply(spec) {
-  const t = textsOf(spec.language);
+  const tx = spec.tx;
   const max = Number.isSafeInteger(spec.max) && spec.max > 0 ? spec.max : MAX_LINE;
-  if (!spec.full) return cut(fill(t.replyShort, { n: spec.stageNo, N: spec.stageCount }), max);
-  return cut(fill(t.reply, { theme: themeName(spec.theme, spec.language), n: spec.stageNo, N: spec.stageCount,
+  if (!spec.full) return cut(tx.t("chat.relic.replyShort", { n: spec.stageNo, N: spec.stageCount }), max);
+  const kindKey = RELIC_KIND_KEY[spec.stageKind];
+  const stateKey = RELIC_STATE_KEY[spec.stageState];
+  return cut(tx.t("chat.relic.reply", { theme: themeName(spec.theme, tx.lang), n: spec.stageNo, N: spec.stageCount,
     system: nameOr(spec.systemName, spec.systemId), region: nameOr(spec.regionName, spec.regionId),
-    kind: t.kind[spec.stageKind] || String(spec.stageKind), state: t.state[spec.stageState] || String(spec.stageState),
+    kind: kindKey ? tx.t(kindKey) : String(spec.stageKind), state: stateKey ? tx.t(stateKey) : String(spec.stageState),
     deadline: formatUtc(spec.deadlineAt) }), max);
 }
 
 function loreOf(spec) {
-  const byTheme = LORE[spec.theme];
-  const list = byTheme ? byTheme[langOf(spec.language)] : null;
+  const keys = Object.prototype.hasOwnProperty.call(LORE_KEYS, spec.theme) ? LORE_KEYS[spec.theme] : null;
+  const lang = langOf(spec.language);
+  const list = keys ? keys.map((key) => templateIn(lang, key)) : null;
   if (!Array.isArray(list) || list.length === 0) return null;
   const used = [...(spec.usedTexts || [])].filter((t) => typeof t === "string");
   const isUsed = (text) => used.some((t) => t === text || t.endsWith(`: ${text}`));

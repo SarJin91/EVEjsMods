@@ -45,6 +45,7 @@ const GAME_MODULES = Object.freeze([
   mod("services/inventory/itemStore", [
     sym("ITEM_FLAGS", "export", "spawn", { valueType: "object" }),
     sym("listContainerItems", "export", "spawn"),
+    sym("listContainerItems", "export", "wingRigs", { optional: true }),
     sym("findItemById", "export", "spawn"),
     sym("updateShipItem", "export", "loss"),
     sym("normalizeShipConditionState", "export", "loss"),

@@ -122,11 +122,12 @@ function nearOf(candidates, o) {
 
 const strip = ({ wantedId: _w, ...rest }) => rest;
 
-function compose(board, near, topRows) {
+function compose(board, near, topRows, keepWantedId) {
   const shown = new Set(near.map((r) => r.wantedId));
   const top = board.ranked.filter((r) => !shown.has(r.wantedId)).slice(0, Math.max(0, topRows));
-  return { summary: { total: board.summary.total, byLevel: board.summary.byLevel.slice() }, near: near.map(strip),
-    top: top.map(strip), more: Math.max(0, board.summary.total - near.length - top.length) };
+  const out = keepWantedId === true ? (r) => ({ ...r }) : strip;
+  return { summary: { total: board.summary.total, byLevel: board.summary.byLevel.slice() }, near: near.map(out),
+    top: top.map(out), more: Math.max(0, board.summary.total - near.length - top.length) };
 }
 
 function buildBoardRows(rows, o) {

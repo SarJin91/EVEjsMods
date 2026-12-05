@@ -21,9 +21,11 @@ const { structuresSchema } = require(path.join(schemaDir, "structureSchema.js"))
 const config = require("../config");
 const loader = require("../loader");
 const cli = require("../tools/plannerPin");
-const { STRUCTURES_TARGET, applyPlannerPin, pinStatOf, readStat, writeStat } = require("../lib/plannerPin");
+const { STRUCTURES_TARGET, applyPlannerPin, countSamples, pinStatOf, readStat, writeStat } = require("../lib/plannerPin");
 const { probeTriggerPlan, resolveTarget } = require("../lib/triggerProbe");
 const mirrorSkip = require("../lib/mirrorSkip");
+const leaseGuardLib = require("../lib/leaseGuard");
+const writeTimingLib = require("../lib/writeTiming");
 
 const results = [];
 let failed = 0;
@@ -44,9 +46,32 @@ const RECORD_COUNT = 200;
 const PIN_ROWS = 100000;
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sspf-test-"));
 
+const CROSS_CHILD_JOIN = /AS (entry|source) CROSS JOIN (\w+) AS child ON/gu;
+
+function plainJoined(sql) {
+  return String(sql).replace(CROSS_CHILD_JOIN, "AS $1 JOIN $2 AS child ON");
+}
+
+function legacyStructuresSchema() {
+  return plainJoined(structuresSchema());
+}
+
+function useLegacyChildJoins(db) {
+  const triggers = db.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND sql LIKE '% CROSS JOIN % AS child ON %'").all();
+  db.transaction(() => {
+    for (const { name, sql } of triggers) {
+      db.exec(`DROP TRIGGER "${name}"`);
+      db.exec(plainJoined(sql));
+    }
+  })();
+  return triggers.length;
+}
+
+// The fixture is a database saved before EveJS switched child joins to CROSS JOIN, the state the pin exists for.
 function buildImage() {
   const db = new Database(":memory:");
   for (const table of ["killmails", "items", "structures"]) installRuntimeTable(db, table, TYPED_TABLES.get(table));
+  assert.ok(useLegacyChildJoins(db) > 0, "fixture rewrote no CROSS JOIN child trigger");
   db.pragma(`application_id = ${APPLICATION_ID}`);
   const image = db.serialize();
   db.close();
@@ -99,7 +124,7 @@ function writeStructures(db) {
 }
 
 function deps(extra = {}) {
-  return { readOnly: false, pinRows: PIN_ROWS, applicationId: APPLICATION_ID, vendorSchemaSql: structuresSchema, cache: {}, ...extra };
+  return { readOnly: false, pinRows: PIN_ROWS, applicationId: APPLICATION_ID, vendorSchemaSql: legacyStructuresSchema, cache: {}, ...extra };
 }
 
 function liveProbe(db) {
@@ -165,7 +190,7 @@ test("pin-idempotent: second apply and a fresh connection write nothing", () => 
 });
 
 test("vendor-fixed: a generator with a good plan removes only the pinned row", () => {
-  const fixedSql = crossJoined(structuresSchema());
+  const fixedSql = crossJoined(legacyStructuresSchema());
   const db = cloneDb();
   const stored = db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?").get(STRUCTURES_TARGET.trigger).sql;
   db.transaction(() => {
@@ -186,6 +211,80 @@ test("vendor-fixed: a generator with a good plan removes only the pinned row", (
   const kept = applyPlannerPin(oldTrigger, deps({ vendorSchemaSql: () => fixedSql }));
   assert.strictEqual(kept.reason, "PINNED", "a fixed generator does not help a database that still has the old trigger");
   oldTrigger.close();
+});
+
+function memoryWithGoodPlan() {
+  const memory = new Database(":memory:");
+  const run = memory.exec.bind(memory);
+  memory.exec = (sql) => {
+    memory.exec = run;
+    run(sql);
+    writeStat(memory, "structure_records", resolveTarget(memory, STRUCTURES_TARGET).indexName, pinStatOf(PIN_ROWS));
+    return memory;
+  };
+  return memory;
+}
+
+test("vendor-fixed-live-bad: a generator good in memory keeps or restores the pin when the live plan is bad", () => {
+  const db = cloneDb();
+  const target = resolveTarget(db, STRUCTURES_TARGET);
+  const liveBadDeps = () => deps({ openMemoryDb: memoryWithGoodPlan });
+  const vendorProbe = liveBadDeps();
+  const first = applyPlannerPin(db, vendorProbe);
+  assert.strictEqual(vendorProbe.cache.vendorProbe.good, true, JSON.stringify(vendorProbe.cache.vendorProbe));
+  assert.strictEqual(first.reason, "PINNED", JSON.stringify(first));
+  assert.strictEqual(first.detail, "vendor generator good, live plan bad");
+  assert.strictEqual(readStat(db, "structure_records", target.indexName), pinStatOf(PIN_ROWS));
+
+  const again = applyPlannerPin(db, liveBadDeps());
+  assert.strictEqual(again.reason, "PINNED", JSON.stringify(again));
+  assert.strictEqual(again.detail, "vendor generator good, live plan bad");
+  assert.strictEqual(again.removed, undefined);
+  assert.strictEqual(readStat(db, "structure_records", target.indexName), pinStatOf(PIN_ROWS));
+  assert.strictEqual(db.inTransaction, false);
+  assert.strictEqual(liveProbe(db).reason, "GOOD");
+  db.close();
+});
+
+function addSamples(db, indexName, count) {
+  if (!db.prepare("SELECT 1 AS present FROM sqlite_schema WHERE name = 'sqlite_stat4'").get()) {
+    db.unsafeMode(true);
+    db.pragma("writable_schema = ON");
+    db.exec("CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)");
+    db.pragma("writable_schema = OFF");
+    db.unsafeMode(false);
+  }
+  const insert = db.prepare("INSERT INTO sqlite_stat4 (tbl, idx, neq, nlt, ndlt, sample) VALUES ('structure_records', ?, '1 1', ?, ?, X'00')");
+  for (let index = 0; index < count; index += 1) insert.run(indexName, `${index} ${index}`, `${index} ${index}`);
+}
+
+test("stat4-samples: pin, an older pin and remove leave no samples of the index, other samples stay", () => {
+  const file = fileDb("stat4.sqlite");
+  const db = new Database(file);
+  writeStructures(db);
+  const target = resolveTarget(db, STRUCTURES_TARGET);
+  addSamples(db, target.indexName, 24);
+  addSamples(db, "structure_records_by_system", 1);
+
+  assert.strictEqual(applyPlannerPin(db, deps()).reason, "PINNED");
+  assert.strictEqual(countSamples(db, "structure_records", target.indexName), 0);
+  assert.strictEqual(countSamples(db, "structure_records", "structure_records_by_system"), 1);
+
+  addSamples(db, target.indexName, 3);
+  assert.strictEqual(applyPlannerPin(db, deps()).reason, "ALREADY_PINNED");
+  assert.strictEqual(countSamples(db, "structure_records", target.indexName), 0);
+  assert.strictEqual(readStat(db, "structure_records", target.indexName), pinStatOf(PIN_ROWS));
+  assert.strictEqual(liveProbe(db).reason, "GOOD");
+
+  addSamples(db, target.indexName, 3);
+  db.close();
+  const lines = [];
+  assert.strictEqual(cli.main(["--remove", file], (line) => lines.push(line)), 0, lines.join("\n"));
+  const reopened = new Database(file);
+  assert.strictEqual(countSamples(reopened, "structure_records", target.indexName), 0);
+  assert.strictEqual(readStat(reopened, "structure_records", target.indexName), null);
+  assert.strictEqual(countSamples(reopened, "structure_records", "structure_records_by_system"), 1);
+  reopened.close();
 });
 
 test("drift-and-passive: missing trigger or index, read-only, foreign database, disabled", () => {
@@ -254,8 +353,29 @@ test("vendor-facts: init seam, callers, startup check and generator shape", () =
   const assertBody = startup.slice(assertStart, startup.indexOf("\n}\n", assertStart)).toLowerCase();
   for (const word of ["sqlite_stat", "trigger", "index"]) assert.ok(!assertBody.includes(word), `assertSharedStore mentions ${word}`);
 
-  assert.ok(readVendor("src/gameStore/shared-schema/nestedRecordSql.js").includes("JOIN ${node.table} AS child ON"),
-    "nested record generator still emits a plain child JOIN; check whether the pin is still needed");
+  assert.ok(readVendor("src/gameStore/shared-schema/nestedRecordSql.js").includes("${from} CROSS JOIN ${node.table} AS child ON"),
+    "nested record generator emits a CROSS JOIN child lookup");
+  const upgrades = readVendor("src/gameStore/shared-schema/upgrades.js");
+  assert.ok(upgrades.includes("function upgradeChildJoinOrder(db)"), "saved plain child joins are upgraded in place");
+  assert.ok(upgrades.includes("childJoinOrder: upgradeChildJoinOrder(db),"), "the upgrade runs with the schema upgrades");
+});
+
+test("vendor-current-schema: the current generator and its saved triggers need no pin and an old pin is removed", () => {
+  const db = new Database(":memory:");
+  for (const table of ["killmails", "items", "structures"]) installRuntimeTable(db, table, TYPED_TABLES.get(table));
+  db.pragma(`application_id = ${APPLICATION_ID}`);
+  assert.strictEqual(liveProbe(db).reason, "GOOD");
+  const target = resolveTarget(db, STRUCTURES_TARGET);
+  writeStat(db, "structure_records", target.indexName, pinStatOf(PIN_ROWS));
+  const result = applyPlannerPin(db, deps({ vendorSchemaSql: structuresSchema }));
+  assert.strictEqual(result.reason, "VENDOR_FIXED", JSON.stringify(result));
+  assert.strictEqual(result.removed, true);
+  assert.strictEqual(readStat(db, "structure_records", target.indexName), null);
+  assert.strictEqual(liveProbe(db).reason, "GOOD");
+  const again = applyPlannerPin(db, deps({ vendorSchemaSql: structuresSchema }));
+  assert.strictEqual(again.reason, "VENDOR_FIXED", JSON.stringify(again));
+  assert.strictEqual(again.removed, false);
+  db.close();
 });
 
 test("loader-wrap: init result and arguments pass through, failures stay inside, no double wrap", () => {
@@ -270,7 +390,8 @@ test("loader-wrap: init result and arguments pass through, failures stay inside,
   const seen = [];
   const errors = [];
   const runtime = loader._testing.createRuntime({
-    config: { enabled: true, pinRows: PIN_ROWS, busyTimeoutMs: 15000 },
+    config: { ...config.DEFAULTS, pinRows: PIN_ROWS, leaseGuard: false, slowWriteLogMs: 0 },
+    leaseMsFn: () => 30000,
     vendorFacts: { ok: true, applicationId: APPLICATION_ID, vendorSchemaSql: structuresSchema, vendorVersion: "test" },
     applyPin: (db, pinDeps) => {
       seen.push(pinDeps.readOnly);
@@ -308,8 +429,23 @@ test("loader-wrap: init result and arguments pass through, failures stay inside,
 test("config: defaults, environment wins, invalid values and disabled switch", () => {
   const missing = { settingsPath: path.join(tmpRoot, "none.json"), envFilePath: path.join(tmpRoot, "none.env") };
   const defaults = config.load(modDir, {}, missing);
-  assert.deepStrictEqual({ ...defaults, problems: [...defaults.problems] },
-    { enabled: true, pinRows: 100000, busyTimeoutMs: 0, ownerBusyTimeoutMs: 15000, mirrorSkip: true, problems: [] });
+  assert.deepStrictEqual({ ...defaults, problems: [...defaults.problems] }, {
+    enabled: true, pinRows: 100000, busyTimeoutMs: 15000, ownerBusyTimeoutMs: 15000, mirrorSkip: true,
+    leaseMarginMs: 5000, workerBusyTimeoutMs: 9000, leaseGuard: true, leaseSkipPermille: 0,
+    slowWriteLogMs: 2000, slowWriteLogPerMinute: 60, problems: [],
+  });
+  const tuned = config.load(modDir, {
+    EVEJS_SSPF_LEASE_GUARD: "off", EVEJS_SSPF_LEASE_SKIP_PERMILLE: "500", EVEJS_SSPF_SLOW_WRITE_LOG_MS: "0",
+    EVEJS_SSPF_WORKER_BUSY_TIMEOUT_MS: "0", EVEJS_SSPF_LEASE_MARGIN_MS: "1000", EVEJS_SSPF_SLOW_WRITE_LOG_PER_MINUTE: "1",
+  }, missing);
+  assert.deepStrictEqual([tuned.leaseGuard, tuned.leaseSkipPermille, tuned.slowWriteLogMs, tuned.workerBusyTimeoutMs,
+    tuned.leaseMarginMs, tuned.slowWriteLogPerMinute, tuned.problems.length], [false, 500, 0, 0, 1000, 1, 0]);
+  const outOfRange = config.load(modDir, {
+    EVEJS_SSPF_LEASE_SKIP_PERMILLE: "901", EVEJS_SSPF_LEASE_MARGIN_MS: "999", EVEJS_SSPF_SLOW_WRITE_LOG_PER_MINUTE: "0",
+    EVEJS_SSPF_WORKER_BUSY_TIMEOUT_MS: "9001",
+  }, missing);
+  assert.strictEqual(outOfRange.problems.length, 4);
+  assert.strictEqual(outOfRange.workerBusyTimeoutMs, 9000);
   assert.strictEqual(config.load(modDir, { EVEJS_SSPF_OWNER_BUSY_TIMEOUT_MS: "0" }, missing).ownerBusyTimeoutMs, 0);
   assert.strictEqual(config.load(modDir, { EVEJS_SSPF_OWNER_BUSY_TIMEOUT_MS: "20001" }, missing).problems.length, 1);
   assert.strictEqual(config.load(modDir, { EVEJS_SSPF_MIRROR_SKIP: "0" }, missing).mirrorSkip, false);
@@ -324,20 +460,21 @@ test("config: defaults, environment wins, invalid values and disabled switch", (
   assert.strictEqual(off.reason, "disabled");
 });
 
-test("owner-lock-wait: scheduler and wallet connections wait longer, world and read-only keep the default", () => {
+test("owner-lock-wait: with the busy timeout off only scheduler and wallet wait longer, world and read-only keep the default", () => {
   const { lockWaitMs } = loader._testing;
-  const owner = { busyTimeoutMs: 0, ownerBusyTimeoutMs: 15000 };
-  assert.strictEqual(lockWaitMs(owner, "scheduler"), 15000);
-  assert.strictEqual(lockWaitMs(owner, "wallet"), 15000);
-  assert.strictEqual(lockWaitMs(owner, "world"), 0);
-  assert.strictEqual(lockWaitMs(owner, ""), 0);
-  assert.strictEqual(lockWaitMs({ busyTimeoutMs: 20000, ownerBusyTimeoutMs: 15000 }, "scheduler"), 20000);
-  assert.strictEqual(lockWaitMs({ busyTimeoutMs: 8000, ownerBusyTimeoutMs: 0 }, "scheduler"), 8000);
+  const owner = { ...config.DEFAULTS, busyTimeoutMs: 0, ownerBusyTimeoutMs: 15000, leaseGuard: false, slowWriteLogMs: 0 };
+  const context = { mainThread: true, leaseMs: 30000 };
+  assert.strictEqual(lockWaitMs(owner, "scheduler", context).waitMs, 15000);
+  assert.strictEqual(lockWaitMs(owner, "wallet", context).waitMs, 15000);
+  assert.strictEqual(lockWaitMs(owner, "world", context).waitMs, 0);
+  assert.strictEqual(lockWaitMs(owner, "", context).waitMs, 0);
+  assert.strictEqual(lockWaitMs({ ...owner, busyTimeoutMs: 8000, ownerBusyTimeoutMs: 0 }, "scheduler", context).waitMs, 8000);
 
   const lines = [];
   const role = { value: "scheduler" };
   const runtimeFor = (mainThread) => loader._testing.createRuntime({
-    config: { enabled: true, pinRows: PIN_ROWS, ...owner },
+    config: { ...owner, pinRows: PIN_ROWS, workerBusyTimeoutMs: 0 },
+    leaseMsFn: () => 30000,
     vendorFacts: { ok: true, applicationId: APPLICATION_ID, vendorSchemaSql: structuresSchema, vendorVersion: "test" },
     applyPin: () => ({ ok: true, reason: "ALREADY_PINNED", ms: 0 }),
     roleFn: () => role.value,
@@ -362,13 +499,13 @@ test("owner-lock-wait: scheduler and wallet connections wait longer, world and r
   assert.strictEqual(wait(exportsObject.init(file, { readOnly: true })), 5000);
   role.value = "world";
   assert.strictEqual(wait(exportsObject.init(file)), 5000);
-  assert.deepStrictEqual(lines, [`v${loader.MOD_VERSION} lock wait 15000ms for the scheduler owner connections`]);
+  assert.deepStrictEqual(lines, [`v${loader.MOD_VERSION} lock wait 15000ms for the scheduler owner connections (worker 5000ms, lease 30000ms)`]);
 
   const worker = runtimeFor(false);
   const workerExports = { init: rawInit };
   worker.wrapInit(workerExports);
   role.value = "wallet";
-  assert.strictEqual(wait(workerExports.init(file)), 15000);
+  assert.strictEqual(wait(workerExports.init(file)), 5000);
   assert.strictEqual(lines.length, 1);
   for (const db of opened) db.close();
 });
@@ -391,7 +528,359 @@ test("owner-lock-wait-vendor-facts: role set before the store loads, worker inhe
   assert.ok(create.length > 0 && !/\benv\s*:/u.test(create), "persistence worker inherits the process environment");
   assert.ok(readVendor("src/gameStore/sqliteStore.js").includes("db.pragma(\"busy_timeout = 5000\");"), "server default lock wait");
   assert.ok(readVendor("src/gameStore/persistenceLeasePolicy.js").includes("const DEFAULT_LEASE_MS = 30_000;"), "30 s owner lease");
-  assert.ok(config.INTEGER_RANGES.ownerBusyTimeoutMs[1] <= 20000, "lock wait stays below lease minus renew interval");
+  const leaseMs = 30000;
+  const renewMs = Math.floor(leaseMs / 3);
+  const widest = { ...config.DEFAULTS, busyTimeoutMs: config.INTEGER_RANGES.busyTimeoutMs[1], ownerBusyTimeoutMs: config.INTEGER_RANGES.ownerBusyTimeoutMs[1] };
+  for (const role of loader.OFF_LOOP_OWNER_ROLES) {
+    const result = loader._testing.lockWaitMs(widest, role, { mainThread: true, leaseMs });
+    assert.ok(result.waitMs <= leaseMs - renewMs - config.DEFAULTS.leaseMarginMs, `${role} lock wait leaves the lease margin`);
+  }
+});
+
+function busyError() {
+  const error = new Error("database is locked");
+  error.code = "SQLITE_BUSY";
+  return error;
+}
+
+function guardConfig(extra = {}) {
+  return { leaseGuard: true, leaseSkipPermille: 500, ...extra };
+}
+
+test("lease-guard-real-sqlite: read-first skips the write, a lock falls back to the stored lease, expiry and checkpoint keep vendor", () => {
+  const store = require(path.join(gameStoreDir, "sqliteStore.js"));
+  const originalRenew = store.renewPersistenceOwner;
+  const file = path.join(tmpRoot, "lease-guard.sqlite");
+  let other = null;
+  try {
+    const db = store.init(file);
+    db.pragma("busy_timeout = 50");
+    const fence = store.acquirePersistenceOwner("world", "world:test", { leaseMs: 30000 });
+    other = new Database(file);
+    other.pragma("busy_timeout = 50");
+    const storedLease = () => other.prepare("SELECT lease_expires_at AS t FROM _persistence_owners WHERE owner_role = 'world'").pluck().get();
+    const settings = guardConfig();
+    const lines = [];
+    const guard = leaseGuardLib.createLeaseGuard({ config: settings, mainThread: true, warnFn: (line) => lines.push(line), version: "t" });
+    assert.deepStrictEqual(guard.wrapExports(store), { ok: true });
+
+    const before = storedLease();
+    const read = store.renewPersistenceOwner(fence, { leaseMs: 30000 });
+    assert.strictEqual(read.leaseExpiresAt, before);
+    assert.strictEqual(storedLease(), before);
+    assert.strictEqual(guard.stats.skipped, 1);
+
+    settings.leaseSkipPermille = 0;
+    other.exec("BEGIN IMMEDIATE");
+    const covered = store.renewPersistenceOwner(fence, { leaseMs: 30000 });
+    other.exec("ROLLBACK");
+    assert.strictEqual(covered.leaseExpiresAt, before);
+    assert.deepStrictEqual(Object.keys(covered).sort(), ["epoch", "instanceId", "leaseExpiresAt", "ownerRole"]);
+    assert.strictEqual(guard.stats.covered, 1);
+    assert.strictEqual(lines.length, 1);
+    assert.ok(lines[0].startsWith("vt owner lease renewal for world hit a database lock;"), lines[0]);
+
+    const checkpointed = store.renewPersistenceOwner(fence, { leaseMs: 40000, checkpointOnCommit: true });
+    assert.ok(checkpointed.leaseExpiresAt > before, "checkpoint renewal writes through the vendor");
+    assert.strictEqual(storedLease(), checkpointed.leaseExpiresAt);
+    settings.leaseSkipPermille = 500;
+    const afterCheckpoint = store.renewPersistenceOwner(fence, { leaseMs: 40000, checkpointOnCommit: true });
+    assert.ok(afterCheckpoint.leaseExpiresAt >= checkpointed.leaseExpiresAt);
+    assert.strictEqual(guard.stats.skipped, 1, "read-first never runs with checkpointOnCommit");
+
+    settings.leaseSkipPermille = 0;
+    other.prepare("UPDATE _persistence_owners SET lease_expires_at = ? WHERE owner_role = 'world'").run(Date.now() - 1);
+    other.exec("BEGIN IMMEDIATE");
+    assert.throws(() => store.renewPersistenceOwner(fence, { leaseMs: 30000 }), (error) => String(error.code).startsWith("SQLITE_BUSY"));
+    other.exec("ROLLBACK");
+    assert.strictEqual(guard.stats.rethrown, 1);
+    settings.leaseSkipPermille = 500;
+    assert.throws(() => store.renewPersistenceOwner(fence, { leaseMs: 30000 }), { code: "PERSISTENCE_OWNER_STALE" });
+    assert.strictEqual(guard.stats.rethrown, 2);
+  } finally {
+    store.renewPersistenceOwner = originalRenew;
+    if (other) other.close();
+    store.close();
+  }
+});
+
+test("lease-guard-scope: worker, non-production role, switch off, double wrap and other errors stay vendor", () => {
+  const calls = { renew: 0, read: 0 };
+  const failure = new Error("boom");
+  failure.code = "SQLITE_CORRUPT";
+  const fake = () => ({
+    DEFAULT_PERSISTENCE_OWNER_LEASE_MS: 30000,
+    renewPersistenceOwner(fence, options) {
+      calls.renew += 1;
+      if (options && options.fail) throw options.fail;
+      return { ...fence, leaseExpiresAt: 1 };
+    },
+    assertPersistenceOwner(fence) {
+      calls.read += 1;
+      return { ...fence, leaseExpiresAt: Date.now() + 30000 };
+    },
+  });
+  const worker = fake();
+  const raw = worker.renewPersistenceOwner;
+  assert.deepStrictEqual(leaseGuardLib.createLeaseGuard({ config: guardConfig(), mainThread: false }).wrapExports(worker),
+    { ok: false, reason: "worker" });
+  assert.strictEqual(worker.renewPersistenceOwner, raw);
+  const off = fake();
+  assert.deepStrictEqual(leaseGuardLib.createLeaseGuard({ config: guardConfig({ leaseGuard: false }), mainThread: true }).wrapExports(off),
+    { ok: false, reason: "disabled" });
+
+  const main = fake();
+  const guard = leaseGuardLib.createLeaseGuard({ config: guardConfig({ leaseSkipPermille: 0 }), mainThread: true });
+  guard.wrapExports(main);
+  const wrapped = main.renewPersistenceOwner;
+  assert.notStrictEqual(wrapped, raw);
+  leaseGuardLib.createLeaseGuard({ config: guardConfig(), mainThread: true }).wrapExports(main);
+  assert.strictEqual(main.renewPersistenceOwner, wrapped);
+
+  assert.deepStrictEqual(main.renewPersistenceOwner({ ownerRole: "maintenance", epoch: 1, instanceId: "m" }, {}),
+    { ownerRole: "maintenance", epoch: 1, instanceId: "m", leaseExpiresAt: 1 });
+  assert.deepStrictEqual([calls.renew, calls.read, guard.stats.passed], [1, 0, 1]);
+  assert.throws(() => main.renewPersistenceOwner({ ownerRole: "world", epoch: 1, instanceId: "w" }, { fail: failure }), (error) => error === failure);
+  assert.deepStrictEqual([calls.renew, calls.read], [2, 0]);
+
+  const byDefault = fake();
+  const defaultGuard = leaseGuardLib.createLeaseGuard({ config: config.DEFAULTS, mainThread: true });
+  assert.deepStrictEqual(defaultGuard.wrapExports(byDefault), { ok: true });
+  byDefault.renewPersistenceOwner({ ownerRole: "world", epoch: 1, instanceId: "w" }, { leaseMs: 30000 });
+  assert.deepStrictEqual([calls.renew, calls.read, defaultGuard.stats.skipped], [3, 0, 0], "default config always writes");
+
+  const drifted = leaseGuardLib.createLeaseGuard({ config: guardConfig(), mainThread: true, logErrorFn: () => {} });
+  assert.deepStrictEqual(drifted.wrapExports({ renewPersistenceOwner() {} }), { ok: false, reason: "drift" });
+  assert.strictEqual(drifted.stats.drift, 1);
+  assert.ok(leaseGuardLib.isBusy(busyError()));
+  assert.ok(leaseGuardLib.isBusy({ code: "SQLITE_BUSY_SNAPSHOT" }));
+});
+
+test("wrap-order: main thread puts the lease guard outside write timing, the worker thread gets timing only", () => {
+  const fakeStore = (calls) => {
+    const exportsObject = { init() {} };
+    for (const name of writeTimingLib.TIMED_FUNCTIONS) exportsObject[name] = () => ({});
+    exportsObject.renewPersistenceOwner = (fence) => {
+      calls.push("renew");
+      return { ...fence, leaseExpiresAt: Date.now() + 30000 };
+    };
+    exportsObject.assertPersistenceOwner = (fence) => ({ ...fence, leaseExpiresAt: Date.now() + 30000 });
+    return exportsObject;
+  };
+  const runtimeFor = (mainThread) => loader._testing.createRuntime({
+    config: { ...config.DEFAULTS, pinRows: PIN_ROWS },
+    leaseMsFn: () => 30000,
+    vendorFacts: { ok: true, applicationId: APPLICATION_ID, vendorSchemaSql: structuresSchema, vendorVersion: "test" },
+    applyPin: () => ({ ok: true, reason: "ALREADY_PINNED", ms: 0 }),
+    roleFn: () => "world",
+    mainThread,
+    logFn: () => {},
+    warnFn: () => {},
+  });
+  const fence = { ownerRole: "world", epoch: 1, instanceId: "w" };
+
+  const mainCalls = [];
+  const mainStore = fakeStore(mainCalls);
+  const main = runtimeFor(true);
+  assert.deepStrictEqual(main.wrapInit(mainStore), { ok: true });
+  assert.strictEqual(mainStore.renewPersistenceOwner[leaseGuardLib.GUARDED], true);
+  assert.strictEqual(mainStore.renewPersistenceOwner[writeTimingLib.TIMED], undefined);
+  mainStore.renewPersistenceOwner(fence, { leaseMs: 30000 });
+  assert.deepStrictEqual(mainCalls, ["renew"]);
+  assert.deepStrictEqual([main.leaseGuard.stats.skipped, main.writeTiming.stats.timed], [0, 1]);
+
+  const workerCalls = [];
+  const workerStore = fakeStore(workerCalls);
+  const worker = runtimeFor(false);
+  assert.deepStrictEqual(worker.wrapInit(workerStore), { ok: true });
+  assert.strictEqual(workerStore.renewPersistenceOwner[leaseGuardLib.GUARDED], undefined);
+  assert.strictEqual(workerStore.renewPersistenceOwner[writeTimingLib.TIMED], true);
+  workerStore.renewPersistenceOwner(fence, { leaseMs: 30000 });
+  assert.deepStrictEqual([workerCalls.length, worker.writeTiming.stats.timed], [1, 1]);
+});
+
+test("lock-wait-lease: wait is bounded by the lease, the worker thread stays under the drain timeout, real connections", () => {
+  const { lockWaitMs } = loader._testing;
+  const defaults = config.DEFAULTS;
+  const lease30 = (mainThread) => ({ mainThread, leaseMs: 30000 });
+  for (const role of ["world", "scheduler", "wallet"]) {
+    assert.deepStrictEqual(lockWaitMs(defaults, role, lease30(true)), { waitMs: 15000, clampMs: 15000, reason: "raised" }, role);
+    assert.strictEqual(lockWaitMs(defaults, role, lease30(false)).waitMs, 9000, role);
+  }
+  assert.strictEqual(lockWaitMs({ ...defaults, busyTimeoutMs: 120000 }, "world", lease30(true)).waitMs, 15000);
+  assert.deepStrictEqual(lockWaitMs(defaults, "world", { mainThread: true, leaseMs: 9000 }), { waitMs: 0, clampMs: 1000, reason: "vendor" });
+  assert.deepStrictEqual(lockWaitMs({ ...defaults, busyTimeoutMs: 3000 }, "world", lease30(true)).reason, "vendor");
+  const widest = { ...defaults, busyTimeoutMs: 120000, ownerBusyTimeoutMs: 20000 };
+  for (const mainThread of [true, false]) {
+    assert.deepStrictEqual(lockWaitMs(widest, "scheduler", { mainThread, leaseMs: 9000 }), { waitMs: 0, clampMs: 1000, reason: "vendor" });
+  }
+  assert.strictEqual(lockWaitMs({ ...widest, busyTimeoutMs: 0 }, "scheduler", { mainThread: true, leaseMs: 60000 }).waitMs, 20000);
+  assert.strictEqual(lockWaitMs({ ...widest, workerBusyTimeoutMs: 0 }, "scheduler", lease30(false)).waitMs, 0);
+  assert.strictEqual(lockWaitMs({ ...widest, workerBusyTimeoutMs: 0 }, "scheduler", { mainThread: false, leaseMs: 60000 }).waitMs, 0);
+
+  const lines = [];
+  const runtimeFor = (mainThread, extra = {}) => loader._testing.createRuntime({
+    config: { ...defaults, pinRows: PIN_ROWS, leaseGuard: false, slowWriteLogMs: 0, ...extra },
+    vendorFacts: { ok: true, applicationId: APPLICATION_ID, vendorSchemaSql: structuresSchema, vendorVersion: "test" },
+    applyPin: () => ({ ok: true, reason: "ALREADY_PINNED", ms: 0 }),
+    roleFn: () => "world",
+    mainThread,
+    logFn: (line) => lines.push(line),
+  });
+  const file = path.join(tmpRoot, "lease-wait.sqlite");
+  const opened = [];
+  const open = (target, options) => {
+    const db = new Database(target, options && options.readOnly ? { readonly: true, fileMustExist: true } : undefined);
+    db.pragma("busy_timeout = 5000");
+    opened.push(db);
+    return db;
+  };
+  const wait = (db) => db.pragma("busy_timeout", { simple: true });
+  const mainExports = { init: open };
+  const main = runtimeFor(true);
+  main.wrapInit(mainExports);
+  assert.strictEqual(wait(mainExports.init(file)), 15000);
+  assert.strictEqual(wait(mainExports.init(file, { readOnly: true })), 5000);
+  const workerExports = { init: open };
+  runtimeFor(false).wrapInit(workerExports);
+  assert.strictEqual(wait(workerExports.init(file)), 9000);
+  assert.deepStrictEqual(main.stats.lockWait, { waitMs: 15000, workerWaitMs: 9000, leaseMs: 30000, clampMs: 15000 });
+  assert.deepStrictEqual(lines, [`v${loader.MOD_VERSION} lock wait 15000ms for the world owner connections (worker 9000ms, lease 30000ms)`]);
+
+  lines.length = 0;
+  const capped = { init: open };
+  runtimeFor(true, { busyTimeoutMs: 120000 }).wrapInit(capped);
+  capped.init(file);
+  assert.strictEqual(lines[1], `v${loader.MOD_VERSION} lock wait 120000ms capped to 15000ms by the 30000ms owner lease`);
+
+  lines.length = 0;
+  const shortLease = { init: open };
+  loader._testing.createRuntime({
+    config: { ...defaults, pinRows: PIN_ROWS, leaseGuard: false, slowWriteLogMs: 0, ownerBusyTimeoutMs: 20000 },
+    vendorFacts: { ok: true, applicationId: APPLICATION_ID, vendorSchemaSql: structuresSchema, vendorVersion: "test" },
+    applyPin: () => ({ ok: true, reason: "ALREADY_PINNED", ms: 0 }),
+    roleFn: () => "scheduler",
+    mainThread: true,
+    leaseMsFn: () => 9000,
+    logFn: (line) => lines.push(line),
+  }).wrapInit(shortLease);
+  assert.strictEqual(wait(shortLease.init(file)), 5000);
+  assert.deepStrictEqual(lines, [`v${loader.MOD_VERSION} lock wait 20000ms capped to 1000ms by the 9000ms owner lease; `
+    + "the server default 5000ms stays"]);
+  for (const db of opened) db.close();
+});
+
+test("slow-write-log: slow calls log shape and outcome, fast calls stay quiet, rate limit and drift", () => {
+  const clock = { ms: 0 };
+  const delays = { value: 2500 };
+  const fakeStore = {};
+  for (const name of writeTimingLib.TIMED_FUNCTIONS) {
+    fakeStore[name] = function fakeWrite(...args) {
+      clock.ms += delays.value;
+      if (args[0] === "fail") throw busyError();
+      return { self: this, args };
+    };
+  }
+  delete fakeStore.adoptLegacyPersistenceOperations;
+  const lines = [];
+  const errors = [];
+  const settings = { slowWriteLogMs: 2000, slowWriteLogPerMinute: 4 };
+  const timing = writeTimingLib.createWriteTiming({
+    config: settings,
+    clockMs: () => clock.ms,
+    nowFn: () => Date.UTC(2026, 10, 30, 12, 0, 0),
+    logFn: (line) => lines.push(line),
+    logErrorFn: (line) => errors.push(line),
+    thread: "main",
+    roleFn: () => "world",
+    version: "t",
+  });
+  assert.deepStrictEqual(timing.wrapExports(fakeStore), { ok: true, drift: ["adoptLegacyPersistenceOperations"] });
+  const wrapped = fakeStore.journalDeferredBatches;
+  timing.wrapExports(fakeStore);
+  assert.strictEqual(fakeStore.journalDeferredBatches, wrapped);
+  assert.deepStrictEqual(errors, ["DRIFT sqliteStore.adoptLegacyPersistenceOperations - not timed"]);
+
+  const batches = [
+    { table: "structures", upserts: [["a", "{}"], ["b", "[1]"]], deletes: [] },
+    { table: "items", upserts: [["c", "12345"]], deletes: ["x"] },
+  ];
+  const result = fakeStore.journalDeferredBatches(batches, { epoch: 1 });
+  assert.strictEqual(result.self, fakeStore);
+  assert.strictEqual(result.args[0], batches);
+  assert.strictEqual(lines[0], "vt slow write fn=journalDeferredBatches table=structures,items thread=main role=world "
+    + "start=2026-11-30T12:00:00.000Z ms=2500 rows=3/1 bytes=10 outcome=ok");
+  fakeStore.applyPersistenceOperation(7, "structures", { epoch: 1 });
+  assert.ok(lines[1].includes("fn=applyPersistenceOperation table=structures ") && lines[1].includes("rows=~2/0 bytes=~5 outcome=ok"), lines[1]);
+  assert.throws(() => fakeStore.applyChanges("fail", [], []), { code: "SQLITE_BUSY" });
+  assert.ok(lines[2].endsWith("outcome=SQLITE_BUSY"), lines[2]);
+  delays.value = 10;
+  fakeStore.replaceAll("items", {});
+  assert.strictEqual(lines.length, 3);
+  delays.value = 2500;
+  fakeStore.replaceAll("items", {});
+  assert.ok(lines[3].includes("fn=replaceAll table=items ") && lines[3].includes("rows=- bytes=-"), lines[3]);
+  fakeStore.markMigrated("items", { epoch: 1 });
+  fakeStore.markMigrated("items", { epoch: 1 });
+  assert.strictEqual(lines.length, 4);
+  assert.strictEqual(timing.stats.suppressed, 2);
+  clock.ms += writeTimingLib.WINDOW_MS;
+  fakeStore.ensureSqlTable("structures");
+  assert.ok(lines[4].endsWith("outcome=ok suppressed=2"), lines[4]);
+  assert.deepStrictEqual({ ...timing.stats }, { timed: 8, slow: 7, suppressed: 2, drift: 1 });
+
+  settings.slowWriteLogMs = 0;
+  const off = writeTimingLib.createWriteTiming({ config: settings, thread: "worker" });
+  const untouched = { applyChanges() {} };
+  const raw = untouched.applyChanges;
+  assert.strictEqual(off.wrapExports(untouched).ok, false);
+  assert.strictEqual(untouched.applyChanges, raw);
+});
+
+test("lease-and-timing-vendor-facts: wrapped exports, renewal call sites, lease policy and drain timeout", () => {
+  const store = readVendor("src/gameStore/sqliteStore.js");
+  const exportsBlock = store.slice(store.lastIndexOf("module.exports"));
+  for (const name of [...writeTimingLib.TIMED_FUNCTIONS, "assertPersistenceOwner", "DEFAULT_PERSISTENCE_OWNER_LEASE_MS"]) {
+    assert.ok(new RegExp(`\\n {2}${name},\\n`, "u").test(exportsBlock), `sqliteStore exports ${name}`);
+  }
+  const renewStart = store.indexOf("function renewPersistenceOwner(ownerFence, options = {}) {");
+  assert.ok(renewStart >= 0, "renewPersistenceOwner signature");
+  const renewBody = store.slice(renewStart, store.indexOf("\n}\n", renewStart));
+  assert.ok(renewBody.includes("const checkpointOnCommit = options.checkpointOnCommit === true;"), "renewal reads checkpointOnCommit");
+  assert.ok(renewBody.includes("renew.immediate()"), "renewal takes the write lock");
+  assert.ok(store.includes("function assertPersistenceOwner(ownerFence) {\n  return copyPersistenceOwnerFence(assertActivePersistenceOwner(ownerFence));"),
+    "assertPersistenceOwner returns the stored fence");
+  const activeStart = store.indexOf("function assertActivePersistenceOwner(ownerFence) {");
+  const activeBody = store.slice(activeStart, store.indexOf("\n}\n", activeStart));
+  assert.ok(activeStart >= 0 && !activeBody.includes("transaction(") && activeBody.includes("\"PERSISTENCE_OWNER_STALE\""),
+    "the owner check is a plain read that throws PERSISTENCE_OWNER_STALE");
+
+  const worker = readVendor("src/gameStore/persistenceWorker.js");
+  assert.ok(worker.includes("const journal = options.journal || sqliteStore;"), "main thread journal is the store module");
+  assert.ok(worker.includes("journal.renewPersistenceOwner("), "main thread renewal goes through the export");
+  const drain = /const DRAIN_TIMEOUT_MS = (\d+);/u.exec(worker);
+  assert.ok(drain, "persistence worker drain timeout");
+  assert.ok(config.DEFAULTS.workerBusyTimeoutMs < Number(drain[1]), "worker lock wait stays under the drain timeout");
+  assert.ok(config.INTEGER_RANGES.workerBusyTimeoutMs[1] < Number(drain[1]), "no worker lock wait setting reaches the drain timeout");
+  assert.ok(readVendor("src/gameStore/persistenceWorker.worker.js").includes("checkpointOnCommit: checkpointOnLeaseRenewal"),
+    "the worker keeper renewal carries the WAL checkpoint");
+
+  const index = readVendor("src/gameStore/index.js");
+  assert.ok(index.includes("Math.floor(PERSISTENCE_OWNER_LEASE_MS / 3)"), "renew interval is a third of the lease");
+  assert.ok(index.includes("const sqliteStore = require(\"./sqliteStore\");"), "index uses the store module object");
+  assert.ok(index.includes("persistenceLeasePolicy.configuredLeaseMs(\n  process.env.EVEJS_PERSISTENCE_OWNER_LEASE_MS,"), "lease comes from the policy");
+  const policy = readVendor("src/gameStore/persistenceLeasePolicy.js");
+  assert.ok(!policy.includes("require("), "lease policy loads nothing");
+  assert.strictEqual(loader._testing.loadLeaseMs(runtimeRoot, {}), 30000);
+  assert.strictEqual(loader._testing.loadLeaseMs(runtimeRoot, { EVEJS_PERSISTENCE_OWNER_LEASE_MS: "9000" }), 9000);
+  assert.strictEqual(loader.VENDOR_BUSY_TIMEOUT_MS, 5000);
+
+  const names = [...writeTimingLib.TIMED_FUNCTIONS, "assertPersistenceOwner"].join("|");
+  const pattern = new RegExp(`\\{[^}]*\\b(${names})\\b[^}]*\\}\\s*=\\s*require`, "u");
+  const testDir = `${path.sep}test${path.sep}`;
+  const destructuring = listJs(path.join(runtimeRoot, "server", "src"))
+    .filter((file) => !file.includes(testDir) && pattern.test(fs.readFileSync(file, "utf8")));
+  assert.deepStrictEqual(destructuring, [], "nobody destructures the wrapped store exports");
 });
 
 test("cli: status reports would pin, apply pins, remove deletes the row", () => {
@@ -557,13 +1046,19 @@ test("mirror-wrap: skip returns success without a write, other calls pass throug
   assert.strictEqual(writes[1].record.stateStartedAt, 1700000000000);
   assert.deepStrictEqual(writes[1].options, { emitLive: false });
 
+  const fresh = mirrorUpdate(stored, { structureID: 5 });
+  exportsObject.upsertStructureRecord(fresh, { emitLive: false });
+  assert.strictEqual(writes.length, 3);
+  assert.strictEqual(writes[2].record, fresh);
+
   exportsObject._testing.normalizeStructureRecord = () => {
     throw new Error("boom");
   };
   const fallback = mirrorUpdate(stored, { stateStartedAt: 3 });
   exportsObject.upsertStructureRecord(fallback, {});
-  assert.strictEqual(writes[2].record, fallback);
-  assert.deepStrictEqual({ ...mirror.stats }, { skipped: 1, written: 1, keptStartedAt: 1, errors: 1, drift: 0 });
+  assert.strictEqual(writes[3].record, fallback);
+  assert.deepStrictEqual({ ...mirror.stats },
+    { skipped: 1, written: 1, keptStartedAt: 1, errors: 1, drift: 0, passed: 1, passReasons: { new: 1 } });
   assert.strictEqual(errors.length, 1);
 
   const other = mirrorSkip.createMirrorSkip({ publish: false });

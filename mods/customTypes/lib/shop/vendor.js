@@ -3,6 +3,14 @@
 const path = require("node:path");
 
 const { markShopIssuer, wrapShopIssuerAuthority } = require("./issuer");
+const {
+  CORPORATION_CONTRACTING, ISSUER_RACE_ID, ISSUER_SKILL_TYPE_IDS, buildIssuerRecord, clampLevel, issuerLimitOf,
+  issuerMarkerOf,
+} = require("./issuers");
+
+const NAME_ATTEMPTS = 8;
+const CONTRACT_LIMIT_ERROR = "ConTooManyContractsMax";
+const ISSUER_TABLES = Object.freeze(["characters", "skills"]);
 
 const TAG_PREFIX = "[customTypes:shop:v1:";
 const TAG_PATTERN = /\[customTypes:shop:v1:(o|c[1-9]\d*)\]/u;
@@ -20,6 +28,10 @@ const MODULES = Object.freeze({
   items: "services/inventory/itemStore",
   world: "space/worldData",
   store: "gameStore/index",
+  skills: "services/skills/skillState",
+  characters: "services/character/characterState",
+  identity: "services/_shared/identityAllocator",
+  names: "services/character/characterNameRuntime",
 });
 
 function tagOf(kindTag) {
@@ -28,6 +40,21 @@ function tagOf(kindTag) {
 
 function messageOf(error) {
   return String((error && error.message) || error || "unknown error").slice(0, 300);
+}
+
+function userErrorOf(error) {
+  try {
+    const payload = error && error.machoErrorResponse && error.machoErrorResponse.payload;
+    const args = payload && Array.isArray(payload.header) ? payload.header[1] : null;
+    return Array.isArray(args) && typeof args[0] === "string" ? args[0] : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function skillLevelOf(record) {
+  if (!record) return 0;
+  return clampLevel(record.effectiveSkillLevel ?? record.trainedSkillLevel ?? record.skillLevel);
 }
 
 const toId = (value) => {
@@ -41,6 +68,15 @@ function createShopVendor(options = {}) {
   const requireModule = options.requireModule
     || ((relative) => require(path.join(runtimeRoot, "server", "src", ...relative.split("/"))));
   const cache = new Map();
+  const pool = new Set();
+  const poolKey = (characterID, corporationID) => `${corporationID}:${characterID}`;
+  const isShopIssuer = (characterID, corporationID) => pool.has(poolKey(characterID, corporationID));
+
+  function setShopIssuers(corporationID, characterIDs) {
+    pool.clear();
+    for (const characterID of characterIDs || []) pool.add(poolKey(characterID, corporationID));
+    return { ok: true, size: pool.size };
+  }
 
   function mod(kind) {
     if (!cache.has(kind)) cache.set(kind, requireModule(MODULES[kind]));
@@ -54,7 +90,7 @@ function createShopVendor(options = {}) {
 
   function ensureAuthority() {
     try {
-      return wrapShopIssuerAuthority(mod("authority"), mod("corporations"));
+      return wrapShopIssuerAuthority(mod("authority"), mod("corporations"), isShopIssuer);
     } catch (error) {
       return { ok: false, reason: "AUTHORITY_SEAM_UNAVAILABLE", detail: messageOf(error) };
     }
@@ -106,9 +142,13 @@ function createShopVendor(options = {}) {
       const contracts = mod("contracts");
       const st = contractStatusOf(contracts, ["OUTSTANDING"]);
       if (!st.ok) return st;
+      const inProgress = contracts.CONTRACT_STATUS.IN_PROGRESS;
       const records = liveContractRows(contracts) || contracts.listContractRecords();
       const ours = [];
       const byID = new Map();
+      const openByIssuer = new Map();
+      const pendingByIssuer = new Map();
+      const bump = (map, key) => map.set(key, (map.get(key) || 0) + 1);
       for (const record of Array.isArray(records) ? records : []) {
         if (!isOurRecord(record, issuerCorpID)) continue;
         const row = firstItemRow(record);
@@ -116,6 +156,7 @@ function createShopVendor(options = {}) {
           contractID: toId(record.contractID),
           stationID: toId(record.startStationID),
           typeID: toId(row && row.typeID),
+          issuerID: toId(record.issuerID),
           price: Number(record.price),
           kindTag: TAG_PATTERN.exec(record.description)[1],
           status: Number(record.status),
@@ -124,6 +165,10 @@ function createShopVendor(options = {}) {
         };
         ours.push(contract);
         byID.set(contract.contractID, contract);
+        if (contract.issuerID && (contract.status === st.status.OUTSTANDING
+            || (Number.isSafeInteger(inProgress) && contract.status === inProgress))) {
+          bump(openByIssuer, contract.issuerID);
+        }
       }
       const busyStations = new Set();
       const pending = mod("settlements").listPendingContractSettlements();
@@ -139,8 +184,11 @@ function createShopVendor(options = {}) {
         if (base && isOurRecord(base, issuerCorpID) && toId(base.startStationID)) {
           busyStations.add(toId(base.startStationID));
         }
+        if (base && isOurRecord(base, issuerCorpID) && settlement.kind === "create" && toId(base.issuerID)) {
+          bump(pendingByIssuer, toId(base.issuerID));
+        }
       }
-      return { ok: true, ours, busyStations, outstandingStatus: st.status.OUTSTANDING };
+      return { ok: true, ours, busyStations, outstandingStatus: st.status.OUTSTANDING, openByIssuer, pendingByIssuer };
     } catch (error) {
       return { ok: false, reason: "SEAM_UNAVAILABLE", detail: messageOf(error) };
     }
@@ -152,7 +200,8 @@ function createShopVendor(options = {}) {
       if (!record || record.deleted) return { ok: false, reason: "ISSUER_NOT_FOUND" };
       const ceoID = toId(record.ceoID ?? record.ceoId);
       if (!ceoID) return { ok: false, reason: "ISSUER_NO_CEO" };
-      return { ok: true, ceoID, name: String(record.corporationName || `Corporation ${corporationID}`) };
+      return { ok: true, ceoID, name: String(record.corporationName || `Corporation ${corporationID}`),
+        stationID: toId(record.stationID) };
     } catch (error) {
       return { ok: false, reason: "ISSUER_NOT_FOUND", detail: messageOf(error) };
     }
@@ -216,11 +265,12 @@ function createShopVendor(options = {}) {
     }
   }
 
-  async function createListing({ issuer, ceoID, accountKey, stationID, itemID, price, minutesExpire, title, description }) {
+  async function createListing({ issuer, issuerCharacterID, accountKey, stationID, itemID, price, minutesExpire, title,
+    description }) {
     try {
       const contracts = mod("contracts");
       const session = markShopIssuer(
-        { characterID: ceoID, corporationID: issuer, corpAccountKey: accountKey },
+        { characterID: issuerCharacterID, corporationID: issuer, corpAccountKey: accountKey },
         contracts.CORP_ROLE_CONTRACT_MANAGER,
       );
       const info = {
@@ -255,6 +305,11 @@ function createShopVendor(options = {}) {
       }
       return { ok: false, reason: "CONTRACT_CREATE_FAILED", detail: String(result.errorMsg || "create_failed") };
     } catch (error) {
+      const userError = userErrorOf(error);
+      if (userError) {
+        return { ok: false, reason: "CONTRACT_CREATE_FAILED", limitReached: userError === CONTRACT_LIMIT_ERROR,
+          detail: userError };
+      }
       return { ok: false, reason: "CONTRACT_CREATE_FAILED", detail: messageOf(error) };
     }
   }
@@ -295,13 +350,139 @@ function createShopVendor(options = {}) {
     }
   }
 
+  function listShopIssuers(corporationID) {
+    try {
+      const res = mod("store").read("characters", "/");
+      const root = res && res.success === true ? res.data : null;
+      if (!root || typeof root !== "object" || Array.isArray(root)) {
+        return { ok: false, reason: "SEAM_UNAVAILABLE", detail: String((res && res.errorMsg) || "characters") };
+      }
+      const bySlot = new Map();
+      for (const key of Object.keys(root)) {
+        const characterID = toId(key);
+        const marker = characterID ? issuerMarkerOf(root[key], corporationID) : null;
+        if (!marker) continue;
+        if (!bySlot.has(marker.slot)) bySlot.set(marker.slot, []);
+        bySlot.get(marker.slot).push({ slot: marker.slot, characterID, name: String(root[key].characterName || "") });
+      }
+      const issuers = [];
+      const orphans = [];
+      for (const slot of [...bySlot.keys()].sort((left, right) => left - right)) {
+        const members = bySlot.get(slot).sort((left, right) => left.characterID - right.characterID);
+        issuers.push(members[0]);
+        for (const extra of members.slice(1)) orphans.push(extra.characterID);
+      }
+      return { ok: true, issuers, orphans: orphans.sort((left, right) => left - right) };
+    } catch (error) {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: messageOf(error) };
+    }
+  }
+
+  function issuerLocationOf(stationID) {
+    if (!stationID) return {};
+    try {
+      const station = mod("world").getStationByID(stationID);
+      if (!station || station.isStructure === true) return {};
+      return { stationID, solarSystemID: toId(station.solarSystemID), constellationID: toId(station.constellationID),
+        regionID: toId(station.regionID) };
+    } catch (_error) {
+      return {};
+    }
+  }
+
+  function pickIssuerName() {
+    const names = mod("names");
+    const valid = names.VALIDATION_CODE && names.VALIDATION_CODE.VALID;
+    for (let attempt = 0; attempt < NAME_ATTEMPTS; attempt += 1) {
+      const name = names.getValidRandomName(ISSUER_RACE_ID);
+      if (typeof name === "string" && name !== "" && names.validateCharacterName(name) === valid) return name;
+    }
+    return null;
+  }
+
+  function grantIssuerSkills(characterID, level) {
+    try {
+      const skills = mod("skills");
+      const wanted = clampLevel(level);
+      const current = skills.getCharacterSkillMap(characterID, { skipBootstrap: true, readOnly: true });
+      const missing = ISSUER_SKILL_TYPE_IDS.filter((typeID) => skillLevelOf(current && current.get(typeID)) < wanted);
+      if (missing.length === 0) return { ok: true, changed: 0 };
+      skills.grantCharacterSkillLevels(characterID, missing.map((typeID) => ({ typeID, level: wanted })));
+      const after = skills.getCharacterSkillMap(characterID, { skipBootstrap: true, readOnly: true });
+      const short = missing.filter((typeID) => skillLevelOf(after && after.get(typeID)) < wanted);
+      if (short.length > 0) return { ok: false, reason: "SKILL_GRANT_FAILED", detail: `not granted ${short.join(",")}` };
+      return { ok: true, changed: missing.length };
+    } catch (error) {
+      return { ok: false, reason: "SKILL_GRANT_FAILED", detail: messageOf(error) };
+    }
+  }
+
+  function createShopIssuer({ corporationID, slot, stationID, nowMs }) {
+    const fail = (step, detail) => ({ ok: false, reason: "ISSUER_CREATE_FAILED", step, detail });
+    let characterID;
+    try {
+      characterID = toId(mod("identity").reserveCharacterID());
+      if (!characterID) return fail("reserve", "no_character_id");
+    } catch (error) {
+      return fail("reserve", messageOf(error));
+    }
+    let name;
+    try {
+      name = pickIssuerName();
+      if (!name) return fail("name", "no_valid_name");
+    } catch (error) {
+      return fail("name", messageOf(error));
+    }
+    try {
+      const record = buildIssuerRecord({ characterID, name, corporationID, slot, location: issuerLocationOf(stationID),
+        nowMs });
+      const written = mod("characters").writeCharacterRecord(characterID, record);
+      if (!written || written.success !== true) {
+        return fail("write", String((written && written.errorMsg) || "write_failed"));
+      }
+    } catch (error) {
+      return fail("write", messageOf(error));
+    }
+    const skills = grantIssuerSkills(characterID, 5);
+    if (!skills.ok) return { ...fail("skills", skills.detail), characterID };
+    return { ok: true, characterID, name };
+  }
+
+  function issuerContractLimit(characterID) {
+    try {
+      const map = mod("skills").getCharacterSkillMap(characterID, { skipBootstrap: true, readOnly: true });
+      if (!(map instanceof Map)) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: "skill map" };
+      const level = skillLevelOf(map.get(CORPORATION_CONTRACTING));
+      return { ok: true, level, limit: issuerLimitOf(level) };
+    } catch (error) {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: messageOf(error) };
+    }
+  }
+
+  function flushIssuers() {
+    try {
+      const result = mod("store").flushTablesSync([...ISSUER_TABLES]);
+      if (result && result.success === true) return { ok: true };
+      return { ok: false, detail: String((result && result.errorMsg) || "flush_failed") };
+    } catch (error) {
+      return { ok: false, detail: messageOf(error) };
+    }
+  }
+
   return {
     countOutstandingHolding,
     createListing,
+    createShopIssuer,
     deleteListing,
     ensureAuthority,
+    flushIssuers,
     grantBlueprint,
+    grantIssuerSkills,
+    isShopIssuer,
+    issuerContractLimit,
+    listShopIssuers,
     readOurs,
+    setShopIssuers,
     takeStock,
     validateIssuer,
     validateStation,

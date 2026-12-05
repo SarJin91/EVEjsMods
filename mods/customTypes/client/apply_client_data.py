@@ -78,7 +78,13 @@ from fsd.items import (  # noqa: E402
     _patch_icon_file,
     _patch_types,
 )
-from fsd.localization import LocalizedItem, localization_records, patch_language_payload, used_message_ids  # noqa: E402
+from fsd.localization import (  # noqa: E402
+    LocalizedItem,
+    localization_records,
+    patch_language_payload,
+    translation_key,
+    used_message_ids,
+)
 from fsd.native_loader import NativeLoaderHost  # noqa: E402
 from fsd.profile import ClientProfile, ProfileError, derive_profile, discover, require_supported, write_profile  # noqa: E402
 from fsd.resource_index import INDEX_FILES, ResourceIndex, ResourceRecord, md5_bytes, sha256_file  # noqa: E402
@@ -112,13 +118,22 @@ ATTRIBUTE_SMB_CAPACITY = 908
 CATEGORY_SHIP = 6
 TYPEDOGMA_ATTRIBUTE_SIZE = 16
 SMB_RATIO_RANGE = range(1, 10001)
-SMB_ENV_RATIO = "EVEJS_SOLO_SMB_RATIO_PERMILLE"
+SMB_VOLUME_RATIO_MIN = 0.001
+SMB_VOLUME_RATIO_MAX = 10.0
+SMB_RATIO_SCALE = 1000
+SMB_DEFAULT_PERMILLE = 750
+SMB_ENV_RATIO = "EVEJS_SMB_VOLUME_RATIO"
+SMB_ENV_RATIO_LEGACY = "EVEJS_SOLO_SMB_RATIO_PERMILLE"
+SMB_RATIO_TEXT = re.compile(r"\s*\+?(\d+(\.\d*)?|\.\d+)\s*")
 SMB_NATIVE_PROBES = 40
 
 PACK_KEYS = frozenset({"packID", "version", "types", "blueprints", "icons", "source", "description"})
 TYPE_KEYS = frozenset({"typeID", "sourceTypeID", "overrides", "dogma"})
 OVERRIDE_KEYS = frozenset({"name", "groupID", "iconID", "basePrice", "published", "marketGroupID", "description",
-                           "mass", "volume", "capacity", "radius"})
+                           "mass", "volume", "capacity", "radius", "translations"})
+TRANSLATION_KEYS = frozenset({"name", "description"})
+TRANSLATION_LIMITS = {"name": 100, "description": 3000}
+TRANSLATION_LANGUAGE = re.compile(r"[a-z]{2}(?:[-_][a-z0-9]{2,8})?", re.IGNORECASE)
 DOGMA_KEYS = frozenset({"attributes"})
 BLUEPRINT_KEYS = frozenset({"blueprintTypeID", "productTypeID", "maxProductionLimit", "activities", "shop"})
 ICON_KEYS = frozenset({"iconID", "templateIconID", "file", "sha256"})
@@ -161,6 +176,20 @@ def _check_type_entry(path: Path, entry: Any) -> int:
     for key in NUMERIC_FIELD_OVERRIDES:
         if key in overrides and not (_is_number(overrides[key]) and overrides[key] > 0):
             raise ToolError(f"type {type_id}: overrides.{key} must be a finite number > 0")
+    translations = overrides.get("translations", {})
+    if not isinstance(translations, dict):
+        raise ToolError(f"type {type_id}: overrides.translations must be an object")
+    for language, text in translations.items():
+        if not TRANSLATION_LANGUAGE.fullmatch(language):
+            raise ToolError(f"type {type_id}: overrides.translations {language!r} is not a client language code")
+        text = _require_keys(f"{path}: type {type_id} overrides.translations.{language}", text, TRANSLATION_KEYS)
+        for key, limit in TRANSLATION_LIMITS.items():
+            if key not in text:
+                continue
+            value = text[key]
+            if not isinstance(value, str) or not value.strip() or len(value) > limit:
+                raise ToolError(f"type {type_id}: overrides.translations.{language}.{key} must be a non-empty string "
+                                f"of at most {limit} characters")
     if "dogma" in entry:
         dogma = _require_keys(f"{path}: type {type_id} dogma", entry["dogma"], DOGMA_KEYS)
         attributes = dogma.get("attributes", {})
@@ -540,9 +569,17 @@ def load_dogma_overlays(path: Path = DOGMA_OVERLAYS_FILE) -> dict[str, Any] | No
         raise ToolError(f"{path}: smbForEveryShip.enabled must be true or false")
     if not smb["enabled"]:
         return None
-    ratio = smb.get("ratioPermille")
-    if isinstance(ratio, bool) or not isinstance(ratio, int) or ratio not in SMB_RATIO_RANGE:
-        raise ToolError(f"{path}: smbForEveryShip.ratioPermille must be an integer 1..10000")
+    if ("volumeRatio" in smb) == ("ratioPermille" in smb):
+        raise ToolError(f"{path}: smbForEveryShip needs exactly one of volumeRatio and ratioPermille (older files)")
+    if "volumeRatio" in smb:
+        ratio = volume_ratio_permille(smb["volumeRatio"])
+        if ratio is None:
+            raise ToolError(f"{path}: smbForEveryShip.volumeRatio must be a number from 0.001 to 10 "
+                            "with at most 3 decimals")
+    else:
+        ratio = smb["ratioPermille"]
+        if isinstance(ratio, bool) or not isinstance(ratio, int) or ratio not in SMB_RATIO_RANGE:
+            raise ToolError(f"{path}: smbForEveryShip.ratioPermille must be an integer 1..10000")
     excluded = smb.get("excludedGroupIds", [])
     if not isinstance(excluded, list) or any(
         isinstance(value, bool) or not isinstance(value, int) or value <= 0 for value in excluded
@@ -557,13 +594,28 @@ def load_dogma_overlays(path: Path = DOGMA_OVERLAYS_FILE) -> dict[str, Any] | No
     }
 
 
+def volume_ratio_permille(value: Any) -> int | None:
+    """A volumeRatio (number or decimal text) as an integer per mille, None when not a number from 0.001 to 10
+    with at most 3 decimals. The same rule as mods/smbForEveryShip/config.js."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    if isinstance(value, str) and not SMB_RATIO_TEXT.fullmatch(value):
+        return None
+    number = float(value)
+    if not math.isfinite(number) or number < SMB_VOLUME_RATIO_MIN or number > SMB_VOLUME_RATIO_MAX:
+        return None
+    if abs(number * SMB_RATIO_SCALE - round(number * SMB_RATIO_SCALE)) > 1e-9:
+        return None
+    return round(number * SMB_RATIO_SCALE)
+
+
 def overlay_pack_entries(overlay: dict[str, Any] | None) -> list[dict[str, Any]]:
     """State `packs` entries of the enabled overlays: a changed overlay file forces a re-apply."""
     return [overlay["pack"]] if overlay else []
 
 
 def smb_capacity(group_id: int, volume: float | None, base: float | None, config: dict[str, Any]) -> float | None:
-    """Same rule as the server (mods/soloProgressionBalance/lib/smbForEveryShip.js computeSmbCapacity):
+    """Same rule as the server (mods/smbForEveryShip/lib/capacity.js computeSmbCapacity):
     max(type SMB, floor(volume x ratio / 1000)), limit (>0) never below the type SMB. None = not applicable."""
     if group_id in config["excludedGroupIds"]:
         return None
@@ -728,16 +780,27 @@ def root_env_value(key: str, path: Path = ROOT_ENV_FILE) -> str | None:
 def smb_ratio_warning(config: dict[str, Any], env_path: Path = ROOT_ENV_FILE) -> str | None:
     """A client ratio other than the server's only changes Show Info; warn, do not refuse."""
     server = root_env_value(SMB_ENV_RATIO, env_path)
-    if server is None:
-        server_ratio = 750
+    key = SMB_ENV_RATIO
+    if server is not None:
+        server_ratio = volume_ratio_permille(server)
+        if server_ratio is None:
+            return (f"{SMB_ENV_RATIO}={server!r} in {env_path} is not a number from 0.001 to 10 with at most "
+                    "3 decimals; the server refuses it")
     else:
-        try:
-            server_ratio = int(server)
-        except ValueError:
-            return f"{SMB_ENV_RATIO}={server!r} in {env_path} is not an integer; the server refuses it"
+        legacy = root_env_value(SMB_ENV_RATIO_LEGACY, env_path)
+        if legacy is None:
+            server_ratio = SMB_DEFAULT_PERMILLE
+        else:
+            key = SMB_ENV_RATIO_LEGACY
+            try:
+                server_ratio = int(legacy)
+            except ValueError:
+                return (f"{SMB_ENV_RATIO_LEGACY}={legacy!r} in {env_path} is not an integer; the server refuses it "
+                        f"(rename it to {SMB_ENV_RATIO})")
     if server_ratio != config["ratioPermille"]:
-        return (f"SMB overlay ratio {config['ratioPermille']} per mille differs from the server's {server_ratio} "
-                f"({SMB_ENV_RATIO} in {env_path}); Show Info and the client capacity check will differ from the server")
+        return (f"SMB overlay volume ratio {config['ratioPermille'] / SMB_RATIO_SCALE:g} differs from the server's "
+                f"{server_ratio / SMB_RATIO_SCALE:g} ({key} in {env_path}); set {SMB_ENV_RATIO} and volumeRatio "
+                "to the same value: Show Info and the client capacity check will differ from the server")
     return None
 
 
@@ -1008,7 +1071,8 @@ def build_plan(
         icon = icons_by_id.get(overrides["iconID"])
         name = str(overrides.get("name") or f"Custom type {entry['typeID']}")
         item = LocalizedItem(name=name, description=item_description(pack_id, entry, name),
-                             name_message_id=messages[2 * position], description_message_id=messages[2 * position + 1])
+                             name_message_id=messages[2 * position], description_message_id=messages[2 * position + 1],
+                             translations=dict(overrides.get("translations", {})))
         field_overrides: dict[str, Any] = {}
         if overrides.get("groupID") is not None:
             field_overrides["groupID"] = int(overrides["groupID"])
@@ -1085,9 +1149,16 @@ def build_plan(
     originals.update(icon_originals)
 
     phase = time.perf_counter()
+    client_languages: set[str] = set()
     for record in localization_records(index):
-        payloads[record.logical_path] = patch_language_payload(index.read(record), items)
+        payloads[record.logical_path] = patch_language_payload(index.read(record), items, client_languages)
         originals[record.logical_path] = record
+    known_languages = {translation_key(language) for language in client_languages}
+    unknown_languages = sorted({language for item in items for language in item.translations
+                                if translation_key(language) not in known_languages})
+    if unknown_languages:
+        warnings.append(f"translations for languages the client does not have: {', '.join(unknown_languages)} "
+                        f"(client: {', '.join(sorted(client_languages))})")
     timings["localization"] = time.perf_counter() - phase
 
     phase = time.perf_counter()

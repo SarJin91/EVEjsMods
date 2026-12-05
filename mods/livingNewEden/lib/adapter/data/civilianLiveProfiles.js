@@ -72,6 +72,10 @@ const ESCORT_HULLS = deepFreeze([
   guard("guard_brutix", "Brutix", 16229, 46076, "serpentis_medium_blaster_battlecruiser", 1),
 ]);
 
+const GANKER_HULLS = deepFreeze([
+  { ...guard("ganker_catalyst", "Catalyst", 16240, 25125, "serpentis_small_blaster_frigate", 1), roles: ["GANKER"] },
+]);
+
 const CIVILIAN_HARDWARE_FAMILY = "miningOps";
 const CIVILIAN_SECURITY_STATUS = 0;
 
@@ -86,12 +90,13 @@ function civilianDataOf(opts) {
   const fleet = Boolean(opts) && opts.fleetHulls === true;
   const escort = Boolean(opts) && opts.escortHulls === true;
   const band = Boolean(opts) && opts.bandFleetHulls === true;
-  if (!pilots && !fleet && !escort && !band) return module.exports;
-  const key = `p${pilots ? 1 : 0}f${fleet ? 1 : 0}e${escort ? 1 : 0}b${band ? 1 : 0}`;
+  const ganker = Boolean(opts) && opts.gankerHulls === true;
+  if (!pilots && !fleet && !escort && !band && !ganker) return module.exports;
+  const key = `p${pilots ? 1 : 0}f${fleet ? 1 : 0}e${escort ? 1 : 0}b${band ? 1 : 0}g${ganker ? 1 : 0}`;
   if (!withExtraHulls.has(key)) {
     withExtraHulls.set(key, Object.freeze({ ...module.exports, CIVILIAN_HULLS: Object.freeze([...CIVILIAN_HULLS,
       ...(pilots ? PILOT_HULLS : []), ...(fleet ? FLEET_HULLS : []), ...(escort ? ESCORT_HULLS : []),
-      ...(band ? BAND_FLEET_HULLS : [])]) }));
+      ...(band ? BAND_FLEET_HULLS : []), ...(ganker ? GANKER_HULLS : [])]) }));
   }
   return withExtraHulls.get(key);
 }
@@ -99,5 +104,5 @@ function civilianDataOf(opts) {
 module.exports = {
   CIVILIAN_PROFILE_PREFIX, CIVILIAN_HULLS, CIVILIAN_CORPORATION_ID, CIVILIAN_FACTION_ID, CIVILIAN_LOADOUT_ID,
   CIVILIAN_BEHAVIOR_PROFILE_ID, CIVILIAN_HARDWARE_FAMILY, CIVILIAN_SECURITY_STATUS, civilianProfileId,
-  PILOT_HULLS, FLEET_HULLS, ESCORT_HULLS, BAND_FLEET_HULLS, civilianDataOf,
+  PILOT_HULLS, FLEET_HULLS, ESCORT_HULLS, BAND_FLEET_HULLS, GANKER_HULLS, civilianDataOf,
 };

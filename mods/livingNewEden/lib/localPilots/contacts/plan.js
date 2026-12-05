@@ -16,9 +16,15 @@ function expectOf(...values) {
   return out;
 }
 
+function opKeyOf(op) {
+  return `${op.op}|${op.relationshipId === undefined ? "" : op.relationshipId}|${op.expect.map(String).join(",")}`;
+}
+
 function planCharacter(input) {
-  const out = { ops: [], transitions: [], skippedManual: 0 };
+  const out = { ops: [], transitions: [], skippedManual: 0, deferredOps: 0, blockedOps: 0 };
   if (!input || typeof input !== "object") return out;
+  const limit = Number.isSafeInteger(input.maxOps) && input.maxOps > 0 ? input.maxOps : Infinity;
+  const blocked = input.blocked instanceof Map ? input.blocked : new Map();
   const desired = input.desired instanceof Map ? input.desired : new Map();
   const known = input.known instanceof Set ? input.known : new Set();
   const unknown = input.unknown instanceof Set ? input.unknown : new Set();
@@ -31,9 +37,21 @@ function planCharacter(input) {
   const ids = new Set(byContact.keys());
   for (const [id, d] of desired) if (known.has(id) && d && isRel(d.rel)) ids.add(id);
 
-  const set = (contactId, rel, expect) => out.ops.push({ contactId, op: "set", relationshipId: rel, expect });
-  const del = (contactId, expect) => out.ops.push({ contactId, op: "delete", expect });
   const move = (t) => out.transitions.push(t);
+  const emit = (op, t) => {
+    if (blocked.get(op.contactId) === opKeyOf(op)) {
+      out.blockedOps += 1;
+      return;
+    }
+    if (out.ops.length >= limit) {
+      out.deferredOps += 1;
+      return;
+    }
+    out.ops.push(op);
+    move(t);
+  };
+  const set = (contactId, rel, expect, t) => emit({ contactId, op: "set", relationshipId: rel, expect }, t);
+  const del = (contactId, expect, t) => emit({ contactId, op: "delete", expect: expect.filter((e) => e !== null) }, t);
   const release = (contactId, from, reason) => move({ contactId, from, to: S.RELEASED, reason });
 
   for (const id of [...ids].sort((a, b) => a - b)) {
@@ -47,8 +65,8 @@ function planCharacter(input) {
         out.skippedManual += 1;
         continue;
       }
-      set(id, d.rel, [null]);
-      move({ contactId: id, from: null, to: S.ADDING, rel: d.rel, prev: null, factionId: d.factionId, level: d.level });
+      set(id, d.rel, [null],
+        { contactId: id, from: null, to: S.ADDING, rel: d.rel, prev: null, factionId: d.factionId, level: d.level });
       continue;
     }
     const W = reg.writtenRel;
@@ -59,27 +77,22 @@ function planCharacter(input) {
       if (vs === null) release(id, reg.state, S.RELEASE_REASONS.MANUAL_DELETE);
       else if (vs !== W) release(id, reg.state, S.RELEASE_REASONS.MANUAL_EDIT);
       else if (d === null) {
-        del(id, expectOf(W));
-        move({ contactId: id, from: reg.state, to: S.REMOVING, rel: W, prev: P });
+        del(id, expectOf(W), { contactId: id, from: reg.state, to: S.REMOVING, rel: W, prev: P });
       } else if (d.rel !== W) {
-        set(id, d.rel, expectOf(W));
-        move({ contactId: id, from: reg.state, to: S.ADDING, rel: d.rel, prev: W });
+        set(id, d.rel, expectOf(W), { contactId: id, from: reg.state, to: S.ADDING, rel: d.rel, prev: W });
       }
       continue;
     }
     if (reg.state === S.ADDING) {
       if (vs !== null && vs !== W && vs !== P) release(id, reg.state, S.RELEASE_REASONS.MANUAL_EDIT);
       else if (d === null) {
-        del(id, expectOf(W, P));
-        move({ contactId: id, from: reg.state, to: S.REMOVING, rel: W, prev: P });
+        del(id, expectOf(W, P), { contactId: id, from: reg.state, to: S.REMOVING, rel: W, prev: P });
       } else if (d.rel !== W) {
-        set(id, d.rel, expectOf(null, P, W));
-        move({ contactId: id, from: reg.state, to: S.ADDING, rel: d.rel, prev: W });
+        set(id, d.rel, expectOf(null, P, W), { contactId: id, from: reg.state, to: S.ADDING, rel: d.rel, prev: W });
       } else if (vs === W) {
         if (confirmed) move({ contactId: id, from: reg.state, to: S.OWNED, rel: W, prev: null });
       } else {
-        set(id, W, expectOf(null, P));
-        move({ contactId: id, from: reg.state, to: S.ADDING, rel: W, prev: P });
+        set(id, W, expectOf(null, P), { contactId: id, from: reg.state, to: S.ADDING, rel: W, prev: P });
       }
       continue;
     }
@@ -87,11 +100,9 @@ function planCharacter(input) {
       if (vs !== null && vs !== W && vs !== P) release(id, reg.state, S.RELEASE_REASONS.MANUAL_EDIT);
       else if (d !== null) {
         const prev = d.rel !== W ? W : P;
-        set(id, d.rel, expectOf(null, W, P));
-        move({ contactId: id, from: reg.state, to: S.ADDING, rel: d.rel, prev });
+        set(id, d.rel, expectOf(null, W, P), { contactId: id, from: reg.state, to: S.ADDING, rel: d.rel, prev });
       } else if (vs !== null) {
-        del(id, expectOf(W, P));
-        move({ contactId: id, from: reg.state, to: S.REMOVING, rel: W, prev: P });
+        del(id, expectOf(W, P), { contactId: id, from: reg.state, to: S.REMOVING, rel: W, prev: P });
       } else if (confirmed) {
         move({ contactId: id, from: reg.state, to: S.DELETE_ROW });
       }
@@ -100,4 +111,4 @@ function planCharacter(input) {
   return out;
 }
 
-module.exports = { planCharacter, vendorStateOf };
+module.exports = { planCharacter, vendorStateOf, opKeyOf };

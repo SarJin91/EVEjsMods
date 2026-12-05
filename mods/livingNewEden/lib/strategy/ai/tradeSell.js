@@ -3,6 +3,7 @@
 const TRADE_STATES = require("../data/tradeStates");
 const { mulDivFloor } = require("../data/tradeTiers");
 const { pairTaken } = require("../data/tradePairs");
+const { quoteAt } = require("../data/tradePricing");
 
 const PERMILLE = 1000;
 const GROUP_PREFIX = "group:";
@@ -187,7 +188,8 @@ function planSellOffers(args) {
   const priced = [];
   const noPrice = new Set();
   for (const c of [...candidates].sort((a, b) => byId(a.stationId, b.stationId) || byId(a.itemKey, b.itemKey))) {
-    const q = Object.prototype.hasOwnProperty.call(sellQuotes, c.itemKey) ? sellQuotes[c.itemKey] : null;
+    const q = Object.prototype.hasOwnProperty.call(sellQuotes, c.itemKey)
+      ? quoteAt(trade, c.stationId, c.itemKey, sellQuotes) : null;
     if (!q || q.ok !== true || !posInt(q.unitMilli)) {
       if (!noPrice.has(c.itemKey)) {
         noPrice.add(c.itemKey);

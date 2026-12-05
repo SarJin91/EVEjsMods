@@ -3,6 +3,7 @@
 const { performance } = require("node:perf_hooks");
 const { BATCH_STATE, parsePriorityKinds } = require("./schema");
 const { formatMail } = require("./format");
+const { builtinI18n, textsOfLang } = require("../i18n/index");
 
 const MAIL_FORMAT = Object.freeze({ lineBreak: "<br>", maxBodyChars: 8000, maxTitleChars: 150 });
 const RECONCILE_BATCH_FACTOR = 4;
@@ -34,7 +35,9 @@ function createDispatcher(deps) {
   const observe = typeof deps.observe === "function" ? deps.observe : () => {};
   const log = typeof deps.log === "function" ? deps.log : () => {};
   const nowMs = typeof deps.nowMs === "function" ? deps.nowMs : () => performance.now();
-  const render = (lines) => formatMail(lines, MAIL_FORMAT);
+  const i18n = deps.i18n && typeof deps.i18n.forCharacter === "function" ? deps.i18n : builtinI18n();
+  const renderFor = (characterId) => (lines) => formatMail(lines, { ...MAIL_FORMAT,
+    tx: textsOfLang(i18n, i18n.forCharacter(characterId)) });
   const priorityKinds = parsePriorityKinds(s.priorityKinds) || [];
   let senderId = null;
   let senderRefusal = null;
@@ -151,7 +154,7 @@ function createDispatcher(deps) {
 
   function sendOne(characterId, sender, now, out) {
     const opened = tx("notices.open", (db) => repo.openBatchInTx(db, { characterId, senderId: sender, now,
-      maxItems: s.maxItemsPerMail, render, priorityKinds }));
+      maxItems: s.maxItemsPerMail, render: renderFor(characterId), priorityKinds }));
     if (!opened.ok) {
       fail(`open ${characterId}`, opened);
       return false;
@@ -215,7 +218,7 @@ function createDispatcher(deps) {
       const q = repo.enqueueItemsInTx(db, [item], now);
       if (!q.ok) return q;
       const o = repo.openBatchInTx(db, { characterId: item.characterId, senderId: sender.senderId, now, maxItems: 1,
-        render, eventKey: item.eventKey });
+        render: renderFor(item.characterId), eventKey: item.eventKey });
       if (!o.ok) return o;
       return { ok: true, batch: o.batch, inserted: q.inserted, duplicates: q.duplicates };
     });

@@ -378,8 +378,17 @@ module.exports = ({ test, skip }) => {
       assert.deepStrictEqual(st.getStatus().services.map((s) => s.state),
         ["disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled",
           "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled",
+          "disabled",
           "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled",
           "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled",
+          "disabled",
+          "disabled",
+          "disabled",
+          "disabled",
+          "disabled",
+          "disabled",
+          "disabled",
+          "disabled",
           "disabled",
           "disabled",
           "disabled",
@@ -557,8 +566,8 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual(ctx.chatterAi.overlay(), { ok: false, reason: "DISABLED" }, "stopped");
   });
 
-  test("LM5 the materialization definition hands ownerFactionIds [500018] and a lazy getFleets "
-    + "(ctx.fleets) to startMaterialization", () => {
+  test("LM5 the materialization definition hands ownerFactionIds [500018, alliance slots], ownerCorporationOf "
+    + "and a lazy getFleets (ctx.fleets) to startMaterialization", () => {
     let seen = null;
     const def = buildDefaultServiceDefs({ startMaterialization: (deps) => {
       seen = deps;
@@ -568,7 +577,13 @@ module.exports = ({ test, skip }) => {
     const ctx = { config: {}, clock: { now: () => 0 }, fleets: first };
     def.start(ctx, { logger: { log() {} } });
     assert.ok(seen, "startMaterialization called");
-    assert.deepStrictEqual(seen.ownerFactionIds, [500018]);
+    assert.deepStrictEqual(seen.ownerFactionIds, [500018, 590001, 590002, 590003, 590004, 590005, 590006, 590007,
+      590008]);
+    assert.deepStrictEqual([seen.ownerCorporationOf(500018, 98000001), seen.ownerCorporationOf(590001, 98000001)],
+      [98000001, null]);
+    ctx.strategy = { registry: { corporationFor: (f) => (f === 590001 ? 98000777 : null) } };
+    assert.deepStrictEqual([seen.ownerCorporationOf(590001, 98000001), seen.ownerCorporationOf(590002, 98000001)],
+      [98000777, null]);
     assert.strictEqual(seen.getFleets(), first);
     const second = { tag: "second" };
     ctx.fleets = second;
@@ -696,5 +711,41 @@ module.exports = ({ test, skip }) => {
       assert.strictEqual(seen[name].views, views, `${name} gets ctx.views`);
       assert.strictEqual(seen[name].adapter, adapter, `${name} gets ctx.adapter`);
     }
+  });
+
+  test("SVR1 the siege definition hands startSiege a lazy getRhythm that reads ctx.rhythm", () => {
+    let deps = null;
+    const def = buildDefaultServiceDefs({ startSiege: (d) => {
+      deps = d;
+      return { ok: false, reason: "TEST_STOP" };
+    } }).find((d) => d.name === "siege");
+    const ctx = { config: {}, clock: { now: () => 0 } };
+    def.start(ctx, { logger: { log() {} } });
+    assert.ok(deps, "siege starter called");
+    assert.strictEqual(typeof deps.getRhythm, "function", "getRhythm handed over");
+    assert.strictEqual(deps.getRhythm(), null, "no rhythm yet");
+    const rhythm = { tag: "rhythm" };
+    ctx.rhythm = rhythm;
+    assert.strictEqual(deps.getRhythm(), rhythm, "read lazily");
+  });
+
+  test("localContacts grudge reader refuses while corpMemory is the unavailable stand-in", () => {
+    const { createUnavailableCorpMemory } = require("../../lib/corpMemory");
+    let deps = null;
+    const def = buildDefaultServiceDefs({ startLocalContacts: (d) => {
+      deps = d;
+      return { ok: true, localContacts: {} };
+    } }).find((d) => d.name === "localContacts");
+    const config = resolveConfig({ modDir: MOD_DIR,
+      env: { EVEJS_DATA_ROOT: os.tmpdir(), EVEJS_LNE_CORP_MEMORY_ENABLED: "1" } }).config;
+    const ctx = { config, clock: { now: () => 0 } };
+    assert.deepStrictEqual(def.start(ctx, { logger: { log() {} } }), { ok: true });
+    assert.strictEqual(typeof deps.grudgeContactsOf, "function");
+    ctx.corpMemory = createUnavailableCorpMemory("STOPPED");
+    const down = deps.grudgeContactsOf(42);
+    assert.strictEqual(down.ok, false, JSON.stringify(down));
+    assert.strictEqual(down.reason, "CORP_MEMORY_UNAVAILABLE");
+    ctx.corpMemory = { getStatus: () => ({ state: "running" }), grudgesOf: () => [] };
+    assert.deepStrictEqual(deps.grudgeContactsOf(42), { ok: true, entries: [] });
   });
 };

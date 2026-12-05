@@ -8,11 +8,11 @@ const TREASURY_TABLE = defineTable({ name: S.TREASURY_TABLE_NAME, idColumn: "fac
   "mode", "paid_until", "mode_changed_at", "income_total", "fleet_upkeep_total", "production_fee_total", "loss_total",
   "loss_value_total", "ships_lost_total", "trade_out_total", "trade_in_total", "unpaid_total", "updated_at",
   "merc_fee_total", "merc_refund_total",
-  "admin_total", "war_spend_total"] });
+  "admin_total", "war_spend_total", "market_sales_total", "market_buys_total", "market_fees_total"] });
 const DEBIT_ORDER = Object.freeze(["fleetUpkeep", "admin", "productionFees", "lossFit", "warSpend", "tradeOut",
-  "mercFees"]);
-const CREDIT_KEYS = Object.freeze(["income", "tradeIn", "mercRefunds"]);
-const UNSATURATED_DEBITS = Object.freeze(["tradeOut", "mercFees"]);
+  "mercFees", "marketBuys", "marketFees"]);
+const CREDIT_KEYS = Object.freeze(["income", "tradeIn", "mercRefunds", "marketSales"]);
+const UNSATURATED_DEBITS = Object.freeze(["tradeOut", "mercFees", "marketBuys", "marketFees"]);
 const STAT_KEYS = Object.freeze(["lossValue", "shipsLost"]);
 const MAX_MODE_LENGTH = 16;
 
@@ -25,12 +25,12 @@ const invalid = (detail) => ({ ok: false, reason: "TREASURY_INVALID_INPUT", deta
 const saturate = (v) => Math.min(S.MAX_ISK, v);
 const isLimit = (v, max) => Number.isSafeInteger(v) && v >= 1 && v <= max;
 const zeroPaid = () => ({ fleetUpkeep: 0, admin: 0, productionFees: 0, lossFit: 0, warSpend: 0, tradeOut: 0,
-  mercFees: 0 });
+  mercFees: 0, marketBuys: 0, marketFees: 0 });
 
 function applyDebits(balance, credits, debits) {
   const c = credits || {};
   const d = debits || {};
-  let b = saturate(balance + (c.income || 0) + (c.tradeIn || 0) + (c.mercRefunds || 0));
+  let b = saturate(balance + (c.income || 0) + (c.tradeIn || 0) + (c.mercRefunds || 0) + (c.marketSales || 0));
   const paid = zeroPaid();
   let unpaid = 0;
   for (const k of DEBIT_ORDER) {
@@ -51,7 +51,8 @@ function toTreasury(row) {
       productionFees: row.production_fee_total, losses: row.loss_total, lossValue: row.loss_value_total,
       shipsLost: row.ships_lost_total, tradeOut: row.trade_out_total, tradeIn: row.trade_in_total,
       unpaid: row.unpaid_total, mercFees: row.merc_fee_total, mercRefunds: row.merc_refund_total,
-      admin: row.admin_total, warSpend: row.war_spend_total }),
+      admin: row.admin_total, warSpend: row.war_spend_total, marketSales: row.market_sales_total,
+      marketBuys: row.market_buys_total, marketFees: row.market_fees_total }),
     createdAt: row.created_at, updatedAt: row.updated_at, version: row.version });
 }
 
@@ -60,7 +61,7 @@ function toDay(row) {
     productionFees: row.production_fees, losses: row.losses, lossValue: row.loss_value, shipsLost: row.ships_lost,
     tradeOut: row.trade_out, tradeIn: row.trade_in, unpaid: row.unpaid, balanceEnd: row.balance_end,
     updatedAt: row.updated_at, mercFees: row.merc_fees, mercRefunds: row.merc_refunds, admin: row.admin,
-    warSpend: row.war_spend });
+    warSpend: row.war_spend, marketSales: row.market_sales, marketBuys: row.market_buys, marketFees: row.market_fees });
 }
 
 function pick(group, keys) {
@@ -95,8 +96,8 @@ function createTreasuryRepository(deps) {
       sumTradeOut: db.prepare("SELECT COALESCE(SUM(trade_out), 0) AS isk FROM world_faction_treasury_days WHERE day = ?"),
       upsertDay: db.prepare(`INSERT INTO world_faction_treasury_days (faction_id, day, income, fleet_upkeep,
         production_fees, losses, loss_value, ships_lost, trade_out, trade_in, unpaid, balance_end, updated_at,
-        merc_fees, merc_refunds, admin, war_spend)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        merc_fees, merc_refunds, admin, war_spend, market_sales, market_buys, market_fees)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(faction_id, day) DO UPDATE SET
           income = min(income + excluded.income, 1000000000000000),
           fleet_upkeep = min(fleet_upkeep + excluded.fleet_upkeep, 1000000000000000),
@@ -111,6 +112,9 @@ function createTreasuryRepository(deps) {
           merc_refunds = min(merc_refunds + excluded.merc_refunds, 1000000000000000),
           admin = min(admin + excluded.admin, 1000000000000000),
           war_spend = min(war_spend + excluded.war_spend, 1000000000000000),
+          market_sales = min(market_sales + excluded.market_sales, 1000000000000000),
+          market_buys = min(market_buys + excluded.market_buys, 1000000000000000),
+          market_fees = min(market_fees + excluded.market_fees, 1000000000000000),
           balance_end = excluded.balance_end,
           updated_at = excluded.updated_at`),
       prune: db.prepare(`DELETE FROM world_faction_treasury_days WHERE rowid IN (SELECT rowid
@@ -157,14 +161,19 @@ function createTreasuryRepository(deps) {
     if (!spec || !isId(spec.factionId) || !isText(spec.kind) || !isIsk(spec.initialIsk) || !isTime(spec.at)) {
       return invalid("spec");
     }
+    if (spec.openingIsk !== undefined && (!isIsk(spec.openingIsk) || spec.openingIsk > spec.initialIsk)) {
+      return invalid("spec");
+    }
     if (typeof key !== "string" || key === "") return invalid("key");
     const payload = { factionId: spec.factionId, kind: spec.kind, initialIsk: spec.initialIsk };
+    if (spec.openingIsk !== undefined) payload.openingIsk = spec.openingIsk;
+    const opening = spec.openingIsk === undefined ? spec.initialIsk : spec.openingIsk;
     const r = journal.applyOnce(tx, { key, aggregate: { type: S.AGGREGATE, id: String(spec.factionId) },
       eventType: S.EVENT_SEEDED, payload }, (db) => {
       const s = stmts(db);
       const row = s.byId.get(toBind(spec.factionId));
       if (row) return { ok: true, treasury: toTreasury(row), written: false };
-      s.insert.run(toBind(spec.factionId), spec.kind, toBind(spec.initialIsk), toBind(spec.initialIsk), S.MODE_NORMAL,
+      s.insert.run(toBind(spec.factionId), spec.kind, toBind(spec.initialIsk), toBind(opening), S.MODE_NORMAL,
         toBind(spec.at), toBind(spec.at));
       return { ok: true, treasury: toTreasury(s.byId.get(toBind(spec.factionId))), written: true };
     });
@@ -203,6 +212,7 @@ function createTreasuryRepository(deps) {
       const income = credits.income || 0;
       const tradeIn = credits.tradeIn || 0;
       const mercRefunds = credits.mercRefunds || 0;
+      const marketSales = credits.marketSales || 0;
       const settled = applyDebits(row.isk_balance, credits, debits);
       if (!settled.ok) return settled;
       const { balance, paid, unpaid } = settled;
@@ -224,6 +234,9 @@ function createTreasuryRepository(deps) {
         merc_refund_total: saturate(row.merc_refund_total + mercRefunds),
         ...(paid.admin > 0 ? { admin_total: saturate(row.admin_total + paid.admin) } : {}),
         ...(paid.warSpend > 0 ? { war_spend_total: saturate(row.war_spend_total + paid.warSpend) } : {}),
+        ...(marketSales > 0 ? { market_sales_total: saturate(row.market_sales_total + marketSales) } : {}),
+        ...(paid.marketBuys > 0 ? { market_buys_total: saturate(row.market_buys_total + paid.marketBuys) } : {}),
+        ...(paid.marketFees > 0 ? { market_fees_total: saturate(row.market_fees_total + paid.marketFees) } : {}),
         ...(patch.paidUntil !== undefined ? { paid_until: patch.paidUntil } : {}),
         ...(modeChange ? { mode: patch.mode, mode_changed_at: spec.at } : {}),
         updated_at: spec.at });
@@ -231,7 +244,8 @@ function createTreasuryRepository(deps) {
       s.upsertDay.run(toBind(spec.factionId), toBind(spec.day), toBind(income), toBind(paid.fleetUpkeep),
         toBind(paid.productionFees), toBind(paid.lossFit), toBind(lossValue), toBind(shipsLost), toBind(paid.tradeOut),
         toBind(tradeIn), toBind(unpaid), toBind(balance), toBind(spec.at), toBind(paid.mercFees), toBind(mercRefunds),
-        toBind(paid.admin), toBind(paid.warSpend));
+        toBind(paid.admin), toBind(paid.warSpend), toBind(marketSales), toBind(paid.marketBuys),
+        toBind(paid.marketFees));
       return { ok: true, treasury: toTreasury(s.byId.get(toBind(spec.factionId))), paid, unpaid };
     });
     if (!r.ok) return unwrap(r);

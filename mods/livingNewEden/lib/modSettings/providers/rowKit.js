@@ -23,6 +23,7 @@ function toSettingRow(row, extra) {
   if (Array.isArray(row.values)) out.values = Object.freeze([...row.values]);
   Object.assign(out, { env: typeof row.env === "string" ? row.env : null, group: extra.group, label: extra.label,
     description: extra.description, secret: extra.secret === true });
+  if (isPlainObject(extra.labels)) out.labels = Object.freeze({ ...extra.labels });
   return Object.freeze(out);
 }
 
@@ -81,7 +82,12 @@ const MANIFEST_TYPES = Object.freeze(["boolean", "integer", "number", "enum", "s
 function manifestRowExtra(manifestFields, key) {
   const field = isPlainObject(manifestFields) && Object.prototype.hasOwnProperty.call(manifestFields, key)
     && isPlainObject(manifestFields[key]) ? manifestFields[key] : {};
-  const text = (v) => (typeof v === "string" && v !== "" ? v : null);
+  const localized = (v) => (isPlainObject(v) ? (typeof v.en === "string" ? v.en
+    : Object.values(v).find((entry) => typeof entry === "string")) : v);
+  const text = (v) => {
+    const value = localized(v);
+    return typeof value === "string" && value !== "" ? value : null;
+  };
   const out = { label: text(field.label), description: text(field.description), group: text(field.group) || groupOf(key),
     type: MANIFEST_TYPES.includes(field.type) ? field.type : null };
   for (const k of ["min", "max", "step"]) if (Number.isFinite(field[k])) out[k] = field[k];

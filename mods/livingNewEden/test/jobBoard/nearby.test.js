@@ -179,7 +179,7 @@ function assertShape(rows) {
   for (const r of rows) {
     assert.deepStrictEqual(Object.keys(r).sort(), ROW_KEYS, JSON.stringify(r));
     assert.ok(r.ref.length <= 64 && r.kind.length <= 24 && r.title.length <= 80 && r.state.length <= 16);
-    assert.ok(/^[\x20-\x7e]+$/.test(r.kind) && /^[\x20-\x7e]+$/.test(r.title), JSON.stringify(r));
+    assert.ok(/^[\x20-\x7e]+$/.test(r.kind) && r.title !== "" && !r.title.includes("?"), JSON.stringify(r));
     assert.ok(r.rewardText === null || r.rewardText.length <= 60);
     assert.strictEqual(typeof r.scan, "boolean");
   }
@@ -214,7 +214,7 @@ module.exports = ({ test, skip }) => {
       assert.deepStrictEqual(refs(ev), ["ev:eb", "ev:ea"]);
       assert.deepStrictEqual(ev.rows.map((r) => [r.source, r.state, r.scan, r.factionId]),
         [["events", "WAITING", true, GURISTAS], ["events", "ACTIVE", false, GURISTAS]]);
-      assert.strictEqual(ev.rows[0].title, "Za???? Deadspace Complex");
+      assert.strictEqual(ev.rows[0].title, "Zażółć Deadspace Complex");
       assert.deepStrictEqual([ev.truncated, g.events.listBoardRows({ systemIds: near, limit: 1 }).truncated], [false, true]);
       const all = g.events.listBoardRows({ systemIds: null, limit: 10 });
       assert.deepStrictEqual(refs(all), ["ev:eb", "ev:ea", "ev:ed"]);
@@ -392,7 +392,7 @@ module.exports = ({ test, skip }) => {
     }
   }));
 
-  needsDriver("JN4 Front and News: lines <= frontMaxLines + ASCII; Polish title folded, text <= newsMaxChars; "
+  needsDriver("JN4 Front and News: lines <= frontMaxLines + ASCII; Polish title in Unicode, text <= newsMaxChars; "
     + "NEWS_DISABLED -> no section, NEWS_UNAVAILABLE -> refusal", () => withStore(driver, (opened) => {
     seed(opened.store);
     R.publishEdition(opened.store, { boundaryAt: AT - H, now: AT - H, title: "Żółć w Delve",
@@ -404,7 +404,7 @@ module.exports = ({ test, skip }) => {
       assert.ok(w.front.lines.every((l) => /^[\x20-\x7e]*$/.test(l) && l.length <= 96), JSON.stringify(w.front));
       assert.ok(w.front.lines[0].startsWith("LNE front - Jita (The Forge)"), w.front.lines[0]);
       assert.deepStrictEqual([w.news.title, w.news.text.length, w.news.text.slice(0, 7), w.news.ageS],
-        ["Zolc w Delve", 100, "Lodz aa", 3600]);
+        ["Żółć w Delve", 100, "Łódź ąą", 3600]);
       const sections = (news) => {
         g.ctx.news = news;
         g.clock.at += 61000;

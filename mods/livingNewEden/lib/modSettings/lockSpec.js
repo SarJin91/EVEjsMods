@@ -39,6 +39,7 @@ const MOD_LOCKS = Object.freeze({
   customTypes: NO_LOCKS,
   moonOreAnomalies: NO_LOCKS,
   soloProgressionBalance: NO_LOCKS,
+  smbForEveryShip: NO_LOCKS,
   planetaryDrill: Object.freeze({ secretKeys: Object.freeze([]),
     keys: Object.freeze({ launchTypeID: LOCK.BOOT_CRITICAL }), prefixes: Object.freeze([]) }),
   blueprintDrops: Object.freeze({ secretKeys: Object.freeze([]),

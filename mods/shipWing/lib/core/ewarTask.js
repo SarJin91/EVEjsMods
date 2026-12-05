@@ -4,7 +4,7 @@ const { createEntry, isDue, pause, applyCycleResult, createTickBudget } = requir
 const { EWAR_KIND, EWAR_REASON } = require("../adapter/ewarAccess");
 
 const EWAR_STOP = Object.freeze(["TARGET_CHANGED", "NO_TARGET", "NOT_ALLOWED", "LOCK_LOST", "CYCLE_FAILED",
-  "ENDING", "SUSPEND", "DISPOSE", "STOPPED"]);
+  "ENDING", "SUSPEND", "DISPOSE", "STOPPED", "WARP"]);
 const EWAR_COUNTER_NAMES = Object.freeze([
   ...EWAR_KIND.map((k) => `ewar.cycle.${k}`),
   ...EWAR_KIND.map((k) => `ewar.start.${k}`),
@@ -210,6 +210,10 @@ function createEwarSidecar(deps) {
     releaseAll(rt && rt.ewar ? rt.ewar : null, ctx && ctx.scene ? ctx.scene : null, "SUSPEND");
   }
 
+  function pauseSidecar(rt, _reason, ctx = {}) {
+    releaseAll(rt && rt.ewar ? rt.ewar : null, ctx && ctx.scene ? ctx.scene : null, "WARP");
+  }
+
   function beforeEnd(rt, _reason, ctx = {}) {
     releaseAll(rt && rt.ewar ? rt.ewar : null, ctx && ctx.scene ? ctx.scene : null, "ENDING");
   }
@@ -236,12 +240,7 @@ function createEwarSidecar(deps) {
     return { counters: { ...counters, ...(fromAccess && fromAccess.counters ? fromAccess.counters : {}) } };
   }
 
-  function warpBlocker(rt) {
-    const a = rt && rt.ewar ? rt.ewar : null;
-    return a && Array.isArray(a.mods) && a.mods.some((m) => m && m.effectState) ? "EWAR" : null;
-  }
-
-  return { name: "ewar", step, suspend, beforeEnd, dispose, release, view, stats, warpBlocker };
+  return { name: "ewar", step, suspend, pause: pauseSidecar, beforeEnd, dispose, release, view, stats };
 }
 
 module.exports = { EWAR_STOP, EWAR_COUNTER_NAMES, createEwarSidecar };

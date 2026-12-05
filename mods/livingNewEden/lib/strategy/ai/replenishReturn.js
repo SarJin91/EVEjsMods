@@ -2,8 +2,10 @@
 
 const { bfs } = require("./bfs");
 const { fleetDeficit, isReplenishedRole } = require("./replenish");
+const { addHullDemand } = require("./hullRebalance");
 
 const REPLENISH_RETURN_PURPOSE = "REPLENISH_RETURN";
+const REPLENISH_DEMAND = "replenish";
 const ACTIVE = "ACTIVE";
 const IDLE = "IDLE";
 const READY = "ready";
@@ -25,11 +27,13 @@ function planReplenishReturns(snapshot, params, ledger, used) {
   if (snapshot.doctrine && snapshot.doctrine.hullsRequired === false) return none();
 
   const promised = new Map();
+  const promisedAt = new Map();
   const avail = (stationId, g) => Math.max(0,
     ledger.available(stationId, g) - (promised.get(`${stationId}|${g}`) || 0));
   const scoreOf = (stationId, groups, missing) => groups.reduce((n, g) => n + Math.min(missing[g], avail(stationId, g)), 0);
   const intents = [];
   const notes = [];
+  const hullDemand = params.hullRebalance ? [] : null;
   let searches = 0;
   const candidates = snapshot.fleets.filter((x) => x.state === IDLE && !x.operationId && x.refitPending !== true
     && !used.has(x.fleetId) && params.returnFleetRoles.includes(x.fleetRole) && isReplenishedRole(snapshot, x.fleetRole)
@@ -72,6 +76,12 @@ function planReplenishReturns(snapshot, params, ledger, used) {
     }
     if (pick === null) {
       notes.push("REPLENISH_RETURN_NO_STOCK");
+      if (hullDemand !== null) {
+        const want = {};
+        for (const g of groups) want[g] = missing[g];
+        addHullDemand(hullDemand, params, { kind: REPLENISH_DEMAND, systemId: fleet.systemId, groups: want,
+          maxJumps: RR.maxJumps });
+      }
       continue;
     }
     intents.push({ type: "LAUNCH", kind: "return", target: { kind: "system", systemId: pick.station.systemId, ref: null },
@@ -81,10 +91,16 @@ function planReplenishReturns(snapshot, params, ledger, used) {
     for (const g of groups) {
       const take = Math.min(missing[g], avail(pick.station.stationId, g));
       if (take > 0) promised.set(`${pick.station.stationId}|${g}`, (promised.get(`${pick.station.stationId}|${g}`) || 0) + take);
+      if (take > 0) promisedAt.set(`${pick.station.stationId}|${g}`, { stationId: pick.station.stationId, hullGroup: g });
     }
     notes.push("REPLENISH_RETURN");
   }
-  return { intents, notes: [...new Set(notes)].sort() };
+  const out = { intents, notes: [...new Set(notes)].sort() };
+  if (hullDemand !== null) {
+    out.hullDemand = hullDemand;
+    out.reserved = [...promisedAt.keys()].map((k) => ({ ...promisedAt.get(k), count: promised.get(k) })).sort((a, b) => byId(a.stationId, b.stationId) || byId(a.hullGroup, b.hullGroup));
+  }
+  return out;
 }
 
 function relabelNoStock(notes, params) {

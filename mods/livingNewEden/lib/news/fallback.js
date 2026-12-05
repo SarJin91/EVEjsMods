@@ -31,7 +31,7 @@ function hhmm(at) {
 function sentenceOf(fact, lang) {
   const k = KIND_DATA[fact.kind];
   const d = fact.data || {};
-  const hull = HULL_LABELS[d.hullClass] ? HULL_LABELS[d.hullClass][lang] : "";
+  const hull = HULL_LABELS[d.hullClass] ? HULL_LABELS[d.hullClass][lang] : clean(d.hullName);
   const values = { system: clean(d.systemName), region: clean(d.regionName), a: clean(d.factionA),
     b: clean(d.factionB), hull, n: Number.isSafeInteger(d.destroyed) ? String(d.destroyed) : "",
     m: Number.isSafeInteger(d.lost) ? String(d.lost) : "" };

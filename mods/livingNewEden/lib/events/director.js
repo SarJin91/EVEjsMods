@@ -476,7 +476,10 @@ function chooseEvents(context) {
     }
 
     const factionLabel = catalog.factionLabels ? catalog.factionLabels[opt.contentFactionId] : undefined;
-    const label = typeof factionLabel === "string" ? `${factionLabel} ${opt.type.labelNoun}` : opt.type.labelNoun;
+    const labelFormat = typeof catalog.factionLabelFormat === "string" ? catalog.factionLabelFormat : "{faction} {noun}";
+    const label = typeof factionLabel === "string"
+      ? labelFormat.replace(/\{(faction|noun)\}/g, (_m, k) => (k === "faction" ? factionLabel : opt.type.labelNoun))
+      : opt.type.labelNoun;
 
     const plan = Object.freeze({
       planKey,

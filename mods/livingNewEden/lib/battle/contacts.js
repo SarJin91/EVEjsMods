@@ -77,7 +77,8 @@ function planContact(spec) {
   const allB = ordered(bGroup, null);
   const A = allA.slice(0, limits.maxFleetsPerSide);
   const B = allB.slice(0, limits.maxFleetsPerSide);
-  const boundOf = () => settlementRowBound({ sideA: { fleets: A }, sideB: { fleets: B } });
+  const boundOf = () => settlementRowBound({ sideA: { fleets: A }, sideB: { fleets: B } },
+    limits.ledgerRowsPerFleet || 0, limits.ledgerFixedRowsPerFleet || 0);
   let rowBound = boundOf();
   while (rowBound > limits.maxSettlementRows) {
     if (A.length <= 1 && B.length <= 1) return NONE("TOO_LARGE");

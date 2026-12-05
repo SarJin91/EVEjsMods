@@ -3,7 +3,7 @@
 const { createRng, deriveSeed } = require("../util/rng");
 const { ARCHETYPE, INTENT, STATE, BANDS } = require("./schema");
 const { ARCHETYPES } = require("./data/archetypes");
-const { ATTRACT_BOOST, KIND_OF_ARCHETYPE, KIND_OF_INTENT } = require("./data/contextWeights");
+const { ATTRACT_BOOST, KIND_OF_ARCHETYPE, KIND_OF_INTENT, DANGER } = require("./data/contextWeights");
 const { hullPoolOf, routeSafePool } = require("./data/hullPools");
 const { hullCountOf } = require("./lifecycle/schema");
 
@@ -107,7 +107,17 @@ const noteOf = (opts, name) => {
 
 const standingOf = (opts, cx) => (cx && opts && opts.standing ? opts.standing : null);
 
-function routeAllowed(st, route, prof, homeId, opts) {
+const warBlocks = (war, systemId, homeId) => war !== null && war !== undefined && systemId !== homeId
+  && war.has(systemId);
+
+function routeAllowed(st, route, prof, homeId, opts, war = null) {
+  if (war !== null) {
+    for (let k = 1; k < route.length; k += 1) {
+      if (!warBlocks(war, route[k], homeId)) continue;
+      noteOf(opts, "alliances.war.routeRefused");
+      return false;
+    }
+  }
   const out = { friendly: 0 };
   if (st.hostileOnRoute(route, prof, homeId, out) > 0) {
     noteOf(opts, "standing.routeRefused");
@@ -128,7 +138,8 @@ function feasible(intent, sys, arch, cx) {
 
 function pickSafeStationSystem(list, table, arch, currentId, rng, cx, S, ps) {
   if (!list || list.length === 0) return 0;
-  const weightOf = ps ? (id) => ps.st.weightForProfile(id, ps.prof, ps.homeId, S.context.dangerAvoidPermille)
+  const weightOf = ps ? (id) => (warBlocks(ps.war, id, ps.homeId) ? 0
+    : ps.st.weightForProfile(id, ps.prof, ps.homeId, S.context.dangerAvoidPermille))
     : (id) => Math.max(0, 1000 - (cx.dangerOf(id) * S.context.dangerAvoidPermille) / 1000);
   let total = 0;
   for (const id of list) {
@@ -249,9 +260,13 @@ function dwellInPlace(p, table, S, rng, nowMs, opts) {
     state: docked ? STATE.DOCKED : STATE.ACTIVE, dueAt: nowMs + dwellMs(S, rng) } };
 }
 
-function podRespawn(p, S, rng, nowMs, table) {
+function respawnPoolOf(p, S, table) {
   const homeBand = table && S.hulls && S.hulls.enabled === true ? table.bandOf(p.homeId) : null;
-  const hulls = safePoolOf(S, careerHulls(S, poolOf(S, p.archetype, homeBand), p.career), homeBand);
+  return safePoolOf(S, careerHulls(S, poolOf(S, p.archetype, homeBand), p.career), homeBand);
+}
+
+function podRespawn(p, S, rng, nowMs, table) {
+  const hulls = respawnPoolOf(p, S, table);
   const others = hulls.filter((h) => h !== p.shipTypeId);
   const shipTypeId = hulls.length === 0 ? p.shipTypeId : pickOf(others.length > 0 ? others : hulls, rng);
   return { next: { systemId: p.homeId, prevId: 0, destId: 0, shipTypeId,
@@ -262,27 +277,48 @@ function killed(p, S, nowMs) {
   return { next: { destId: 0, state: STATE.POD, dueAt: nowMs + S.live.cloneDelayMs } };
 }
 
+function outOfReach(r, S) {
+  if (!r || r.ok !== true) return !r || r.reason !== "ROUTE_BUDGET";
+  return !r.route || r.route.length - 1 > S.maxTripJumps;
+}
+
 function rollIntent(p, table, S, rng, findRoute, nowMs, opts) {
   const arch = archOf(p, S, table);
   const sys = table.sys(p.systemId);
   const cx = contextOf(opts);
   const docked = sys !== null && sys.stations > 0;
-  if (cx && p.state === STATE.DOCKED && docked) {
-    const stay = ((1000 - cx.hourPermille(nowMs)) * S.context.hourWeightPermille) / 1000;
+  const opsT = opts && typeof opts.opsTargetOf === "function" ? opts.opsTargetOf(p.pilotId) : 0;
+  const pull = opsT !== 0 && typeof opts.opsDestOf === "function" ? opts.opsDestOf(p, rng) : 0;
+  if (pull > 0 && pull === p.systemId && sys !== null) {
+    if (hasActivityIn(arch, sys, cx)) {
+      return { ok: true, next: { intent: activityOf(arch, sys, rng, cx), state: STATE.ACTIVE, destId: 0,
+        dueAt: nowMs + dwellMs(S, rng) } };
+    }
+    if (docked) {
+      return { ok: true, next: { intent: INTENT.DOCK, state: STATE.DOCKED, destId: 0,
+        dueAt: nowMs + dockedDwell(S, dwellMs(S, rng)) } };
+    }
+  }
+  const pullTo = pull > 0 && pull !== p.systemId ? pull : 0;
+  if (cx && pullTo === 0 && p.state === STATE.DOCKED && docked) {
+    const stay = ((1000 - cx.hourPermille(nowMs, p.systemId)) * S.context.hourWeightPermille) / 1000;
     if (stay > 0 && rng.nextFloat() * 1000 < stay) {
       noteOf(opts, "context.stayedDocked");
       return { ok: true, next: { intent: INTENT.DOCK, state: STATE.DOCKED, destId: 0,
         dueAt: nowMs + dockedDwell(S, dwellMs(S, rng)) } };
     }
   }
-  let intent = INTENT.DOCK;
+  let intent = pullTo !== 0 ? INTENT.TRAVEL : INTENT.DOCK;
   const st = standingOf(opts, cx);
-  const ps = st ? { st, prof: st.profileOf(p.pilotId), homeId: p.homeId } : null;
-  const danger = ps ? st.dangerForProfile(p.systemId, ps.prof, p.homeId) : cx ? cx.dangerOf(p.systemId) : 0;
-  const retreat = cx ? (danger * S.context.dangerRetreatPermille) / 1000 : 0;
+  const ps = st ? { st, prof: st.profileOf(p.pilotId), homeId: p.homeId,
+    war: typeof opts.warOf === "function" ? opts.warOf(p.pilotId) : null } : null;
+  const base = ps ? st.dangerForProfile(p.systemId, ps.prof, p.homeId) : cx ? cx.dangerOf(p.systemId) : 0;
+  const danger = ps && warBlocks(ps.war, p.systemId, p.homeId) ? Math.max(base, DANGER.HOSTILE_CONTROLLER) : base;
+  const retreat = pullTo !== 0 || (opsT !== 0 && p.systemId === opsT) ? 0
+    : cx ? (danger * S.context.dangerRetreatPermille) / 1000 : 0;
   const retreating = retreat > 0 && rng.nextFloat() * 1000 < retreat;
   if (retreating) noteOf(opts, "context.retreats");
-  for (let t = 0; t < INTENT_TRIES && !retreating; t += 1) {
+  for (let t = 0; t < INTENT_TRIES && !retreating && pullTo === 0; t += 1) {
     const k = pickWeighted(weightsOf(arch, p, S), rng);
     if (k >= 0 && feasible(k + 1, sys, arch, cx)) {
       intent = k + 1;
@@ -313,18 +349,28 @@ function rollIntent(p, table, S, rng, findRoute, nowMs, opts) {
     return { ok: true, next: { intent, state: STATE.ACTIVE, destId: 0, dueAt: nowMs + dwellMs(S, rng) } };
   }
   const destId = intent === INTENT.DOCK ? (p.homeId !== p.systemId ? p.homeId : 0)
-    : pickDestination(p, sys, table, S, rng, arch, opts, ps);
+    : pullTo || pickDestination(p, sys, table, S, rng, arch, opts, ps);
   if (!destId) return { ok: false, reason: "NO_ROUTE" };
-  if (ps && ps.st.weightForProfile(destId, ps.prof, p.homeId, 0) === 0) {
+  const toOps = opsT !== 0 && destId === opsT && pullTo !== 0;
+  if (ps && !toOps && warBlocks(ps.war, destId, p.homeId)) {
+    noteOf(opts, "alliances.war.routeRefused");
+    return { ok: false, reason: "NO_ROUTE" };
+  }
+  if (ps && !toOps && ps.st.weightForProfile(destId, ps.prof, p.homeId, 0) === 0) {
     noteOf(opts, "standing.routeRefused");
     return { ok: false, reason: "NO_ROUTE" };
   }
-  const r = findRoute(p.systemId, destId);
+  const first = findRoute(p.systemId, destId);
+  const viaHome = pullTo !== 0 && p.homeId !== p.systemId && outOfReach(first, S);
+  const r = viaHome ? findRoute(p.systemId, p.homeId) : first;
+  const to = viaHome ? p.homeId : destId;
   if (!r || r.ok !== true) return { ok: false, reason: r && r.reason === "ROUTE_BUDGET" ? "ROUTE_BUDGET" : "NO_ROUTE" };
   if (!r.route || r.route.length < 2 || r.route.length - 1 > S.maxTripJumps) return { ok: false, reason: "NO_ROUTE" };
-  if (ps && !routeAllowed(st, r.route, ps.prof, p.homeId, opts)) return { ok: false, reason: "NO_ROUTE" };
+  if (ps && !(toOps && !viaHome) && !routeAllowed(st, r.route, ps.prof, p.homeId, opts, ps.war)) {
+    return { ok: false, reason: "NO_ROUTE" };
+  }
   return { ok: true, route: r.route,
-    next: { intent, state: STATE.TRAVEL, destId, dueAt: nowMs + hopMs(S, rng) } };
+    next: { intent, state: STATE.TRAVEL, destId: to, dueAt: nowMs + hopMs(S, rng) } };
 }
 
 function arrive(p, systemId, prevId, table, S, rng, nowMs, opts) {
@@ -360,7 +406,8 @@ function fastForward(p, rs, nowMs, S, table, opts) {
   return { next: { systemId, prevId, dueAt: nowMs + S.hopMinMs }, hops: at - rs.at, at, arrived: false };
 }
 
-module.exports = { BANDS, seedPilot, rollIntent, hop, fastForward, dwellInPlace, podRespawn, killed, dwellMs, hopMs,
-  pickWeighted, dockedDwell, weightsOf, routeAllowed,
+module.exports = { BANDS, seedPilot, rollIntent, hop, fastForward, dwellInPlace, podRespawn, respawnPoolOf, killed,
+  dwellMs, hopMs,
+  pickWeighted, dockedDwell, weightsOf, routeAllowed, warBlocks,
   pickCumulative, poolOf, safePoolOf,
   archOf, careerHulls };

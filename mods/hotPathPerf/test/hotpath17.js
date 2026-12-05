@@ -35,13 +35,61 @@ function fakeClock(start = T0) {
         const next = timers[0];
         if (!next || next.at > end) break;
         timers.shift();
-        t = next.at;
+        t = Math.max(t, next.at);
         next.fn();
       }
-      t = end;
+      t = Math.max(t, end);
+    },
+    stall(ms) {
+      t += ms;
     },
   };
 }
+
+function deferred() {
+  let state = "pending";
+  let value;
+  const waiting = [];
+  const settle = (s, v) => {
+    if (state !== "pending") return;
+    state = s;
+    value = v;
+    for (const [ok, err] of waiting.splice(0)) {
+      const fn = s === "ok" ? ok : err;
+      if (fn) fn(v);
+    }
+  };
+  const promise = {
+    then(ok, err) {
+      if (state === "pending") waiting.push([ok, err]);
+      else {
+        const fn = state === "ok" ? ok : err;
+        if (fn) fn(value);
+      }
+      return promise;
+    },
+  };
+  return { promise, resolve: (v) => settle("ok", v), reject: (e) => settle("err", e) };
+}
+
+function startedGate(extra = {}, reply = () => resolved({ ok: true })) {
+  const clock = fakeClock();
+  const lines = [];
+  const gate = createSchedulerDueGate(gateOptions(clock, { log: (l) => lines.push(l), ...extra }));
+  let onEvent = null;
+  let client = null;
+  gate.capture(() => {
+    onEvent = gate.wrapOnEvent(() => {});
+    client = gate.wrapClient(Object.freeze({ call: (c, p) => reply(c, p) }));
+  });
+  onEvent(dueEvent("ess:1", "ess.settlement", T0 + 10 * 3600000));
+  const startD = deferred();
+  const rt = gate.wrapRuntime({ start: () => startD.promise, getState: () => "starting", shutdown: () => "down" });
+  rt.start();
+  return { clock, lines, gate, client, rt, startD };
+}
+
+const deferredLines = (lines) => lines.filter((l) => /^scheduler due gate: max_hold deferred /.test(l));
 
 const resolved = (value) => ({ then: (ok) => resolved(ok ? ok(value) : value) });
 const rejected = (error) => ({ then: (_ok, err) => (err ? resolved(err(error)) : rejected(error)) });
@@ -297,7 +345,7 @@ function register(ctx) {
     assert.strictEqual(c.schedulerDueGateTypes, "a,b");
     assert.ok(warns.some((m) => /schedulerDueGateMaxInFlight=500 clamped to 64/.test(m)), warns.join("|"));
     assert.ok(warns.some((m) => /schedulerDueGateTypes: skipped 1/.test(m)), warns.join("|"));
-    assert.strictEqual(Object.keys(SCHEDULER_DUE_GATE_RANGES).length, 9);
+    assert.strictEqual(Object.keys(SCHEDULER_DUE_GATE_RANGES).length, 11);
     assert.strictEqual(def.schedulerDueGateUnseenReleaseMs, 10000);
     const offLines = [];
     assert.strictEqual(createDueGateOf({ ...def, schedulerDueGateTypes: "" }, (l) => offLines.push(l)), null);
@@ -417,6 +465,150 @@ function register(ctx) {
     c3.advance(100);
     assert.deepStrictEqual(got3, ["u:0", "u:1", "u:2", "u:3"], "freed after unseenReleaseMs");
     assert.strictEqual(g3.stats().inFlightExpired, 2);
+  });
+
+  test("hotpath17 G7 busy loop and an owner call in flight: no open until owners_ready", () => {
+    const listD = deferred();
+    const { clock, lines, gate, client, startD } = startedGate({ maxHoldHardMs: 1800000 },
+      (c) => (c === "list" ? listD.promise : resolved({ ok: true })));
+    for (let i = 0; i < 100; i += 1) {
+      clock.advance(2000);
+      client.call("schedule", { type: "owner.job" });
+    }
+    assert.strictEqual(clock.now(), T0 + 200000);
+    clock.stall(150000);
+    clock.advance(0);
+    assert.strictEqual(gate.mode(), "holding");
+    assert.strictEqual(gate.stats().holdDeferred, true);
+    const dl = deferredLines(lines);
+    assert.strictEqual(dl.length, 1, lines.join("|"));
+    assert.ok(/ lateMs=[1-9]/.test(dl[0]), dl[0]);
+    assert.strictEqual(clock.now(), T0 + 350000);
+    client.call("list", {});
+    for (let i = 0; i < 200; i += 1) clock.advance(1000);
+    assert.strictEqual(gate.mode(), "holding", "an owner call in flight keeps the gate closed");
+    listD.resolve([]);
+    clock.advance(30000);
+    assert.strictEqual(gate.mode(), "holding");
+    startD.resolve(1);
+    assert.strictEqual(gate.mode(), "open");
+    assert.strictEqual(gate.stats().openedReason, "owners_ready");
+    assert.ok(lines.some((l) => /^scheduler due gate: open \(owners_ready\) held=1 .* deferredMs=\d+$/.test(l)), lines.join("|"));
+    assert.strictEqual(deferredLines(lines).length, 1);
+  });
+
+  test("hotpath17 G8 stuck start: max_hold after maxHoldMs + idleMs; no calls, dispatch only or idleMs 0 at maxHoldMs", () => {
+    const a = startedGate();
+    for (let s = 1; s <= 299; s += 1) {
+      a.clock.advance(1000);
+      a.client.call("schedule", { type: "owner.job" });
+    }
+    a.clock.advance(60999);
+    assert.strictEqual(a.clock.now(), T0 + 359999);
+    assert.strictEqual(a.gate.mode(), "holding");
+    assert.strictEqual(deferredLines(a.lines).length, 1, a.lines.join("|"));
+    a.clock.advance(1);
+    assert.strictEqual(a.gate.mode(), "open");
+    assert.strictEqual(a.gate.stats().openedReason, "max_hold");
+    assert.ok(a.lines.some((l) => /^scheduler due gate: open \(max_hold\) held=1 .* deferredMs=60000$/.test(l)), a.lines.join("|"));
+
+    const b = startedGate();
+    b.clock.advance(299999);
+    assert.strictEqual(b.gate.mode(), "holding");
+    b.clock.advance(1);
+    assert.strictEqual(b.gate.stats().openedReason, "max_hold");
+    assert.strictEqual(deferredLines(b.lines).length, 0);
+
+    const c = startedGate();
+    for (let s = 1; s <= 299; s += 1) {
+      c.clock.advance(1000);
+      c.client.call("validateLease", { jobID: `x:${s}`, leaseToken: `x:${s}#1` });
+      c.client.call("ack", { jobID: `x:${s}`, leaseToken: `x:${s}#1` });
+    }
+    c.clock.advance(999);
+    assert.strictEqual(c.gate.mode(), "holding");
+    c.clock.advance(1);
+    assert.strictEqual(c.gate.stats().openedReason, "max_hold", "dispatch calls are not progress");
+    assert.strictEqual(deferredLines(c.lines).length, 0);
+
+    const d = startedGate({ idleMs: 0 });
+    for (let s = 1; s <= 299; s += 1) {
+      d.clock.advance(1000);
+      d.client.call("schedule", { type: "owner.job" });
+    }
+    d.clock.advance(999);
+    assert.strictEqual(d.gate.mode(), "holding");
+    d.clock.advance(1);
+    assert.strictEqual(d.gate.stats().openedReason, "max_hold");
+    assert.strictEqual(deferredLines(d.lines).length, 0);
+  });
+
+  test("hotpath17 G9 hard limit: max_hold_hard at maxHoldHardMs, a later owners_ready changes nothing; shutdown while deferred", () => {
+    const g = startedGate();
+    for (let s = 1; s <= 599; s += 1) {
+      g.clock.advance(1000);
+      g.client.call("schedule", { type: "owner.job" });
+    }
+    g.clock.advance(999);
+    assert.strictEqual(g.clock.now(), T0 + 599999);
+    assert.strictEqual(g.gate.mode(), "holding");
+    g.clock.advance(1);
+    assert.strictEqual(g.gate.mode(), "open");
+    assert.strictEqual(g.gate.stats().openedReason, "max_hold_hard");
+    assert.ok(g.lines.some((l) => /^scheduler due gate: open \(max_hold_hard\) held=1 .* deferredMs=300000$/.test(l)), g.lines.join("|"));
+    g.startD.resolve(1);
+    assert.strictEqual(g.gate.stats().openedReason, "max_hold_hard");
+
+    const h = startedGate();
+    for (let s = 1; s <= 310; s += 1) {
+      h.clock.advance(1000);
+      h.client.call("schedule", { type: "owner.job" });
+    }
+    assert.strictEqual(h.gate.stats().holdDeferred, true);
+    assert.strictEqual(h.rt.shutdown(), "down");
+    assert.strictEqual(h.gate.mode(), "passthrough");
+    h.clock.advance(600000);
+    assert.strictEqual(h.gate.mode(), "passthrough");
+    assert.ok(!h.lines.some((l) => /^scheduler due gate: open /.test(l)), h.lines.join("|"));
+  });
+
+  test("hotpath17 G10 idle and hard limit keys: defaults, clamp, raise, compose, manifest, README, vendor facts", () => {
+    const def = loadConfig({ env: {}, settingsPath: MISSING });
+    assert.strictEqual(def.schedulerDueGateIdleMs, 60000);
+    assert.strictEqual(def.schedulerDueGateMaxHoldHardMs, 600000);
+    const warns = [];
+    const c = loadConfig({ env: { HOTPATH_SCHEDULER_DUE_GATE_IDLE_MS: "999999" }, settingsPath: MISSING, warn: (m) => warns.push(m) });
+    assert.strictEqual(c.schedulerDueGateIdleMs, 600000);
+    assert.ok(warns.some((m) => /WARN schedulerDueGateIdleMs=999999 clamped to 600000/.test(m)), warns.join("|"));
+    const w2 = [];
+    const c2 = loadConfig({ env: { HOTPATH_SCHEDULER_DUE_GATE_MAX_HOLD_HARD_MS: "60000", HOTPATH_SCHEDULER_DUE_GATE_MAX_HOLD_MS: "300000" },
+      settingsPath: MISSING, warn: (m) => w2.push(m) });
+    assert.strictEqual(c2.schedulerDueGateMaxHoldHardMs, 300000);
+    assert.ok(w2.some((m) => /WARN schedulerDueGateMaxHoldHardMs=60000 raised to schedulerDueGateMaxHoldMs=300000/.test(m)), w2.join("|"));
+    const compose = fs.readFileSync(path.resolve(__dirname, "../../../compose.yaml"), "utf8");
+    for (const env of ["HOTPATH_SCHEDULER_DUE_GATE_IDLE_MS", "HOTPATH_SCHEDULER_DUE_GATE_MAX_HOLD_HARD_MS"]) {
+      assert.ok(compose.includes(`${env}: \${${env}:-}`), env);
+    }
+    const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "evejs-launcher.mod.json"), "utf8"));
+    assert.strictEqual(manifest.version, loader.MOD_VERSION);
+    const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
+    for (const key of ["schedulerDueGateIdleMs", "schedulerDueGateMaxHoldHardMs"]) {
+      const field = manifest.settings.fields.find((f) => f.id === key);
+      assert.ok(field, key);
+      assert.strictEqual(field.default, DEFAULTS[key], key);
+      assert.strictEqual(field.minimum, SCHEDULER_DUE_GATE_RANGES[key][0], key);
+      assert.strictEqual(field.maximum, SCHEDULER_DUE_GATE_RANGES[key][1], key);
+      assert.ok(readme.includes(`\`${key}\``), key);
+    }
+    const ds = src("services/scheduler/durableScheduler.js");
+    assert.ok(ds.includes("schedule: (job) => call(\"schedule\", job),"));
+    assert.ok(ds.includes("cancel: (jobID) => call(\"cancel\", { jobID }),"));
+    assert.ok(ds.includes("list: () => call(\"list\", {}),"));
+    const worker = src("services/scheduler/durableSchedulerProcess.worker.js");
+    const ceilingAt = worker.indexOf("const DEAD_LETTER_ATTEMPT_CEILING");
+    assert.ok(ceilingAt >= 0);
+    assert.ok(worker.indexOf("|| 25,", ceilingAt) > ceilingAt);
+    assert.ok(worker.includes("attempt: Math.max(0, Math.trunc(Number(job.attempt) || 0)) + 1,"));
   });
 }
 

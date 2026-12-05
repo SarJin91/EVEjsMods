@@ -8,6 +8,7 @@ const vm = require("node:vm");
 const config = require("../../config");
 const { factionRgb } = require("../../lib/inGameMap/window/colors");
 const { createMapWindow } = require("../../lib/inGameMap/window/service");
+const { ADMISSION } = require("../../lib/telemetry/loadGovernor");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const CHAR = 90000001;
@@ -80,6 +81,10 @@ function fakeAdapter() {
   }, boardHookState: () => ({ status: "ABSENT" }), publishClientPart: () => ({ ok: false, reason: "BAD_PART" }),
   sendMapNotification: () => ({ ok: false, reason: "NO_SESSION" }) };
   return adapter;
+}
+
+function governorIn(mode) {
+  return { admits: (cls) => ADMISSION[mode].includes(cls) };
 }
 
 function rig(cfg, ctxOver = {}) {
@@ -261,7 +266,7 @@ module.exports = ({ test }) => {
     const again = js.call(CHAR, [1, "galaxy", 0, "", ""], J_SPACE);
     assert.ok(again.reason === "RATE_LIMIT" && again.retryMs > 0, JSON.stringify(again));
 
-    const busy = rig(cfg, { governor: { admits: (cls) => cls !== "MAINTENANCE" } });
+    const busy = rig(cfg, { governor: governorIn("SHED") });
     assert.deepStrictEqual(busy.call(CHAR, [1, "region", R1, "", ""]), { v: 1, ok: false, reason: "BUSY",
       retryMs: cfg.inGameMap.windowMinIntervalMs });
     assert.strictEqual(busy.v.calls.getData, 0);
@@ -280,5 +285,25 @@ module.exports = ({ test }) => {
       def.windowMaxSystems, def.windowMaxMarkers, def.windowNeighborJumps, def.windowCacheEntries,
       def.windowClientCacheRegions, def.windowMaxLabels, def.windowStateMinRefreshMs],
     [false, 30000, 5000, 120, 300, 200, 1, 64, 8, 150, 10000]);
+  });
+
+  test("IGM-W6 governor modes: NORMAL, CONSTRAINED and OVERLOADED answer GetMap and GetWanted; SHED -> BUSY", () => {
+    const cfg = resolve({ ...ON, EVEJS_LNE_INGAME_MAP_WINDOW_BOUNTY_ENABLED: "1" }).config;
+    const bounty = { listWantedTab: () => ({ ok: true, rows: [], total: 0 }) };
+    for (const mode of ["NORMAL", "CONSTRAINED", "OVERLOADED"]) {
+      const r = rig(cfg, { governor: governorIn(mode), bounty });
+      const got = r.call(CHAR, [1, "region", R1, "", ""]);
+      assert.strictEqual(got.ok, true, `${mode} ${JSON.stringify(got)}`);
+      const wanted = r.adapter.handlers.GetWanted({ characterId: CHAR, systemId: 30000001, args: [1, ""],
+        badArgs: false });
+      assert.strictEqual(wanted.ok, true, `${mode} ${JSON.stringify(wanted)}`);
+      assert.strictEqual(r.counts["inGameMap.window.mapBusy"], undefined, mode);
+    }
+    const shed = rig(cfg, { governor: governorIn("SHED"), bounty });
+    assert.deepStrictEqual(shed.call(CHAR, [1, "region", R1, "", ""]), { v: 1, ok: false, reason: "BUSY",
+      retryMs: cfg.inGameMap.windowMinIntervalMs });
+    const wanted = shed.adapter.handlers.GetWanted({ characterId: CHAR, systemId: 30000001, args: [1, ""],
+      badArgs: false });
+    assert.strictEqual(wanted.reason, "BUSY");
   });
 };

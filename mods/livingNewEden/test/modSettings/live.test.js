@@ -210,7 +210,7 @@ module.exports = ({ test }) => {
       assert.ok(globalObj[LIVE_REGISTRY_KEY] instanceof Map, "made by the first mod that registers");
       assert.strictEqual(LIVE_REGISTRY_KEY, Symbol.for("evejs.modSettings.live"));
       assert.deepStrictEqual([...globalObj[LIVE_REGISTRY_KEY].get("shipWing").keys], ["hpWarnPct", "hpCriticalPct",
-        "clientWindowButtonColors", "clientWindowPollMs", "commandCooldownMs"]);
+        "clientWindowButtonColors", "clientWindowPollMs", "clientWindowCargoPollMs", "commandCooldownMs"]);
       assert.deepStrictEqual(live.apply({ hpWarnPct: 40, hpCriticalPct: 50 }).ok, false);
       assert.deepStrictEqual(live.apply({ clientWindowPollMs: 500 }).ok, false);
       assert.strictEqual(live.version, 0);

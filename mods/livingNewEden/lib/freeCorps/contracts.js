@@ -123,12 +123,15 @@ function planGasContract(input) {
     payload: { v: 1, contractKey } } };
 }
 
-function priceLot({ goods, entry, lotIsk, portionSize, S }) {
+function priceLot({ goods, entry, lotIsk, portionSize, S, indexPermille }) {
   if (!entry || !isId(lotIsk)) return refuse("SMALL_LOT");
   const ore = goods === "ORE";
   if (ore && !isId(portionSize)) return refuse("NO_PORTION");
-  const refMilli = ore ? entry.portionPriceMilli : entry.unitPriceMilli;
-  if (!isId(refMilli)) return refuse("SMALL_LOT");
+  const baseMilli = ore ? entry.portionPriceMilli : entry.unitPriceMilli;
+  if (!isId(baseMilli)) return refuse("SMALL_LOT");
+  const index = isId(indexPermille) ? indexPermille : PERMILLE;
+  const refMilli = index === PERMILLE ? baseMilli : Math.max(1, Math.round((baseMilli * index) / PERMILLE));
+  if (!Number.isSafeInteger(refMilli)) return refuse("OVERFLOW");
   const lotMilli = lotIsk * MILLI;
   if (!Number.isSafeInteger(lotMilli)) return refuse("OVERFLOW");
   const portions = Math.floor(lotMilli / refMilli);

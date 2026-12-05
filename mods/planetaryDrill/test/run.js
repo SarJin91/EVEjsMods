@@ -391,7 +391,8 @@ test("T6 vendor facts: probe ok on EveJS 261028.1, entrypoint order, config defa
   }
 
   const defaults = configModule.load(path.join(modDir, "no-such-dir"), {});
-  assert.deepStrictEqual({ ...defaults, problems: [...defaults.problems] }, { ...configModule.DEFAULTS, problems: [] });
+  assert.deepStrictEqual({ ...defaults, problems: [...defaults.problems], warnings: [...defaults.warnings] },
+    { ...configModule.DEFAULTS, problems: [], warnings: [] });
   const bad = configModule.load(path.join(modDir, "no-such-dir"), { EVEJS_PDRILL_CYCLE_SECONDS: "10", EVEJS_PDRILL_ENABLED: "maybe" });
   assert.strictEqual(bad.problems.length, 2);
   const on = configModule.load(path.join(modDir, "no-such-dir"), { EVEJS_PDRILL_ENABLED: "true", EVEJS_PDRILL_MAX_PER_SYSTEM: "0" });
@@ -426,6 +427,10 @@ function launchVendor(items) {
     orbital,
     calls,
     launchReady: () => true,
+    sourceFlags: new Set([5, 155, 185]),
+    launchSourceFlags() {
+      return this.sourceFlags;
+    },
     normalizeLaunchRequests: (raw) => (Array.isArray(raw) ? raw : [raw]).map((id) => ({ itemID: Number(id), quantity: 1 })),
     findItem: (id) => (map.has(Number(id)) ? { ...map.get(Number(id)) } : null),
     updateItemType(id, typeID) {
@@ -647,7 +652,7 @@ test("T12 overlay DRILL_ITEMS_ONLY: drill mines, other Skyhook amount 0 NOT_DRIL
 test("T13 launch vendor facts + config + launch DRIFT leaves the overlay working", () => {
   const result = viability.inspectLaunch(runtimeRoot);
   assert.ok(result.ok, result.reports.filter((report) => !report.ok).map((report) => `${report.key}: ${report.reason}`).join("\n"));
-  assert.deepStrictEqual(result.reports.map((report) => report.key), ["orbitalLaunchRuntime", "shipService", "itemCustody", "skyhookOfficeReplacement", "planetOrbitalState"]);
+  assert.deepStrictEqual(result.reports.map((report) => report.key), ["orbitalLaunchRuntime", "itemStoreFlags", "shipService", "itemCustody", "skyhookOfficeReplacement", "planetOrbitalState"]);
   const launchTokens = viability.LAUNCH_REQUIREMENTS.flatMap((definition) => definition.required.map(({ token }) => token));
   for (const token of ["    buildOrbitalSpawnState,", "    if (Array.isArray(entry)) {",
     "const planetID = orbitals.findNearestPlanetID(context.systemID, spawnState.position);",
@@ -663,8 +668,9 @@ test("T13 launch vendor facts + config + launch DRIFT leaves the overlay working
   assert.ok(/CUSTODY_REASON\.SKYHOOK_DEPLOY && Number\(currentItem\.typeID\) !== 81080/u.test(read("server/src/services/inventory/itemCustody.js")));
   assert.ok(/updateInventoryItem\(record\.itemID, \(currentItem\) => \(\{\n\s+\.\.\.currentItem,\n\s+typeID: TYPE_CUSTOMS_OFFICE,/u
     .test(read("server/src/services/planet/planetOrbitalState.js")), "precedent: typeID changed through updateInventoryItem");
-  assert.ok(read("server/src/services/inventory/itemStore.js").includes("  CARGO_HOLD: 5,"));
-  assert.strictEqual(launch.CARGO_HOLD_FLAG, 5);
+  const itemStoreSource = read("server/src/services/inventory/itemStore.js");
+  for (const line of ["  CARGO_HOLD: 5,", "  FLEET_HANGAR: 155,", "  INFRASTRUCTURE_HOLD: 185,"]) assert.ok(itemStoreSource.includes(line), line);
+  assert.strictEqual(launch.CARGO_HOLD_FLAG, undefined, "source holds come from the vendor, not a mod constant");
   assert.ok(read("server/src/config/dataRoot.js").includes("function resolveDataRoot(env = process.env) {"));
 
   const noDir = path.join(modDir, "no-such-dir");
@@ -690,6 +696,73 @@ test("T13 launch vendor facts + config + launch DRIFT leaves the overlay working
   assert.strictEqual(runtime.state.inert, false);
   const fresh = loader._testing.createRuntime({ runtimeRoot, cfg: CFG, inspect: ok, inspectLaunch: ok, vendor: fakeVendor([]), logFn: silent, logErrorFn: silent });
   assert.deepStrictEqual(fresh.applyLaunch({}), { ok: false, reason: "pending" });
+});
+
+test("T14 launch source holds: fleet hangar and infrastructure hold convert like the cargo hold; revert and sweep keep the hold; other holds untouched", () => {
+  const vendorModule = require(path.join(modDir, "lib", "vendor.js"));
+  const storeStub = (flags) => ({ findItemById: () => null, updateInventoryItem: () => null, ITEM_FLAGS: flags });
+  const accessorOf = (flags) => vendorModule.createVendor({
+    runtimeRoot,
+    load: (file) => (file.endsWith("itemStore.js") ? storeStub(flags) : {}),
+  });
+  assert.deepStrictEqual([...accessorOf({ CARGO_HOLD: 5, FLEET_HANGAR: 155, INFRASTRUCTURE_HOLD: 185, HANGAR: 4 }).launchSourceFlags()], [5, 155, 185]);
+  assert.strictEqual(accessorOf({ CARGO_HOLD: 5, FLEET_HANGAR: 155 }).launchSourceFlags(), null);
+
+  for (const flagID of [155, 185, 5]) {
+    const file = tempLedgerFile();
+    const vendor = launchVendor([cargoItem(5001, { flagID })]);
+    let seen = null;
+    const { runtime, launchFn } = launchRuntime(vendor, file, (session, raw) => {
+      seen = vendor.findItem(raw[0]);
+      vendor.orbital.replacementsByPlanet[String(HISEC_PLANET.itemID)] = { sourceItem: { itemID: 5001, typeID: 81080 }, launchedItemID: 5001, completed: false };
+      vendor.map.set(5001, { ...vendor.map.get(5001), locationID: HISEC_SYSTEM, flagID: 0 });
+      return { success: true };
+    });
+    launchFn(SESSION, [5001], { ownerID: CORP });
+    assert.deepStrictEqual([seen.typeID, seen.flagID], [81080, flagID], `flag ${flagID}: vendor sees the Skyhook type in its hold`);
+    assert.deepStrictEqual(Object.keys(launchLedger.readLedger(file).drills), ["5001"]);
+    assert.strictEqual(runtime.launchStats.launchConverted, 1);
+  }
+
+  for (const flagID of [155, 185]) {
+    const file = tempLedgerFile();
+    const vendor = launchVendor([cargoItem(5001, { flagID })]);
+    const refusal = { success: false, errorMsg: "PLANET_ALREADY_HAS_ORBITAL" };
+    const { launchFn } = launchRuntime(vendor, file, () => refusal);
+    assert.strictEqual(launchFn(SESSION, [5001], {}), refusal);
+    assert.deepStrictEqual([vendor.map.get(5001).typeID, vendor.map.get(5001).flagID], [DRILL_ITEM, flagID]);
+    assert.deepStrictEqual(launchLedger.readLedger(file).pending, {});
+  }
+
+  {
+    const file = tempLedgerFile();
+    const vendor = launchVendor([cargoItem(5001, { flagID: 185 })]);
+    const planetKey = String(HISEC_PLANET.itemID);
+    const { runtime, launchFn } = launchRuntime(vendor, file, () => {
+      vendor.orbital.replacementsByPlanet[planetKey] = { sourceItem: { itemID: 5001, typeID: 81080 }, completed: false };
+      return { success: false, errorMsg: "ITEM_CUSTODY_PENDING" };
+    });
+    launchFn(SESSION, [5001], {});
+    assert.strictEqual(vendor.map.get(5001).typeID, 81080);
+    delete vendor.orbital.replacementsByPlanet[planetKey];
+    assert.deepStrictEqual(runtime.sweepNow(), { ok: true, reverted: 1, recorded: 0, pruned: 0 });
+    assert.deepStrictEqual([vendor.map.get(5001).typeID, vendor.map.get(5001).flagID], [DRILL_ITEM, 185]);
+  }
+
+  for (const setup of [{ flagID: 4, flags: new Set([5, 155, 185]) }, { flagID: 5, flags: null }]) {
+    const file = tempLedgerFile();
+    const vendor = launchVendor([cargoItem(5001, { flagID: setup.flagID })]);
+    vendor.sourceFlags = setup.flags;
+    let calls = 0;
+    const { launchFn } = launchRuntime(vendor, file, () => {
+      calls += 1;
+      return { success: false, errorMsg: "ITEM_NOT_IN_SHIP_CARGO" };
+    });
+    launchFn(SESSION, [5001], {});
+    assert.strictEqual(calls, 1);
+    assert.strictEqual(vendor.calls.updateItemType, 0);
+    assert.strictEqual(fs.existsSync(file), false);
+  }
 });
 
 const variants = require(path.join(modDir, "lib", "variants.js"));
@@ -1256,6 +1329,8 @@ test("R2 request memo: a target loaded after many non-targets is applied, a pend
     fixture.cleanup();
   }
 });
+
+require("./i18n.test.js")({ test });
 
 let passed = 0;
 let failed = 0;

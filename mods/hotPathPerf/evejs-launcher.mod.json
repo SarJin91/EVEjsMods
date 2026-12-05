@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "hotPathPerf",
   "displayName": "Hot Path Performance",
-  "version": "0.24.3",
+  "version": "0.31.2",
   "description": "Diagnostics for long server stalls: measures the wall time of selected EveJS calls (dungeon site scheduler boundary, Agency/scanner site lists, empty-scene sweep, scene creation, location lookups) and logs the slow ones plus periodic stats. No gameplay change. Optional (off by default): active site index, keeping docked systems' scenes loaded, career Abyssal read without parsing the whole site table, read-only dungeon templates for site lists, batched saving of ore left in dungeon rocks, per-system structure reads without copying every structure (optionally without repeating a fresh structure timer refresh), batched mining drone saves, structure timers advanced once per 5-10 s, fast Industry blueprint list, fast NPC wreck list, server config remembered between logins.",
   "kind": "loader",
   "supportedBackends": [
@@ -15,7 +15,7 @@
   "restart": "game_server",
   "compatibility": {
     "evejsVersions": [
-      "261126.2"
+      "261130.2"
     ]
   },
   "settings": {
@@ -31,8 +31,28 @@
     "fields": [
       {
         "id": "enabled",
-        "label": "Enabled",
-        "description": "Measure selected server calls. Off = the mod wraps nothing. Default: on.",
+        "label": {
+          "en": "Enabled",
+          "pl": "Włączony",
+          "de": "Aktiviert",
+          "fr": "Activé",
+          "ru": "Включено",
+          "zh_CN": "启用",
+          "ja": "有効",
+          "ko": "사용",
+          "nl": "Ingeschakeld"
+        },
+        "description": {
+          "en": "Measure selected server calls. Off = the mod wraps nothing. Default: on.",
+          "pl": "Mierzy wybrane wywołania serwera. Wyłączony = mod niczego nie opakowuje. Domyślnie: włączony.",
+          "de": "Misst ausgewählte Serveraufrufe. Aus = der Mod umschließt nichts. Standard: an.",
+          "fr": "Mesure certains appels du serveur. Désactivé = le mod n'enveloppe rien. Par défaut : activé.",
+          "ru": "Измерять выбранные вызовы сервера. Выкл. = мод ничего не оборачивает. По умолчанию: вкл.",
+          "zh_CN": "测量选定的服务器调用。关 = 模组不包装任何调用。默认：开。",
+          "ja": "選択したサーバー呼び出しを計測します。オフ = mod は何もラップしません。既定値: オン。",
+          "ko": "선택한 서버 호출을 측정합니다. 꺼짐 = 모드가 아무것도 래핑하지 않습니다. 기본값: 켜짐.",
+          "nl": "Meet geselecteerde serveraanroepen. Uit = de mod omhult niets. Standaard: aan."
+        },
         "type": "boolean",
         "default": true,
         "restart": "game_server",
@@ -43,8 +63,28 @@
       },
       {
         "id": "slowCallMs",
-        "label": "Slow call threshold (ms)",
-        "description": "A call taking at least this long is written to the log as a '[hotPathPerf] slow' line. Default: 250.",
+        "label": {
+          "en": "Slow call threshold (ms)",
+          "pl": "Próg wolnego wywołania (ms)",
+          "de": "Schwelle für langsame Aufrufe (ms)",
+          "fr": "Seuil d'appel lent (ms)",
+          "ru": "Порог медленного вызова (ms)",
+          "zh_CN": "慢调用阈值 (ms)",
+          "ja": "低速呼び出しのしきい値 (ms)",
+          "ko": "느린 호출 임계값 (ms)",
+          "nl": "Drempel voor trage aanroep (ms)"
+        },
+        "description": {
+          "en": "A call taking at least this long is written to the log as a '[hotPathPerf] slow' line. Default: 250.",
+          "pl": "Wywołanie, które trwa co najmniej tyle, trafia do logu jako linia '[hotPathPerf] slow'. Domyślnie: 250.",
+          "de": "Ein Aufruf, der mindestens so lange dauert, wird als Zeile '[hotPathPerf] slow' ins Log geschrieben. Standard: 250.",
+          "fr": "Un appel qui dure au moins ce temps est écrit dans le journal sous forme de ligne '[hotPathPerf] slow'. Par défaut : 250.",
+          "ru": "Вызов, который длится не меньше этого времени, записывается в лог строкой '[hotPathPerf] slow'. По умолчанию: 250.",
+          "zh_CN": "耗时不少于该值的调用会以 '[hotPathPerf] slow' 行写入日志。默认：250。",
+          "ja": "この時間以上かかった呼び出しは '[hotPathPerf] slow' 行としてログに書き込まれます。既定値: 250。",
+          "ko": "이 시간 이상 걸린 호출은 '[hotPathPerf] slow' 줄로 로그에 기록됩니다. 기본값: 250.",
+          "nl": "Een aanroep die minstens zo lang duurt, wordt als regel '[hotPathPerf] slow' naar het logboek geschreven. Standaard: 250."
+        },
         "type": "integer",
         "default": 250,
         "minimum": 0,
@@ -58,8 +98,28 @@
       },
       {
         "id": "statsLogMinutes",
-        "label": "Stats interval (minutes)",
-        "description": "How often to write call counts and times to the log. 0 = never. Default: 10.",
+        "label": {
+          "en": "Stats interval (minutes)",
+          "pl": "Interwał statystyk (minuty)",
+          "de": "Statistikintervall (Minuten)",
+          "fr": "Intervalle des statistiques (minutes)",
+          "ru": "Интервал статистики (min)",
+          "zh_CN": "统计间隔 (min)",
+          "ja": "統計の間隔 (分)",
+          "ko": "통계 간격 (분)",
+          "nl": "Statistiekinterval (minuten)"
+        },
+        "description": {
+          "en": "How often to write call counts and times to the log. 0 = never. Default: 10.",
+          "pl": "Jak często zapisywać do logu liczby i czasy wywołań. 0 = nigdy. Domyślnie: 10.",
+          "de": "Wie oft Aufrufzahlen und -zeiten ins Log geschrieben werden. 0 = nie. Standard: 10.",
+          "fr": "Fréquence d'écriture du nombre et de la durée des appels dans le journal. 0 = jamais. Par défaut : 10.",
+          "ru": "Как часто записывать в лог количество и время вызовов. 0 = никогда. По умолчанию: 10.",
+          "zh_CN": "向日志写入调用次数和耗时的频率。0 = 从不。默认：10。",
+          "ja": "呼び出し回数と時間をログに書き込む間隔。0 = 書き込まない。既定値: 10。",
+          "ko": "호출 횟수와 시간을 로그에 기록하는 주기입니다. 0 = 기록 안 함. 기본값: 10.",
+          "nl": "Hoe vaak het aantal aanroepen en de tijden naar het logboek worden geschreven. 0 = nooit. Standaard: 10."
+        },
         "type": "integer",
         "default": 10,
         "minimum": 0,
@@ -73,8 +133,28 @@
       },
       {
         "id": "dungeonIndex",
-        "label": "Active site index",
-        "description": "Serve the Agency/scanner site lists and the site scheduler boundary from an in-memory index instead of cloning every active site. Same data as the server. Default: off.",
+        "label": {
+          "en": "Active site index",
+          "pl": "Indeks aktywnych site'ów",
+          "de": "Index aktiver Sites",
+          "fr": "Index des sites actifs",
+          "ru": "Индекс активных площадок",
+          "zh_CN": "活动地点索引",
+          "ja": "アクティブサイトのインデックス",
+          "ko": "활성 사이트 인덱스",
+          "nl": "Index van actieve sites"
+        },
+        "description": {
+          "en": "Serve the Agency/scanner site lists and the site scheduler boundary from an in-memory index instead of cloning every active site. Same data as the server. Default: off.",
+          "pl": "Listy site'ów w Agency i skanerze oraz granica schedulera site'ów korzystają z indeksu w pamięci zamiast klonować każdy aktywny site. Te same dane co serwer. Domyślnie: wyłączony.",
+          "de": "Liefert die Site-Listen für Agency und Scanner sowie die Grenze des Site-Schedulers aus einem Index im Speicher, statt jede aktive Site zu klonen. Gleiche Daten wie der Server. Standard: aus.",
+          "fr": "Fournit les listes de sites de l'Agency et du scanner ainsi que la limite du planificateur de sites à partir d'un index en mémoire, au lieu de cloner chaque site actif. Mêmes données que le serveur. Par défaut : désactivé.",
+          "ru": "Отдавать списки площадок для Agency/сканера и границу планировщика площадок из индекса в памяти, а не клонировать каждую активную площадку. Те же данные, что и у сервера. По умолчанию: выкл.",
+          "zh_CN": "从内存索引提供 Agency/扫描器地点列表和地点调度器边界，而不是克隆每个活动地点。数据与服务器相同。默认：关。",
+          "ja": "Agency/スキャナーのサイト一覧とサイトスケジューラーの境界を、すべてのアクティブサイトを複製する代わりにメモリ内インデックスから提供します。データはサーバーと同じです。既定値: オフ。",
+          "ko": "Agency/스캐너 사이트 목록과 사이트 스케줄러 경계를 모든 활성 사이트를 복제하는 대신 메모리 내 인덱스에서 제공합니다. 데이터는 서버와 같습니다. 기본값: 꺼짐.",
+          "nl": "Levert de sitelijsten van Agency en scanner en de grens van de siteplanner vanuit een index in het geheugen, in plaats van elke actieve site te klonen. Dezelfde gegevens als de server. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -85,8 +165,28 @@
       },
       {
         "id": "sceneRetention",
-        "label": "Keep docked systems loaded",
-        "description": "Keep the space scene of systems where players are docked in memory (max 16, up to 120 min of docking), so undocking does not rebuild the whole scene. Costs memory and tick time per kept scene. Default: off.",
+        "label": {
+          "en": "Keep docked systems loaded",
+          "pl": "Trzymaj w pamięci systemy z zadokowanymi graczami",
+          "de": "Systeme mit angedockten Spielern geladen halten",
+          "fr": "Garder chargés les systèmes avec joueurs à quai",
+          "ru": "Держать системы с пристыкованными игроками загруженными",
+          "zh_CN": "保持停靠星系的加载状态",
+          "ja": "ドック中のシステムを読み込んだままにする",
+          "ko": "도킹 중인 시스템을 로드된 상태로 유지",
+          "nl": "Systemen met gedockte spelers geladen houden"
+        },
+        "description": {
+          "en": "Keep the space scene of systems where players are docked in memory (max 16, up to 120 min of docking), so undocking does not rebuild the whole scene. Costs memory and tick time per kept scene. Default: off.",
+          "pl": "Trzyma w pamięci scenę kosmosu systemów, w których gracze są zadokowani (maks. 16, do 120 min dokowania), więc undock nie buduje całej sceny od nowa. Kosztuje pamięć i czas ticka za każdą trzymaną scenę. Domyślnie: wyłączony.",
+          "de": "Hält die Weltraumszene von Systemen, in denen Spieler angedockt sind, im Speicher (max. 16, bis zu 120 min Andockzeit), damit das Abdocken nicht die ganze Szene neu aufbaut. Kostet Speicher und Tick-Zeit pro gehaltener Szene. Standard: aus.",
+          "fr": "Garde en mémoire la scène spatiale des systèmes où des joueurs sont à quai (max 16, jusqu'à 120 min à quai), afin que le départ du quai ne reconstruise pas toute la scène. Coûte de la mémoire et du temps de tick par scène gardée. Par défaut : désactivé.",
+          "ru": "Держать в памяти космическую сцену систем, где игроки пристыкованы (не более 16, до 120 min стыковки), чтобы при выходе из дока не перестраивать всю сцену. Стоит памяти и времени тика на каждую сохранённую сцену. По умолчанию: выкл.",
+          "zh_CN": "在内存中保留有玩家停靠的星系的太空场景（最多 16 个，停靠最长 120 min），这样出站时无需重建整个场景。每个保留的场景都会占用内存和 tick 时间。默认：关。",
+          "ja": "プレイヤーがドックしているシステムの宇宙シーンをメモリに保持します (最大 16、ドック時間は最大 120 min)。これにより、アンドック時にシーン全体を再構築しません。保持するシーンごとにメモリと tick 時間を消費します。既定値: オフ。",
+          "ko": "플레이어가 도킹 중인 시스템의 우주 씬을 메모리에 유지합니다 (최대 16개, 도킹 시간 최대 120 min). 따라서 언도킹할 때 씬 전체를 다시 만들지 않습니다. 유지하는 씬마다 메모리와 tick 시간을 사용합니다. 기본값: 꺼짐.",
+          "nl": "Houdt de ruimtescène van systemen waar spelers gedockt zijn in het geheugen (max 16, tot 120 min gedockt), zodat undocken niet de hele scène opnieuw opbouwt. Kost geheugen en ticktijd per bewaarde scène. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -97,8 +197,28 @@
       },
       {
         "id": "prewarmLocations",
-        "label": "Pre-warm location lookups",
-        "description": "Build the static location map once at server start (before players can connect), so the first location lookup in game does not stall the server for 1-3 s. Adds the same time to server start. Default: on.",
+        "label": {
+          "en": "Pre-warm location lookups",
+          "pl": "Wstępne przygotowanie wyszukiwania lokalizacji",
+          "de": "Ortsabfragen vorwärmen",
+          "fr": "Préchauffer les recherches d'emplacements",
+          "ru": "Предзагрузка поиска локаций",
+          "zh_CN": "预热位置查询",
+          "ja": "ロケーション検索の事前ウォームアップ",
+          "ko": "위치 조회 미리 준비",
+          "nl": "Locatieopzoekingen voorverwarmen"
+        },
+        "description": {
+          "en": "Build the static location map once at server start (before players can connect), so the first location lookup in game does not stall the server for 1-3 s. Adds the same time to server start. Default: on.",
+          "pl": "Buduje statyczną mapę lokalizacji raz przy starcie serwera (zanim gracze mogą się połączyć), więc pierwsze wyszukanie lokalizacji w grze nie blokuje serwera na 1-3 s. Wydłuża start serwera o ten sam czas. Domyślnie: włączony.",
+          "de": "Baut die statische Ortskarte einmal beim Serverstart auf (bevor sich Spieler verbinden können), damit die erste Ortsabfrage im Spiel den Server nicht für 1-3 s blockiert. Verlängert den Serverstart um dieselbe Zeit. Standard: an.",
+          "fr": "Construit la carte statique des emplacements une seule fois au démarrage du serveur (avant que les joueurs puissent se connecter), afin que la première recherche d'emplacement en jeu ne bloque pas le serveur pendant 1-3 s. Ajoute le même temps au démarrage du serveur. Par défaut : activé.",
+          "ru": "Построить статическую карту локаций один раз при запуске сервера (до того, как игроки смогут подключиться), чтобы первый поиск локации в игре не останавливал сервер на 1-3 s. Добавляет столько же времени к запуску сервера. По умолчанию: вкл.",
+          "zh_CN": "在服务器启动时（玩家可以连接之前）一次性构建静态位置映射，这样游戏中的首次位置查询不会让服务器卡顿 1-3 s。服务器启动时间会增加相同时长。默认：开。",
+          "ja": "静的ロケーションマップをサーバー起動時に一度だけ構築します (プレイヤーが接続できる前)。これにより、ゲーム内の最初のロケーション検索でサーバーが 1-3 s 停止しません。同じ時間がサーバー起動に加算されます。既定値: オン。",
+          "ko": "정적 위치 맵을 서버 시작 시 한 번 만듭니다 (플레이어가 접속하기 전). 따라서 게임 내 첫 위치 조회에서 서버가 1-3 s 멈추지 않습니다. 같은 시간이 서버 시작에 추가됩니다. 기본값: 켜짐.",
+          "nl": "Bouwt de statische locatiekaart één keer bij de serverstart (voordat spelers kunnen verbinden), zodat de eerste locatieopzoeking in het spel de server niet 1-3 s laat haperen. Voegt dezelfde tijd toe aan de serverstart. Standaard: aan."
+        },
         "type": "boolean",
         "default": true,
         "restart": "game_server",
@@ -108,9 +228,61 @@
         ]
       },
       {
+        "id": "prewarmAnomalyLists",
+        "label": {
+          "en": "Pre-warm anomaly lists",
+          "pl": "Wstępne przygotowanie list anomalii",
+          "de": "Anomalielisten vorwärmen",
+          "fr": "Préchauffer les listes d'anomalies",
+          "ru": "Предзагрузка списков аномалий",
+          "zh_CN": "预热异常空间列表",
+          "ja": "アノマリー一覧の事前ウォームアップ",
+          "ko": "어노말리 목록 미리 준비",
+          "nl": "Anomalielijsten voorverwarmen"
+        },
+        "description": {
+          "en": "Build the combat anomaly lists once at server start (before players can connect), so the first Agency or scanner open in game does not stall the server for about 1 s. Adds the same time to server start. Default: on.",
+          "pl": "Buduje listy anomalii bojowych raz przy starcie serwera (zanim gracze mogą się połączyć), więc pierwsze otwarcie Agency lub skanera w grze nie blokuje serwera na ok. 1 s. Wydłuża start serwera o ten sam czas. Domyślnie: włączony.",
+          "de": "Baut die Listen der Kampfanomalien einmal beim Serverstart auf (bevor sich Spieler verbinden können), damit das erste Öffnen von Agency oder Scanner im Spiel den Server nicht für ca. 1 s blockiert. Verlängert den Serverstart um dieselbe Zeit. Standard: an.",
+          "fr": "Construit les listes d'anomalies de combat une seule fois au démarrage du serveur (avant que les joueurs puissent se connecter), afin que la première ouverture de l'Agency ou du scanner en jeu ne bloque pas le serveur pendant environ 1 s. Ajoute le même temps au démarrage du serveur. Par défaut : activé.",
+          "ru": "Построить списки боевых аномалий один раз при запуске сервера (до того, как игроки смогут подключиться), чтобы первое открытие Agency или сканера в игре не останавливало сервер примерно на 1 s. Добавляет столько же времени к запуску сервера. По умолчанию: вкл.",
+          "zh_CN": "在服务器启动时（玩家可以连接之前）一次性构建战斗异常空间列表，这样游戏中首次打开 Agency 或扫描器时不会让服务器卡顿约 1 s。服务器启动时间会增加相同时长。默认：开。",
+          "ja": "戦闘アノマリーの一覧をサーバー起動時に一度だけ構築します (プレイヤーが接続できる前)。これにより、ゲーム内で最初に Agency またはスキャナーを開いたときにサーバーが約 1 s 停止しません。同じ時間がサーバー起動に加算されます。既定値: オン。",
+          "ko": "전투 어노말리 목록을 서버 시작 시 한 번 만듭니다 (플레이어가 접속하기 전). 따라서 게임에서 처음 Agency 또는 스캐너를 열 때 서버가 약 1 s 멈추지 않습니다. 같은 시간이 서버 시작에 추가됩니다. 기본값: 켜짐.",
+          "nl": "Bouwt de lijsten met gevechtsanomalieën één keer bij de serverstart (voordat spelers kunnen verbinden), zodat het eerste openen van Agency of scanner in het spel de server niet ongeveer 1 s laat haperen. Voegt dezelfde tijd toe aan de serverstart. Standaard: aan."
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "prewarmAnomalyLists"
+        ]
+      },
+      {
         "id": "careerAbyssalRead",
-        "label": "Career Abyssal read",
-        "description": "Career goal updates read only the Abyssal pocket rows of the site table instead of parsing the whole table on every update. Same data as the server. Default: off.",
+        "label": {
+          "en": "Career Abyssal read",
+          "pl": "Odczyt Abyssal dla kariery",
+          "de": "Abyssal-Lesen für Karriere",
+          "fr": "Lecture abyssale de carrière",
+          "ru": "Чтение Бездны для карьеры",
+          "zh_CN": "生涯深渊读取",
+          "ja": "キャリアの Abyssal 読み取り",
+          "ko": "커리어 Abyssal 읽기",
+          "nl": "Abyssal-lezing voor carrière"
+        },
+        "description": {
+          "en": "Career goal updates read only the Abyssal pocket rows of the site table instead of parsing the whole table on every update. Same data as the server. Default: off.",
+          "pl": "Aktualizacje celów kariery czytają tylko wiersze kieszeni Abyssal z tabeli site'ów zamiast parsować całą tabelę przy każdej aktualizacji. Te same dane co serwer. Domyślnie: wyłączony.",
+          "de": "Aktualisierungen der Karriereziele lesen nur die Zeilen der Abyssal-Taschen aus der Site-Tabelle, statt bei jeder Aktualisierung die ganze Tabelle zu parsen. Gleiche Daten wie der Server. Standard: aus.",
+          "fr": "Les mises à jour des objectifs de carrière lisent seulement les lignes des poches abyssales de la table des sites, au lieu d'analyser toute la table à chaque mise à jour. Mêmes données que le serveur. Par défaut : désactivé.",
+          "ru": "Обновления карьерных целей читают только строки карманов Бездны (Abyssal) из таблицы площадок, а не разбирают всю таблицу при каждом обновлении. Те же данные, что и у сервера. По умолчанию: выкл.",
+          "zh_CN": "生涯目标更新只读取地点表中的深渊（Abyssal）口袋行，而不是每次更新都解析整张表。数据与服务器相同。默认：关。",
+          "ja": "キャリア目標の更新時に、更新のたびにテーブル全体を解析する代わりに、サイトテーブルの Abyssal ポケット行だけを読み取ります。データはサーバーと同じです。既定値: オフ。",
+          "ko": "커리어 목표 업데이트 시 매번 테이블 전체를 파싱하는 대신 사이트 테이블의 Abyssal 포켓 행만 읽습니다. 데이터는 서버와 같습니다. 기본값: 꺼짐.",
+          "nl": "Updates van carrièredoelen lezen alleen de rijen van Abyssal-pockets uit de sitetabel, in plaats van bij elke update de hele tabel te parsen. Dezelfde gegevens als de server. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -121,8 +293,28 @@
       },
       {
         "id": "careerCombatItemsRead",
-        "label": "Career combat outcomes read",
-        "description": "Career combat updates (e.g. every drone or mining cycle) read only the combat outcome ledger row of the item table instead of parsing the whole item table. Same data as the server. Default: off.",
+        "label": {
+          "en": "Career combat outcomes read",
+          "pl": "Odczyt wyników walki dla kariery",
+          "de": "Kampfergebnis-Lesen für Karriere",
+          "fr": "Lecture des résultats de combat de carrière",
+          "ru": "Чтение боевых итогов для карьеры",
+          "zh_CN": "生涯战斗结果读取",
+          "ja": "キャリアの戦闘結果読み取り",
+          "ko": "커리어 전투 결과 읽기",
+          "nl": "Lezing van gevechtsresultaten voor carrière"
+        },
+        "description": {
+          "en": "Career combat updates (e.g. every drone or mining cycle) read only the combat outcome ledger row of the item table instead of parsing the whole item table. Same data as the server. Default: off.",
+          "pl": "Aktualizacje kariery związane z walką (np. każdy cykl drona lub kopania) czytają tylko wiersz rejestru wyników walki z tabeli przedmiotów zamiast parsować całą tabelę przedmiotów. Te same dane co serwer. Domyślnie: wyłączony.",
+          "de": "Kampfbezogene Karriereaktualisierungen (z. B. jeder Drohnen- oder Bergbauzyklus) lesen nur die Zeile des Kampfergebnis-Registers aus der Item-Tabelle, statt die ganze Item-Tabelle zu parsen. Gleiche Daten wie der Server. Standard: aus.",
+          "fr": "Les mises à jour de combat de carrière (par ex. chaque cycle de drone ou d'extraction minière) lisent seulement la ligne du registre des résultats de combat de la table des objets, au lieu d'analyser toute la table des objets. Mêmes données que le serveur. Par défaut : désactivé.",
+          "ru": "Боевые обновления карьеры (например, каждый цикл дрона или добычи) читают только строку журнала боевых итогов из таблицы предметов, а не разбирают всю таблицу предметов. Те же данные, что и у сервера. По умолчанию: выкл.",
+          "zh_CN": "生涯战斗更新（例如每个无人机或采矿周期）只读取物品表中的战斗结果账本行，而不是解析整张物品表。数据与服务器相同。默认：关。",
+          "ja": "キャリアの戦闘更新 (例: ドローンや採掘のサイクルごと) で、アイテムテーブル全体を解析する代わりに、アイテムテーブルの戦闘結果台帳の行だけを読み取ります。データはサーバーと同じです。既定値: オフ。",
+          "ko": "커리어 전투 업데이트 (예: 드론 또는 채굴 사이클마다) 시 아이템 테이블 전체를 파싱하는 대신 아이템 테이블의 전투 결과 원장 행만 읽습니다. 데이터는 서버와 같습니다. 기본값: 꺼짐.",
+          "nl": "Gevechtsupdates voor carrière (bijv. elke drone- of miningcyclus) lezen alleen de rij van het gevechtsresultatenregister uit de itemtabel, in plaats van de hele itemtabel te parsen. Dezelfde gegevens als de server. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -133,8 +325,28 @@
       },
       {
         "id": "templateReadOnlyView",
-        "label": "Read-only site templates",
-        "description": "Agency/scanner site lists use the server's shared read-only copy of each site template instead of a fresh copy per site. Same data as the server. Default: off.",
+        "label": {
+          "en": "Read-only site templates",
+          "pl": "Szablony site'ów tylko do odczytu",
+          "de": "Schreibgeschützte Site-Vorlagen",
+          "fr": "Modèles de sites en lecture seule",
+          "ru": "Шаблоны площадок только для чтения",
+          "zh_CN": "只读地点模板",
+          "ja": "読み取り専用サイトテンプレート",
+          "ko": "읽기 전용 사이트 템플릿",
+          "nl": "Alleen-lezen sitesjablonen"
+        },
+        "description": {
+          "en": "Agency/scanner site lists use the server's shared read-only copy of each site template instead of a fresh copy per site. Same data as the server. Default: off.",
+          "pl": "Listy site'ów w Agency i skanerze używają wspólnej kopii tylko do odczytu każdego szablonu site'u z serwera zamiast nowej kopii dla każdego site'u. Te same dane co serwer. Domyślnie: wyłączony.",
+          "de": "Die Site-Listen für Agency und Scanner verwenden die gemeinsame schreibgeschützte Kopie jeder Site-Vorlage des Servers statt einer neuen Kopie pro Site. Gleiche Daten wie der Server. Standard: aus.",
+          "fr": "Les listes de sites de l'Agency et du scanner utilisent la copie partagée en lecture seule du serveur pour chaque modèle de site, au lieu d'une nouvelle copie par site. Mêmes données que le serveur. Par défaut : désactivé.",
+          "ru": "Списки площадок для Agency/сканера используют общую копию шаблона каждой площадки на сервере (только для чтения), а не новую копию для каждой площадки. Те же данные, что и у сервера. По умолчанию: выкл.",
+          "zh_CN": "Agency/扫描器地点列表使用服务器共享的每个地点模板的只读副本，而不是为每个地点创建新副本。数据与服务器相同。默认：关。",
+          "ja": "Agency/スキャナーのサイト一覧で、サイトごとに新しいコピーを作る代わりに、サーバーが共有する各サイトテンプレートの読み取り専用コピーを使います。データはサーバーと同じです。既定値: オフ。",
+          "ko": "Agency/스캐너 사이트 목록이 사이트마다 새 복사본을 만드는 대신 서버가 공유하는 각 사이트 템플릿의 읽기 전용 복사본을 사용합니다. 데이터는 서버와 같습니다. 기본값: 꺼짐.",
+          "nl": "Sitelijsten van Agency en scanner gebruiken de gedeelde alleen-lezen kopie van de server van elk sitesjabloon, in plaats van een nieuwe kopie per site. Dezelfde gegevens als de server. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -145,8 +357,28 @@
       },
       {
         "id": "templateReadOnlyRotate",
-        "label": "Read-only templates in site rotation",
-        "description": "When expired dungeon sites are replaced by new ones, the new site is built from the server's shared read-only copy of its template instead of a fresh copy. Same data as the server. Works only together with 'Read-only site templates'. Default: off.",
+        "label": {
+          "en": "Read-only templates in site rotation",
+          "pl": "Szablony tylko do odczytu w rotacji site'ów",
+          "de": "Schreibgeschützte Vorlagen bei der Site-Rotation",
+          "fr": "Modèles en lecture seule dans la rotation des sites",
+          "ru": "Шаблоны только для чтения при ротации площадок",
+          "zh_CN": "地点轮换中使用只读模板",
+          "ja": "サイトローテーションでの読み取り専用テンプレート",
+          "ko": "사이트 교체 시 읽기 전용 템플릿",
+          "nl": "Alleen-lezen sjablonen bij siterotatie"
+        },
+        "description": {
+          "en": "When expired dungeon sites are replaced by new ones, the new site is built from the server's shared read-only copy of its template instead of a fresh copy. Same data as the server. Works only together with 'Read-only site templates'. Default: off.",
+          "pl": "Gdy wygasłe site'y dungeon są zastępowane nowymi, nowy site jest budowany ze wspólnej kopii tylko do odczytu jego szablonu z serwera zamiast z nowej kopii. Te same dane co serwer. Działa tylko razem z opcją 'Szablony site'ów tylko do odczytu'. Domyślnie: wyłączony.",
+          "de": "Wenn abgelaufene Dungeon-Sites durch neue ersetzt werden, wird die neue Site aus der gemeinsamen schreibgeschützten Kopie ihrer Vorlage des Servers gebaut statt aus einer neuen Kopie. Gleiche Daten wie der Server. Funktioniert nur zusammen mit 'Schreibgeschützte Site-Vorlagen'. Standard: aus.",
+          "fr": "Quand des sites de donjon expirés sont remplacés par de nouveaux, le nouveau site est construit à partir de la copie partagée en lecture seule du serveur de son modèle, au lieu d'une nouvelle copie. Mêmes données que le serveur. Fonctionne seulement avec 'Modèles de sites en lecture seule'. Par défaut : désactivé.",
+          "ru": "Когда истёкшие площадки dungeon заменяются новыми, новая площадка строится из общей копии её шаблона на сервере (только для чтения), а не из новой копии. Те же данные, что и у сервера. Работает только вместе с 'Шаблоны площадок только для чтения'. По умолчанию: выкл.",
+          "zh_CN": "当过期的 dungeon 地点被新地点替换时，新地点由服务器共享的模板只读副本构建，而不是新副本。数据与服务器相同。仅与 '只读地点模板' 一起使用时生效。默认：关。",
+          "ja": "期限切れのダンジョンサイトが新しいサイトに置き換えられるとき、新しいコピーの代わりに、サーバーが共有するテンプレートの読み取り専用コピーから新しいサイトを構築します。データはサーバーと同じです。'読み取り専用サイトテンプレート' と一緒の場合のみ動作します。既定値: オフ。",
+          "ko": "만료된 던전 사이트가 새 사이트로 교체될 때, 새 복사본 대신 서버가 공유하는 템플릿의 읽기 전용 복사본으로 새 사이트를 만듭니다. 데이터는 서버와 같습니다. '읽기 전용 사이트 템플릿'과 함께 사용할 때만 동작합니다. 기본값: 꺼짐.",
+          "nl": "Wanneer verlopen dungeonsites door nieuwe worden vervangen, wordt de nieuwe site gebouwd uit de gedeelde alleen-lezen kopie van de server van het sjabloon, in plaats van een nieuwe kopie. Dezelfde gegevens als de server. Werkt alleen samen met 'Alleen-lezen sitesjablonen'. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -157,8 +389,28 @@
       },
       {
         "id": "rockRemainderCoalesce",
-        "label": "Batch dungeon rock ore writes",
-        "description": "Ore left in dungeon site rocks is saved once per site every 10 s instead of after every mining cycle (a mined-out rock is saved at once). After a hard server kill a rock may come back with up to 10 s of mined ore. Default: off.",
+        "label": {
+          "en": "Batch dungeon rock ore writes",
+          "pl": "Zbiorczy zapis rudy w skałach dungeonów",
+          "de": "Erzstände in Dungeon-Asteroiden gesammelt speichern",
+          "fr": "Grouper les écritures de minerai des rochers de donjon",
+          "ru": "Пакетная запись руды в астероидах площадок",
+          "zh_CN": "批量写入 dungeon 矿石余量",
+          "ja": "ダンジョン岩石の鉱石書き込みをまとめる",
+          "ko": "던전 암석 광석 쓰기 묶기",
+          "nl": "Ertsschrijfacties van dungeonrotsen bundelen"
+        },
+        "description": {
+          "en": "Ore left in dungeon site rocks is saved once per site every 10 s instead of after every mining cycle (a mined-out rock is saved at once). After a hard server kill a rock may come back with up to 10 s of mined ore. Default: off.",
+          "pl": "Ruda pozostała w skałach site'ów dungeon jest zapisywana raz na site co 10 s zamiast po każdym cyklu kopania (wykopana do końca skała jest zapisywana od razu). Po twardym zabiciu serwera skała może wrócić z rudą wykopaną w ciągu maks. 10 s. Domyślnie: wyłączony.",
+          "de": "Das in Asteroiden von Dungeon-Sites verbleibende Erz wird einmal pro Site alle 10 s gespeichert statt nach jedem Bergbauzyklus (ein abgebauter Asteroid wird sofort gespeichert). Nach einem harten Abbruch des Servers kann ein Asteroid mit bis zu 10 s abgebautem Erz zurückkehren. Standard: aus.",
+          "fr": "Le minerai restant dans les rochers des sites de donjon est enregistré une fois par site toutes les 10 s, au lieu d'après chaque cycle d'extraction (un rocher épuisé est enregistré immédiatement). Après un arrêt brutal du serveur, un rocher peut revenir avec jusqu'à 10 s de minerai extrait. Par défaut : désactivé.",
+          "ru": "Остаток руды в астероидах площадок dungeon сохраняется один раз на площадку каждые 10 s, а не после каждого цикла добычи (полностью выработанный астероид сохраняется сразу). После аварийного завершения сервера астероид может вернуться с рудой, добытой за последние 10 s. По умолчанию: выкл.",
+          "zh_CN": "dungeon 地点小行星中剩余的矿石每 10 s 按地点保存一次，而不是每个采矿周期后都保存（采空的小行星会立即保存）。服务器被强制终止后，小行星可能恢复最多 10 s 内已开采的矿石。默认：关。",
+          "ja": "ダンジョンサイトの岩石に残った鉱石を、採掘サイクルごとではなく、サイトごとに 10 s に一度保存します (掘り尽くした岩石はすぐに保存されます)。サーバーを強制終了した後、岩石が最大 10 s 分の採掘済み鉱石を持った状態に戻ることがあります。既定値: オフ。",
+          "ko": "던전 사이트 암석에 남은 광석을 채굴 사이클마다 저장하는 대신 사이트마다 10 s에 한 번 저장합니다 (다 캔 암석은 즉시 저장). 서버를 강제 종료한 후 암석이 최대 10 s 분량의 채굴된 광석을 가진 상태로 돌아올 수 있습니다. 기본값: 꺼짐.",
+          "nl": "Het resterende erts in rotsen van dungeonsites wordt eens per 10 s per site opgeslagen, in plaats van na elke miningcyclus (een leeggemijnde rots wordt direct opgeslagen). Na een harde serverstop kan een rots terugkomen met tot 10 s aan gemijnd erts. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -169,8 +421,28 @@
       },
       {
         "id": "structuresSystemFilter",
-        "label": "Per-system structure reads",
-        "description": "Reading the structures of one solar system (every scene, every server tick) copies only that system's structures instead of every structure in the universe. Same data as the server. Default: off.",
+        "label": {
+          "en": "Per-system structure reads",
+          "pl": "Odczyt struktur per system",
+          "de": "Strukturen pro System lesen",
+          "fr": "Lecture des structures par système",
+          "ru": "Чтение структур по системе",
+          "zh_CN": "按星系读取建筑",
+          "ja": "システム単位のストラクチャー読み取り",
+          "ko": "시스템별 스트럭처 읽기",
+          "nl": "Structuren per systeem lezen"
+        },
+        "description": {
+          "en": "Reading the structures of one solar system (every scene, every server tick) copies only that system's structures instead of every structure in the universe. Same data as the server. Default: off.",
+          "pl": "Odczyt struktur jednego systemu słonecznego (każda scena, każdy tick serwera) kopiuje tylko struktury tego systemu zamiast wszystkich struktur we wszechświecie. Te same dane co serwer. Domyślnie: wyłączony.",
+          "de": "Das Lesen der Strukturen eines Sonnensystems (jede Szene, jeder Server-Tick) kopiert nur die Strukturen dieses Systems statt aller Strukturen im Universum. Gleiche Daten wie der Server. Standard: aus.",
+          "fr": "La lecture des structures d'un système solaire (chaque scène, chaque tick du serveur) copie seulement les structures de ce système, au lieu de toutes les structures de l'univers. Mêmes données que le serveur. Par défaut : désactivé.",
+          "ru": "Чтение структур одной звёздной системы (в каждой сцене, на каждом тике сервера) копирует только структуры этой системы, а не все структуры во вселенной. Те же данные, что и у сервера. По умолчанию: выкл.",
+          "zh_CN": "读取单个恒星系的建筑时（每个场景、每个服务器 tick）只复制该星系的建筑，而不是整个宇宙的所有建筑。数据与服务器相同。默认：关。",
+          "ja": "1 つのソーラーシステムのストラクチャーを読み取るとき (すべてのシーン、すべてのサーバー tick)、宇宙全体のすべてのストラクチャーではなく、そのシステムのストラクチャーだけをコピーします。データはサーバーと同じです。既定値: オフ。",
+          "ko": "한 항성계의 스트럭처를 읽을 때 (모든 씬, 모든 서버 tick) 우주 전체의 모든 스트럭처 대신 해당 시스템의 스트럭처만 복사합니다. 데이터는 서버와 같습니다. 기본값: 꺼짐.",
+          "nl": "Het lezen van de structuren van één zonnestelsel (elke scène, elke servertick) kopieert alleen de structuren van dat systeem, in plaats van alle structuren in het universum. Dezelfde gegevens als de server. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -181,8 +453,28 @@
       },
       {
         "id": "structuresRefreshCoalesce",
-        "label": "Skip repeated structure timer refreshes",
-        "description": "When a per-system structure read asks for fresh timers and structure timers were already advanced less than 5 s ago, use that state instead of advancing every structure in the universe again. Structure timers may react up to 5 s later on those reads. Works only together with 'Per-system structure reads'. Default: off.",
+        "label": {
+          "en": "Skip repeated structure timer refreshes",
+          "pl": "Pomijaj powtórne odświeżanie timerów struktur",
+          "de": "Wiederholte Aktualisierung der Struktur-Timer überspringen",
+          "fr": "Ignorer les actualisations répétées des minuteurs de structures",
+          "ru": "Пропуск повторного обновления таймеров структур",
+          "zh_CN": "跳过重复的建筑计时器刷新",
+          "ja": "ストラクチャータイマーの重複更新をスキップ",
+          "ko": "반복되는 스트럭처 타이머 갱신 건너뛰기",
+          "nl": "Herhaalde verversing van structuurtimers overslaan"
+        },
+        "description": {
+          "en": "When a per-system structure read asks for fresh timers and structure timers were already advanced less than 5 s ago, use that state instead of advancing every structure in the universe again. Structure timers may react up to 5 s later on those reads. Works only together with 'Per-system structure reads'. Default: off.",
+          "pl": "Gdy odczyt struktur per system prosi o świeże timery, a timery struktur zostały przesunięte mniej niż 5 s temu, używa tego stanu zamiast ponownie przesuwać timery wszystkich struktur we wszechświecie. Przy tych odczytach timery struktur mogą reagować do 5 s później. Działa tylko razem z opcją 'Odczyt struktur per system'. Domyślnie: wyłączony.",
+          "de": "Wenn ein Lesen der Strukturen pro System frische Timer anfordert und die Struktur-Timer vor weniger als 5 s weitergeschaltet wurden, wird dieser Zustand verwendet, statt die Timer aller Strukturen im Universum erneut weiterzuschalten. Struktur-Timer können bei diesen Lesevorgängen bis zu 5 s später reagieren. Funktioniert nur zusammen mit 'Strukturen pro System lesen'. Standard: aus.",
+          "fr": "Quand une lecture des structures par système demande des minuteurs à jour et que les minuteurs des structures ont déjà avancé il y a moins de 5 s, utilise cet état au lieu de faire avancer à nouveau toutes les structures de l'univers. Les minuteurs des structures peuvent réagir jusqu'à 5 s plus tard sur ces lectures. Fonctionne seulement avec 'Lecture des structures par système'. Par défaut : désactivé.",
+          "ru": "Когда чтение структур системы запрашивает свежие таймеры, а таймеры структур уже обновлялись менее 5 s назад, использовать это состояние, а не снова обновлять все структуры во вселенной. При таких чтениях таймеры структур могут срабатывать до 5 s позже. Работает только вместе с 'Чтение структур по системе'. По умолчанию: выкл.",
+          "zh_CN": "当按星系读取建筑请求最新计时器，而建筑计时器在不到 5 s 前刚推进过时，使用该状态，而不是再次推进整个宇宙的所有建筑。在这些读取中，建筑计时器的响应最多可能延迟 5 s。仅与 '按星系读取建筑' 一起使用时生效。默认：关。",
+          "ja": "システム単位のストラクチャー読み取りが最新のタイマーを要求し、ストラクチャータイマーが 5 s 以内にすでに進められている場合、宇宙全体のすべてのストラクチャーを再度進める代わりにその状態を使います。その読み取りでは、ストラクチャータイマーの反応が最大 5 s 遅れることがあります。'システム単位のストラクチャー読み取り' と一緒の場合のみ動作します。既定値: オフ。",
+          "ko": "시스템별 스트럭처 읽기가 최신 타이머를 요청하고 스트럭처 타이머가 5 s 이내에 이미 진행된 경우, 우주 전체의 모든 스트럭처를 다시 진행하는 대신 그 상태를 사용합니다. 이 읽기에서는 스트럭처 타이머 반응이 최대 5 s 늦어질 수 있습니다. '시스템별 스트럭처 읽기'와 함께 사용할 때만 동작합니다. 기본값: 꺼짐.",
+          "nl": "Wanneer een structuurlezing per systeem actuele timers vraagt en de structuurtimers minder dan 5 s geleden al zijn bijgewerkt, wordt die toestand gebruikt in plaats van alle structuren in het universum opnieuw bij te werken. Structuurtimers kunnen bij die lezingen tot 5 s later reageren. Werkt alleen samen met 'Structuren per systeem lezen'. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -193,8 +485,28 @@
       },
       {
         "id": "dronePersistCoalesce",
-        "label": "Batch mining drone saves",
-        "description": "A mining drone's position is saved every 5 s instead of every server tick (10 times a second). Any other change (target, recall, scoop, abandon, system unload, server stop) is saved at once. After a hard server kill a drone may stand up to 5 s back on its path. Default: off.",
+        "label": {
+          "en": "Batch mining drone saves",
+          "pl": "Zbiorczy zapis dronów górniczych",
+          "de": "Bergbaudrohnen gesammelt speichern",
+          "fr": "Grouper les enregistrements des drones d'extraction",
+          "ru": "Пакетное сохранение буровых дронов",
+          "zh_CN": "批量保存采矿无人机",
+          "ja": "採掘ドローンの保存をまとめる",
+          "ko": "채굴 드론 저장 묶기",
+          "nl": "Opslag van miningdrones bundelen"
+        },
+        "description": {
+          "en": "A mining drone's position is saved every 5 s instead of every server tick (10 times a second). Any other change (target, recall, scoop, abandon, system unload, server stop) is saved at once. After a hard server kill a drone may stand up to 5 s back on its path. Default: off.",
+          "pl": "Pozycja drona górniczego jest zapisywana co 5 s zamiast w każdym ticku serwera (10 razy na sekundę). Każda inna zmiana (cel, przywołanie, zebranie, porzucenie, wyładowanie systemu, zatrzymanie serwera) jest zapisywana od razu. Po twardym zabiciu serwera dron może stać do 5 s wstecz na swojej trasie. Domyślnie: wyłączony.",
+          "de": "Die Position einer Bergbaudrohne wird alle 5 s gespeichert statt bei jedem Server-Tick (10-mal pro Sekunde). Jede andere Änderung (Ziel, Zurückrufen, Einsammeln, Aufgeben, Entladen des Systems, Serverstopp) wird sofort gespeichert. Nach einem harten Abbruch des Servers kann eine Drohne bis zu 5 s zurück auf ihrem Weg stehen. Standard: aus.",
+          "fr": "La position d'un drone d'extraction est enregistrée toutes les 5 s, au lieu de chaque tick du serveur (10 fois par seconde). Tout autre changement (cible, rappel, récupération, abandon, déchargement du système, arrêt du serveur) est enregistré immédiatement. Après un arrêt brutal du serveur, un drone peut se trouver jusqu'à 5 s en arrière sur son trajet. Par défaut : désactivé.",
+          "ru": "Позиция бурового дрона сохраняется каждые 5 s, а не на каждом тике сервера (10 раз в секунду). Любое другое изменение (цель, отзыв, подбор, оставление, выгрузка системы, остановка сервера) сохраняется сразу. После аварийного завершения сервера дрон может оказаться до 5 s назад на своём пути. По умолчанию: выкл.",
+          "zh_CN": "采矿无人机的位置每 5 s 保存一次，而不是每个服务器 tick（每秒 10 次）。其他任何变化（目标、召回、回收、放弃、星系卸载、服务器停止）都会立即保存。服务器被强制终止后，无人机可能回退到其路径上最多 5 s 之前的位置。默认：关。",
+          "ja": "採掘ドローンの位置を、サーバー tick ごと (1 秒に 10 回) ではなく 5 s ごとに保存します。その他の変更 (ターゲット、帰還、回収、放棄、システムのアンロード、サーバー停止) はすぐに保存されます。サーバーを強制終了した後、ドローンが経路上で最大 5 s 分戻った位置にいることがあります。既定値: オフ。",
+          "ko": "채굴 드론의 위치를 서버 tick마다 (1초에 10번) 저장하는 대신 5 s마다 저장합니다. 그 밖의 변경 (타겟, 회수, 스쿱, 버림, 시스템 언로드, 서버 중지)은 즉시 저장됩니다. 서버를 강제 종료한 후 드론이 경로에서 최대 5 s 뒤의 위치에 있을 수 있습니다. 기본값: 꺼짐.",
+          "nl": "De positie van een miningdrone wordt elke 5 s opgeslagen, in plaats van elke servertick (10 keer per seconde). Elke andere wijziging (doel, terugroepen, oppakken, achterlaten, systeem ontladen, serverstop) wordt direct opgeslagen. Na een harde serverstop kan een drone tot 5 s terug op zijn pad staan. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -205,8 +517,28 @@
       },
       {
         "id": "tickStructuresThrottle",
-        "label": "Throttle structure timers",
-        "description": "The server tick advances structure timers (fuel, reinforcement, anchoring, unanchoring) at most once per 5 s (HOTPATH_TICK_STRUCTURES_MIN_INTERVAL_MS, max 10 s) instead of 10 times a second. Timers react up to that much later. Default: off.",
+        "label": {
+          "en": "Throttle structure timers",
+          "pl": "Ograniczaj częstość timerów struktur",
+          "de": "Struktur-Timer drosseln",
+          "fr": "Limiter les minuteurs de structures",
+          "ru": "Ограничение таймеров структур",
+          "zh_CN": "限制建筑计时器频率",
+          "ja": "ストラクチャータイマーの間引き",
+          "ko": "스트럭처 타이머 빈도 제한",
+          "nl": "Structuurtimers afremmen"
+        },
+        "description": {
+          "en": "The server tick advances structure timers (fuel, reinforcement, anchoring, unanchoring) at most once per 5 s (HOTPATH_TICK_STRUCTURES_MIN_INTERVAL_MS, max 10 s) instead of 10 times a second. Timers react up to that much later. Default: off.",
+          "pl": "Tick serwera przesuwa timery struktur (paliwo, reinforcement, kotwiczenie, odkotwiczanie) najwyżej raz na 5 s (HOTPATH_TICK_STRUCTURES_MIN_INTERVAL_MS, maks. 10 s) zamiast 10 razy na sekundę. Timery reagują o tyle później. Domyślnie: wyłączony.",
+          "de": "Der Server-Tick schaltet Struktur-Timer (Treibstoff, Verstärkung, Verankern, Lösen der Verankerung) höchstens einmal pro 5 s weiter (HOTPATH_TICK_STRUCTURES_MIN_INTERVAL_MS, max. 10 s) statt 10-mal pro Sekunde. Timer reagieren entsprechend später. Standard: aus.",
+          "fr": "Le tick du serveur fait avancer les minuteurs des structures (carburant, renforcement, ancrage, désancrage) au plus une fois toutes les 5 s (HOTPATH_TICK_STRUCTURES_MIN_INTERVAL_MS, max 10 s), au lieu de 10 fois par seconde. Les minuteurs réagissent jusqu'à ce délai plus tard. Par défaut : désactivé.",
+          "ru": "Тик сервера обновляет таймеры структур (топливо, усиление, закрепление, снятие с якоря) не чаще одного раза в 5 s (HOTPATH_TICK_STRUCTURES_MIN_INTERVAL_MS, макс. 10 s), а не 10 раз в секунду. Таймеры срабатывают на это время позже. По умолчанию: выкл.",
+          "zh_CN": "服务器 tick 推进建筑计时器（燃料、增强、锚定、解除锚定）的频率最多每 5 s 一次（HOTPATH_TICK_STRUCTURES_MIN_INTERVAL_MS，最大 10 s），而不是每秒 10 次。计时器的响应最多延迟该时长。默认：关。",
+          "ja": "サーバー tick がストラクチャータイマー (燃料、強化、アンカリング、アンアンカリング) を進める頻度を、1 秒に 10 回ではなく最大で 5 s に一度 (HOTPATH_TICK_STRUCTURES_MIN_INTERVAL_MS、最大 10 s) にします。タイマーの反応はその分だけ遅れることがあります。既定値: オフ。",
+          "ko": "서버 tick이 스트럭처 타이머 (연료, 강화, 앵커링, 언앵커링)를 1초에 10번 대신 최대 5 s에 한 번 (HOTPATH_TICK_STRUCTURES_MIN_INTERVAL_MS, 최대 10 s) 진행합니다. 타이머 반응이 그만큼 늦어질 수 있습니다. 기본값: 꺼짐.",
+          "nl": "De servertick werkt structuurtimers (brandstof, reinforcement, anchoren, unanchoren) hoogstens eens per 5 s bij (HOTPATH_TICK_STRUCTURES_MIN_INTERVAL_MS, max 10 s), in plaats van 10 keer per seconde. Timers reageren tot zoveel later. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -217,8 +549,28 @@
       },
       {
         "id": "blueprintOwnerRead",
-        "label": "Fast blueprint list",
-        "description": "Opening the Industry blueprint list reads only the record of each listed blueprint instead of copying every blueprint record and every industry job on the server once per blueprint. Same data as the server; no cache. Turns itself off (server behavior) if the server code is not the expected version. Default: off.",
+        "label": {
+          "en": "Fast blueprint list",
+          "pl": "Szybka lista blueprintów",
+          "de": "Schnelle Blaupausenliste",
+          "fr": "Liste de plans rapide",
+          "ru": "Быстрый список чертежей",
+          "zh_CN": "快速蓝图列表",
+          "ja": "高速ブループリント一覧",
+          "ko": "빠른 블루프린트 목록",
+          "nl": "Snelle blueprintlijst"
+        },
+        "description": {
+          "en": "Opening the Industry blueprint list reads only the record of each listed blueprint instead of copying every blueprint record and every industry job on the server once per blueprint. Same data as the server; no cache. Turns itself off (server behavior) if the server code is not the expected version. Default: off.",
+          "pl": "Otwarcie listy blueprintów w Industry czyta tylko rekord każdego wyświetlanego blueprintu zamiast kopiować wszystkie rekordy blueprintów i wszystkie zadania przemysłowe na serwerze raz na każdy blueprint. Te same dane co serwer; bez cache. Wyłącza się sama (zachowanie serwera), jeśli kod serwera nie jest w oczekiwanej wersji. Domyślnie: wyłączony.",
+          "de": "Das Öffnen der Blaupausenliste in Industry liest nur den Datensatz jeder angezeigten Blaupause, statt pro Blaupause einmal alle Blaupausen-Datensätze und alle Industrieaufträge auf dem Server zu kopieren. Gleiche Daten wie der Server; kein Cache. Schaltet sich selbst ab (Serververhalten), wenn der Servercode nicht die erwartete Version hat. Standard: aus.",
+          "fr": "L'ouverture de la liste des plans dans Industry lit seulement l'enregistrement de chaque plan listé, au lieu de copier tous les enregistrements de plans et tous les travaux industriels du serveur une fois par plan. Mêmes données que le serveur ; pas de cache. Se désactive (comportement du serveur) si le code du serveur n'est pas dans la version attendue. Par défaut : désactivé.",
+          "ru": "Открытие списка чертежей в окне Производство читает только запись каждого показанного чертежа, а не копирует все записи чертежей и все производственные работы на сервере один раз на каждый чертёж. Те же данные, что и у сервера; без кэша. Отключается сама (поведение сервера), если код сервера не ожидаемой версии. По умолчанию: выкл.",
+          "zh_CN": "打开工业蓝图列表时只读取每个列出蓝图的记录，而不是为每个蓝图复制一次服务器上的所有蓝图记录和所有工业任务。数据与服务器相同；无缓存。如果服务器代码不是预期版本，会自动关闭（使用服务器行为）。默认：关。",
+          "ja": "Industry のブループリント一覧を開くとき、ブループリントごとにサーバー上のすべてのブループリントレコードとすべての製造ジョブをコピーする代わりに、一覧に表示される各ブループリントのレコードだけを読み取ります。データはサーバーと同じです。キャッシュはありません。サーバーコードが想定バージョンでない場合は自動的にオフになります (サーバー標準の動作)。既定値: オフ。",
+          "ko": "Industry 블루프린트 목록을 열 때, 블루프린트마다 서버의 모든 블루프린트 레코드와 모든 산업 작업을 복사하는 대신 목록에 있는 각 블루프린트의 레코드만 읽습니다. 데이터는 서버와 같으며 캐시는 없습니다. 서버 코드가 예상 버전이 아니면 스스로 꺼집니다 (서버 기본 동작). 기본값: 꺼짐.",
+          "nl": "Het openen van de blueprintlijst in Industry leest alleen het record van elke getoonde blueprint, in plaats van per blueprint alle blueprintrecords en alle industry-jobs op de server te kopiëren. Dezelfde gegevens als de server; geen cache. Schakelt zichzelf uit (servergedrag) als de servercode niet de verwachte versie is. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -229,8 +581,28 @@
       },
       {
         "id": "nativeWreckList",
-        "label": "Fast NPC wreck list",
-        "description": "Cleaning up expired dungeon sites in systems nobody is in no longer copies every NPC wreck in the universe per site, and wreck lists skip two module lookups per wreck. Same data as the server. Turns itself off (server behavior) if the server code is not the expected version. Default: off.",
+        "label": {
+          "en": "Fast NPC wreck list",
+          "pl": "Szybka lista wraków NPC",
+          "de": "Schnelle NPC-Wrackliste",
+          "fr": "Liste rapide des épaves de PNJ",
+          "ru": "Быстрый список обломков NPC",
+          "zh_CN": "快速 NPC 残骸列表",
+          "ja": "高速 NPC 残骸一覧",
+          "ko": "빠른 NPC 잔해 목록",
+          "nl": "Snelle lijst van NPC-wrakken"
+        },
+        "description": {
+          "en": "Cleaning up expired dungeon sites in systems nobody is in no longer copies every NPC wreck in the universe per site, and wreck lists skip two module lookups per wreck. Same data as the server. Turns itself off (server behavior) if the server code is not the expected version. Default: off.",
+          "pl": "Sprzątanie wygasłych site'ów dungeon w systemach bez graczy nie kopiuje już wszystkich wraków NPC we wszechświecie dla każdego site'u, a listy wraków pomijają dwa wyszukiwania modułów na każdy wrak. Te same dane co serwer. Wyłącza się sama (zachowanie serwera), jeśli kod serwera nie jest w oczekiwanej wersji. Domyślnie: wyłączony.",
+          "de": "Das Aufräumen abgelaufener Dungeon-Sites in Systemen ohne Spieler kopiert nicht mehr pro Site jedes NPC-Wrack im Universum, und Wracklisten überspringen zwei Modulabfragen pro Wrack. Gleiche Daten wie der Server. Schaltet sich selbst ab (Serververhalten), wenn der Servercode nicht die erwartete Version hat. Standard: aus.",
+          "fr": "Le nettoyage des sites de donjon expirés dans les systèmes où personne ne se trouve ne copie plus toutes les épaves de PNJ de l'univers pour chaque site, et les listes d'épaves évitent deux recherches de module par épave. Mêmes données que le serveur. Se désactive (comportement du serveur) si le code du serveur n'est pas dans la version attendue. Par défaut : désactivé.",
+          "ru": "Очистка истёкших площадок dungeon в системах без игроков больше не копирует все обломки NPC во вселенной для каждой площадки, а списки обломков пропускают два поиска модулей на каждый обломок. Те же данные, что и у сервера. Отключается сама (поведение сервера), если код сервера не ожидаемой версии. По умолчанию: выкл.",
+          "zh_CN": "清理无人星系中过期的 dungeon 地点时，不再为每个地点复制整个宇宙的所有 NPC 残骸，残骸列表也会为每个残骸跳过两次模块查找。数据与服务器相同。如果服务器代码不是预期版本，会自动关闭（使用服务器行为）。默认：关。",
+          "ja": "誰もいないシステムで期限切れのダンジョンサイトを片付けるとき、サイトごとに宇宙全体のすべての NPC 残骸をコピーしなくなります。また、残骸一覧で残骸ごとのモジュール検索を 2 回省略します。データはサーバーと同じです。サーバーコードが想定バージョンでない場合は自動的にオフになります (サーバー標準の動作)。既定値: オフ。",
+          "ko": "아무도 없는 시스템에서 만료된 던전 사이트를 정리할 때 더 이상 사이트마다 우주 전체의 모든 NPC 잔해를 복사하지 않으며, 잔해 목록에서 잔해당 모듈 조회 2번을 건너뜁니다. 데이터는 서버와 같습니다. 서버 코드가 예상 버전이 아니면 스스로 꺼집니다 (서버 기본 동작). 기본값: 꺼짐.",
+          "nl": "Het opruimen van verlopen dungeonsites in systemen waar niemand is, kopieert niet langer per site alle NPC-wrakken in het universum, en wraklijsten slaan twee module-opzoekingen per wrak over. Dezelfde gegevens als de server. Schakelt zichzelf uit (servergedrag) als de servercode niet de verwachte versie is. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -241,8 +613,28 @@
       },
       {
         "id": "configSnapshotMemo",
-        "label": "Remember server config between logins",
-        "description": "Each login no longer reads and checks every server config file from disk 3-5 times; the config is kept in memory and read again when a config file changes (checked at most once per revalidation window). Same values as the server. Turns itself off (server behavior) if the server code is not the expected version. Default: off.",
+        "label": {
+          "en": "Remember server config between logins",
+          "pl": "Pamiętaj konfigurację serwera między logowaniami",
+          "de": "Serverkonfiguration zwischen Logins merken",
+          "fr": "Mémoriser la configuration du serveur entre les connexions",
+          "ru": "Запоминать конфигурацию сервера между входами",
+          "zh_CN": "在登录之间记住服务器配置",
+          "ja": "ログイン間でサーバー設定を保持",
+          "ko": "로그인 사이에 서버 설정 기억",
+          "nl": "Serverconfiguratie onthouden tussen logins"
+        },
+        "description": {
+          "en": "Each login no longer reads and checks every server config file from disk 3-5 times; the config is kept in memory and read again when a config file changes (checked at most once per revalidation window). Same values as the server. Turns itself off (server behavior) if the server code is not the expected version. Default: off.",
+          "pl": "Każde logowanie nie czyta już i nie sprawdza 3-5 razy wszystkich plików konfiguracji serwera z dysku; konfiguracja jest trzymana w pamięci i czytana ponownie, gdy plik konfiguracji się zmieni (sprawdzane najwyżej raz na okno ponownej walidacji). Te same wartości co serwer. Wyłącza się sama (zachowanie serwera), jeśli kod serwera nie jest w oczekiwanej wersji. Domyślnie: wyłączony.",
+          "de": "Jeder Login liest und prüft nicht mehr 3-5-mal jede Konfigurationsdatei des Servers von der Festplatte; die Konfiguration bleibt im Speicher und wird neu gelesen, wenn sich eine Konfigurationsdatei ändert (höchstens einmal pro Revalidierungsfenster geprüft). Gleiche Werte wie der Server. Schaltet sich selbst ab (Serververhalten), wenn der Servercode nicht die erwartete Version hat. Standard: aus.",
+          "fr": "Chaque connexion ne lit et ne vérifie plus 3-5 fois chaque fichier de configuration du serveur sur le disque ; la configuration est gardée en mémoire et relue quand un fichier de configuration change (vérifié au plus une fois par fenêtre de revalidation). Mêmes valeurs que le serveur. Se désactive (comportement du serveur) si le code du serveur n'est pas dans la version attendue. Par défaut : désactivé.",
+          "ru": "Каждый вход больше не читает и не проверяет все файлы конфигурации сервера с диска 3-5 раз; конфигурация хранится в памяти и читается снова, когда файл конфигурации меняется (проверка не чаще одного раза за окно перепроверки). Те же значения, что и у сервера. Отключается сама (поведение сервера), если код сервера не ожидаемой версии. По умолчанию: выкл.",
+          "zh_CN": "每次登录不再从磁盘读取并检查所有服务器配置文件 3-5 次；配置保存在内存中，配置文件变化时再重新读取（每个重新验证窗口最多检查一次）。数值与服务器相同。如果服务器代码不是预期版本，会自动关闭（使用服务器行为）。默认：关。",
+          "ja": "ログインごとにすべてのサーバー設定ファイルをディスクから 3-5 回読み込んで確認することがなくなります。設定はメモリに保持され、設定ファイルが変更されたときに再度読み込まれます (確認は再検証ウィンドウごとに最大 1 回)。値はサーバーと同じです。サーバーコードが想定バージョンでない場合は自動的にオフになります (サーバー標準の動作)。既定値: オフ。",
+          "ko": "로그인할 때마다 모든 서버 설정 파일을 디스크에서 3-5번 읽고 확인하지 않습니다. 설정은 메모리에 유지되며 설정 파일이 변경되면 다시 읽습니다 (확인은 재검증 구간마다 최대 1번). 값은 서버와 같습니다. 서버 코드가 예상 버전이 아니면 스스로 꺼집니다 (서버 기본 동작). 기본값: 꺼짐.",
+          "nl": "Elke login leest en controleert niet langer 3-5 keer elk configuratiebestand van de server van schijf; de configuratie blijft in het geheugen en wordt opnieuw gelezen wanneer een configuratiebestand wijzigt (hoogstens eens per hervalidatievenster gecontroleerd). Dezelfde waarden als de server. Schakelt zichzelf uit (servergedrag) als de servercode niet de verwachte versie is. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -253,8 +645,28 @@
       },
       {
         "id": "configSnapshotMemoRevalidateMs",
-        "label": "Config file check window (ms)",
-        "description": "How long a remembered server config is used before the config files are checked for changes. A change made in the config editor shows up at most this much later. 0 = check on every read. Default: 1000.",
+        "label": {
+          "en": "Config file check window (ms)",
+          "pl": "Okno sprawdzania plików konfiguracji (ms)",
+          "de": "Prüffenster für Konfigurationsdateien (ms)",
+          "fr": "Fenêtre de vérification des fichiers de configuration (ms)",
+          "ru": "Окно проверки файлов конфигурации (ms)",
+          "zh_CN": "配置文件检查窗口 (ms)",
+          "ja": "設定ファイルの確認ウィンドウ (ms)",
+          "ko": "설정 파일 확인 구간 (ms)",
+          "nl": "Controlevenster voor configuratiebestanden (ms)"
+        },
+        "description": {
+          "en": "How long a remembered server config is used before the config files are checked for changes. A change made in the config editor shows up at most this much later. 0 = check on every read. Default: 1000.",
+          "pl": "Jak długo zapamiętana konfiguracja serwera jest używana, zanim pliki konfiguracji zostaną sprawdzone pod kątem zmian. Zmiana z edytora konfiguracji pojawia się najwyżej o tyle później. 0 = sprawdzaj przy każdym odczycie. Domyślnie: 1000.",
+          "de": "Wie lange eine gemerkte Serverkonfiguration verwendet wird, bevor die Konfigurationsdateien auf Änderungen geprüft werden. Eine Änderung im Konfigurationseditor wird höchstens so viel später wirksam. 0 = bei jedem Lesen prüfen. Standard: 1000.",
+          "fr": "Durée d'utilisation d'une configuration mémorisée avant de vérifier si les fichiers de configuration ont changé. Une modification faite dans l'éditeur de configuration apparaît au plus ce délai plus tard. 0 = vérifier à chaque lecture. Par défaut : 1000.",
+          "ru": "Как долго запомненная конфигурация сервера используется до проверки файлов конфигурации на изменения. Изменение в редакторе конфигурации появляется не позже чем через это время. 0 = проверять при каждом чтении. По умолчанию: 1000.",
+          "zh_CN": "记住的服务器配置在检查配置文件变化之前可使用的时长。在配置编辑器中所做的更改最多延迟该时长生效。0 = 每次读取都检查。默认：1000。",
+          "ja": "保持したサーバー設定を使い続ける時間。この時間が過ぎると設定ファイルの変更を確認します。設定エディターでの変更は最大でこの時間だけ遅れて反映されます。0 = 読み取りのたびに確認。既定値: 1000。",
+          "ko": "기억한 서버 설정을 사용하는 시간입니다. 이 시간이 지나면 설정 파일의 변경을 확인합니다. 설정 편집기에서 한 변경은 최대 이 시간만큼 늦게 반영됩니다. 0 = 읽을 때마다 확인. 기본값: 1000.",
+          "nl": "Hoe lang een onthouden serverconfiguratie wordt gebruikt voordat de configuratiebestanden op wijzigingen worden gecontroleerd. Een wijziging in de configuratie-editor verschijnt hoogstens zoveel later. 0 = bij elke lezing controleren. Standaard: 1000."
+        },
         "type": "integer",
         "default": 1000,
         "minimum": 0,
@@ -268,8 +680,28 @@
       },
       {
         "id": "schedulerMaxPending",
-        "label": "Scheduler queue limit",
-        "description": "How many requests to the durable scheduler process may wait at once. The server's own limit (256) is too small after a long downtime: hundreds of overdue jobs arrive at startup and the server stops with 'Authority queue is full (256)'. Only raises the limit; 0 = server default. Default: 4096.",
+        "label": {
+          "en": "Scheduler queue limit",
+          "pl": "Limit kolejki schedulera",
+          "de": "Limit der Scheduler-Warteschlange",
+          "fr": "Limite de la file du planificateur",
+          "ru": "Лимит очереди планировщика",
+          "zh_CN": "调度器队列上限",
+          "ja": "スケジューラーのキュー上限",
+          "ko": "스케줄러 대기열 한도",
+          "nl": "Limiet van de planner-wachtrij"
+        },
+        "description": {
+          "en": "How many requests to the durable scheduler process may wait at once. The server's own limit (256) is too small after a long downtime: hundreds of overdue jobs arrive at startup and the server stops with 'Authority queue is full (256)'. Only raises the limit; 0 = server default. Default: 4096.",
+          "pl": "Ile żądań do procesu trwałego schedulera może czekać naraz. Własny limit serwera (256) jest za mały po długim przestoju: przy starcie przychodzą setki zaległych zadań i serwer zatrzymuje się z komunikatem 'Authority queue is full (256)'. Tylko podnosi limit; 0 = domyślna wartość serwera. Domyślnie: 4096.",
+          "de": "Wie viele Anfragen an den Prozess des dauerhaften Schedulers gleichzeitig warten dürfen. Das eigene Limit des Servers (256) ist nach langer Ausfallzeit zu klein: Beim Start kommen Hunderte überfällige Jobs an und der Server stoppt mit 'Authority queue is full (256)'. Erhöht das Limit nur; 0 = Serverstandard. Standard: 4096.",
+          "fr": "Nombre de requêtes au processus du planificateur durable qui peuvent attendre en même temps. La limite propre du serveur (256) est trop petite après un long arrêt : des centaines de tâches en retard arrivent au démarrage et le serveur s'arrête avec 'Authority queue is full (256)'. Augmente seulement la limite ; 0 = valeur par défaut du serveur. Par défaut : 4096.",
+          "ru": "Сколько запросов к процессу долговременного планировщика может ждать одновременно. Собственный лимит сервера (256) слишком мал после долгого простоя: при запуске приходят сотни просроченных задач, и сервер останавливается с 'Authority queue is full (256)'. Только повышает лимит; 0 = значение сервера по умолчанию. По умолчанию: 4096.",
+          "zh_CN": "可同时等待持久调度器进程的请求数量。服务器自身的上限（256）在长时间停机后太小：启动时会有数百个过期任务到达，服务器因 'Authority queue is full (256)' 而停止。只会提高上限；0 = 服务器默认值。默认：4096。",
+          "ja": "永続スケジューラープロセスへのリクエストを同時に待機させられる数。サーバー自身の上限 (256) は長時間の停止後には小さすぎます。起動時に数百件の期限切れジョブが届き、サーバーが 'Authority queue is full (256)' で停止します。上限を引き上げるだけです。0 = サーバーの既定値。既定値: 4096。",
+          "ko": "영구 스케줄러 프로세스에 대한 요청이 동시에 대기할 수 있는 수입니다. 서버 자체 한도 (256)는 긴 다운타임 후에는 너무 작습니다. 시작 시 수백 개의 기한 지난 작업이 들어와 서버가 'Authority queue is full (256)'로 중지됩니다. 한도를 올리기만 합니다. 0 = 서버 기본값. 기본값: 4096.",
+          "nl": "Hoeveel verzoeken aan het duurzame plannerproces tegelijk mogen wachten. De eigen limiet van de server (256) is te klein na een lange downtime: honderden achterstallige jobs komen bij de start binnen en de server stopt met 'Authority queue is full (256)'. Verhoogt alleen de limiet; 0 = serverstandaard. Standaard: 4096."
+        },
         "type": "integer",
         "default": 4096,
         "minimum": 0,
@@ -283,8 +715,28 @@
       },
       {
         "id": "schedulerRequestTimeoutMs",
-        "label": "Scheduler request timeout (ms)",
-        "description": "How long a request to the durable scheduler process may wait for its answer. The server's own 10 s is too short after a long downtime: startup checks keep the server busy for about 40 s and the server stops with 'Authority scheduler command schedule ... timed out after 10000 ms'. Only raises the timeout; 0 = server default. Default: 120000.",
+        "label": {
+          "en": "Scheduler request timeout (ms)",
+          "pl": "Limit czasu żądania schedulera (ms)",
+          "de": "Timeout für Scheduler-Anfragen (ms)",
+          "fr": "Délai d'expiration des requêtes du planificateur (ms)",
+          "ru": "Тайм-аут запроса планировщика (ms)",
+          "zh_CN": "调度器请求超时 (ms)",
+          "ja": "スケジューラーのリクエストタイムアウト (ms)",
+          "ko": "스케줄러 요청 타임아웃 (ms)",
+          "nl": "Time-out voor plannerverzoeken (ms)"
+        },
+        "description": {
+          "en": "How long a request to the durable scheduler process may wait for its answer. The server's own 10 s is too short after a long downtime: startup checks keep the server busy for about 40 s and the server stops with 'Authority scheduler command schedule ... timed out after 10000 ms'. Only raises the timeout; 0 = server default. Default: 120000.",
+          "pl": "Jak długo żądanie do procesu trwałego schedulera może czekać na odpowiedź. Własne 10 s serwera to za mało po długim przestoju: kontrole przy starcie zajmują serwer na ok. 40 s i serwer zatrzymuje się z komunikatem 'Authority scheduler command schedule ... timed out after 10000 ms'. Tylko podnosi limit czasu; 0 = domyślna wartość serwera. Domyślnie: 120000.",
+          "de": "Wie lange eine Anfrage an den Prozess des dauerhaften Schedulers auf ihre Antwort warten darf. Die eigenen 10 s des Servers sind nach langer Ausfallzeit zu kurz: Startprüfungen halten den Server ca. 40 s beschäftigt und der Server stoppt mit 'Authority scheduler command schedule ... timed out after 10000 ms'. Erhöht den Timeout nur; 0 = Serverstandard. Standard: 120000.",
+          "fr": "Durée pendant laquelle une requête au processus du planificateur durable peut attendre sa réponse. Les 10 s propres au serveur sont trop courtes après un long arrêt : les vérifications de démarrage occupent le serveur pendant environ 40 s et le serveur s'arrête avec 'Authority scheduler command schedule ... timed out after 10000 ms'. Augmente seulement le délai ; 0 = valeur par défaut du serveur. Par défaut : 120000.",
+          "ru": "Как долго запрос к процессу долговременного планировщика может ждать ответа. Собственных 10 s сервера слишком мало после долгого простоя: проверки при запуске занимают сервер примерно на 40 s, и сервер останавливается с 'Authority scheduler command schedule ... timed out after 10000 ms'. Только повышает тайм-аут; 0 = значение сервера по умолчанию. По умолчанию: 120000.",
+          "zh_CN": "对持久调度器进程的请求等待应答的最长时间。服务器自身的 10 s 在长时间停机后太短：启动检查会让服务器忙碌约 40 s，服务器因 'Authority scheduler command schedule ... timed out after 10000 ms' 而停止。只会提高超时；0 = 服务器默认值。默认：120000。",
+          "ja": "永続スケジューラープロセスへのリクエストが応答を待てる時間。サーバー自身の 10 s は長時間の停止後には短すぎます。起動時のチェックでサーバーが約 40 s ビジーになり、サーバーが 'Authority scheduler command schedule ... timed out after 10000 ms' で停止します。タイムアウトを引き上げるだけです。0 = サーバーの既定値。既定値: 120000。",
+          "ko": "영구 스케줄러 프로세스에 대한 요청이 응답을 기다릴 수 있는 시간입니다. 서버 자체의 10 s는 긴 다운타임 후에는 너무 짧습니다. 시작 시 검사로 서버가 약 40 s 동안 바쁘고, 서버가 'Authority scheduler command schedule ... timed out after 10000 ms'로 중지됩니다. 타임아웃을 올리기만 합니다. 0 = 서버 기본값. 기본값: 120000.",
+          "nl": "Hoe lang een verzoek aan het duurzame plannerproces op zijn antwoord mag wachten. De eigen 10 s van de server is te kort na een lange downtime: startcontroles houden de server ongeveer 40 s bezig en de server stopt met 'Authority scheduler command schedule ... timed out after 10000 ms'. Verhoogt alleen de time-out; 0 = serverstandaard. Standaard: 120000."
+        },
         "type": "integer",
         "default": 120000,
         "minimum": 0,
@@ -298,8 +750,28 @@
       },
       {
         "id": "schedulerDueGate",
-        "label": "Hold overdue scheduler jobs during startup",
-        "description": "After a long downtime the server takes thousands of overdue jobs (ESS settlements, sovereignty ticks) at once and the start takes many minutes or fails. On: jobs of the listed types wait in memory until the server has started, then run a few at a time. Off = server behavior. Default: on.",
+        "label": {
+          "en": "Hold overdue scheduler jobs during startup",
+          "pl": "Wstrzymuj zaległe zadania schedulera podczas startu",
+          "de": "Überfällige Scheduler-Jobs während des Starts zurückhalten",
+          "fr": "Retenir les tâches en retard du planificateur pendant le démarrage",
+          "ru": "Удерживать просроченные задачи планировщика при запуске",
+          "zh_CN": "启动期间暂缓过期调度任务",
+          "ja": "起動中は期限切れのスケジューラージョブを保留",
+          "ko": "시작 중 기한 지난 스케줄러 작업 보류",
+          "nl": "Achterstallige plannerjobs vasthouden tijdens de start"
+        },
+        "description": {
+          "en": "After a long downtime the server takes thousands of overdue jobs (ESS settlements, sovereignty ticks) at once and the start takes many minutes or fails. On: jobs of the listed types wait in memory until the server has started, then run a few at a time. Off = server behavior. Default: on.",
+          "pl": "Po długim przestoju serwer przyjmuje naraz tysiące zaległych zadań (rozliczenia ESS, ticki suwerenności), a start trwa wiele minut lub kończy się błędem. Włączony: zadania z wymienionych typów czekają w pamięci, aż serwer wystartuje, a potem są uruchamiane po kilka naraz. Wyłączony = zachowanie serwera. Domyślnie: włączony.",
+          "de": "Nach langer Ausfallzeit übernimmt der Server Tausende überfällige Jobs (ESS-Abrechnungen, Souveränitäts-Ticks) auf einmal, und der Start dauert viele Minuten oder schlägt fehl. An: Jobs der aufgeführten Typen warten im Speicher, bis der Server gestartet ist, und laufen dann einige auf einmal. Aus = Serververhalten. Standard: an.",
+          "fr": "Après un long arrêt, le serveur prend des milliers de tâches en retard (règlements ESS, ticks de souveraineté) en même temps et le démarrage prend de nombreuses minutes ou échoue. Activé : les tâches des types listés attendent en mémoire jusqu'à la fin du démarrage du serveur, puis s'exécutent quelques-unes à la fois. Désactivé = comportement du serveur. Par défaut : activé.",
+          "ru": "После долгого простоя сервер получает тысячи просроченных задач (расчёты ESS, тики суверенитета) одновременно, и запуск длится много минут или завершается ошибкой. Вкл.: задачи перечисленных типов ждут в памяти, пока сервер не запустится, затем выполняются по несколько за раз. Выкл. = поведение сервера. По умолчанию: вкл.",
+          "zh_CN": "长时间停机后，服务器会一次性接收数千个过期任务（ESS 结算、主权 tick），启动需要很多分钟甚至失败。开：所列类型的任务在内存中等待，直到服务器启动完成，然后每次运行少量任务。关 = 服务器行为。默认：开。",
+          "ja": "長時間の停止後、サーバーは数千件の期限切れジョブ (ESS の精算、ソブリンティの tick) を一度に受け取り、起動に何分もかかるか、起動に失敗します。オン: 一覧にある種類のジョブはサーバーの起動が終わるまでメモリ内で待機し、その後少しずつ実行されます。オフ = サーバー標準の動作。既定値: オン。",
+          "ko": "긴 다운타임 후 서버는 수천 개의 기한 지난 작업 (ESS 정산, 소버린티 tick)을 한꺼번에 받아, 시작에 몇 분이 걸리거나 시작에 실패합니다. 켜짐: 목록에 있는 유형의 작업은 서버 시작이 끝날 때까지 메모리에서 대기한 후 조금씩 실행됩니다. 꺼짐 = 서버 기본 동작. 기본값: 켜짐.",
+          "nl": "Na een lange downtime neemt de server duizenden achterstallige jobs (ESS-afrekeningen, sovereignty-ticks) tegelijk aan en duurt de start vele minuten of mislukt. Aan: jobs van de opgegeven typen wachten in het geheugen tot de server is gestart en lopen daarna met enkele tegelijk. Uit = servergedrag. Standaard: aan."
+        },
         "type": "boolean",
         "default": true,
         "restart": "game_server",
@@ -310,8 +782,28 @@
       },
       {
         "id": "schedulerDueGateTypes",
-        "label": "Held job types (comma-separated)",
-        "description": "Scheduler job types held during startup. Up to 16 types, no '*'. Empty = nothing is held. Default: ess.settlement,sovereignty.campaign-tick.",
+        "label": {
+          "en": "Held job types (comma-separated)",
+          "pl": "Wstrzymywane typy zadań (oddzielone przecinkami)",
+          "de": "Zurückgehaltene Jobtypen (kommagetrennt)",
+          "fr": "Types de tâches retenues (séparés par des virgules)",
+          "ru": "Типы удерживаемых задач (через запятую)",
+          "zh_CN": "暂缓的任务类型（逗号分隔）",
+          "ja": "保留するジョブの種類 (カンマ区切り)",
+          "ko": "보류할 작업 유형 (쉼표로 구분)",
+          "nl": "Vastgehouden jobtypen (kommagescheiden)"
+        },
+        "description": {
+          "en": "Scheduler job types held during startup. Up to 16 types, no '*'. Empty = nothing is held. Default: ess.settlement,sovereignty.campaign-tick.",
+          "pl": "Typy zadań schedulera wstrzymywane podczas startu. Do 16 typów, bez '*'. Puste = nic nie jest wstrzymywane. Domyślnie: ess.settlement,sovereignty.campaign-tick.",
+          "de": "Scheduler-Jobtypen, die während des Starts zurückgehalten werden. Bis zu 16 Typen, kein '*'. Leer = nichts wird zurückgehalten. Standard: ess.settlement,sovereignty.campaign-tick.",
+          "fr": "Types de tâches du planificateur retenus pendant le démarrage. Jusqu'à 16 types, pas de '*'. Vide = rien n'est retenu. Par défaut : ess.settlement,sovereignty.campaign-tick.",
+          "ru": "Типы задач планировщика, удерживаемые при запуске. До 16 типов, без '*'. Пусто = ничего не удерживается. По умолчанию: ess.settlement,sovereignty.campaign-tick.",
+          "zh_CN": "启动期间暂缓的调度任务类型。最多 16 个类型，不允许 '*'。空 = 不暂缓任何任务。默认：ess.settlement,sovereignty.campaign-tick。",
+          "ja": "起動中に保留するスケジューラージョブの種類。最大 16 種類、'*' は使用不可。空 = 何も保留しない。既定値: ess.settlement,sovereignty.campaign-tick。",
+          "ko": "시작 중 보류할 스케줄러 작업 유형입니다. 최대 16개 유형, '*' 사용 불가. 비어 있음 = 아무것도 보류하지 않음. 기본값: ess.settlement,sovereignty.campaign-tick.",
+          "nl": "Typen plannerjobs die tijdens de start worden vastgehouden. Tot 16 typen, geen '*'. Leeg = niets wordt vastgehouden. Standaard: ess.settlement,sovereignty.campaign-tick."
+        },
         "type": "string",
         "default": "ess.settlement,sovereignty.campaign-tick",
         "restart": "game_server",
@@ -323,8 +815,28 @@
       },
       {
         "id": "schedulerDueGateReleaseDelayMs",
-        "label": "Held jobs: delay after startup (ms)",
-        "description": "How long after the startup ends the held jobs start running. Default: 30000.",
+        "label": {
+          "en": "Held jobs: delay after startup (ms)",
+          "pl": "Wstrzymane zadania: opóźnienie po starcie (ms)",
+          "de": "Zurückgehaltene Jobs: Verzögerung nach dem Start (ms)",
+          "fr": "Tâches retenues : délai après le démarrage (ms)",
+          "ru": "Удерживаемые задачи: задержка после запуска (ms)",
+          "zh_CN": "暂缓任务：启动后延迟 (ms)",
+          "ja": "保留ジョブ: 起動後の遅延 (ms)",
+          "ko": "보류 작업: 시작 후 지연 (ms)",
+          "nl": "Vastgehouden jobs: vertraging na de start (ms)"
+        },
+        "description": {
+          "en": "How long after the startup ends the held jobs start running. Default: 30000.",
+          "pl": "Ile czasu po końcu startu wstrzymane zadania zaczynają się wykonywać. Domyślnie: 30000.",
+          "de": "Wie lange nach dem Ende des Starts die zurückgehaltenen Jobs zu laufen beginnen. Standard: 30000.",
+          "fr": "Délai après la fin du démarrage avant que les tâches retenues commencent à s'exécuter. Par défaut : 30000.",
+          "ru": "Через сколько времени после окончания запуска удерживаемые задачи начинают выполняться. По умолчанию: 30000.",
+          "zh_CN": "启动结束后多久开始运行暂缓的任务。默认：30000。",
+          "ja": "起動が終わってから保留ジョブの実行が始まるまでの時間。既定値: 30000。",
+          "ko": "시작이 끝난 후 보류 작업이 실행되기 시작할 때까지의 시간입니다. 기본값: 30000.",
+          "nl": "Hoe lang na het einde van de start de vastgehouden jobs beginnen te lopen. Standaard: 30000."
+        },
         "type": "integer",
         "default": 30000,
         "minimum": 0,
@@ -339,8 +851,28 @@
       },
       {
         "id": "schedulerDueGateMaxHoldMs",
-        "label": "Held jobs: longest hold (ms)",
-        "description": "Safety limit: held jobs start running after this long even if the startup has not ended. Default: 300000.",
+        "label": {
+          "en": "Held jobs: longest hold (ms)",
+          "pl": "Wstrzymane zadania: najdłuższe wstrzymanie (ms)",
+          "de": "Zurückgehaltene Jobs: längstes Zurückhalten (ms)",
+          "fr": "Tâches retenues : rétention maximale (ms)",
+          "ru": "Удерживаемые задачи: максимальное удержание (ms)",
+          "zh_CN": "暂缓任务：最长暂缓 (ms)",
+          "ja": "保留ジョブ: 最長保留時間 (ms)",
+          "ko": "보류 작업: 최장 보류 시간 (ms)",
+          "nl": "Vastgehouden jobs: langste vasthoudtijd (ms)"
+        },
+        "description": {
+          "en": "Safety limit: held jobs start running after this long if the startup makes no progress. Default: 300000.",
+          "pl": "Limit bezpieczeństwa: wstrzymane zadania zaczynają się wykonywać po tym czasie, jeśli start nie robi postępów. Domyślnie: 300000.",
+          "de": "Sicherheitsgrenze: Zurückgehaltene Jobs beginnen nach dieser Zeit zu laufen, wenn der Start keinen Fortschritt macht. Standard: 300000.",
+          "fr": "Limite de sécurité : les tâches retenues commencent à s'exécuter après ce délai si le démarrage ne progresse pas. Par défaut : 300000.",
+          "ru": "Предохранительный лимит: удерживаемые задачи начинают выполняться через это время, если запуск не продвигается. По умолчанию: 300000.",
+          "zh_CN": "安全上限：如果启动没有进展，暂缓的任务在该时长后开始运行。默认：300000。",
+          "ja": "安全上限: 起動が進まない場合、この時間が経過すると保留ジョブの実行が始まります。既定値: 300000。",
+          "ko": "안전 한도: 시작이 진행되지 않으면 이 시간 후에 보류 작업이 실행되기 시작합니다. 기본값: 300000.",
+          "nl": "Veiligheidslimiet: vastgehouden jobs beginnen na deze tijd te lopen als de start geen voortgang maakt. Standaard: 300000."
+        },
         "type": "integer",
         "default": 300000,
         "minimum": 10000,
@@ -354,9 +886,101 @@
         "advanced": true
       },
       {
+        "id": "schedulerDueGateIdleMs",
+        "label": {
+          "en": "Held jobs: idle time before the safety limit opens (ms)",
+          "pl": "Wstrzymane zadania: czas bez postępu przed otwarciem limitu bezpieczeństwa (ms)",
+          "de": "Zurückgehaltene Jobs: Leerlaufzeit vor Öffnen der Sicherheitsgrenze (ms)",
+          "fr": "Tâches retenues : inactivité avant ouverture de la limite de sécurité (ms)",
+          "ru": "Удерживаемые задачи: время простоя до срабатывания предохранительного лимита (ms)",
+          "zh_CN": "暂缓任务：安全上限生效前的空闲时间 (ms)",
+          "ja": "保留ジョブ: 安全上限が開くまでのアイドル時間 (ms)",
+          "ko": "보류 작업: 안전 한도가 열리기 전 유휴 시간 (ms)",
+          "nl": "Vastgehouden jobs: inactiviteit voordat de veiligheidslimiet opent (ms)"
+        },
+        "description": {
+          "en": "During a slow startup the safety limit waits while the startup still makes progress. With no progress for this long the held jobs start. 0 = always open at the longest hold. Default: 60000.",
+          "pl": "Podczas wolnego startu limit bezpieczeństwa czeka, dopóki start robi postępy. Po tak długim czasie bez postępu wstrzymane zadania startują. 0 = zawsze otwieraj przy najdłuższym wstrzymaniu. Domyślnie: 60000.",
+          "de": "Bei einem langsamen Start wartet die Sicherheitsgrenze, solange der Start noch Fortschritt macht. Ohne Fortschritt über diese Zeit starten die zurückgehaltenen Jobs. 0 = immer beim längsten Zurückhalten öffnen. Standard: 60000.",
+          "fr": "Pendant un démarrage lent, la limite de sécurité attend tant que le démarrage progresse encore. Sans progression pendant ce délai, les tâches retenues démarrent. 0 = toujours ouvrir à la rétention maximale. Par défaut : 60000.",
+          "ru": "При медленном запуске предохранительный лимит ждёт, пока запуск ещё продвигается. Если продвижения нет в течение этого времени, удерживаемые задачи запускаются. 0 = всегда срабатывать по максимальному удержанию. По умолчанию: 60000.",
+          "zh_CN": "在缓慢启动期间，只要启动仍有进展，安全上限就会继续等待。若在该时长内没有进展，暂缓的任务开始运行。0 = 始终在最长暂缓时放行。默认：60000。",
+          "ja": "起動が遅い間、起動がまだ進んでいれば安全上限は待機します。この時間進捗がなければ保留ジョブが開始します。0 = 常に最長保留時間で開く。既定値: 60000。",
+          "ko": "느린 시작 중에는 시작이 아직 진행되는 동안 안전 한도가 기다립니다. 이 시간 동안 진행이 없으면 보류 작업이 시작됩니다. 0 = 항상 최장 보류 시간에 열림. 기본값: 60000.",
+          "nl": "Tijdens een trage start wacht de veiligheidslimiet zolang de start nog voortgang maakt. Zonder voortgang gedurende deze tijd starten de vastgehouden jobs. 0 = altijd openen bij de langste vasthoudtijd. Standaard: 60000."
+        },
+        "type": "integer",
+        "default": 60000,
+        "minimum": 0,
+        "maximum": 600000,
+        "step": 5000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "schedulerDueGateIdleMs"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "schedulerDueGateMaxHoldHardMs",
+        "label": {
+          "en": "Held jobs: hard limit (ms)",
+          "pl": "Wstrzymane zadania: twardy limit (ms)",
+          "de": "Zurückgehaltene Jobs: harte Grenze (ms)",
+          "fr": "Tâches retenues : limite stricte (ms)",
+          "ru": "Удерживаемые задачи: жёсткий лимит (ms)",
+          "zh_CN": "暂缓任务：硬上限 (ms)",
+          "ja": "保留ジョブ: 絶対上限 (ms)",
+          "ko": "보류 작업: 절대 한도 (ms)",
+          "nl": "Vastgehouden jobs: harde limiet (ms)"
+        },
+        "description": {
+          "en": "Held jobs start after this long even if the startup still makes progress. Each 30 s of holding adds one attempt to a held job. Default: 600000.",
+          "pl": "Wstrzymane zadania startują po tym czasie, nawet jeśli start nadal robi postępy. Każde 30 s wstrzymania dodaje wstrzymanemu zadaniu jedną próbę. Domyślnie: 600000.",
+          "de": "Zurückgehaltene Jobs starten nach dieser Zeit, auch wenn der Start noch Fortschritt macht. Je 30 s Zurückhalten erhält ein zurückgehaltener Job einen Versuch mehr. Standard: 600000.",
+          "fr": "Les tâches retenues démarrent après ce délai même si le démarrage progresse encore. Chaque tranche de 30 s de rétention ajoute une tentative à une tâche retenue. Par défaut : 600000.",
+          "ru": "Удерживаемые задачи запускаются через это время, даже если запуск ещё продвигается. Каждые 30 s удержания добавляют удерживаемой задаче одну попытку. По умолчанию: 600000.",
+          "zh_CN": "即使启动仍有进展，暂缓的任务也会在该时长后开始运行。每暂缓 30 s，暂缓任务的尝试次数加一。默认：600000。",
+          "ja": "起動がまだ進んでいても、この時間が経過すると保留ジョブが開始します。保留 30 s ごとに、保留ジョブの試行回数が 1 回加算されます。既定値: 600000。",
+          "ko": "시작이 아직 진행 중이어도 이 시간 후에는 보류 작업이 시작됩니다. 보류 30 s마다 보류 작업의 시도 횟수가 1 늘어납니다. 기본값: 600000.",
+          "nl": "Vastgehouden jobs starten na deze tijd, ook als de start nog voortgang maakt. Elke 30 s vasthouden voegt één poging toe aan een vastgehouden job. Standaard: 600000."
+        },
+        "type": "integer",
+        "default": 600000,
+        "minimum": 60000,
+        "maximum": 1800000,
+        "step": 60000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "schedulerDueGateMaxHoldHardMs"
+        ],
+        "advanced": true
+      },
+      {
         "id": "schedulerDueGatePumpIntervalMs",
-        "label": "Held jobs: release step (ms)",
-        "description": "Time between two release steps. Default: 100.",
+        "label": {
+          "en": "Held jobs: release step (ms)",
+          "pl": "Wstrzymane zadania: krok zwalniania (ms)",
+          "de": "Zurückgehaltene Jobs: Freigabeschritt (ms)",
+          "fr": "Tâches retenues : pas de libération (ms)",
+          "ru": "Удерживаемые задачи: шаг выпуска (ms)",
+          "zh_CN": "暂缓任务：放行步长 (ms)",
+          "ja": "保留ジョブ: 解放ステップ (ms)",
+          "ko": "보류 작업: 해제 단계 (ms)",
+          "nl": "Vastgehouden jobs: vrijgavestap (ms)"
+        },
+        "description": {
+          "en": "Time between two release steps. Default: 100.",
+          "pl": "Czas między dwoma krokami zwalniania. Domyślnie: 100.",
+          "de": "Zeit zwischen zwei Freigabeschritten. Standard: 100.",
+          "fr": "Temps entre deux pas de libération. Par défaut : 100.",
+          "ru": "Время между двумя шагами выпуска. По умолчанию: 100.",
+          "zh_CN": "两次放行步骤之间的时间。默认：100。",
+          "ja": "2 つの解放ステップの間の時間。既定値: 100。",
+          "ko": "두 해제 단계 사이의 시간입니다. 기본값: 100.",
+          "nl": "Tijd tussen twee vrijgavestappen. Standaard: 100."
+        },
         "type": "integer",
         "default": 100,
         "minimum": 10,
@@ -371,8 +995,28 @@
       },
       {
         "id": "schedulerDueGateBatch",
-        "label": "Held jobs: per release step",
-        "description": "Most held jobs released in one step. Default: 8.",
+        "label": {
+          "en": "Held jobs: per release step",
+          "pl": "Wstrzymane zadania: na krok zwalniania",
+          "de": "Zurückgehaltene Jobs: pro Freigabeschritt",
+          "fr": "Tâches retenues : par pas de libération",
+          "ru": "Удерживаемые задачи: на шаг выпуска",
+          "zh_CN": "暂缓任务：每步放行数",
+          "ja": "保留ジョブ: 解放ステップあたりの数",
+          "ko": "보류 작업: 해제 단계당 수",
+          "nl": "Vastgehouden jobs: per vrijgavestap"
+        },
+        "description": {
+          "en": "Most held jobs released in one step. Default: 8.",
+          "pl": "Najwięcej wstrzymanych zadań zwalnianych w jednym kroku. Domyślnie: 8.",
+          "de": "Höchstzahl zurückgehaltener Jobs, die in einem Schritt freigegeben werden. Standard: 8.",
+          "fr": "Nombre maximal de tâches retenues libérées en un pas. Par défaut : 8.",
+          "ru": "Максимум удерживаемых задач, выпускаемых за один шаг. По умолчанию: 8.",
+          "zh_CN": "一步内最多放行的暂缓任务数。默认：8。",
+          "ja": "1 ステップで解放される保留ジョブの最大数。既定値: 8。",
+          "ko": "한 단계에서 해제되는 보류 작업의 최대 수입니다. 기본값: 8.",
+          "nl": "Maximaal aantal vastgehouden jobs dat in één stap wordt vrijgegeven. Standaard: 8."
+        },
         "type": "integer",
         "default": 8,
         "minimum": 1,
@@ -387,8 +1031,28 @@
       },
       {
         "id": "schedulerDueGateMaxInFlight",
-        "label": "Held jobs: running at once",
-        "description": "Most released jobs running at the same time. Default: 2.",
+        "label": {
+          "en": "Held jobs: running at once",
+          "pl": "Wstrzymane zadania: wykonywane naraz",
+          "de": "Zurückgehaltene Jobs: gleichzeitig laufend",
+          "fr": "Tâches retenues : en exécution simultanée",
+          "ru": "Удерживаемые задачи: одновременно выполняются",
+          "zh_CN": "暂缓任务：同时运行数",
+          "ja": "保留ジョブ: 同時実行数",
+          "ko": "보류 작업: 동시 실행 수",
+          "nl": "Vastgehouden jobs: tegelijk actief"
+        },
+        "description": {
+          "en": "Most released jobs running at the same time. Default: 2.",
+          "pl": "Najwięcej zwolnionych zadań wykonywanych w tym samym czasie. Domyślnie: 2.",
+          "de": "Höchstzahl freigegebener Jobs, die gleichzeitig laufen. Standard: 2.",
+          "fr": "Nombre maximal de tâches libérées qui s'exécutent en même temps. Par défaut : 2.",
+          "ru": "Максимум выпущенных задач, выполняемых одновременно. По умолчанию: 2.",
+          "zh_CN": "同时运行的已放行任务的最大数量。默认：2。",
+          "ja": "同時に実行される解放済みジョブの最大数。既定値: 2。",
+          "ko": "동시에 실행되는 해제된 작업의 최대 수입니다. 기본값: 2.",
+          "nl": "Maximaal aantal vrijgegeven jobs dat tegelijk loopt. Standaard: 2."
+        },
         "type": "integer",
         "default": 2,
         "minimum": 1,
@@ -403,8 +1067,28 @@
       },
       {
         "id": "schedulerDueGateMinLeaseLeftMs",
-        "label": "Held jobs: minimum lease left (ms)",
-        "description": "A held job is released only with at least this much of its 30 s lease left, else it waits for a new lease. Default: 10000.",
+        "label": {
+          "en": "Held jobs: minimum lease left (ms)",
+          "pl": "Wstrzymane zadania: minimalny pozostały lease (ms)",
+          "de": "Zurückgehaltene Jobs: minimale Rest-Lease (ms)",
+          "fr": "Tâches retenues : bail restant minimal (ms)",
+          "ru": "Удерживаемые задачи: минимальный остаток аренды (ms)",
+          "zh_CN": "暂缓任务：最少剩余租约 (ms)",
+          "ja": "保留ジョブ: リース残り時間の最小値 (ms)",
+          "ko": "보류 작업: 최소 남은 리스 시간 (ms)",
+          "nl": "Vastgehouden jobs: minimale resterende lease (ms)"
+        },
+        "description": {
+          "en": "A held job is released only with at least this much of its 30 s lease left, else it waits for a new lease. Default: 10000.",
+          "pl": "Wstrzymane zadanie jest zwalniane tylko wtedy, gdy zostało mu co najmniej tyle z 30 s lease; w przeciwnym razie czeka na nowy lease. Domyślnie: 10000.",
+          "de": "Ein zurückgehaltener Job wird nur freigegeben, wenn von seiner 30-s-Lease noch mindestens so viel übrig ist, sonst wartet er auf eine neue Lease. Standard: 10000.",
+          "fr": "Une tâche retenue est libérée seulement s'il reste au moins ce temps sur son bail de 30 s ; sinon elle attend un nouveau bail. Par défaut : 10000.",
+          "ru": "Удерживаемая задача выпускается, только если от её аренды в 30 s осталось не меньше этого времени, иначе она ждёт новую аренду. По умолчанию: 10000.",
+          "zh_CN": "只有当暂缓任务的 30 s 租约至少还剩该时长时才会放行，否则等待新的租约。默认：10000。",
+          "ja": "保留ジョブは、30 s のリースの残りがこの時間以上ある場合にのみ解放されます。そうでない場合は新しいリースを待ちます。既定値: 10000。",
+          "ko": "보류 작업은 30 s 리스가 이 시간 이상 남았을 때만 해제되며, 그렇지 않으면 새 리스를 기다립니다. 기본값: 10000.",
+          "nl": "Een vastgehouden job wordt alleen vrijgegeven als er nog minstens zoveel van zijn lease van 30 s over is, anders wacht hij op een nieuwe lease. Standaard: 10000."
+        },
         "type": "integer",
         "default": 10000,
         "minimum": 0,
@@ -419,8 +1103,28 @@
       },
       {
         "id": "schedulerDueGateStaleDropMs",
-        "label": "Held jobs: drop after lease expired (ms)",
-        "description": "A held job whose lease expired this long ago leaves the queue; the scheduler sends it again. Default: 120000.",
+        "label": {
+          "en": "Held jobs: drop after lease expired (ms)",
+          "pl": "Wstrzymane zadania: usuń po wygaśnięciu lease (ms)",
+          "de": "Zurückgehaltene Jobs: verwerfen nach Ablauf der Lease (ms)",
+          "fr": "Tâches retenues : retrait après expiration du bail (ms)",
+          "ru": "Удерживаемые задачи: удаление после истечения аренды (ms)",
+          "zh_CN": "暂缓任务：租约过期后丢弃 (ms)",
+          "ja": "保留ジョブ: リース期限切れ後の破棄 (ms)",
+          "ko": "보류 작업: 리스 만료 후 제거 (ms)",
+          "nl": "Vastgehouden jobs: verwijderen na verlopen lease (ms)"
+        },
+        "description": {
+          "en": "A held job whose lease expired this long ago leaves the queue; the scheduler sends it again. Default: 120000.",
+          "pl": "Wstrzymane zadanie, którego lease wygasł tyle czasu temu, opuszcza kolejkę; scheduler wysyła je ponownie. Domyślnie: 120000.",
+          "de": "Ein zurückgehaltener Job, dessen Lease vor so langer Zeit abgelaufen ist, verlässt die Warteschlange; der Scheduler sendet ihn erneut. Standard: 120000.",
+          "fr": "Une tâche retenue dont le bail a expiré depuis ce délai quitte la file ; le planificateur l'envoie de nouveau. Par défaut : 120000.",
+          "ru": "Удерживаемая задача, аренда которой истекла столько времени назад, удаляется из очереди; планировщик отправит её снова. По умолчанию: 120000.",
+          "zh_CN": "租约已过期该时长的暂缓任务会离开队列；调度器会重新发送它。默认：120000。",
+          "ja": "リースの期限がこの時間以上前に切れた保留ジョブはキューから外れます。スケジューラーが再送します。既定値: 120000。",
+          "ko": "리스가 이 시간보다 오래전에 만료된 보류 작업은 대기열에서 빠지며, 스케줄러가 다시 보냅니다. 기본값: 120000.",
+          "nl": "Een vastgehouden job waarvan de lease zo lang geleden is verlopen, verlaat de wachtrij; de planner stuurt hem opnieuw. Standaard: 120000."
+        },
         "type": "integer",
         "default": 120000,
         "minimum": 1000,
@@ -435,8 +1139,28 @@
       },
       {
         "id": "schedulerDueGateMaxHeld",
-        "label": "Held jobs: memory limit",
-        "description": "Most jobs held in memory; more go straight to the server. Default: 100000.",
+        "label": {
+          "en": "Held jobs: memory limit",
+          "pl": "Wstrzymane zadania: limit pamięci",
+          "de": "Zurückgehaltene Jobs: Speicherlimit",
+          "fr": "Tâches retenues : limite de mémoire",
+          "ru": "Удерживаемые задачи: лимит памяти",
+          "zh_CN": "暂缓任务：内存上限",
+          "ja": "保留ジョブ: メモリ上限",
+          "ko": "보류 작업: 메모리 한도",
+          "nl": "Vastgehouden jobs: geheugenlimiet"
+        },
+        "description": {
+          "en": "Most jobs held in memory; more go straight to the server. Default: 100000.",
+          "pl": "Najwięcej zadań wstrzymanych w pamięci; kolejne idą prosto do serwera. Domyślnie: 100000.",
+          "de": "Höchstzahl der im Speicher zurückgehaltenen Jobs; weitere gehen direkt an den Server. Standard: 100000.",
+          "fr": "Nombre maximal de tâches retenues en mémoire ; les suivantes vont directement au serveur. Par défaut : 100000.",
+          "ru": "Максимум задач, удерживаемых в памяти; остальные идут сразу на сервер. По умолчанию: 100000.",
+          "zh_CN": "内存中最多暂缓的任务数；超出的任务直接交给服务器。默认：100000。",
+          "ja": "メモリに保留するジョブの最大数。それを超えるジョブは直接サーバーに送られます。既定値: 100000。",
+          "ko": "메모리에 보류하는 작업의 최대 수입니다. 초과하는 작업은 바로 서버로 갑니다. 기본값: 100000.",
+          "nl": "Maximaal aantal jobs dat in het geheugen wordt vastgehouden; meer gaan direct naar de server. Standaard: 100000."
+        },
         "type": "integer",
         "default": 100000,
         "minimum": 1000,
@@ -451,8 +1175,28 @@
       },
       {
         "id": "schedulerDueGateUnseenReleaseMs",
-        "label": "Held jobs: free a stuck slot after (ms)",
-        "description": "A released job the server never started processing (shutdown, scheduler restart) frees its slot after this long. Default: 10000.",
+        "label": {
+          "en": "Held jobs: free a stuck slot after (ms)",
+          "pl": "Wstrzymane zadania: zwolnij zablokowane miejsce po (ms)",
+          "de": "Zurückgehaltene Jobs: blockierten Platz freigeben nach (ms)",
+          "fr": "Tâches retenues : libérer un emplacement bloqué après (ms)",
+          "ru": "Удерживаемые задачи: освободить зависший слот через (ms)",
+          "zh_CN": "暂缓任务：释放卡住槽位的时间 (ms)",
+          "ja": "保留ジョブ: 停滞したスロットを解放するまで (ms)",
+          "ko": "보류 작업: 멈춘 슬롯 해제까지 (ms)",
+          "nl": "Vastgehouden jobs: vastgelopen slot vrijgeven na (ms)"
+        },
+        "description": {
+          "en": "A released job the server never started processing (shutdown, scheduler restart) frees its slot after this long. Default: 10000.",
+          "pl": "Zwolnione zadanie, którego serwer nigdy nie zaczął przetwarzać (zamknięcie, restart schedulera), zwalnia swoje miejsce po tym czasie. Domyślnie: 10000.",
+          "de": "Ein freigegebener Job, dessen Verarbeitung der Server nie begonnen hat (Herunterfahren, Neustart des Schedulers), gibt seinen Platz nach dieser Zeit frei. Standard: 10000.",
+          "fr": "Une tâche libérée que le serveur n'a jamais commencé à traiter (arrêt, redémarrage du planificateur) libère son emplacement après ce délai. Par défaut : 10000.",
+          "ru": "Выпущенная задача, которую сервер так и не начал обрабатывать (остановка, перезапуск планировщика), освобождает свой слот через это время. По умолчанию: 10000.",
+          "zh_CN": "服务器从未开始处理的已放行任务（关闭、调度器重启）在该时长后释放其槽位。默认：10000。",
+          "ja": "解放されたがサーバーが処理を開始しなかったジョブ (シャットダウン、スケジューラーの再起動) は、この時間の後にスロットを解放します。既定値: 10000。",
+          "ko": "해제되었지만 서버가 처리를 시작하지 않은 작업 (종료, 스케줄러 재시작)은 이 시간 후에 슬롯을 비웁니다. 기본값: 10000.",
+          "nl": "Een vrijgegeven job die de server nooit is gaan verwerken (afsluiten, herstart van de planner) geeft zijn slot na deze tijd vrij. Standaard: 10000."
+        },
         "type": "integer",
         "default": 10000,
         "minimum": 1000,
@@ -467,8 +1211,28 @@
       },
       {
         "id": "stallWatch",
-        "label": "Startup stall watcher",
-        "description": "When the server main thread is blocked for several seconds during startup, a small watcher thread logs the stall, the last scheduler step and where the code is stuck, while the stall is still going on. Off = no watcher thread. Default: on.",
+        "label": {
+          "en": "Startup stall watcher",
+          "pl": "Obserwator zawieszeń przy starcie",
+          "de": "Überwachung von Hängern beim Start",
+          "fr": "Surveillance des blocages au démarrage",
+          "ru": "Наблюдатель зависаний при запуске",
+          "zh_CN": "启动卡顿监视器",
+          "ja": "起動時の停止ウォッチャー",
+          "ko": "시작 중 멈춤 감시",
+          "nl": "Bewaking van vastlopers bij de start"
+        },
+        "description": {
+          "en": "When the server main thread is blocked for several seconds during startup, a small watcher thread logs the stall, the last scheduler step and where the code is stuck, while the stall is still going on. Off = no watcher thread. Default: on.",
+          "pl": "Gdy główny wątek serwera jest zablokowany przez kilka sekund podczas startu, mały wątek obserwatora loguje zawieszenie, ostatni krok schedulera i miejsce, w którym kod utknął, jeszcze w trakcie zawieszenia. Wyłączony = brak wątku obserwatora. Domyślnie: włączony.",
+          "de": "Wenn der Hauptthread des Servers während des Starts mehrere Sekunden blockiert ist, protokolliert ein kleiner Überwachungsthread den Hänger, den letzten Scheduler-Schritt und die Stelle, an der der Code feststeckt, noch während der Hänger andauert. Aus = kein Überwachungsthread. Standard: an.",
+          "fr": "Quand le thread principal du serveur est bloqué plusieurs secondes pendant le démarrage, un petit thread de surveillance journalise le blocage, la dernière étape du planificateur et l'endroit où le code est bloqué, pendant que le blocage dure encore. Désactivé = pas de thread de surveillance. Par défaut : activé.",
+          "ru": "Когда главный поток сервера заблокирован на несколько секунд во время запуска, небольшой поток-наблюдатель записывает в лог зависание, последний шаг планировщика и место, где застрял код, пока зависание ещё продолжается. Выкл. = без потока-наблюдателя. По умолчанию: вкл.",
+          "zh_CN": "当服务器主线程在启动期间被阻塞数秒时，一个小型监视线程会在卡顿仍在持续时记录卡顿、最后一个调度器步骤以及代码卡住的位置。关 = 无监视线程。默认：开。",
+          "ja": "起動中にサーバーのメインスレッドが数秒間ブロックされると、小さなウォッチャースレッドが、停止が続いている間に、停止、最後のスケジューラーステップ、コードが止まっている場所をログに記録します。オフ = ウォッチャースレッドなし。既定値: オン。",
+          "ko": "시작 중 서버 메인 스레드가 몇 초 동안 차단되면, 작은 감시 스레드가 멈춤이 계속되는 동안 멈춤, 마지막 스케줄러 단계, 코드가 멈춘 위치를 로그에 기록합니다. 꺼짐 = 감시 스레드 없음. 기본값: 켜짐.",
+          "nl": "Wanneer de hoofdthread van de server tijdens de start enkele seconden geblokkeerd is, logt een kleine bewakingsthread de vastloper, de laatste plannerstap en waar de code vastzit, terwijl de vastloper nog bezig is. Uit = geen bewakingsthread. Standaard: aan."
+        },
         "type": "boolean",
         "default": true,
         "restart": "game_server",
@@ -479,8 +1243,28 @@
       },
       {
         "id": "stallWatchThresholdMs",
-        "label": "Stall watcher: threshold (ms)",
-        "description": "A main-thread gap this long counts as a stall. Default: 5000.",
+        "label": {
+          "en": "Stall watcher: threshold (ms)",
+          "pl": "Obserwator zawieszeń: próg (ms)",
+          "de": "Hänger-Überwachung: Schwelle (ms)",
+          "fr": "Surveillance des blocages : seuil (ms)",
+          "ru": "Наблюдатель зависаний: порог (ms)",
+          "zh_CN": "卡顿监视器：阈值 (ms)",
+          "ja": "停止ウォッチャー: しきい値 (ms)",
+          "ko": "멈춤 감시: 임계값 (ms)",
+          "nl": "Vastloperbewaking: drempel (ms)"
+        },
+        "description": {
+          "en": "A main-thread gap this long counts as a stall. Default: 5000.",
+          "pl": "Przerwa głównego wątku o takiej długości liczy się jako zawieszenie. Domyślnie: 5000.",
+          "de": "Eine Lücke im Hauptthread dieser Länge gilt als Hänger. Standard: 5000.",
+          "fr": "Un intervalle du thread principal de cette durée compte comme un blocage. Par défaut : 5000.",
+          "ru": "Пауза главного потока такой длины считается зависанием. По умолчанию: 5000.",
+          "zh_CN": "主线程间隔达到该时长即视为卡顿。默认：5000。",
+          "ja": "メインスレッドの空白がこの長さになると停止とみなします。既定値: 5000。",
+          "ko": "메인 스레드의 공백이 이 길이가 되면 멈춤으로 봅니다. 기본값: 5000.",
+          "nl": "Een onderbreking van de hoofdthread van deze lengte telt als vastloper. Standaard: 5000."
+        },
         "type": "integer",
         "default": 5000,
         "minimum": 500,
@@ -495,8 +1279,28 @@
       },
       {
         "id": "stallWatchSampleEveryMs",
-        "label": "Stall watcher: stack sample every (ms)",
-        "description": "How often a stack sample is logged during one stall. Default: 20000.",
+        "label": {
+          "en": "Stall watcher: stack sample every (ms)",
+          "pl": "Obserwator zawieszeń: próbka stosu co (ms)",
+          "de": "Hänger-Überwachung: Stack-Probe alle (ms)",
+          "fr": "Surveillance des blocages : échantillon de pile toutes les (ms)",
+          "ru": "Наблюдатель зависаний: снимок стека каждые (ms)",
+          "zh_CN": "卡顿监视器：堆栈采样间隔 (ms)",
+          "ja": "停止ウォッチャー: スタックサンプルの間隔 (ms)",
+          "ko": "멈춤 감시: 스택 샘플 간격 (ms)",
+          "nl": "Vastloperbewaking: stacksample elke (ms)"
+        },
+        "description": {
+          "en": "How often a stack sample is logged during one stall. Default: 20000.",
+          "pl": "Jak często logowana jest próbka stosu podczas jednego zawieszenia. Domyślnie: 20000.",
+          "de": "Wie oft während eines Hängers eine Stack-Probe protokolliert wird. Standard: 20000.",
+          "fr": "Fréquence de journalisation d'un échantillon de pile pendant un blocage. Par défaut : 20000.",
+          "ru": "Как часто записывать снимок стека в лог во время одного зависания. По умолчанию: 20000.",
+          "zh_CN": "一次卡顿期间记录堆栈样本的频率。默认：20000。",
+          "ja": "1 回の停止中にスタックサンプルをログに記録する間隔。既定値: 20000。",
+          "ko": "한 번의 멈춤 동안 스택 샘플을 로그에 기록하는 주기입니다. 기본값: 20000.",
+          "nl": "Hoe vaak tijdens één vastloper een stacksample wordt gelogd. Standaard: 20000."
+        },
         "type": "integer",
         "default": 20000,
         "minimum": 1000,
@@ -511,8 +1315,28 @@
       },
       {
         "id": "stallWatchMaxSamples",
-        "label": "Stall watcher: most stack samples per stall",
-        "description": "0 = log only stalls and the last scheduler step, no stack samples. Default: 40.",
+        "label": {
+          "en": "Stall watcher: most stack samples per stall",
+          "pl": "Obserwator zawieszeń: najwięcej próbek stosu na zawieszenie",
+          "de": "Hänger-Überwachung: höchstens Stack-Proben pro Hänger",
+          "fr": "Surveillance des blocages : échantillons de pile max par blocage",
+          "ru": "Наблюдатель зависаний: максимум снимков стека на зависание",
+          "zh_CN": "卡顿监视器：每次卡顿最多堆栈样本数",
+          "ja": "停止ウォッチャー: 停止あたりの最大スタックサンプル数",
+          "ko": "멈춤 감시: 멈춤당 최대 스택 샘플 수",
+          "nl": "Vastloperbewaking: maximaal aantal stacksamples per vastloper"
+        },
+        "description": {
+          "en": "0 = log only stalls and the last scheduler step, no stack samples. Default: 40.",
+          "pl": "0 = loguj tylko zawieszenia i ostatni krok schedulera, bez próbek stosu. Domyślnie: 40.",
+          "de": "0 = nur Hänger und den letzten Scheduler-Schritt protokollieren, keine Stack-Proben. Standard: 40.",
+          "fr": "0 = journaliser seulement les blocages et la dernière étape du planificateur, sans échantillons de pile. Par défaut : 40.",
+          "ru": "0 = записывать только зависания и последний шаг планировщика, без снимков стека. По умолчанию: 40.",
+          "zh_CN": "0 = 只记录卡顿和最后一个调度器步骤，不记录堆栈样本。默认：40。",
+          "ja": "0 = 停止と最後のスケジューラーステップのみを記録し、スタックサンプルは記録しない。既定値: 40。",
+          "ko": "0 = 멈춤과 마지막 스케줄러 단계만 기록하고 스택 샘플은 기록하지 않음. 기본값: 40.",
+          "nl": "0 = alleen vastlopers en de laatste plannerstap loggen, geen stacksamples. Standaard: 40."
+        },
         "type": "integer",
         "default": 40,
         "minimum": 0,
@@ -527,8 +1351,28 @@
       },
       {
         "id": "stallWatchFrames",
-        "label": "Stall watcher: stack frames per sample",
-        "description": "Default: 12.",
+        "label": {
+          "en": "Stall watcher: stack frames per sample",
+          "pl": "Obserwator zawieszeń: ramki stosu na próbkę",
+          "de": "Hänger-Überwachung: Stack-Frames pro Probe",
+          "fr": "Surveillance des blocages : frames de pile par échantillon",
+          "ru": "Наблюдатель зависаний: кадров стека в снимке",
+          "zh_CN": "卡顿监视器：每个样本的堆栈帧数",
+          "ja": "停止ウォッチャー: サンプルあたりのスタックフレーム数",
+          "ko": "멈춤 감시: 샘플당 스택 프레임 수",
+          "nl": "Vastloperbewaking: stackframes per sample"
+        },
+        "description": {
+          "en": "Default: 12.",
+          "pl": "Domyślnie: 12.",
+          "de": "Standard: 12.",
+          "fr": "Par défaut : 12.",
+          "ru": "По умолчанию: 12.",
+          "zh_CN": "默认：12。",
+          "ja": "既定値: 12。",
+          "ko": "기본값: 12.",
+          "nl": "Standaard: 12."
+        },
         "type": "integer",
         "default": 12,
         "minimum": 1,
@@ -543,8 +1387,28 @@
       },
       {
         "id": "stallWatchWindowMs",
-        "label": "Stall watcher: active after start (ms)",
-        "description": "The watcher stops this long after the server start. Default: 1800000 (30 min).",
+        "label": {
+          "en": "Stall watcher: active after start (ms)",
+          "pl": "Obserwator zawieszeń: aktywny po starcie (ms)",
+          "de": "Hänger-Überwachung: aktiv nach dem Start (ms)",
+          "fr": "Surveillance des blocages : active après le démarrage (ms)",
+          "ru": "Наблюдатель зависаний: активен после запуска (ms)",
+          "zh_CN": "卡顿监视器：启动后活动时长 (ms)",
+          "ja": "停止ウォッチャー: 起動後の有効時間 (ms)",
+          "ko": "멈춤 감시: 시작 후 활성 시간 (ms)",
+          "nl": "Vastloperbewaking: actief na de start (ms)"
+        },
+        "description": {
+          "en": "The watcher stops this long after the server start. Default: 1800000 (30 min).",
+          "pl": "Obserwator zatrzymuje się po tym czasie od startu serwera. Domyślnie: 1800000 (30 min).",
+          "de": "Die Überwachung endet so lange nach dem Serverstart. Standard: 1800000 (30 min).",
+          "fr": "La surveillance s'arrête ce délai après le démarrage du serveur. Par défaut : 1800000 (30 min).",
+          "ru": "Наблюдатель останавливается через это время после запуска сервера. По умолчанию: 1800000 (30 min).",
+          "zh_CN": "监视器在服务器启动后经过该时长停止。默认：1800000 (30 min)。",
+          "ja": "ウォッチャーはサーバー起動からこの時間が経過すると停止します。既定値: 1800000 (30 min)。",
+          "ko": "감시는 서버 시작 후 이 시간이 지나면 중지됩니다. 기본값: 1800000 (30 min).",
+          "nl": "De bewaking stopt zo lang na de serverstart. Standaard: 1800000 (30 min)."
+        },
         "type": "integer",
         "default": 1800000,
         "minimum": 60000,
@@ -559,8 +1423,28 @@
       },
       {
         "id": "stallWatchHeartbeatMs",
-        "label": "Stall watcher: heartbeat (ms)",
-        "description": "How often the main thread reports it is alive. Default: 250.",
+        "label": {
+          "en": "Stall watcher: heartbeat (ms)",
+          "pl": "Obserwator zawieszeń: heartbeat (ms)",
+          "de": "Hänger-Überwachung: Heartbeat (ms)",
+          "fr": "Surveillance des blocages : battement de cœur (ms)",
+          "ru": "Наблюдатель зависаний: пульс (ms)",
+          "zh_CN": "卡顿监视器：心跳 (ms)",
+          "ja": "停止ウォッチャー: ハートビート (ms)",
+          "ko": "멈춤 감시: 하트비트 (ms)",
+          "nl": "Vastloperbewaking: heartbeat (ms)"
+        },
+        "description": {
+          "en": "How often the main thread reports it is alive. Default: 250.",
+          "pl": "Jak często główny wątek zgłasza, że działa. Domyślnie: 250.",
+          "de": "Wie oft der Hauptthread meldet, dass er lebt. Standard: 250.",
+          "fr": "Fréquence à laquelle le thread principal signale qu'il est actif. Par défaut : 250.",
+          "ru": "Как часто главный поток сообщает, что он работает. По умолчанию: 250.",
+          "zh_CN": "主线程报告自身存活的频率。默认：250。",
+          "ja": "メインスレッドが生存を報告する間隔。既定値: 250。",
+          "ko": "메인 스레드가 살아 있음을 알리는 주기입니다. 기본값: 250.",
+          "nl": "Hoe vaak de hoofdthread meldt dat hij actief is. Standaard: 250."
+        },
         "type": "integer",
         "default": 250,
         "minimum": 50,
@@ -575,8 +1459,28 @@
       },
       {
         "id": "schedulerOwnersSlowCallMs",
-        "label": "Scheduler: slow request line (ms)",
-        "description": "A scheduler request answered after this long is logged with its command and job type. 0 = no line. Default: 10000.",
+        "label": {
+          "en": "Scheduler: slow request line (ms)",
+          "pl": "Scheduler: linia wolnego żądania (ms)",
+          "de": "Scheduler: Zeile für langsame Anfragen (ms)",
+          "fr": "Planificateur : ligne de requête lente (ms)",
+          "ru": "Планировщик: строка медленного запроса (ms)",
+          "zh_CN": "调度器：慢请求日志行 (ms)",
+          "ja": "スケジューラー: 低速リクエストの行 (ms)",
+          "ko": "스케줄러: 느린 요청 줄 (ms)",
+          "nl": "Planner: regel voor traag verzoek (ms)"
+        },
+        "description": {
+          "en": "A scheduler request answered after this long is logged with its command and job type. 0 = no line. Default: 10000.",
+          "pl": "Żądanie schedulera, na które odpowiedź przyszła po tym czasie, jest logowane z poleceniem i typem zadania. 0 = brak linii. Domyślnie: 10000.",
+          "de": "Eine Scheduler-Anfrage, die erst nach dieser Zeit beantwortet wird, wird mit ihrem Befehl und Jobtyp protokolliert. 0 = keine Zeile. Standard: 10000.",
+          "fr": "Une requête au planificateur qui reçoit sa réponse après ce délai est journalisée avec sa commande et son type de tâche. 0 = pas de ligne. Par défaut : 10000.",
+          "ru": "Запрос планировщика, ответ на который пришёл позже этого времени, записывается в лог с его командой и типом задачи. 0 = без строки. По умолчанию: 10000.",
+          "zh_CN": "应答时间超过该时长的调度器请求会连同其命令和任务类型写入日志。0 = 不写入。默认：10000。",
+          "ja": "応答までにこの時間以上かかったスケジューラーリクエストは、そのコマンドとジョブの種類とともにログに記録されます。0 = 行を出力しない。既定値: 10000。",
+          "ko": "이 시간 이후에 응답된 스케줄러 요청은 명령과 작업 유형과 함께 로그에 기록됩니다. 0 = 줄 없음. 기본값: 10000.",
+          "nl": "Een plannerverzoek dat na deze tijd antwoord krijgt, wordt gelogd met zijn commando en jobtype. 0 = geen regel. Standaard: 10000."
+        },
         "type": "integer",
         "default": 10000,
         "minimum": 0,
@@ -591,8 +1495,28 @@
       },
       {
         "id": "sovCaptureOwnedEchoSkip",
-        "label": "Skip owned sov hub echoes at startup",
-        "description": "At every server start the sovereignty capture check rewrote the sovereignty and structure tables once per owned Infrastructure Hub that a campaign had touched, for a capture it can never finish. This skips those hubs, so the server starts minutes faster. Hubs with a real pending capture are handled as before. Off = server behavior. Default: on.",
+        "label": {
+          "en": "Skip owned sov hub echoes at startup",
+          "pl": "Pomijaj echa posiadanych hubów sov przy starcie",
+          "de": "Echos eigener Sov-Hubs beim Start überspringen",
+          "fr": "Ignorer les échos des hubs de souveraineté possédés au démarrage",
+          "ru": "Пропуск эха своих центров суверенитета при запуске",
+          "zh_CN": "启动时跳过自有主权中心的回声",
+          "ja": "起動時に所有済みソブリンティハブのエコーをスキップ",
+          "ko": "시작 시 소유한 소버린티 허브 에코 건너뛰기",
+          "nl": "Echo's van eigen sov-hubs bij de start overslaan"
+        },
+        "description": {
+          "en": "At every server start the sovereignty capture check rewrote the sovereignty and structure tables once per owned Infrastructure Hub that a campaign had touched, for a capture it can never finish. This skips those hubs, so the server starts minutes faster. Hubs with a real pending capture are handled as before. Off = server behavior. Default: on.",
+          "pl": "Przy każdym starcie serwera kontrola przejęcia suwerenności zapisywała ponownie tabele suwerenności i struktur raz na każdy posiadany Infrastructure Hub, którego dotknęła kampania, dla przejęcia, które nigdy nie może się zakończyć. Ta opcja pomija te huby, więc serwer startuje o minuty szybciej. Huby z rzeczywistym oczekującym przejęciem są obsługiwane jak wcześniej. Wyłączony = zachowanie serwera. Domyślnie: włączony.",
+          "de": "Bei jedem Serverstart schrieb die Prüfung der Souveränitätseroberung die Souveränitäts- und Strukturtabellen einmal pro eigenem Infrastruktur-Hub neu, den eine Kampagne berührt hatte, für eine Eroberung, die nie abgeschlossen werden kann. Dies überspringt diese Hubs, sodass der Server Minuten schneller startet. Hubs mit einer echten ausstehenden Eroberung werden wie bisher behandelt. Aus = Serververhalten. Standard: an.",
+          "fr": "À chaque démarrage du serveur, la vérification de capture de souveraineté réécrivait les tables de souveraineté et de structures une fois par Infrastructure Hub possédé touché par une campagne, pour une capture qu'elle ne peut jamais terminer. Cette option ignore ces hubs, et le serveur démarre plusieurs minutes plus vite. Les hubs avec une vraie capture en attente sont traités comme avant. Désactivé = comportement du serveur. Par défaut : activé.",
+          "ru": "При каждом запуске сервера проверка захвата суверенитета перезаписывала таблицы суверенитета и структур один раз для каждого своего Infrastructure Hub, которого касалась кампания, ради захвата, который никогда не может завершиться. Эта опция пропускает такие центры, поэтому сервер запускается на несколько минут быстрее. Центры с реальным ожидающим захватом обрабатываются как прежде. Выкл. = поведение сервера. По умолчанию: вкл.",
+          "zh_CN": "每次服务器启动时，主权占领检查都会为每个被战役触及的自有 Infrastructure Hub 重写一次主权表和建筑表，而该占领永远无法完成。此选项跳过这些中心，使服务器启动快上数分钟。确有待定占领的中心照旧处理。关 = 服务器行为。默认：开。",
+          "ja": "サーバー起動のたびに、ソブリンティの占領チェックが、キャンペーンが関与した所有済みの Infrastructure Hub ごとに、決して完了しない占領のためにソブリンティテーブルとストラクチャーテーブルを書き換えていました。これらのハブをスキップするため、サーバーの起動が数分速くなります。実際に保留中の占領があるハブは従来どおり処理されます。オフ = サーバー標準の動作。既定値: オン。",
+          "ko": "서버가 시작할 때마다 소버린티 점령 검사가, 캠페인이 관여한 소유 중인 Infrastructure Hub마다 절대 끝날 수 없는 점령을 위해 소버린티 테이블과 스트럭처 테이블을 다시 썼습니다. 이 설정은 해당 허브를 건너뛰므로 서버 시작이 몇 분 빨라집니다. 실제로 대기 중인 점령이 있는 허브는 이전과 같이 처리됩니다. 꺼짐 = 서버 기본 동작. 기본값: 켜짐.",
+          "nl": "Bij elke serverstart herschreef de sovereignty-capturecontrole de sovereignty- en structuurtabellen één keer per Infrastructure Hub in bezit die door een campagne was geraakt, voor een capture die nooit kan worden voltooid. Dit slaat die hubs over, zodat de server minuten sneller start. Hubs met een echte openstaande capture worden behandeld zoals voorheen. Uit = servergedrag. Standaard: aan."
+        },
         "type": "boolean",
         "default": true,
         "restart": "game_server",
@@ -603,8 +1527,28 @@
       },
       {
         "id": "cynoBroadcastSessionFilter",
-        "label": "Cyno jammer updates only where players are",
-        "description": "After every structure save the server checked the cyno jammer state of each changed solar system, rebuilding the sovereignty cache each time, only to tell the players in that system. This checks only systems with a player in them, which is the same result with much less work (campaign ticks and startup get faster). Off = server behavior. Default: on.",
+        "label": {
+          "en": "Cyno jammer updates only where players are",
+          "pl": "Aktualizacje cyno jammera tylko tam, gdzie są gracze",
+          "de": "Cyno-Jammer-Updates nur, wo Spieler sind",
+          "fr": "Mises à jour du brouilleur cyno seulement là où sont les joueurs",
+          "ru": "Обновления цино-подавителя только там, где есть игроки",
+          "zh_CN": "仅在有玩家处更新 Cyno 干扰器",
+          "ja": "Cyno jammer の更新はプレイヤーがいる場所のみ",
+          "ko": "Cyno jammer 업데이트는 플레이어가 있는 곳에만",
+          "nl": "Cyno-jammerupdates alleen waar spelers zijn"
+        },
+        "description": {
+          "en": "After every structure save the server checked the cyno jammer state of each changed solar system, rebuilding the sovereignty cache each time, only to tell the players in that system. This checks only systems with a player in them, which is the same result with much less work (campaign ticks and startup get faster). Off = server behavior. Default: on.",
+          "pl": "Po każdym zapisie struktury serwer sprawdzał stan cyno jammera w każdym zmienionym systemie słonecznym, za każdym razem budując od nowa cache suwerenności, tylko po to, aby powiadomić graczy w tym systemie. Ta opcja sprawdza tylko systemy, w których jest gracz; wynik jest taki sam przy dużo mniejszej pracy (ticki kampanii i start są szybsze). Wyłączony = zachowanie serwera. Domyślnie: włączony.",
+          "de": "Nach jedem Speichern einer Struktur prüfte der Server den Cyno-Jammer-Status jedes geänderten Sonnensystems und baute dabei jedes Mal den Souveränitäts-Cache neu auf, nur um die Spieler in diesem System zu informieren. Dies prüft nur Systeme, in denen ein Spieler ist; das Ergebnis ist gleich bei viel weniger Arbeit (Kampagnen-Ticks und Start werden schneller). Aus = Serververhalten. Standard: an.",
+          "fr": "Après chaque enregistrement de structure, le serveur vérifiait l'état du brouilleur cyno de chaque système solaire modifié, en reconstruisant le cache de souveraineté à chaque fois, seulement pour informer les joueurs de ce système. Cette option vérifie seulement les systèmes où se trouve un joueur : même résultat avec beaucoup moins de travail (les ticks de campagne et le démarrage sont plus rapides). Désactivé = comportement du serveur. Par défaut : activé.",
+          "ru": "После каждого сохранения структуры сервер проверял состояние цино-подавителя каждой изменённой звёздной системы, каждый раз перестраивая кэш суверенитета, только чтобы сообщить игрокам в этой системе. Эта опция проверяет только системы, где есть игрок, с тем же результатом и гораздо меньшей работой (тики кампаний и запуск становятся быстрее). Выкл. = поведение сервера. По умолчанию: вкл.",
+          "zh_CN": "每次保存建筑后，服务器都会检查每个变更恒星系的 Cyno 干扰器状态，每次都重建主权缓存，只为通知该星系中的玩家。此选项只检查有玩家的星系，结果相同而工作量少得多（战役 tick 和启动更快）。关 = 服务器行为。默认：开。",
+          "ja": "ストラクチャーを保存するたびに、サーバーは変更された各ソーラーシステムの cyno jammer の状態を確認し、そのたびにソブリンティキャッシュを再構築していました。目的はそのシステム内のプレイヤーに通知することだけです。これはプレイヤーがいるシステムだけを確認します。結果は同じで、作業量は大幅に少なくなります (キャンペーンの tick と起動が速くなります)。オフ = サーバー標準の動作。既定値: オン。",
+          "ko": "스트럭처를 저장할 때마다 서버는 변경된 각 항성계의 cyno jammer 상태를 확인하고 매번 소버린티 캐시를 다시 만들었는데, 이는 그 시스템의 플레이어에게 알리기 위한 것뿐이었습니다. 이 설정은 플레이어가 있는 시스템만 확인합니다. 결과는 같고 작업량은 훨씬 적습니다 (캠페인 tick과 시작이 빨라집니다). 꺼짐 = 서버 기본 동작. 기본값: 켜짐.",
+          "nl": "Na elke opslag van een structuur controleerde de server de cyno-jammerstatus van elk gewijzigd zonnestelsel en bouwde daarbij elke keer de sovereignty-cache opnieuw op, alleen om de spelers in dat systeem te informeren. Dit controleert alleen systemen met een speler erin: hetzelfde resultaat met veel minder werk (campagneticks en de start worden sneller). Uit = servergedrag. Standaard: aan."
+        },
         "type": "boolean",
         "default": true,
         "restart": "game_server",
@@ -615,8 +1559,28 @@
       },
       {
         "id": "incursionTalesMemo",
-        "label": "Remember the incursion list between reads",
-        "description": "Every ship bonus, drone damage, bounty and cyno check copied the whole incursion table and re-verified every incursion, even in systems without one. This keeps one read-only copy and refreshes it only when the incursion table changes, which is the same result with much less work in fights. Off = server behavior. Default: off.",
+        "label": {
+          "en": "Remember the incursion list between reads",
+          "pl": "Pamiętaj listę incursion między odczytami",
+          "de": "Incursion-Liste zwischen Lesevorgängen merken",
+          "fr": "Mémoriser la liste des incursions entre les lectures",
+          "ru": "Запоминать список вторжений между чтениями",
+          "zh_CN": "在读取之间记住入侵列表",
+          "ja": "読み取り間でインカージョン一覧を保持",
+          "ko": "읽기 사이에 인커전 목록 기억",
+          "nl": "Incursionlijst onthouden tussen lezingen"
+        },
+        "description": {
+          "en": "Every ship bonus, drone damage, bounty and cyno check copied the whole incursion table and re-verified every incursion, even in systems without one. This keeps one read-only copy and refreshes it only when the incursion table changes, which is the same result with much less work in fights. Off = server behavior. Default: off.",
+          "pl": "Każdy bonus statku, obrażenia drona, bounty i kontrola cyno kopiowały całą tabelę incursion i ponownie weryfikowały każdą incursion, nawet w systemach bez niej. Ta opcja trzyma jedną kopię tylko do odczytu i odświeża ją tylko, gdy tabela incursion się zmieni; wynik jest taki sam przy dużo mniejszej pracy w walkach. Wyłączony = zachowanie serwera. Domyślnie: wyłączony.",
+          "de": "Jeder Schiffsbonus, jeder Drohnenschaden, jedes Kopfgeld und jede Cyno-Prüfung kopierte die ganze Incursion-Tabelle und prüfte jede Incursion erneut, auch in Systemen ohne Incursion. Dies hält eine schreibgeschützte Kopie und aktualisiert sie nur, wenn sich die Incursion-Tabelle ändert; das Ergebnis ist gleich bei viel weniger Arbeit in Kämpfen. Aus = Serververhalten. Standard: aus.",
+          "fr": "Chaque bonus de vaisseau, dégât de drone, prime et vérification cyno copiait toute la table des incursions et revérifiait chaque incursion, même dans les systèmes sans incursion. Cette option garde une copie en lecture seule et l'actualise seulement quand la table des incursions change : même résultat avec beaucoup moins de travail en combat. Désactivé = comportement du serveur. Par défaut : désactivé.",
+          "ru": "Каждая проверка бонусов корабля, урона дронов, наград и цино копировала всю таблицу вторжений и заново проверяла каждое вторжение, даже в системах без вторжения. Эта опция хранит одну копию только для чтения и обновляет её только при изменении таблицы вторжений, с тем же результатом и гораздо меньшей работой в боях. Выкл. = поведение сервера. По умолчанию: выкл.",
+          "zh_CN": "每次舰船加成、无人机伤害、赏金和 Cyno 检查都会复制整张入侵表并重新验证每个入侵，即使在没有入侵的星系中也是如此。此选项保留一份只读副本，仅在入侵表变化时刷新，结果相同而战斗中的工作量少得多。关 = 服务器行为。默认：关。",
+          "ja": "艦船ボーナス、ドローンのダメージ、バウンティ、cyno のチェックのたびに、インカージョンのないシステムでも、インカージョンテーブル全体をコピーし、すべてのインカージョンを再検証していました。これは読み取り専用コピーを 1 つ保持し、インカージョンテーブルが変更されたときにのみ更新します。結果は同じで、戦闘中の作業量は大幅に少なくなります。オフ = サーバー標準の動作。既定値: オフ。",
+          "ko": "함선 보너스, 드론 피해, 현상금, cyno 검사마다 인커전이 없는 시스템에서도 인커전 테이블 전체를 복사하고 모든 인커전을 다시 검증했습니다. 이 설정은 읽기 전용 복사본 하나를 유지하고 인커전 테이블이 변경될 때만 갱신합니다. 결과는 같고 전투 중 작업량은 훨씬 적습니다. 꺼짐 = 서버 기본 동작. 기본값: 꺼짐.",
+          "nl": "Elke scheepsbonus, dronedamage, bounty en cynocontrole kopieerde de hele incursiontabel en controleerde elke incursion opnieuw, ook in systemen zonder incursion. Dit houdt één alleen-lezen kopie bij en ververst die alleen wanneer de incursiontabel wijzigt: hetzelfde resultaat met veel minder werk in gevechten. Uit = servergedrag. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -627,8 +1591,28 @@
       },
       {
         "id": "bountyPoolRead",
-        "label": "Fast bounty lookups for Local and overview",
-        "description": "When the client asks for bounties of the pilots in Local or on the overview, the server copied the whole bounty table and each pilot's full character record twice for every name. This reads the bounty table once per request and the character record without a copy. Same data as the server. Turns itself off (server behavior) if the server code is not the expected version. Default: off.",
+        "label": {
+          "en": "Fast bounty lookups for Local and overview",
+          "pl": "Szybkie wyszukiwanie bounty dla Local i overview",
+          "de": "Schnelle Kopfgeldabfragen für Local und Übersicht",
+          "fr": "Recherches rapides de primes pour Local et la vue d'ensemble",
+          "ru": "Быстрый поиск наград для Локального чата и обзора",
+          "zh_CN": "本地频道和总览的快速赏金查询",
+          "ja": "Local とオーバービューの高速バウンティ検索",
+          "ko": "Local 및 오버뷰용 빠른 현상금 조회",
+          "nl": "Snelle bounty-opzoekingen voor Local en overview"
+        },
+        "description": {
+          "en": "When the client asks for bounties of the pilots in Local or on the overview, the server copied the whole bounty table and each pilot's full character record twice for every name. This reads the bounty table once per request and the character record without a copy. Same data as the server. Turns itself off (server behavior) if the server code is not the expected version. Default: off.",
+          "pl": "Gdy klient prosi o bounty pilotów w Local lub na overview, serwer kopiował całą tabelę bounty i pełny rekord postaci każdego pilota dwa razy na każde nazwisko. Ta opcja czyta tabelę bounty raz na żądanie, a rekord postaci bez kopii. Te same dane co serwer. Wyłącza się sama (zachowanie serwera), jeśli kod serwera nie jest w oczekiwanej wersji. Domyślnie: wyłączony.",
+          "de": "Wenn der Client Kopfgelder der Piloten in Local oder in der Übersicht anfragte, kopierte der Server die ganze Kopfgeldtabelle und den vollständigen Charakterdatensatz jedes Piloten zweimal pro Name. Dies liest die Kopfgeldtabelle einmal pro Anfrage und den Charakterdatensatz ohne Kopie. Gleiche Daten wie der Server. Schaltet sich selbst ab (Serververhalten), wenn der Servercode nicht die erwartete Version hat. Standard: aus.",
+          "fr": "Quand le client demandait les primes des pilotes dans Local ou dans la vue d'ensemble, le serveur copiait toute la table des primes et l'enregistrement complet de chaque pilote deux fois pour chaque nom. Cette option lit la table des primes une fois par requête et l'enregistrement du personnage sans copie. Mêmes données que le serveur. Se désactive (comportement du serveur) si le code du serveur n'est pas dans la version attendue. Par défaut : désactivé.",
+          "ru": "Когда клиент запрашивает награды пилотов в Локальном чате или в обзоре, сервер копировал всю таблицу наград и полную запись персонажа каждого пилота дважды для каждого имени. Эта опция читает таблицу наград один раз на запрос, а запись персонажа без копирования. Те же данные, что и у сервера. Отключается сама (поведение сервера), если код сервера не ожидаемой версии. По умолчанию: выкл.",
+          "zh_CN": "当客户端请求本地频道或总览中飞行员的赏金时，服务器会为每个名字复制两次整张赏金表和每个飞行员的完整角色记录。此选项每次请求只读取一次赏金表，并且不复制地读取角色记录。数据与服务器相同。如果服务器代码不是预期版本，会自动关闭（使用服务器行为）。默认：关。",
+          "ja": "クライアントが Local またはオーバービューにいるパイロットのバウンティを要求すると、サーバーは名前ごとにバウンティテーブル全体と各パイロットのキャラクターレコード全体を 2 回コピーしていました。これはバウンティテーブルをリクエストごとに 1 回読み取り、キャラクターレコードをコピーせずに読み取ります。データはサーバーと同じです。サーバーコードが想定バージョンでない場合は自動的にオフになります (サーバー標準の動作)。既定値: オフ。",
+          "ko": "클라이언트가 Local 또는 오버뷰에 있는 파일럿의 현상금을 요청하면, 서버는 이름마다 현상금 테이블 전체와 각 파일럿의 캐릭터 레코드 전체를 2번 복사했습니다. 이 설정은 요청마다 현상금 테이블을 1번 읽고, 캐릭터 레코드는 복사 없이 읽습니다. 데이터는 서버와 같습니다. 서버 코드가 예상 버전이 아니면 스스로 꺼집니다 (서버 기본 동작). 기본값: 꺼짐.",
+          "nl": "Wanneer de client de bounty's van piloten in Local of op de overview opvroeg, kopieerde de server voor elke naam twee keer de hele bountytabel en het volledige karakterrecord van elke piloot. Dit leest de bountytabel één keer per verzoek en het karakterrecord zonder kopie. Dezelfde gegevens als de server. Schakelt zichzelf uit (servergedrag) als de servercode niet de verwachte versie is. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -639,8 +1623,28 @@
       },
       {
         "id": "careerStandingCorpMemo",
-        "label": "Faster career standing checks",
-        "description": "Each career sync checked every mission standing reward against its corporation, and every check re-read the whole corporation table, four times per sync. This looks each corporation up once per check, which is the same result with much less work after missions and reprocessing. Turns itself off (server behavior) if the server code is not the expected version. Off = server behavior. Default: off.",
+        "label": {
+          "en": "Faster career standing checks",
+          "pl": "Szybsze sprawdzanie standingów kariery",
+          "de": "Schnellere Prüfung der Karriere-Standings",
+          "fr": "Vérifications de réputation de carrière plus rapides",
+          "ru": "Ускоренные проверки репутации для карьеры",
+          "zh_CN": "更快的生涯声望检查",
+          "ja": "キャリアのスタンディングチェックを高速化",
+          "ko": "더 빠른 커리어 스탠딩 검사",
+          "nl": "Snellere standingcontroles voor carrière"
+        },
+        "description": {
+          "en": "Each career sync checked every mission standing reward against its corporation, and every check re-read the whole corporation table, four times per sync. This looks each corporation up once per check, which is the same result with much less work after missions and reprocessing. Turns itself off (server behavior) if the server code is not the expected version. Off = server behavior. Default: off.",
+          "pl": "Każda synchronizacja kariery sprawdzała każdą nagrodę standingu za misję względem jej korporacji, a każde sprawdzenie czytało ponownie całą tabelę korporacji, cztery razy na synchronizację. Ta opcja wyszukuje każdą korporację raz na sprawdzenie; wynik jest taki sam przy dużo mniejszej pracy po misjach i reprocessingu. Wyłącza się sama (zachowanie serwera), jeśli kod serwera nie jest w oczekiwanej wersji. Wyłączony = zachowanie serwera. Domyślnie: wyłączony.",
+          "de": "Jede Karrieresynchronisierung prüfte jede Standing-Belohnung für Missionen gegen ihre Corporation, und jede Prüfung las die ganze Corporation-Tabelle neu, viermal pro Synchronisierung. Dies schlägt jede Corporation einmal pro Prüfung nach; das Ergebnis ist gleich bei viel weniger Arbeit nach Missionen und Wiederaufbereitung. Schaltet sich selbst ab (Serververhalten), wenn der Servercode nicht die erwartete Version hat. Aus = Serververhalten. Standard: aus.",
+          "fr": "Chaque synchronisation de carrière vérifiait chaque récompense de réputation de mission par rapport à sa corporation, et chaque vérification relisait toute la table des corporations, quatre fois par synchronisation. Cette option recherche chaque corporation une fois par vérification : même résultat avec beaucoup moins de travail après les missions et le retraitement. Se désactive (comportement du serveur) si le code du serveur n'est pas dans la version attendue. Désactivé = comportement du serveur. Par défaut : désactivé.",
+          "ru": "Каждая синхронизация карьеры проверяла каждую награду репутации за миссию по её корпорации, и каждая проверка заново читала всю таблицу корпораций, четыре раза за синхронизацию. Эта опция ищет каждую корпорацию один раз за проверку, с тем же результатом и гораздо меньшей работой после миссий и переработки. Отключается сама (поведение сервера), если код сервера не ожидаемой версии. Выкл. = поведение сервера. По умолчанию: выкл.",
+          "zh_CN": "每次生涯同步都会按军团检查每个任务声望奖励，而每次检查都会重新读取整张军团表，每次同步四次。此选项每次检查只查找一次每个军团，结果相同而任务和精炼后的工作量少得多。如果服务器代码不是预期版本，会自动关闭（使用服务器行为）。关 = 服务器行为。默认：关。",
+          "ja": "キャリアの同期ごとに、すべてのミッションスタンディング報酬をそのコーポレーションと照合しており、各チェックでコーポレーションテーブル全体を同期あたり 4 回読み直していました。これはチェックごとに各コーポレーションを 1 回だけ検索します。結果は同じで、ミッションと再処理の後の作業量は大幅に少なくなります。サーバーコードが想定バージョンでない場合は自動的にオフになります (サーバー標準の動作)。オフ = サーバー標準の動作。既定値: オフ。",
+          "ko": "커리어 동기화마다 모든 미션 스탠딩 보상을 해당 코퍼레이션과 대조했고, 검사마다 코퍼레이션 테이블 전체를 동기화당 4번 다시 읽었습니다. 이 설정은 검사마다 각 코퍼레이션을 1번만 조회합니다. 결과는 같고 미션과 재처리 후의 작업량은 훨씬 적습니다. 서버 코드가 예상 버전이 아니면 스스로 꺼집니다 (서버 기본 동작). 꺼짐 = 서버 기본 동작. 기본값: 꺼짐.",
+          "nl": "Elke carrièresynchronisatie controleerde elke standingbeloning van missies tegen haar corporation, en elke controle las de hele corporationtabel opnieuw, vier keer per synchronisatie. Dit zoekt elke corporation één keer per controle op: hetzelfde resultaat met veel minder werk na missies en reprocessing. Schakelt zichzelf uit (servergedrag) als de servercode niet de verwachte versie is. Uit = servergedrag. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -651,8 +1655,28 @@
       },
       {
         "id": "reprocessingReceiptRetireDefer",
-        "label": "Batch reprocessing receipt cleanup",
-        "description": "After every reprocessing the server deleted the finished job's receipts at once, which rewrote the whole item list and rebuilt the item index while the client waited. This collects the receipts and deletes them together a little later (30 s by default), so reprocessing returns faster. Leftovers after a crash are removed at the next start, as before. Turns itself off (server behavior) if the server code is not the expected version. Off = server behavior. Default: off.",
+        "label": {
+          "en": "Batch reprocessing receipt cleanup",
+          "pl": "Zbiorcze czyszczenie potwierdzeń reprocessingu",
+          "de": "Bereinigung von Wiederaufbereitungsbelegen bündeln",
+          "fr": "Grouper le nettoyage des reçus de retraitement",
+          "ru": "Пакетная очистка квитанций переработки",
+          "zh_CN": "批量清理精炼回执",
+          "ja": "再処理レシートの削除をまとめる",
+          "ko": "재처리 영수증 정리 묶기",
+          "nl": "Opruimen van reprocessingbonnen bundelen"
+        },
+        "description": {
+          "en": "After every reprocessing the server deleted the finished job's receipts at once, which rewrote the whole item list and rebuilt the item index while the client waited. This collects the receipts and deletes them together a little later (30 s by default), so reprocessing returns faster. Leftovers after a crash are removed at the next start, as before. Turns itself off (server behavior) if the server code is not the expected version. Off = server behavior. Default: off.",
+          "pl": "Po każdym reprocessingu serwer od razu usuwał potwierdzenia zakończonego zadania, co zapisywało ponownie całą listę przedmiotów i budowało od nowa indeks przedmiotów, podczas gdy klient czekał. Ta opcja zbiera potwierdzenia i usuwa je razem trochę później (domyślnie po 30 s), więc reprocessing kończy się szybciej. Pozostałości po awarii są usuwane przy następnym starcie, jak wcześniej. Wyłącza się sama (zachowanie serwera), jeśli kod serwera nie jest w oczekiwanej wersji. Wyłączony = zachowanie serwera. Domyślnie: wyłączony.",
+          "de": "Nach jeder Wiederaufbereitung löschte der Server die Belege des abgeschlossenen Auftrags sofort, was die ganze Item-Liste neu schrieb und den Item-Index neu aufbaute, während der Client wartete. Dies sammelt die Belege und löscht sie etwas später gemeinsam (standardmäßig nach 30 s), sodass die Wiederaufbereitung schneller zurückkehrt. Reste nach einem Absturz werden wie bisher beim nächsten Start entfernt. Schaltet sich selbst ab (Serververhalten), wenn der Servercode nicht die erwartete Version hat. Aus = Serververhalten. Standard: aus.",
+          "fr": "Après chaque retraitement, le serveur supprimait immédiatement les reçus de la tâche terminée, ce qui réécrivait toute la liste des objets et reconstruisait l'index des objets pendant que le client attendait. Cette option collecte les reçus et les supprime ensemble un peu plus tard (30 s par défaut), et le retraitement répond plus vite. Les restes après un crash sont supprimés au démarrage suivant, comme avant. Se désactive (comportement du serveur) si le code du serveur n'est pas dans la version attendue. Désactivé = comportement du serveur. Par défaut : désactivé.",
+          "ru": "После каждой переработки сервер сразу удалял квитанции завершённой работы, что перезаписывало весь список предметов и перестраивало индекс предметов, пока клиент ждал. Эта опция собирает квитанции и удаляет их вместе чуть позже (по умолчанию через 30 s), поэтому переработка завершается быстрее. Остатки после сбоя удаляются при следующем запуске, как прежде. Отключается сама (поведение сервера), если код сервера не ожидаемой версии. Выкл. = поведение сервера. По умолчанию: выкл.",
+          "zh_CN": "每次精炼后，服务器会立即删除已完成任务的回执，这会在客户端等待时重写整个物品列表并重建物品索引。此选项收集回执并稍后一起删除（默认 30 s 后），使精炼更快返回。崩溃后的残留会像以前一样在下次启动时删除。如果服务器代码不是预期版本，会自动关闭（使用服务器行为）。关 = 服务器行为。默认：关。",
+          "ja": "再処理のたびに、サーバーは完了したジョブのレシートをすぐに削除していました。このため、クライアントが待っている間にアイテム一覧全体が書き換えられ、アイテムインデックスが再構築されていました。これはレシートを集めて、少し後 (既定では 30 s) にまとめて削除するため、再処理の応答が速くなります。クラッシュ後に残ったものは、従来どおり次回起動時に削除されます。サーバーコードが想定バージョンでない場合は自動的にオフになります (サーバー標準の動作)。オフ = サーバー標準の動作。既定値: オフ。",
+          "ko": "재처리할 때마다 서버는 완료된 작업의 영수증을 즉시 삭제했고, 이 때문에 클라이언트가 기다리는 동안 아이템 목록 전체를 다시 쓰고 아이템 인덱스를 다시 만들었습니다. 이 설정은 영수증을 모아 조금 뒤에 (기본 30 s) 한꺼번에 삭제하므로 재처리 응답이 빨라집니다. 크래시 후 남은 항목은 이전과 같이 다음 시작 시 제거됩니다. 서버 코드가 예상 버전이 아니면 스스로 꺼집니다 (서버 기본 동작). 꺼짐 = 서버 기본 동작. 기본값: 꺼짐.",
+          "nl": "Na elke reprocessing verwijderde de server direct de bonnen van de voltooide job, wat de hele itemlijst herschreef en de itemindex opnieuw opbouwde terwijl de client wachtte. Dit verzamelt de bonnen en verwijdert ze iets later samen (standaard 30 s), zodat reprocessing sneller terugkeert. Restanten na een crash worden bij de volgende start verwijderd, zoals voorheen. Schakelt zichzelf uit (servergedrag) als de servercode niet de verwachte versie is. Uit = servergedrag. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -663,8 +1687,28 @@
       },
       {
         "id": "templateReadOnlyCallers",
-        "label": "Read-only templates for guide texts and scanner",
-        "description": "Site guide approach texts and scanner site details read the server's shared read-only copy of the site template instead of a fresh copy each time. Same data as the server. Works only together with 'Read-only site templates'. Turns itself off for a caller if the server code is not the expected version. Default: off.",
+        "label": {
+          "en": "Read-only templates for guide texts and scanner",
+          "pl": "Szablony tylko do odczytu dla tekstów przewodnika i skanera",
+          "de": "Schreibgeschützte Vorlagen für Leitfadentexte und Scanner",
+          "fr": "Modèles en lecture seule pour les textes de guide et le scanner",
+          "ru": "Шаблоны только для чтения для текстов гида и сканера",
+          "zh_CN": "指南文本和扫描器使用只读模板",
+          "ja": "ガイドテキストとスキャナー用の読み取り専用テンプレート",
+          "ko": "가이드 텍스트와 스캐너용 읽기 전용 템플릿",
+          "nl": "Alleen-lezen sjablonen voor gidsteksten en scanner"
+        },
+        "description": {
+          "en": "Site guide approach texts and scanner site details read the server's shared read-only copy of the site template instead of a fresh copy each time. Same data as the server. Works only together with 'Read-only site templates'. Turns itself off for a caller if the server code is not the expected version. Default: off.",
+          "pl": "Teksty podejścia w przewodniku site'u i szczegóły site'ów w skanerze czytają wspólną kopię tylko do odczytu szablonu site'u z serwera zamiast za każdym razem nowej kopii. Te same dane co serwer. Działa tylko razem z opcją 'Szablony site'ów tylko do odczytu'. Wyłącza się sama dla danego wywołującego, jeśli kod serwera nie jest w oczekiwanej wersji. Domyślnie: wyłączony.",
+          "de": "Anflugtexte im Site-Leitfaden und Site-Details im Scanner lesen die gemeinsame schreibgeschützte Kopie der Site-Vorlage des Servers statt jedes Mal einer neuen Kopie. Gleiche Daten wie der Server. Funktioniert nur zusammen mit 'Schreibgeschützte Site-Vorlagen'. Schaltet sich für einen Aufrufer selbst ab, wenn der Servercode nicht die erwartete Version hat. Standard: aus.",
+          "fr": "Les textes d'approche du guide des sites et les détails des sites du scanner lisent la copie partagée en lecture seule du serveur du modèle de site, au lieu d'une nouvelle copie à chaque fois. Mêmes données que le serveur. Fonctionne seulement avec 'Modèles de sites en lecture seule'. Se désactive pour un appelant si le code du serveur n'est pas dans la version attendue. Par défaut : désactivé.",
+          "ru": "Тексты подхода из гида по площадкам и сведения о площадках в сканере читают общую копию шаблона площадки на сервере (только для чтения), а не новую копию каждый раз. Те же данные, что и у сервера. Работает только вместе с 'Шаблоны площадок только для чтения'. Отключается для вызывающего кода, если код сервера не ожидаемой версии. По умолчанию: выкл.",
+          "zh_CN": "地点指南的接近文本和扫描器地点详情读取服务器共享的地点模板只读副本，而不是每次创建新副本。数据与服务器相同。仅与 '只读地点模板' 一起使用时生效。如果服务器代码不是预期版本，会对相应调用方自动关闭。默认：关。",
+          "ja": "サイトガイドのアプローチテキストとスキャナーのサイト詳細で、毎回新しいコピーを作る代わりに、サーバーが共有するサイトテンプレートの読み取り専用コピーを読み取ります。データはサーバーと同じです。'読み取り専用サイトテンプレート' と一緒の場合のみ動作します。サーバーコードが想定バージョンでない場合は、その呼び出し元について自動的にオフになります。既定値: オフ。",
+          "ko": "사이트 가이드 접근 텍스트와 스캐너 사이트 상세 정보가 매번 새 복사본 대신 서버가 공유하는 사이트 템플릿의 읽기 전용 복사본을 읽습니다. 데이터는 서버와 같습니다. '읽기 전용 사이트 템플릿'과 함께 사용할 때만 동작합니다. 서버 코드가 예상 버전이 아니면 해당 호출자에 대해 스스로 꺼집니다. 기본값: 꺼짐.",
+          "nl": "Naderingsteksten van de sitegids en sitedetails van de scanner lezen de gedeelde alleen-lezen kopie van de server van het sitesjabloon, in plaats van elke keer een nieuwe kopie. Dezelfde gegevens als de server. Werkt alleen samen met 'Alleen-lezen sitesjablonen'. Schakelt zichzelf uit voor een aanroeper als de servercode niet de verwachte versie is. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -676,8 +1720,28 @@
       },
       {
         "id": "dungeonInstanceRef",
-        "label": "Site behavior tick without instance copies",
-        "description": "Each second, for every site with a pilot nearby, the server copied the whole dungeon instance several times only to read a few fields. Selected read-only steps now read the stored instance directly. Same data as the server. Turns itself off (server behavior) if the server code is not the expected version. Default: off.",
+        "label": {
+          "en": "Site behavior tick without instance copies",
+          "pl": "Tick zachowania site'ów bez kopii instancji",
+          "de": "Site-Verhaltens-Tick ohne Instanzkopien",
+          "fr": "Tick de comportement des sites sans copies d'instance",
+          "ru": "Тик поведения площадок без копий экземпляров",
+          "zh_CN": "无实例副本的地点行为 tick",
+          "ja": "インスタンスをコピーしないサイト動作 tick",
+          "ko": "인스턴스 복사 없는 사이트 동작 tick",
+          "nl": "Sitegedragstick zonder instantiekopieën"
+        },
+        "description": {
+          "en": "Each second, for every site with a pilot nearby, the server copied the whole dungeon instance several times only to read a few fields. Selected read-only steps now read the stored instance directly. Same data as the server. Turns itself off (server behavior) if the server code is not the expected version. Default: off.",
+          "pl": "Co sekundę, dla każdego site'u z pilotem w pobliżu, serwer kilka razy kopiował całą instancję dungeonu tylko po to, aby przeczytać kilka pól. Wybrane kroki tylko do odczytu czytają teraz zapisaną instancję bezpośrednio. Te same dane co serwer. Wyłącza się sama (zachowanie serwera), jeśli kod serwera nie jest w oczekiwanej wersji. Domyślnie: wyłączony.",
+          "de": "Jede Sekunde kopierte der Server für jede Site mit einem Piloten in der Nähe die ganze Dungeon-Instanz mehrmals, nur um einige Felder zu lesen. Ausgewählte schreibgeschützte Schritte lesen jetzt die gespeicherte Instanz direkt. Gleiche Daten wie der Server. Schaltet sich selbst ab (Serververhalten), wenn der Servercode nicht die erwartete Version hat. Standard: aus.",
+          "fr": "Chaque seconde, pour chaque site avec un pilote à proximité, le serveur copiait toute l'instance de donjon plusieurs fois seulement pour lire quelques champs. Certaines étapes en lecture seule lisent maintenant directement l'instance enregistrée. Mêmes données que le serveur. Se désactive (comportement du serveur) si le code du serveur n'est pas dans la version attendue. Par défaut : désactivé.",
+          "ru": "Каждую секунду для каждой площадки с пилотом поблизости сервер несколько раз копировал весь экземпляр dungeon только ради чтения нескольких полей. Выбранные шаги только для чтения теперь читают сохранённый экземпляр напрямую. Те же данные, что и у сервера. Отключается сама (поведение сервера), если код сервера не ожидаемой версии. По умолчанию: выкл.",
+          "zh_CN": "每秒钟，对于每个附近有飞行员的地点，服务器都会多次复制整个 dungeon 实例，只为读取几个字段。选定的只读步骤现在直接读取已存储的实例。数据与服务器相同。如果服务器代码不是预期版本，会自动关闭（使用服务器行为）。默认：关。",
+          "ja": "サーバーは毎秒、近くにパイロットがいるすべてのサイトについて、いくつかのフィールドを読むためだけにダンジョンインスタンス全体を何度もコピーしていました。選択した読み取り専用ステップは、保存済みのインスタンスを直接読み取るようになります。データはサーバーと同じです。サーバーコードが想定バージョンでない場合は自動的にオフになります (サーバー標準の動作)。既定値: オフ。",
+          "ko": "서버는 매초 근처에 파일럿이 있는 모든 사이트에 대해 몇 개의 필드를 읽기 위해서만 던전 인스턴스 전체를 여러 번 복사했습니다. 선택된 읽기 전용 단계는 이제 저장된 인스턴스를 직접 읽습니다. 데이터는 서버와 같습니다. 서버 코드가 예상 버전이 아니면 스스로 꺼집니다 (서버 기본 동작). 기본값: 꺼짐.",
+          "nl": "Elke seconde kopieerde de server voor elke site met een piloot in de buurt de hele dungeoninstantie meerdere keren, alleen om enkele velden te lezen. Geselecteerde alleen-lezen stappen lezen nu direct de opgeslagen instantie. Dezelfde gegevens als de server. Schakelt zichzelf uit (servergedrag) als de servercode niet de verwachte versie is. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -689,8 +1753,28 @@
       },
       {
         "id": "dungeonInstanceRefParityCheck",
-        "label": "Site behavior tick: compare with server copy",
-        "description": "Diagnostics: every direct read is compared with the server's copy (costs as much as the copy); a difference turns the feature off. Default: off.",
+        "label": {
+          "en": "Site behavior tick: compare with server copy",
+          "pl": "Tick zachowania site'ów: porównanie z kopią serwera",
+          "de": "Site-Verhaltens-Tick: mit Serverkopie vergleichen",
+          "fr": "Tick de comportement des sites : comparer avec la copie du serveur",
+          "ru": "Тик поведения площадок: сравнение с копией сервера",
+          "zh_CN": "地点行为 tick：与服务器副本比较",
+          "ja": "サイト動作 tick: サーバーのコピーと比較",
+          "ko": "사이트 동작 tick: 서버 복사본과 비교",
+          "nl": "Sitegedragstick: vergelijken met serverkopie"
+        },
+        "description": {
+          "en": "Diagnostics: every direct read is compared with the server's copy (costs as much as the copy); a difference turns the feature off. Default: off.",
+          "pl": "Diagnostyka: każdy bezpośredni odczyt jest porównywany z kopią serwera (kosztuje tyle co kopia); różnica wyłącza funkcję. Domyślnie: wyłączony.",
+          "de": "Diagnose: Jedes direkte Lesen wird mit der Kopie des Servers verglichen (kostet so viel wie die Kopie); eine Abweichung schaltet die Funktion ab. Standard: aus.",
+          "fr": "Diagnostic : chaque lecture directe est comparée avec la copie du serveur (coûte autant que la copie) ; une différence désactive la fonction. Par défaut : désactivé.",
+          "ru": "Диагностика: каждое прямое чтение сравнивается с копией сервера (стоит столько же, сколько копирование); при расхождении функция отключается. По умолчанию: выкл.",
+          "zh_CN": "诊断：每次直接读取都会与服务器副本比较（开销与复制相同）；出现差异时功能会关闭。默认：关。",
+          "ja": "診断: すべての直接読み取りをサーバーのコピーと比較します (コストはコピーと同じです)。差異があると機能がオフになります。既定値: オフ。",
+          "ko": "진단: 모든 직접 읽기를 서버의 복사본과 비교합니다 (비용은 복사와 같음). 차이가 있으면 기능이 꺼집니다. 기본값: 꺼짐.",
+          "nl": "Diagnose: elke directe lezing wordt vergeleken met de kopie van de server (kost evenveel als de kopie); een verschil schakelt de functie uit. Standaard: uit."
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",

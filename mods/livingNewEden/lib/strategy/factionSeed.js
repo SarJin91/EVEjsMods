@@ -2,6 +2,7 @@
 
 const { INITIAL_FACTION_STATUS } = require("./schema");
 const { createAbortSentinel } = require("../persistence/store");
+const { DYNAMIC_KINDS } = require("./registry");
 
 const SEED_KEY_PREFIX = "strategy:faction:seed:v1:";
 const ROWS_PER_FACTION = 2;
@@ -16,7 +17,7 @@ function scaled(units, factor, cap) {
 function runFactionSeed(deps) {
   try {
     const { store, repository, registry, clock, settings } = deps;
-    const factions = registry.listActiveFactions();
+    const factions = registry.listActiveFactions().filter((f) => !DYNAMIC_KINDS.includes(f.kind));
     if (factions.length * ROWS_PER_FACTION > settings.maxRowsPerTransaction) {
       return { ok: false, reason: "SEED_ROWS_LIMIT",
         detail: `factions=${factions.length} rows=${factions.length * ROWS_PER_FACTION} `

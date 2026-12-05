@@ -1,7 +1,8 @@
 "use strict";
 
 (function killboardModule(global) {
-  const PAGES = Object.freeze(["battles", "battle", "faction", "factions", "kills", "kill", "character"]);
+  const PAGES = Object.freeze(["battles", "battle", "faction", "factions", "kills", "kill", "character",
+    "replacement"]);
   const PAGE_PARAMS = Object.freeze({
     battles: Object.freeze({ required: [], optional: ["faction", "system", "before"], view: "kb-battles" }),
     battle: Object.freeze({ required: ["battle"], optional: [], view: "kb-battle" }),
@@ -10,6 +11,7 @@
     kills: Object.freeze({ required: [], optional: ["system", "before"], view: "kb-kills" }),
     kill: Object.freeze({ required: ["kill"], optional: [], view: "kb-kill" }),
     character: Object.freeze({ required: ["character"], optional: ["before"], view: "kb-character" }),
+    replacement: Object.freeze({ required: [], optional: [], view: "loss-replacement" }),
   });
   const KILL_PAGES = Object.freeze(["kills", "kill", "character"]);
   const DEFAULT = Object.freeze({ page: "battles", params: Object.freeze({}) });
@@ -120,10 +122,24 @@
       ? "killboard.killmailsEnabled = off" : null;
   }
 
+  const REPLACEMENT_OFF = "lossReplacement.enabled = off";
+
+  function replacementUnavailableText(res) {
+    if (!res) return null;
+    if (res.status === 404 && res.body && res.body.error && res.body.error.reason === "VIEW_NOT_FOUND") {
+      return REPLACEMENT_OFF;
+    }
+    const data = res.status === 200 && res.body ? res.body.data : null;
+    if (data && data.available !== true && data.state === "off") {
+      return (data.labels && data.labels.off) || REPLACEMENT_OFF;
+    }
+    return null;
+  }
+
   global.LneKillboard = Object.freeze({
     PAGES,
     _pure: Object.freeze({ parseHash, formatHash, buildViewUrl, formatIsk, formatAgo, resultLabel, roleLabel,
-      killsUnavailableText }),
+      killsUnavailableText, replacementUnavailableText }),
   });
 
   if (typeof document === "undefined" || typeof fetch !== "function") return;
@@ -406,6 +422,93 @@
     }
     const more = moreLink("faction", { faction: params.faction }, d.nextBefore);
     if (more) root.appendChild(more);
+    renderFactionReplacement(root, d.replacement);
+  }
+
+  const labelOf = (labels) => (key) => (labels && typeof labels[key] === "string" ? labels[key] : key);
+
+  function renderFactionReplacement(root, rep) {
+    if (!rep || typeof rep !== "object") return;
+    const L = labelOf(rep.labels);
+    root.appendChild(el("h3", { text: L("factionBlock") }, []));
+    if (rep.state === "error") {
+      root.appendChild(el("p", { cls: "kb-error", text: `${L("error")} (${String(rep.reason || "")})` }));
+      return;
+    }
+    if (rep.state !== "on" || !rep.totals) {
+      root.appendChild(el("p", { cls: "kb-empty", text: L("off") }));
+      return;
+    }
+    const t = rep.totals;
+    root.appendChild(el("p", { cls: "kb-note", text: `${L("factionNote")} (${num(rep.sinceDays)} ${L("days")})` }));
+    root.appendChild(table(["", ""], [[L("col.lost"), num(t.lost)], [L("col.lostIsk"), formatIsk(t.lostIsk)],
+      [L("col.replaced"), num(t.replaced)], [L("col.downgraded"), num(t.downgraded)],
+      [L("col.rookie"), num(t.rookie)], [L("col.unpaid"), num(t.unpaid)], [L("col.spentIsk"), formatIsk(t.spentIsk)]]));
+    root.appendChild(el("p", null, [el("a", { text: L("title"), href: formatHash("replacement", {}) })]));
+  }
+
+  function renderReplacement(root, d) {
+    const L = labelOf(d.labels);
+    const actorLabel = (a) => L(`actor.${a}`);
+    root.appendChild(el("h2", { text: L("title") }));
+    const b = d.balance || {};
+    root.appendChild(el("h3", { text: L("balance") }));
+    const balanceRows = [[L("col.faucet"), formatIsk(b.faucet)], [L("col.sink"), formatIsk(b.sink)],
+      [L("col.net"), formatIsk(b.net)]];
+    if (Number.isFinite(b.walletIncome)) balanceRows.push([L("walletIncome"), formatIsk(b.walletIncome)]);
+    root.appendChild(table(["", ""], balanceRows));
+    root.appendChild(el("p", { cls: "kb-note", text: L("balanceNote") }));
+    root.appendChild(el("h3", { text: L("days") }));
+    const dayRows = [];
+    for (const day of d.days || []) {
+      const label = new Date(day.at).toISOString().slice(0, 10);
+      if (day.empty) {
+        dayRows.push([label, "—", "0", "—", "0", "0", "0", "0", "—", "—", "—", "0", "—"]);
+        continue;
+      }
+      for (const a of day.actors || []) {
+        if (a.lost === 0 && a.spentIsk === 0 && a.premiums === 0 && a.payouts === 0 && a.bankrupt === 0) continue;
+        dayRows.push([label, actorLabel(a.actor), num(a.lost), formatIsk(a.lostIsk), num(a.replaced),
+          num(a.downgraded), num(a.rookie), num(a.unpaid), formatIsk(a.spentIsk), formatIsk(a.premiums),
+          formatIsk(a.payouts), num(a.bankrupt), ""]);
+      }
+      dayRows.push([label, L("actor.total"), num(day.total.lost), formatIsk(day.total.lostIsk), num(day.total.replaced),
+        num(day.total.downgraded), num(day.total.rookie), num(day.total.unpaid), formatIsk(day.total.spentIsk),
+        formatIsk(day.total.premiums), formatIsk(day.total.payouts), num(day.total.bankrupt), formatIsk(day.net)]);
+    }
+    if (dayRows.length === 0) root.appendChild(el("p", { cls: "kb-empty", text: L("empty") }));
+    else {
+      root.appendChild(table([L("col.day"), L("col.actor"), L("col.lost"), L("col.lostIsk"), L("col.replaced"),
+        L("col.downgraded"), L("col.rookie"), L("col.unpaid"), L("col.spentIsk"), L("col.premiums"),
+        L("col.payouts"), L("col.bankrupt"), L("col.net")], dayRows));
+    }
+    root.appendChild(el("h3", { text: L("regions") }));
+    const regionRows = (d.regions || []).map((r) => [r.name || (r.regionId > 0 ? `#${r.regionId}` : "—"),
+      num(r.lost), formatIsk(r.lostIsk), num(r.replaced), num(r.downgraded), num(r.rookie), num(r.unpaid),
+      formatIsk(r.spentIsk)]);
+    if (regionRows.length === 0) root.appendChild(el("p", { cls: "kb-empty", text: L("empty") }));
+    else {
+      root.appendChild(table([L("col.region"), L("col.lost"), L("col.lostIsk"), L("col.replaced"),
+        L("col.downgraded"), L("col.rookie"), L("col.unpaid"), L("col.spentIsk")], regionRows));
+    }
+    root.appendChild(el("h3", { text: L("pools") }));
+    root.appendChild(table([L("col.pool"), L("col.balance"), L("col.premiums"), L("col.payouts"), L("col.burned"),
+      L("col.unpaid")], (d.pools || []).map((p) => [actorLabel(p.pool), p.exists ? formatIsk(p.balance) : "—",
+      formatIsk(p.premiums), formatIsk(p.payouts), formatIsk(p.burned), formatIsk(p.unpaid)])));
+    root.appendChild(el("h3", { text: L("bankruptcies") }));
+    const bk = d.bankruptcies || {};
+    const now = Date.now();
+    const bankRows = [];
+    for (const [key, part] of [["bank.population", bk.population], ["bank.freeCorps", bk.freeCorps]]) {
+      if (!part) continue;
+      bankRows.push([L(key), num(part.count), "", ""]);
+      for (const c of part.recent || []) bankRows.push(["", "", c.name, formatAgo(c.endedAt, now)]);
+    }
+    if (bk.capsuleers && Number.isFinite(bk.capsuleers.brokeCorps)) {
+      bankRows.push([L("bank.brokeCorps"), num(bk.capsuleers.brokeCorps), "", ""]);
+    }
+    if (bankRows.length === 0) root.appendChild(el("p", { cls: "kb-empty", text: L("empty") }));
+    else root.appendChild(table(["", L("col.count"), L("col.name"), L("col.ended")], bankRows));
   }
 
   function renderFactions(root, d) {
@@ -439,6 +542,11 @@
       root.appendChild(el("p", { cls: "kb-error", text: killsOff }));
       return;
     }
+    const replacementOff = page === "replacement" ? replacementUnavailableText(r) : null;
+    if (replacementOff !== null) {
+      root.appendChild(el("p", { cls: "kb-error", text: replacementOff }));
+      return;
+    }
     if (r.status === 404 && r.body && r.body.error && r.body.error.reason === "VIEW_NOT_FOUND") {
       root.appendChild(el("p", { cls: "kb-error", text: "Killboard disabled (killboard.enabled)" }));
       return;
@@ -464,6 +572,7 @@
     else if (page === "kills") renderKills(root, data, params);
     else if (page === "kill") renderKill(root, data);
     else if (page === "character") renderCharacter(root, data, params);
+    else if (page === "replacement") renderReplacement(root, data);
     else renderFactions(root, data);
   }
 

@@ -122,8 +122,12 @@ module.exports = ({ test, skip }) => {
       before("npcSpawn.js", "admit(systemId, 1, sourceOf(spec, purpose))", "spawnSituationShip(loaded", ship);
       before("npcSpawn.js", "admit(systemId, 1, sourceOf(spec, purpose))",
         "loaded.mods.native.spawnNativeNpcEntityInSystem(", ship);
-      before("ambientRats.js", "admit(systemId, defs.definitions.length, \"ambientRats\")",
+      const ambientGate = before("ambientRats.js", "admit(systemId, fits.definitions.length, \"ambientRats\")",
         "tools.spawnNativeDefinitionsInContext(");
+      const ambientText = src("ambientRats.js");
+      const perShip = ambientText.indexOf("spawnEach(tools.spawnNativeDefinitionsInContext");
+      assert.ok(perShip > ambientText.indexOf("admit(systemId, fits.definitions.length") && perShip < ambientGate,
+        "ambientRats.js: per-ship spawn after admit");
       before("bountyScene.js", "admit(s.systemId, 1, \"bounty\")", "tools.spawnNativeDefinitionsInContext(");
       before("bountyScene.js", "admit(s.systemId, (s.boss !== null ? 1 : 0) + s.escorts.length, \"bounty\")",
         "spawnBoss(spawn, s, sc.scene");
@@ -133,7 +137,11 @@ module.exports = ({ test, skip }) => {
         "belt.maybeSpawnForSessionArrival(");
       before("miningEncounters.js", "admit(systemId, data.definitions.length, \"miningEncounters\")",
         "tools.spawnNativeDefinitionsInContext(");
-      before("officerSpawn.js", "admit(i.systemId, data.definitions.length, \"officerSpawn\")", "i.reserve()");
+      before("officerSpawn.js", "admit(i.systemId, plan.definitions.length, opts.admitSource)", "i.reserve()");
+      for (const source of ["officerSpawn", "siteReinforcements"]) {
+        assert.ok(src("officerSpawn.js").includes(`admitSource: "${source}"`), source);
+        assert.ok(COUNTER_NAMES.includes(source), source);
+      }
       before("officerSpawn.js", "i.reserve()", "tools.spawnNativeDefinitionsInContext(");
       before("heavyEventScene.js", "spawn.admitScene(systemId, spec.members.length, \"heavyEvents\")",
         "spawn.spawnShip(");

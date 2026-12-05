@@ -1,15 +1,21 @@
 "use strict";
 
 const assert = require("node:assert");
+const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig, SCHEMA } = require("../../config");
+const { findCompose } = require("../config/composeKeys.test");
 const { planDefense } = require("../../lib/highsecLife/traffic/fleetDefensePlan");
 const { grudgeTargetsOf } = require("../../lib/highsecLife/traffic/fleetGrudge");
 const { YIELD_HULL_GROUPS } = require("../../lib/highsecLife/data/fleetYield");
 const { MINING_RATE_GROUPS, createMiningRates, fleetRatePermille } = require("../../lib/economy/mining/rates");
 const CIV = require("../../lib/adapter/data/civilianLiveProfiles");
+const { WRECK_ORE_BY_BAND } = require("../../lib/highsecLife/data/fleetWreckOre");
+const { bargeShares, pickOreType, rollCarry, syncGrant } = require("../../lib/highsecLife/traffic/fleetWreckOre");
+const { createFleetRunner, FLEET_SCENE_METHODS } = require("../../lib/highsecLife/traffic/fleetRunner");
+const { BANDS } = require("../../lib/highsecLife/schema");
 const esc = require("./trafficFleetEscort.test").harness;
 const own = require("./trafficFleetOwners.test").harness;
 
@@ -68,6 +74,70 @@ function yieldRun(feeds, between) {
     for (let i = 0; i < 3; i += 1) h.step(1000);
     return { h, fleet, startMs };
   }).out;
+}
+
+const ORE_ON = Object.freeze({ yieldEnabled: true, wreckOreEnabled: true, wreckOreMaxM3: 3000, wreckOrePermille: 1000,
+  wreckOreMaxM3PerSystemHour: 10000, wreckOreMaxM3PerHour: 50000, wreckOreSyncStepM3: 500 });
+const soloRate = (group) => Number(fleetRatePermille([{ hullGroup: group, count: 1 }], RATES).sum);
+
+function oreScene(over) {
+  const o = over || {};
+  const log = { fills: [], clears: [] };
+  const extra = {
+    fillCargo: (systemId, entityId, spec) => {
+      log.fills.push([systemId, entityId, { ...spec }]);
+      return o.fill ? o.fill(entityId, spec) : { ok: true, addedUnits: 1 };
+    },
+    clearCargo: (systemId, entityId, typeId) => {
+      log.clears.push([systemId, entityId, typeId]);
+      return { ok: true, removedUnits: 1, rows: 1, scanned: true };
+    },
+  };
+  if (o.noClear) delete extra.clearCargo;
+  return { log, extra };
+}
+
+function oreRun(fleetOver, sceneOver, body) {
+  const sc = oreScene(sceneOver);
+  let draws = 0;
+  return fleetRecords((fleets) => {
+    const h = esc.harness({ fleet: esc.F(fleetOver === undefined ? ORE_ON : fleetOver), feeds: YIELD_FEEDS,
+      sceneExtra: sc.extra, rng: () => {
+        draws += 1;
+        return 0;
+      } });
+    esc.toBelt(h);
+    const out = { h, fleets, log: sc.log, fleet: fleets()[0] };
+    if (body) body(out);
+    out.draws = draws;
+    return out;
+  }).out;
+}
+
+function sentTotal(log) {
+  const top = new Map();
+  for (const [, id, spec] of log.fills) top.set(id, Math.max(top.get(id) || 0, spec.maxM3));
+  return [...top.values()].reduce((n, m) => n + m, 0);
+}
+
+function oreFarm(over, afterHour) {
+  return oreRun({ ...ORE_ON, checkIntervalMs: 10000, ...over }, undefined, (r) => {
+    const kill = () => {
+      for (const f of r.fleets()) for (const id of [...f.bargeIds, f.boostId]) r.h.alive.delete(id);
+    };
+    for (let k = 0; k < 4; k += 1) {
+      for (let i = 0; i < 12; i += 1) r.h.step(10000);
+      kill();
+      for (let i = 0; i < 6; i += 1) r.h.step(10000);
+    }
+    r.within = sentTotal(r.log);
+    r.counters = r.h.mf().counters;
+    if (afterHour) {
+      r.mark = r.log.fills.length;
+      r.h.clock.t += 3600000;
+      for (let i = 0; i < 18; i += 1) r.h.step(10000);
+    }
+  });
 }
 
 module.exports = ({ test }) => {
@@ -222,5 +292,226 @@ module.exports = ({ test }) => {
     const y = w306({ [`${K}YIELD_ENABLED`]: "1" });
     assert.ok(y.length === 1 && /yieldEnabled.*no effect/.test(y[0]), y.join(" | "));
     assert.deepStrictEqual(w306({ [`${K}YIELD_ENABLED`]: "1", [`${K}ENABLED`]: "1" }), []);
+  });
+
+  test("wreck-ore-config-defaults-warnings-and-compose-lines", () => {
+    const env0 = { EVEJS_DATA_ROOT: os.tmpdir() };
+    const K = "EVEJS_LNE_HIGHSEC_LIFE_TRAFFIC_MINING_FLEET_";
+    const mf = resolveConfig({ modDir: MOD_DIR, env: env0 }).config.highsecLife.traffic.miningFleet;
+    assert.deepStrictEqual([mf.wreckOreEnabled, mf.wreckOreMaxM3, mf.wreckOrePermille, mf.wreckOreMaxM3PerSystemHour,
+      mf.wreckOreMaxM3PerHour, mf.wreckOreSyncStepM3], [false, 3000, 500, 10000, 50000, 500]);
+    const w306 = (extra) => resolveConfig({ modDir: MOD_DIR, env: { ...env0, ...extra } }).warnings
+      .filter((w) => /W306/.test(w));
+    const on = { [`${K}WRECK_ORE_ENABLED`]: "1" };
+    const alone = w306(on);
+    assert.ok(alone.length === 1 && /wreckOreEnabled without .*miningFleet\.enabled - no effect/.test(alone[0]),
+      alone.join(" | "));
+    assert.deepStrictEqual(w306({ ...on, [`${K}ENABLED`]: "1" }), []);
+    for (const cap of ["WRECK_ORE_MAX_M3_PER_SYSTEM_HOUR", "WRECK_ORE_MAX_M3_PER_HOUR"]) {
+      const zero = w306({ ...on, [`${K}ENABLED`]: "1", [`${K}${cap}`]: "0" });
+      assert.ok(zero.length === 1 && /no ore is written/.test(zero[0]), zero.join(" | "));
+    }
+    const rows = SCHEMA.filter((row) => row.key.startsWith("highsecLife.traffic.miningFleet.wreckOre"));
+    assert.strictEqual(rows.length, 6);
+    const composeFile = findCompose();
+    if (!composeFile) return;
+    const text = fs.readFileSync(composeFile, "utf8");
+    const missing = rows.filter((row) => !text.includes(`${row.env}: \${${row.env}:-}`)).map((row) => row.env);
+    assert.deepStrictEqual(missing, [], `no \${NAME:-} line: ${missing.join(", ")}`);
+  });
+
+  test("wreck-ore-table-and-pure-steps: every band has ore, shares split the barge part of the fleet rate, the "
+    + "rolls are deterministic and the sync step waits for a full step or the hold cap", () => {
+    for (const band of BANDS) {
+      const list = WRECK_ORE_BY_BAND[band];
+      assert.ok(Array.isArray(list) && list.length > 0, band);
+      assert.ok(list.every((e) => Number.isSafeInteger(e.typeId) && e.typeId > 0 && e.weight > 0), band);
+      assert.strictEqual(new Set(list.map((e) => e.typeId)).size, list.length, band);
+    }
+    const two = [{ entityId: 1, group: "mining_barge" }, { entityId: 2, group: "mining_barge" }];
+    const bare = Number(fleetRatePermille([{ hullGroup: "mining_barge", count: 2 }], RATES).sum);
+    const even = bargeShares({ bargeGroups: two, fleetRate: bare, boostSolo: 0, soloOf: soloRate });
+    assert.deepStrictEqual([...even.values()], [bare / 2, bare / 2]);
+    const boosted = Number(fleetRatePermille([{ hullGroup: "mining_barge", count: 2 }, { hullGroup: "orca", count: 1 }],
+      RATES).sum);
+    const withOrca = bargeShares({ bargeGroups: two, fleetRate: boosted, boostSolo: soloRate("orca"),
+      soloOf: soloRate });
+    assert.strictEqual([...withOrca.values()].reduce((n, v) => n + v, 0), boosted - soloRate("orca"));
+    const solos = { mining_barge: 1000, orca: 500 };
+    const mined = bargeShares({ bargeGroups: two, fleetRate: 2500, boostSolo: 500, soloOf: (g) => solos[g] });
+    assert.deepStrictEqual([...mined.values()], [1000, 1000]);
+    const unknown = bargeShares({ bargeGroups: [two[0], { entityId: 3, group: null }], fleetRate: 1000, boostSolo: 0,
+      soloOf: soloRate });
+    assert.deepStrictEqual([...unknown], [[1, 1000], [3, 0]]);
+
+    const highsec = new Set(WRECK_ORE_BY_BAND.highsec.map((e) => e.typeId));
+    for (let id = 1; id <= 20; id += 1) {
+      const t = pickOreType(WRECK_ORE_BY_BAND, "highsec", id, 5000, 0);
+      assert.ok(highsec.has(t) && t === pickOreType(WRECK_ORE_BY_BAND, "highsec", id, 5000, 0));
+      assert.strictEqual(rollCarry(0, id, 5000, 0), false);
+      assert.strictEqual(rollCarry(1000, id, 5000, 0), true);
+      assert.strictEqual(rollCarry(500, id, 5000, 1), rollCarry(500, id, 5000, 1));
+    }
+    assert.strictEqual(pickOreType(WRECK_ORE_BY_BAND, "wormhole", 1, 5000, 0), null);
+    assert.strictEqual(pickOreType(WRECK_ORE_BY_BAND, null, 1, 5000, 0), null);
+
+    const W = { maxM3: 3000, syncStepM3: 500 };
+    assert.deepStrictEqual(syncGrant({ milli: 400000, sentM3: 0 }, W, 1e9), { grant: 0, want: 400, cut: false });
+    assert.deepStrictEqual(syncGrant({ milli: 3100000, sentM3: 2800 }, W, 1e9), { grant: 200, want: 3000, cut: false });
+    assert.deepStrictEqual(syncGrant({ milli: 1000000, sentM3: 0 }, W, 300), { grant: 300, want: 1000, cut: true });
+    assert.deepStrictEqual(syncGrant({ milli: 1000000, sentM3: 0 }, W, 0), { grant: 0, want: 1000, cut: true });
+    assert.deepStrictEqual(syncGrant({ milli: 1000000, sentM3: 1000 }, W, 1e9), { grant: 0, want: 1000, cut: false });
+  });
+
+  test("wreck-ore-hold-is-the-barge-share-of-the-fleet-yield-and-the-hauler-unload-clears-it-once", () => {
+    const run = oreRun(ORE_ON, undefined, (r) => {
+      for (let i = 0; i < 3; i += 1) r.h.step(5000);
+    });
+    const { h, log, fleet } = run;
+    const barges = [...fleet.ore.barges.entries()];
+    assert.deepStrictEqual(barges.map(([id]) => id).sort(), [esc.B1, esc.B2]);
+    const sum = barges.reduce((n, [, b]) => n + b.milli, 0);
+    assert.ok(sum > 0 && sum <= fleet.yield.milli && fleet.yield.milli - sum <= barges.length,
+      `${sum} ${fleet.yield.milli}`);
+    const highsec = new Set(WRECK_ORE_BY_BAND.highsec.map((e) => e.typeId));
+    assert.ok(log.fills.length >= 2, JSON.stringify(log.fills));
+    for (const [systemId, id, spec] of log.fills) {
+      assert.deepStrictEqual(Object.keys(spec).sort(), ["maxM3", "typeId"]);
+      assert.ok(systemId === esc.SYS && highsec.has(spec.typeId) && spec.maxM3 <= ORE_ON.wreckOreMaxM3);
+      assert.strictEqual(spec.typeId, fleet.ore.barges.get(id).typeId);
+    }
+    for (const [id, b] of barges) {
+      assert.strictEqual(b.sentM3, Math.max(...log.fills.filter((f) => f[1] === id).map((f) => f[2].maxM3)));
+    }
+    const oldType = new Map(barges.map(([id, b]) => [id, b.typeId]));
+    fleet.hauler = { cycles: 1 };
+    h.step(5000);
+    assert.deepStrictEqual(log.clears.map((c) => [c[0], c[1], c[2]]).sort((a, b) => a[1] - b[1]),
+      [[esc.SYS, esc.B1, oldType.get(esc.B1)], [esc.SYS, esc.B2, oldType.get(esc.B2)]]);
+    const mark = log.fills.length;
+    h.step(5000);
+    h.step(5000);
+    assert.strictEqual(log.clears.length, 2, "one clear per unload");
+    const fresh = log.fills.slice(mark);
+    assert.ok(fresh.length >= 2, JSON.stringify(fresh));
+    for (const [, id, spec] of fresh) {
+      const b = fleet.ore.barges.get(id);
+      assert.ok(b.cycle === 1 && spec.maxM3 <= Math.floor(b.milli / 1000), JSON.stringify([spec, b.milli]));
+    }
+    const c = h.mf().counters;
+    assert.deepStrictEqual([c.wreckOreUnloads, c.wreckOreCleared, c.wreckOreClearFailed, c.wreckOreRefused],
+      [1, 2, 0, 0]);
+    assert.strictEqual(c.wreckOreM3, sentTotal({ fills: log.fills.slice(0, mark) }) + sentTotal({ fills: fresh }));
+    assert.ok(h.mf().wreckOre && h.mf().wreckOre.global === c.wreckOreM3);
+  });
+
+  test("wreck-ore-failed-solo-rate-is-counted-not-cached-and-a-later-read-gives-the-barges-their-share", () => {
+    let broken = true;
+    let soloCalls = 0;
+    const yieldRateOf = (comp) => {
+      if (comp.length === 1 && comp[0].count === 1) {
+        soloCalls += 1;
+        if (broken) throw new Error("rates not ready");
+      }
+      return YIELD_FEEDS.yieldRateOf(comp);
+    };
+    const sc = oreScene();
+    const run = fleetRecords((fleets) => {
+      const h = esc.harness({ fleet: esc.F(ORE_ON), feeds: { ...YIELD_FEEDS, yieldRateOf }, sceneExtra: sc.extra });
+      esc.toBelt(h);
+      const fleet = fleets()[0];
+      for (let i = 0; i < 3; i += 1) h.step(5000);
+      const brokenMilli = [...fleet.ore.barges.values()].reduce((n, b) => n + b.milli, 0);
+      const brokenCalls = soloCalls;
+      const failed = h.mf().counters.failed;
+      broken = false;
+      for (let i = 0; i < 3; i += 1) h.step(5000);
+      return { fleet, brokenMilli, brokenCalls, failed };
+    }).out;
+    assert.ok(run.brokenCalls > 0, "solo rate read while broken");
+    assert.strictEqual(run.brokenMilli, 0);
+    assert.ok(run.failed >= 1, `failed counter ${run.failed}`);
+    assert.ok(soloCalls > run.brokenCalls, "solo rate read again after a failed call");
+    const milli = [...run.fleet.ore.barges.values()].reduce((n, b) => n + b.milli, 0);
+    assert.ok(milli > 0, `barge ore after the rates recover: ${milli}`);
+  });
+
+  test("wreck-ore-off-keeps-the-scene-calls-and-rng-draws-of-the-plain-fleet", () => {
+    const body = (r) => {
+      r.fleet.hauler = { cycles: 0 };
+      for (let i = 0; i < 3; i += 1) r.h.step(5000);
+      r.fleet.hauler.cycles = 1;
+      r.h.step(5000);
+      r.calls = JSON.stringify(r.h.calls);
+    };
+    const none = oreRun({ yieldEnabled: true }, undefined, body);
+    const off = oreRun({ ...ORE_ON, wreckOreEnabled: false }, undefined, body);
+    const zero = oreRun({ ...ORE_ON, wreckOrePermille: 0 }, undefined, body);
+    for (const r of [none, off]) {
+      assert.deepStrictEqual([r.log.fills.length, r.log.clears.length, "ore" in r.fleet, "wreckOre" in r.h.mf()],
+        [0, 0, false, false]);
+    }
+    assert.strictEqual(off.calls, none.calls);
+    assert.strictEqual(zero.calls, none.calls);
+    assert.deepStrictEqual([off.draws, zero.draws], [none.draws, none.draws]);
+    assert.deepStrictEqual([zero.log.fills.length, zero.log.clears.length], [0, 0]);
+    assert.ok(zero.h.mf().counters.wreckOreSkipped >= 2);
+  });
+
+  test("wreck-ore-per-system-and-global-hour-caps-hold-over-killed-fleets", () => {
+    const farm = oreFarm({ wreckOreMaxM3PerSystemHour: 4000 }, true);
+    assert.ok(farm.fleets().length >= 4, `fleets ${farm.fleets().length}`);
+    assert.ok(farm.within > 0 && farm.within <= 4000, `sent ${farm.within}`);
+    assert.strictEqual(farm.counters.wreckOreM3, farm.within);
+    assert.ok(farm.counters.wreckOreBudgetEmpty > 0);
+    assert.ok(farm.log.fills.length > farm.mark, "the next hour writes again");
+    const global = oreFarm({ wreckOreMaxM3PerSystemHour: 10000, wreckOreMaxM3PerHour: 2500 }, false);
+    assert.ok(global.within > 0 && global.within <= 2500, `sent ${global.within}`);
+    assert.ok(global.counters.wreckOreBudgetEmpty > 0);
+  });
+
+  test("wreck-ore-refusals-turn-one-barge-off-scene-not-loaded-retries-and-no-clear-seam-keeps-the-plain-fleet", () => {
+    const steps = (r) => {
+      for (let i = 0; i < 4; i += 1) r.h.step(5000);
+    };
+    const refusals = [() => ({ ok: false, reason: "WRITE_FAILED" }), () => {
+      throw new Error("boom");
+    }];
+    for (const refuse of refusals) {
+      const r = oreRun(ORE_ON, { fill: (id) => (id === esc.B1 ? refuse() : { ok: true }) }, steps);
+      const b1 = r.fleet.ore.barges.get(esc.B1);
+      assert.ok(b1.off && r.fleet.bargeIds.includes(esc.B1));
+      assert.strictEqual(r.log.fills.filter((f) => f[1] === esc.B1).length, 1);
+      assert.ok(r.log.fills.filter((f) => f[1] === esc.B2).length >= 1);
+      assert.strictEqual(r.h.mf().counters.wreckOreRefused, 1);
+    }
+    let unloaded = 1;
+    const later = oreRun(ORE_ON, { fill: () => {
+      if (unloaded > 0) {
+        unloaded -= 1;
+        return { ok: false, reason: "SCENE_NOT_LOADED" };
+      }
+      return { ok: true };
+    } }, steps);
+    assert.ok([...later.fleet.ore.barges.values()].every((b) => !b.off && b.sentM3 > 0));
+    assert.strictEqual(later.h.mf().counters.wreckOreRefused, 0);
+
+    const lines = [];
+    const fx = { left: () => 0, spend: () => {} };
+    const hooks = new Proxy({}, { get: (_t, k) => {
+      if (k === "fx") return fx;
+      if (k === "log") return (line) => lines.push(line);
+      return () => null;
+    } });
+    const scene = { ...Object.fromEntries(FLEET_SCENE_METHODS.map((n) => [n, () => null])), fillCargo: () => null };
+    const made = createFleetRunner({ F: esc.F(ORE_ON), T: esc.T(), scene, ships: new Map(), rng: () => 0, hulls: [],
+      hooks });
+    assert.ok(made.ok);
+    assert.deepStrictEqual(lines, ["mining fleet wreck ore off - MISSING_DEPS:scene.clearCargo"]);
+    const blind = oreRun(ORE_ON, { noClear: true }, steps);
+    const plain = oreRun({ yieldEnabled: true }, { noClear: true }, steps);
+    assert.deepStrictEqual([blind.log.fills.length, "ore" in blind.fleet], [0, false]);
+    assert.strictEqual(JSON.stringify(blind.h.calls), JSON.stringify(plain.h.calls));
+    assert.strictEqual(blind.fleet.yield.milli, plain.fleet.yield.milli);
   });
 };

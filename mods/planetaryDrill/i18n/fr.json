@@ -1,0 +1,6 @@
+{
+  "notify.drill.generic": "Ce foreur ne peut pas être lancé pour l'instant : le serveur ne peut pas vérifier les ressources de la planète. Le foreur reste dans votre soute.",
+  "notify.drill.p0TooPoor": "{item} ne peut pas être lancé à {planet} : les gisements de {p0} de cette planète sont trop pauvres pour être exploités. Le foreur reste dans votre soute.",
+  "notify.drill.p0NotOnPlanet": "{item} ne peut pas être lancé à {planet} : cette planète n'a pas de {p0}. On trouve {p0} sur les planètes de type {classes}. Le foreur reste dans votre soute.",
+  "notify.drill.precheckUnavailable": "{item} ne peut pas être lancé pour l'instant : le serveur ne peut pas vérifier les ressources de la planète. Le foreur reste dans votre soute."
+}

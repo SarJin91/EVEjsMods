@@ -13,7 +13,7 @@ function isTargetable(player) {
   return player.capsule !== true && player.cloaked !== true;
 }
 
-function planGroup(group, scene, standingOf, p, at) {
+function planGroup(group, scene, standingOf, p, at, grudgeOf) {
   const { ships, players } = scene;
   const byEntity = new Map(players.map((player) => [player.entityId, player]));
   const attacks = [];
@@ -33,9 +33,12 @@ function planGroup(group, scene, standingOf, p, at) {
   const byDistance = (a, b) => a.distance - b.distance || a.player.characterId - b.player.characterId;
   const isAggressor = ({ player }) => group.provoked.has(player.characterId) || attacks.includes(player.characterId);
   const isBadStanding = ({ player }) => standingOf(player.characterId) < p.hostileBelowStanding;
+  const isGrudge = typeof grudgeOf === "function" ? ({ player }) => grudgeOf(player.characterId) === true
+    : () => false;
+  const isHostile = (row) => isBadStanding(row) || isGrudge(row);
   const targetable = inRange.filter(({ player }) => isTargetable(player));
   const idsOf = (rows) => rows.sort(byDistance).map((row) => row.player.entityId);
-  const merged = { cls: CLS_PLAYER, ids: idsOf(targetable.filter((row) => isAggressor(row) || isBadStanding(row))) };
+  const merged = { cls: CLS_PLAYER, ids: idsOf(targetable.filter((row) => isAggressor(row) || isHostile(row))) };
   const npcIds = (Array.isArray(scene.npcs) ? scene.npcs : []).map((npc) => npc.entityId);
   const npcLayer = { cls: CLS_NPC, ids: npcIds };
   let layers;
@@ -43,7 +46,7 @@ function planGroup(group, scene, standingOf, p, at) {
     layers = [merged, npcLayer];
   } else {
     const aggressors = { cls: CLS_PLAYER, ids: idsOf(targetable.filter(isAggressor)) };
-    const others = targetable.filter((row) => !isAggressor(row) && isBadStanding(row));
+    const others = targetable.filter((row) => !isAggressor(row) && isHostile(row));
     const badStanding = { cls: CLS_PLAYER, ids: idsOf(others) };
     layers = [aggressors, npcLayer, badStanding];
   }

@@ -1,0 +1,18 @@
+{"_key": 1373, "dogmaAttributes": [{"attributeID": 212, "value": 1.0}], "dogmaEffects": []}
+{"_key": 90300, "dogmaAttributes": [{"attributeID": 280, "value": 0.0}], "dogmaEffects": [{"effectID": 90200, "isDefault": false}]}
+{"_key": 90301, "dogmaAttributes": [{"attributeID": 292, "value": 5.0}], "dogmaEffects": [{"effectID": 90201, "isDefault": false}, {"effectID": 90202, "isDefault": false}]}
+{"_key": 90302, "dogmaAttributes": [{"attributeID": 182, "value": 90301.0}, {"attributeID": 441, "value": -2.0}], "dogmaEffects": [{"effectID": 413, "isDefault": false}, {"effectID": 90204, "isDefault": false}]}
+{"_key": 90303, "dogmaAttributes": [{"attributeID": 90011, "value": 5.0}], "dogmaEffects": [{"effectID": 90207, "isDefault": false}, {"effectID": 90205, "isDefault": false}]}
+{"_key": 90304, "dogmaAttributes": [{"attributeID": 292, "value": 50.0}], "dogmaEffects": [{"effectID": 90201, "isDefault": false}, {"effectID": 90202, "isDefault": false}]}
+{"_key": 90310, "dogmaAttributes": [{"attributeID": 90020, "value": 2.0}], "dogmaEffects": [{"effectID": 90302, "isDefault": false}, {"effectID": 90303, "isDefault": false}]}
+{"_key": 90311, "dogmaAttributes": [{"attributeID": 293, "value": -2.0}], "dogmaEffects": [{"effectID": 90304, "isDefault": false}, {"effectID": 90305, "isDefault": false}]}
+{"_key": 90312, "dogmaAttributes": [{"attributeID": 90021, "value": 5.0}], "dogmaEffects": [{"effectID": 90306, "isDefault": false}, {"effectID": 90307, "isDefault": false}]}
+{"_key": 90400, "dogmaAttributes": [{"attributeID": 51, "value": 4000.0}, {"attributeID": 64, "value": 2.0}, {"attributeID": 128, "value": 1.0}, {"attributeID": 182, "value": 90301.0}, {"attributeID": 604, "value": 85.0}], "dogmaEffects": [{"effectID": 10, "isDefault": true}, {"effectID": 42, "isDefault": false}]}
+{"_key": 90401, "dogmaAttributes": [{"attributeID": 64, "value": 1.1}], "dogmaEffects": [{"effectID": 90300, "isDefault": false}]}
+{"_key": 90410, "dogmaAttributes": [{"attributeID": 51, "value": 12000.0}, {"attributeID": 182, "value": 90311.0}, {"attributeID": 604, "value": 384.0}], "dogmaEffects": [{"effectID": 101, "isDefault": true}]}
+{"_key": 90411, "dogmaAttributes": [{"attributeID": 90013, "value": 1.1}], "dogmaEffects": [{"effectID": 90301, "isDefault": false}]}
+{"_key": 90420, "dogmaAttributes": [{"attributeID": 51, "value": 3000.0}], "dogmaEffects": [{"effectID": 10, "isDefault": true}]}
+{"_key": 90500, "dogmaAttributes": [{"attributeID": 117, "value": 8.0}, {"attributeID": 118, "value": 6.0}, {"attributeID": 128, "value": 1.0}], "dogmaEffects": []}
+{"_key": 90501, "dogmaAttributes": [{"attributeID": 117, "value": 5.0}, {"attributeID": 128, "value": 1.0}], "dogmaEffects": []}
+{"_key": 90510, "dogmaAttributes": [{"attributeID": 114, "value": 15.0}, {"attributeID": 182, "value": 90312.0}], "dogmaEffects": []}
+{"_key": 90700, "dogmaAttributes": [{"attributeID": 9, "value": 350.0}, {"attributeID": 109, "value": 0.67}, {"attributeID": 110, "value": 0.67}, {"attributeID": 111, "value": 0.67}, {"attributeID": 113, "value": 0.67}, {"attributeID": 263, "value": 400.0}, {"attributeID": 265, "value": 300.0}, {"attributeID": 267, "value": 0.5}, {"attributeID": 268, "value": 0.9}, {"attributeID": 269, "value": 0.75}, {"attributeID": 270, "value": 0.65}, {"attributeID": 271, "value": 1.0}, {"attributeID": 272, "value": 0.5}, {"attributeID": 273, "value": 0.6}, {"attributeID": 274, "value": 0.8}, {"attributeID": 90010, "value": -5.0}, {"attributeID": 90012, "value": 100.0}], "dogmaEffects": [{"effectID": 90100, "isDefault": false}]}

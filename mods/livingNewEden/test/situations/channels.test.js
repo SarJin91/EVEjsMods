@@ -11,6 +11,8 @@ const { createUnavailableSituations } = require("../../lib/situations");
 const { toSituationRumour, createRumourRing, RUMOUR_KINDS } = require("../../lib/highsecLife/rumours");
 const { createJournal } = require("../../lib/persistence/journal");
 const { loadDriver, withStore } = require("../notices/storeHelper");
+const { setSharedI18n } = require("../../lib/i18n/content");
+const { createLneI18n } = require("../../lib/i18n/index");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const T0 = 1763500000000;
@@ -120,6 +122,15 @@ module.exports = ({ test, skip }) => {
       [[`si:${a.situationId}`, "sit", "BELT_RAID", "Distress: Asteroid Belt 3", T0 + P.callingTimeoutMs, "CALLING",
         null]]);
     assert.deepStrictEqual([board.truncated, g.svc.listBoardRows({ systemIds: null, limit: 1 }).truncated], [false, true]);
+    for (const language of ["pl", "ru"]) {
+      try {
+        setSharedI18n(createLneI18n({ cfg: { i18n: { language } } }));
+        const titles = g.svc.listBoardRows({ systemIds: null, limit: 10 }).rows.map((x) => x.title);
+        assert.ok(titles.length === 2 && titles.every((t) => t !== "" && !t.includes("?")), JSON.stringify(titles));
+      } finally {
+        setSharedI18n(null);
+      }
+    }
     assert.strictEqual(g.svc.listBoardRows({ systemIds: [SYS_A], limit: 3 }).reason, "SYSTEM_IDS_INVALID");
     const off = createSituationService({ store: opened.store, journal: g.journal, worldSeed: 7,
       settings: settingsOf({ boardEnabled: false }), bootAt: T0, getScene: () => null, getPresence: () => null,

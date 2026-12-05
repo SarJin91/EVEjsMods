@@ -280,8 +280,8 @@ module.exports = ({ test }) => {
       assert.strictEqual(stateOf(), "refused:SEAM_NOT_WRITABLE");
       assert.deepStrictEqual(fresh.install({ getMarketContext: () => ({}) }), { ok: true, installed: true });
       const st = fresh.getStatus();
-      assert.deepStrictEqual(st, { installed: true, slot: false, calls: 0, modified: 0, failOpen: 0,
-        state: "installed" }, "the FS5 fields kept, refused cleared");
+      assert.deepStrictEqual(st, { installed: true, slot: false, slots: [], calls: 0, modified: 0, failOpen: 0,
+        failOpenBySlot: { fame: 0, corpMemory: 0 }, state: "installed" }, "the FS5 fields kept, refused cleared");
     } finally {
       require.cache[file] = kept;
     }

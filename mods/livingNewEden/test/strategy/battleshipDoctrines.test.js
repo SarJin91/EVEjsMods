@@ -55,7 +55,7 @@ function isBattleshipProfile(profile) {
 
 module.exports = ({ test, skip }) => {
   test("BD1 battleshipDoctrines off = v18: templates of the data, stockTemplates = templates, version 23", () => {
-    assert.strictEqual(DOCTRINES_VERSION, 25);
+    assert.strictEqual(DOCTRINES_VERSION, 27);
     const calOff = registryOf("off", { battleshipPowerCalibrated: true, powerTable: calTable(520) });
     assert.deepStrictEqual(plain(calOff.battleshipGarrison), { applied: [], dropped: [] });
     for (const reg of [registryOf(undefined), registryOf("off"), registryOf("off", { battleshipPowerCalibrated: false }),

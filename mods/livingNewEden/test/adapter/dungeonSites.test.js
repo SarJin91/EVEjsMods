@@ -212,6 +212,16 @@ module.exports = ({ test }) => {
 
     dungeonSites.ensureSiteFrom(mods, spec);
     assert.strictEqual(flushCount, 1, "flushTableSync not called on adopt");
+
+    const refusing = (code) => makeMods(createFakeDungeonRuntime(), { gameStore: { flushTableSync: () => {
+      const err = new Error("flushTableSync is not allowed in the world process");
+      if (code) err.code = code;
+      throw err;
+    } } });
+    const deferred = dungeonSites.ensureSiteFrom(refusing("GAMESTORE_SAVE_CALL_REFUSED"), validSpec({ durable: true }));
+    assert.deepStrictEqual([deferred.ok, deferred.durable], [true, null], "a refused sync save is left to the store group");
+    const failed = dungeonSites.ensureSiteFrom(refusing(null), validSpec({ durable: true }));
+    assert.deepStrictEqual([failed.ok, failed.durable], [true, false], "any other throw is a failed save");
   });
 
   test("S2 create/adopt: DUNGEON_SITE_KEY_IN_USE exception triggers adoption", () => {

@@ -171,7 +171,7 @@ const COUNTER_NAMES = Object.freeze(["passes", "deferrals", "passTruncated", "pa
   "ctFactsMissing", "ctDeferred", "ctSpacing", "ctIssueCalls", "ctFound", "ctIssued", "ctIssueRetry", "ctIssueFailed",
   "ctIssueExpired", "ctCancelled", "ctPolls", "ctNudges", "ctSold", "ctRevenueIsk", "ctRevenueClosedCorp",
   "ctDeleteRetry", "ctReturned", "ctVoidedUnits", "ctClosed", "ctPruned", "ctClaimConflict", "ctSettleConflict",
-  "ctCleanupDone",
+  "ctCleanupDone", "ctBrokerFeeIsk", "ctBrokerFeeShort",
   "rcMerged", "rcMergeNoPartner", "rcMergeBudget", "rcFreed", "rcRecruitFounding", "rcRecruitGrowth",
   "rcReleasedRefused", "rcMemberAnomaly", "rcSeamUnavailable", "rcDeferred", "rcSpacing", "rcSlowPause",
   "rcSlowPaused", "rcJoinCalls", "rcJoinDone", "rcJoinAlready", "rcJoinCleaned", "rcJoinRetry", "rcJoinFailed",

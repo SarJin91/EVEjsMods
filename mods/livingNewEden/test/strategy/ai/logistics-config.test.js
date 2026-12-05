@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const os = require("node:os");
 const path = require("node:path");
 const { resolveConfig } = require("../../../config");
-const { logisticsParamsOf } = require("../../../lib/strategy/reviewService");
+const { logisticsParamsOf, hullRebalanceParamsOf } = require("../../../lib/strategy/reviewService");
 const { planLogistics } = require("../../../lib/strategy/ai/logistics");
 const { createHullLedger } = require("../../../lib/strategy/ai/hulls");
 const RECIPES = require("../../../lib/economy/data/hullRecipes");
@@ -81,5 +81,32 @@ module.exports = ({ test }) => {
     const refused = plan({ ...tiny, EVEJS_LNE_LOGISTICS_MINERAL_CONVOY_MIN_LOAD: "5000" }, ["stA"], 1);
     assert.deepStrictEqual(refused.toDests, []);
     assert.ok(refused.out.notes.includes("LOGISTICS_SMALL_LOAD"), JSON.stringify(refused.out.notes));
+  });
+
+  test("NC3: logistics.rebalance* defaults, env values reach the review params, warnings for a flag without "
+    + "convoys and a source range above graph.routeMaxJumps", () => {
+    const resolve = (env) => resolveConfig({ modDir: MOD_DIR,
+      env: { EVEJS_DATA_ROOT: os.tmpdir(), EVEJS_LNE_STRATEGY_ENABLED: "1", ...env } });
+    const rebalanceWarnings = (r) => r.warnings.filter((w) => w.startsWith("logistics.rebalance"));
+    const base = resolve({});
+    const L = base.config.logistics;
+    assert.deepStrictEqual([L.rebalanceEnabled, L.rebalanceMaxPerReview, L.rebalanceMaxDemands,
+      L.rebalanceMaxSourceJumps, L.rebalanceKeepPermille], [false, 1, 4, 30, 500]);
+    assert.strictEqual(hullRebalanceParamsOf(base.config), null);
+    assert.deepStrictEqual(rebalanceWarnings(base), []);
+    const on = resolve({ EVEJS_LNE_LOGISTICS_REBALANCE_ENABLED: "1", EVEJS_LNE_LOGISTICS_REBALANCE_MAX_PER_REVIEW: "3",
+      EVEJS_LNE_LOGISTICS_REBALANCE_MAX_DEMANDS: "8", EVEJS_LNE_LOGISTICS_REBALANCE_MAX_SOURCE_JUMPS: "12",
+      EVEJS_LNE_LOGISTICS_REBALANCE_KEEP_PERMILLE: "0" });
+    assert.deepStrictEqual(on.errors || [], []);
+    assert.deepStrictEqual({ ...hullRebalanceParamsOf(on.config) },
+      { maxPerReview: 3, maxDemands: 8, maxSourceJumps: 12, keepPermille: 0 });
+    assert.deepStrictEqual(rebalanceWarnings(on), []);
+    const noConvoys = resolve({ EVEJS_LNE_LOGISTICS_REBALANCE_ENABLED: "1", EVEJS_LNE_LOGISTICS_CONVOYS_ENABLED: "0" });
+    assert.strictEqual(hullRebalanceParamsOf(noConvoys.config), null);
+    assert.deepStrictEqual(rebalanceWarnings(noConvoys), ["logistics.rebalanceEnabled has no effect while "
+      + "logistics.enabled or logistics.convoysEnabled is off"]);
+    const far = resolve({ EVEJS_LNE_LOGISTICS_REBALANCE_ENABLED: "1", EVEJS_LNE_GRAPH_ROUTE_MAX_JUMPS: "20" });
+    assert.deepStrictEqual(rebalanceWarnings(far), ["logistics.rebalanceMaxSourceJumps=30 above "
+      + "graph.routeMaxJumps=20 - a source further away cannot be routed to"]);
   });
 };

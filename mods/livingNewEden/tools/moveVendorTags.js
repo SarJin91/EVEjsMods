@@ -10,6 +10,7 @@ const { importTagsInTx, isOrderId } = require("../lib/persistence/vendorTags");
 const { ESCROW_OFFER, WRECK_ANOMALY, WRECK_SLOT } = require("../lib/adapter/vendorTagFields");
 
 const NEEDED = 4;
+const CHECK_FAILED = 1;
 const VENDOR_FILE = "gamestore.sqlite";
 const WORLD_BACKUP_FILE = "world.sqlite";
 const BACKUP_SUFFIX = "-pre-lne-tags";
@@ -25,6 +26,8 @@ const USAGE = "usage: node mods/livingNewEden/tools/moveVendorTags.js [--dry-run
 const OFFER_PATH = `$.${ESCROW_OFFER}`;
 const ANOMALY_PATH = `$.${WRECK_ANOMALY}`;
 const SLOT_PATH = `$.${WRECK_SLOT}`;
+const SYSTEM_PATH = "$.systemID";
+const BORN_PATH = "$.createdAtMs";
 
 function parseArgs(argv, env) {
   const out = { mode: null, storeRoot: null, db: null, skipSpaceCheck: false };
@@ -89,7 +92,8 @@ function wreckEntry(where, key, id, row) {
   const wreckId = wreckIdOf(id);
   const valid = wreckId > 0 && isOwnerText(row.ta, row.anomaly);
   const slot = row.ts === "integer" && Number.isSafeInteger(Number(row.slot)) ? Number(row.slot) : -1;
-  return { where, key, id: String(id), valid, tag: valid ? { wreckId, anomalyId: row.anomaly, slot } : null };
+  return { where, key, id: String(id), valid,
+    tag: valid ? { wreckId, anomalyId: row.anomaly, slot, systemId: row.sys, createdAtMs: row.born } : null };
 }
 
 function scan(db) {
@@ -105,16 +109,20 @@ function scan(db) {
   }
   if (hasTable(db, "npcWrecks")) {
     const grouped = db.prepare("SELECT e.key AS id, json_extract(e.value, ?) AS anomaly, json_type(e.value, ?) AS ta, "
-      + "json_extract(e.value, ?) AS slot, json_type(e.value, ?) AS ts FROM npcWrecks AS w, json_each(w.json) AS e "
+      + "json_extract(e.value, ?) AS slot, json_type(e.value, ?) AS ts, json_extract(e.value, ?) AS sys, "
+      + "json_extract(e.value, ?) AS born FROM npcWrecks AS w, json_each(w.json) AS e "
       + "WHERE w.key = ? AND json_type(w.json) = 'object' AND e.type = 'object' "
       + "AND (json_type(e.value, ?) IS NOT NULL OR json_type(e.value, ?) IS NOT NULL) ORDER BY e.key")
-      .all(ANOMALY_PATH, ANOMALY_PATH, SLOT_PATH, SLOT_PATH, WRECK_GROUP, ANOMALY_PATH, SLOT_PATH);
+      .all(ANOMALY_PATH, ANOMALY_PATH, SLOT_PATH, SLOT_PATH, SYSTEM_PATH, BORN_PATH, WRECK_GROUP, ANOMALY_PATH,
+        SLOT_PATH);
     for (const row of grouped) out.wrecks.push(wreckEntry("group", WRECK_GROUP, row.id, row));
     const prefix = `${WRECK_GROUP}${ROW_KEY_SEP}`;
     const split = db.prepare("SELECT key, json_extract(json, ?) AS anomaly, json_type(json, ?) AS ta, "
-      + "json_extract(json, ?) AS slot, json_type(json, ?) AS ts FROM npcWrecks "
+      + "json_extract(json, ?) AS slot, json_type(json, ?) AS ts, json_extract(json, ?) AS sys, "
+      + "json_extract(json, ?) AS born FROM npcWrecks "
       + "WHERE substr(key, 1, ?) = ? AND (json_type(json, ?) IS NOT NULL OR json_type(json, ?) IS NOT NULL) ORDER BY key")
-      .all(ANOMALY_PATH, ANOMALY_PATH, SLOT_PATH, SLOT_PATH, prefix.length, prefix, ANOMALY_PATH, SLOT_PATH);
+      .all(ANOMALY_PATH, ANOMALY_PATH, SLOT_PATH, SLOT_PATH, SYSTEM_PATH, BORN_PATH, prefix.length, prefix,
+        ANOMALY_PATH, SLOT_PATH);
     for (const row of split) out.wrecks.push(wreckEntry("row", row.key, row.key.slice(prefix.length), row));
   }
   const valid = (list) => list.filter((c) => c.valid).length;
@@ -180,6 +188,12 @@ function report(print, label, counts) {
 }
 
 function main(argv, deps = {}) {
+  const rc = run(argv, deps);
+  const checking = Array.isArray(argv) && argv.includes("--check");
+  return checking && rc !== EXIT.OK && rc !== EXIT.REFUSED && rc !== NEEDED ? CHECK_FAILED : rc;
+}
+
+function run(argv, deps) {
   const print = typeof deps.print === "function" ? deps.print : (line) => console.log(line);
   const env = deps.env || process.env;
   const now = typeof deps.now === "function" ? deps.now : () => Date.now();
@@ -252,18 +266,22 @@ function apply(args, ctx) {
   const resolved = resolveDbFile(args.db, env);
   for (const w of resolved.warnings || []) print(`warning: ${w}`);
   const worldFile = resolved.file;
-  if (!fs.existsSync(worldFile)) {
-    print(`FAILED: LNE world database not found at ${worldFile} (pass --db) - nothing changed`);
+  let lne = null;
+  if (fs.existsSync(worldFile)) {
+    lne = openLocked(driver, worldFile);
+    if (!lne.ok) {
+      print(lne.reason === "LOCKED" ? LOCKED_MESSAGE : `FAILED: cannot open ${worldFile}: ${lne.detail}`);
+      return lne.reason === "LOCKED" ? EXIT.REFUSED : EXIT.FAILED;
+    }
+  } else if (args.db) {
+    print(`FAILED: LNE world database not found at ${worldFile} - nothing changed`);
     return EXIT.FAILED;
-  }
-  const lne = openLocked(driver, worldFile);
-  if (!lne.ok) {
-    print(lne.reason === "LOCKED" ? LOCKED_MESSAGE : `FAILED: cannot open ${worldFile}: ${lne.detail}`);
-    return lne.reason === "LOCKED" ? EXIT.REFUSED : EXIT.FAILED;
+  } else {
+    print(`warning: no LNE world database at ${worldFile} - the LNE fields are stripped from the save, not imported`);
   }
   const vendor = openLocked(driver, vendorFile);
   if (!vendor.ok) {
-    closeQuietly(lne.db);
+    closeQuietly(lne && lne.db);
     print(vendor.reason === "LOCKED" ? LOCKED_MESSAGE : `FAILED: cannot open ${vendorFile}: ${vendor.detail}`);
     return vendor.reason === "LOCKED" ? EXIT.REFUSED : EXIT.FAILED;
   }
@@ -282,7 +300,7 @@ function apply(args, ctx) {
     if (args.skipSpaceCheck) {
       print("Space: check skipped (--skip-space-check).");
     } else {
-      const need = Math.ceil((sizeOnDisk(vendorFile) + sizeOnDisk(worldFile)) * SPACE_MARGIN);
+      const need = Math.ceil((sizeOnDisk(vendorFile) + (lne ? sizeOnDisk(worldFile) : 0)) * SPACE_MARGIN);
       let free;
       try {
         free = freeBytes(statfs, storeRoot);
@@ -303,42 +321,44 @@ function apply(args, ctx) {
     try {
       fs.mkdirSync(backupDir, { recursive: true });
       backupInto(vendor.db, path.join(backupDir, VENDOR_FILE));
-      backupInto(lne.db, path.join(backupDir, WORLD_BACKUP_FILE));
+      if (lne) backupInto(lne.db, path.join(backupDir, WORLD_BACKUP_FILE));
     } catch (err) {
       print(`FAILED: backup not created: ${messageOf(err)} - nothing changed`);
       return EXIT.FAILED;
     }
     print(`Backup: ${backupDir}`);
 
-    const migrated = runMigrations(lne.db, MIGRATIONS, { randomSeed: () => {
-      throw new Error("world_seed must already exist");
-    } });
-    if (!migrated.ok) {
-      print(`FAILED: LNE migrations: ${migrated.reason} ${migrated.detail || ""} - nothing changed in the save`);
-      return migrated.reason === "DB_LOCKED" ? EXIT.REFUSED : EXIT.FAILED;
-    }
-    let imported;
-    try {
-      const at = now();
-      imported = lne.db.transaction(() => importTagsInTx(lne.db, {
-        escrows: found.escrows.filter((c) => c.valid).map((c) => c.tag),
-        wrecks: found.wrecks.filter((c) => c.valid).map((c) => c.tag),
-        at,
-      })).immediate();
-    } catch (err) {
-      print(`FAILED: tag import: ${messageOf(err)} - nothing changed in the save`);
-      return EXIT.FAILED;
+    let imported = { inserted: 0, present: 0, conflicts: 0 };
+    if (lne) {
+      const migrated = runMigrations(lne.db, MIGRATIONS, { randomSeed: () => {
+        throw new Error("world_seed must already exist");
+      } });
+      if (!migrated.ok) {
+        print(`FAILED: LNE migrations: ${migrated.reason} ${migrated.detail || ""} - nothing changed in the save`);
+        return migrated.reason === "DB_LOCKED" ? EXIT.REFUSED : EXIT.FAILED;
+      }
+      try {
+        const at = now();
+        imported = lne.db.transaction(() => importTagsInTx(lne.db, {
+          escrows: found.escrows.filter((c) => c.valid).map((c) => c.tag),
+          wrecks: found.wrecks.filter((c) => c.valid).map((c) => c.tag),
+          at,
+        })).immediate();
+      } catch (err) {
+        print(`FAILED: tag import: ${messageOf(err)} - nothing changed in the save`);
+        return EXIT.FAILED;
+      }
     }
     let stripped;
     try {
       stripped = vendor.db.transaction(() => stripInTx(vendor.db)).immediate();
     } catch (err) {
-      print(`FAILED: strip: ${messageOf(err)} - the save is unchanged; the tags are already in the LNE database, `
-        + "run --apply again");
+      print(`FAILED: strip: ${messageOf(err)} - the save is unchanged`
+        + `${lne ? "; the tags are already in the LNE database" : ""}, run --apply again`);
       return EXIT.FAILED;
     }
     print(`Moved: imported=${imported.inserted} present=${imported.present} conflicts=${imported.conflicts} `
-      + `stripped=${stripped} invalid=${found.counts.invalid} backupDir=${backupDir}`);
+      + `stripped=${stripped} invalid=${found.counts.invalid} backupDir=${backupDir}${lne ? "" : " (no LNE world)"}`);
     if (imported.conflicts > 0) {
       print(`warning: ${imported.conflicts} tags differed from the LNE database; the LNE value was kept, `
         + "the vendor value is in the backup");
@@ -346,7 +366,7 @@ function apply(args, ctx) {
     return EXIT.OK;
   } finally {
     closeQuietly(vendor.db);
-    closeQuietly(lne.db);
+    closeQuietly(lne && lne.db);
   }
 }
 

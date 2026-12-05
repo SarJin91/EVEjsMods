@@ -67,4 +67,50 @@ function wantedAnswer(facadeOk, known, at, ui) {
   return out;
 }
 
-module.exports = { jumpsFrom, wantedRowWire, wantedAnswer };
+const LEAD_KIND = Object.freeze({ scan: "scan lead", post: "post lead" });
+
+function usableLead(lead) {
+  return Boolean(lead) && typeof lead === "object" && typeof lead.systemName === "string" && lead.systemName !== ""
+    && Number.isSafeInteger(lead.systemId) && lead.systemId > 0;
+}
+
+function leadOverlay(lead, distances) {
+  const near = distances instanceof Map ? distances.get(lead.systemId) : undefined;
+  return {
+    seen: { kind: lead.source === "post" ? LEAD_KIND.post : LEAD_KIND.scan, name: lead.systemName },
+    seenAt: lead.at,
+    systemId: lead.systemId,
+    regionId: lead.regionId,
+    jumps: near ?? lead.jumps ?? null,
+  };
+}
+
+function leadMatches(row, lead) {
+  if (!row || typeof row !== "object") return false;
+  if (typeof row.wantedId === "string" && typeof lead.wantedId === "string") return row.wantedId === lead.wantedId;
+  return Number.isSafeInteger(row.characterId) && row.characterId > 0 && row.characterId === lead.characterId;
+}
+
+function withLeads(facadeOk, leadRows, distances) {
+  const keys = new Set();
+  const leads = (Array.isArray(leadRows) ? leadRows : []).filter(usableLead).filter((l) => {
+    const key = typeof l.wantedId === "string" ? l.wantedId : `c:${l.characterId}`;
+    if (keys.has(key)) return false;
+    keys.add(key);
+    return true;
+  });
+  const used = new Set();
+  const overlay = (list) => (Array.isArray(list) ? list : []).map((row) => {
+    const lead = leads.find((l) => leadMatches(row, l));
+    if (!lead) return row;
+    used.add(lead);
+    return { ...row, ...leadOverlay(lead, distances) };
+  });
+  const near = overlay(facadeOk.near);
+  const top = overlay(facadeOk.top);
+  const missing = leads.filter((l) => !used.has(l)).map((l) => ({ nick: l.nick, level: l.level,
+    rewardIsk: l.rewardIsk, smuggler: l.smuggler === true, characterId: l.characterId, ...leadOverlay(l, distances) }));
+  return { summary: facadeOk.summary, near: missing.concat(near), top, more: facadeOk.more, leads: leads.length };
+}
+
+module.exports = { jumpsFrom, wantedRowWire, wantedAnswer, withLeads, LEAD_KIND };

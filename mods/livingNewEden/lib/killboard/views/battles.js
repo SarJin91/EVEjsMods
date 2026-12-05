@@ -289,10 +289,11 @@ function buildKbFactionView(deps) {
       if (!totals.ok) return totals;
       const list = repo.listBattles(db, { factionId, before, limit: pageRows + 1 });
       if (!list.ok) return list;
-      return { ok: true, totals: totals.totals, list };
+      const replacement = typeof deps.replacementOf === "function" ? deps.replacementOf(db) : null;
+      return { ok: true, totals: totals.totals, list, replacement };
     }));
     if (t.refused) return t.refused;
-    const { totals, list } = t.value;
+    const { totals, list, replacement } = t.value;
     const page = list.rows.slice(0, pageRows);
     const battles = page.map((row) => {
       const own = (list.sides.get(row.battleNo) || []).filter((s) => s.factionId === factionId);
@@ -304,7 +305,8 @@ function buildKbFactionView(deps) {
         iskTotal: row.aIskLost + row.bIskLost };
     });
     return { available: true, factionId, name: deps.factionName(factionId), totals, battles, before,
-      nextBefore: list.rows.length > pageRows ? page[page.length - 1].battleNo : null };
+      nextBefore: list.rows.length > pageRows ? page[page.length - 1].battleNo : null,
+      ...(replacement ? { replacement } : {}) };
   }
 
   return Object.freeze({

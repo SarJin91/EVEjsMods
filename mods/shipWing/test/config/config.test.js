@@ -138,7 +138,7 @@ module.exports = ({ test }) => {
 
   test("C4 clientWindowHandshakeHashes (hashList: 64 hex, commas, 1..8; bad -> warning + default) and "
     + "clientWindowOpenMinIntervalMs", () => {
-    const def = "7aaa72247049b38d3f656f3b2c602877a8bcf0d9ff0af68f1795ff1327565ba7";
+    const def = "c9c35b26438d26e455f10898bad5c67907510543908a760c1e781ae89894036a";
     const a = "a".repeat(64);
     const none = loadConfig({ env: {}, modDir: MOD_DIR, readFile: files({}) });
     assert.deepStrictEqual(none.config.clientWindowHandshakeHashes, [def]);
@@ -438,6 +438,28 @@ module.exports = ({ test }) => {
     const on = load({ EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_CARGO_PANEL_ENABLED: "1",
       EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED: "1", EVEJS_SHIPWING_CARGO_COLLECT_MAX_MOVES: "501" });
     assert.deepStrictEqual([on.config.cargoCollectMaxMoves, on.warnings.length], [50, 1]);
+  });
+
+  test("CFG-RIG wing rig keys: defaults, env names, map canonical text, bad map -> warning + default, cap not above "
+    + "the base -> warning", () => {
+    const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
+    const def = load({});
+    assert.deepStrictEqual([def.config.wingRigBonusesEnabled, def.config.maxWingPerPilotWithRigs,
+      def.config.wingRigBonuses, def.warnings],
+    [false, 6, "341662:1,341663:2,341664:1,341665:2,341666:1,341667:2,341668:1,341669:2", []]);
+    assert.deepStrictEqual(["wingRigBonusesEnabled", "maxWingPerPilotWithRigs", "wingRigBonuses"]
+      .map((key) => SCHEMA.find((s) => s.key === key).env),
+    ["EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED", "EVEJS_SHIPWING_MAX_WING_PER_PILOT_WITH_RIGS",
+      "EVEJS_SHIPWING_WING_RIG_BONUSES"]);
+    const set = load({ EVEJS_SHIPWING_WING_RIG_BONUSES: "341663:3, 341662:1" });
+    assert.deepStrictEqual([set.config.wingRigBonuses, set.sources.wingRigBonuses], ["341662:1,341663:3", "environment"]);
+    const bad = load({ EVEJS_SHIPWING_WING_RIG_BONUSES: "341662:x" });
+    assert.strictEqual(bad.config.wingRigBonuses, def.config.wingRigBonuses);
+    assert.strictEqual(bad.warnings.length, 1);
+    assert.match(bad.warnings[0], /EVEJS_SHIPWING_WING_RIG_BONUSES must be comma-separated typeID:bonus pairs/);
+    const low = load({ EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED: "1", EVEJS_SHIPWING_MAX_WING_PER_PILOT_WITH_RIGS: "2" });
+    assert.deepStrictEqual(low.warnings,
+      ["maxWingPerPilotWithRigs (2) is not above maxWingPerPilot (2) - wing rigs add no ships"]);
   });
 
   test("COV1 settings.override.json beats EVEJS_SHIPWING_*; bad or unknown key -> warning, the "

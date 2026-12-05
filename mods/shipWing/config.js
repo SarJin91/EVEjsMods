@@ -4,6 +4,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { OVERRIDE_FILE_NAME, IGNORE_ENV: OVERRIDE_IGNORE_ENV, overridePathOf, readOverrideFile } =
   require("./lib/settingsOverride");
+const { parseTypeMap, typeMapText } = require("./lib/core/wingLimit");
+const { LANGUAGES, normalizeLanguage } = require("./lib/i18n");
 
 const MOD_ID = "shipWing";
 const SOURCE_OVERRIDE = "override";
@@ -22,6 +24,10 @@ function row(key, type, def, extra = {}) {
 const SCHEMA = Object.freeze([
   row("enabled", "bool", false),
   row("maxWingPerPilot", "int", 2, { min: 1, max: 10 }),
+  row("wingRigBonusesEnabled", "bool", false),
+  row("maxWingPerPilotWithRigs", "int", 6, { min: 1, max: 10 }),
+  row("wingRigBonuses", "typeMap",
+    "341662:1,341663:2,341664:1,341665:2,341666:1,341667:2,341668:1,341669:2"),
   row("controlRangeMeters", "int", 20000, { min: 1000, max: 250000 }),
   row("outOfRangeGraceMs", "int", 10000, { min: 0, max: 600000 }),
   row("launchOffsetMeters", "int", 500, { min: 0, max: 50000 }),
@@ -40,6 +46,7 @@ const SCHEMA = Object.freeze([
   row("perfSlowMs", "int", 200, { min: 10, max: 60000 }),
   row("perfSlowLogMinIntervalMs", "int", 10000, { min: 0, max: 3600000 }),
   row("chatTrigger", "trigger", "!wing"),
+  row("language", "language", "auto"),
   row("clientWindowEnabled", "bool", false),
   row("clientWindowStateMinIntervalMs", "int", 1000, { min: 100, max: 60000 }),
   row("clientWindowMaxCommandsPerSecond", "int", 5, { min: 1, max: 50 }),
@@ -47,6 +54,7 @@ const SCHEMA = Object.freeze([
   row("clientWindowReportMinIntervalMs", "int", 60000, { min: 1000, max: 3600000 }),
   row("clientWindowOpenMinIntervalMs", "int", 1000, { min: 0, max: 60000 }),
   row("clientWindowPollMs", "int", 5000, { min: 0, max: 60000 }),
+  row("clientWindowCargoPollMs", "int", 0, { min: 0, max: 60000 }),
   row("clientWindowHpRefreshMs", "int", 1000, { min: 250, max: 10000 }),
   row("clientWindowRowReasonMs", "int", 8000, { min: 1000, max: 60000 }),
   row("clientWindowAutoOpen", "bool", true),
@@ -60,7 +68,7 @@ const SCHEMA = Object.freeze([
   row("clientWindowLoginOpenDelayMs", "int", 3000, { min: 0, max: 30000 }),
   row("uiPrefsMaxPilots", "int", 4096, { min: 1, max: 100000 }),
   row("clientWindowHandshakeHashes", "hashList",
-    Object.freeze(["7aaa72247049b38d3f656f3b2c602877a8bcf0d9ff0af68f1795ff1327565ba7"]), { min: 1, max: 8 }),
+    Object.freeze(["c9c35b26438d26e455f10898bad5c67907510543908a760c1e781ae89894036a"]), { min: 1, max: 8 }),
   row("durableWreck", "bool", true),
   row("conditionWriteBack", "bool", true),
   row("lossSettleRetryMs", "int", 5000, { min: 500, max: 600000 }),
@@ -269,6 +277,17 @@ function parseValue(r, raw) {
     const word = raw.trim().toLowerCase();
     return r.values.includes(word) ? { ok: true, value: word } : { ok: false };
   }
+  if (r.type === "typeMap") {
+    const map = parseTypeMap(raw);
+    return map === null ? { ok: false } : { ok: true, value: typeMapText(map) };
+  }
+  if (r.type === "language") {
+    if (typeof raw !== "string") return { ok: false };
+    const word = raw.trim();
+    if (word === "" || word.toLowerCase() === "auto") return { ok: true, value: "auto" };
+    const lang = normalizeLanguage(word);
+    return lang === null ? { ok: false } : { ok: true, value: lang };
+  }
   return { ok: false };
 }
 
@@ -277,6 +296,8 @@ function describe(r) {
   if (r.type === "bool") return "true/false (1/0)";
   if (r.type === "hashList") return `${r.min}..${r.max} comma-separated sha256 hashes (64 hex characters)`;
   if (r.type === "enum") return `one of ${r.values.join("|")}`;
+  if (r.type === "typeMap") return "comma-separated typeID:bonus pairs of distinct positive integers";
+  if (r.type === "language") return `auto or one of ${LANGUAGES.join("|")}`;
   return "! followed by 1-31 letters, digits, _ or -";
 }
 
@@ -377,12 +398,20 @@ function resolveConfig(input) {
     warnings.push(`${OVERRIDE_FILE_NAME}: +${unknown - MAX_OVERRIDE_UNKNOWN_WARNINGS} more unknown keys - ignored`);
   }
   if (overridden > 0) warnings.push(`${overridden} keys overridden in game (${OVERRIDE_FILE_NAME})`);
+  if (values.wingRigBonusesEnabled === true && values.maxWingPerPilotWithRigs <= values.maxWingPerPilot) {
+    warnings.push(`maxWingPerPilotWithRigs (${values.maxWingPerPilotWithRigs}) is not above maxWingPerPilot `
+      + `(${values.maxWingPerPilot}) - wing rigs add no ships`);
+  }
   if (values.clientWindowEnabled === true && values.enabled !== true) {
     warnings.push("clientWindowEnabled has no effect while enabled is off");
   }
   if (values.clientWindowPollMs > 0 && values.clientWindowPollMs < CLIENT_WINDOW_POLL_MIN_MS) {
     warnings.push(`clientWindowPollMs raised to ${CLIENT_WINDOW_POLL_MIN_MS}`);
     values.clientWindowPollMs = CLIENT_WINDOW_POLL_MIN_MS;
+  }
+  if (values.clientWindowCargoPollMs > 0 && values.clientWindowCargoPollMs < CLIENT_WINDOW_POLL_MIN_MS) {
+    warnings.push(`clientWindowCargoPollMs raised to ${CLIENT_WINDOW_POLL_MIN_MS}`);
+    values.clientWindowCargoPollMs = CLIENT_WINDOW_POLL_MIN_MS;
   }
   if (values.hpCriticalPct >= values.hpWarnPct) {
     const warn = SCHEMA_BY_KEY.get("hpWarnPct").def;

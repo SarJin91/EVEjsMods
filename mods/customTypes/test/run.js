@@ -24,6 +24,7 @@ const shopPlan = require(path.join(modDir, "lib", "shop", "plan.js"));
 const shopRunner = require(path.join(modDir, "lib", "shop", "runner.js"));
 const shopIssuer = require(path.join(modDir, "lib", "shop", "issuer.js"));
 const shopVendor = require(path.join(modDir, "lib", "shop", "vendor.js"));
+const shopIssuers = require(path.join(modDir, "lib", "shop", "issuers.js"));
 
 const onlyAt = process.argv.indexOf("--only");
 const only = onlyAt < 0 ? null : String(process.argv[onlyAt + 1] || "").split(",").filter(Boolean);
@@ -293,6 +294,27 @@ test("T3b overrides.description accepted (copied only onto a row with the field)
   const drill = JSON.parse(require("node:fs").readFileSync(path.join(__dirname, "..", "data", "planetary-drill.json"), "utf8"));
   assert.match(drill.types[0].overrides.description, /Planetary Drill \(Aqueous Liquids\)/u);
   assert.deepStrictEqual(drill.types.filter((entry) => entry.overrides.description.includes("[PI:")).map((entry) => entry.typeID), []);
+});
+
+test("T3c overrides.translations accepted and kept off the server row; an unknown key or a bad value refuses the pack", () => {
+  const vanilla = { itemTypeRows: clone(VANILLA_TYPES), blueprintDefinitions: [VEXOR_DEFINITION] };
+  const pack = (translations) => ({ packID: "tr", types: [{ typeID: 340601, sourceTypeID: 971,
+    overrides: { name: "Tr Blueprint", translations } }], blueprints: [] });
+  const ok = packLib.buildPlan([{ file: "t.json", pack: pack({ de: { name: "Tr Blaupause", description: "Text" },
+    "en-us": { name: "Tr Blueprint" } }) }], clone(vanilla));
+  assert.deepStrictEqual(ok.rejected, []);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(ok.packs[0].typeRows[0], "translations"), false);
+  for (const [bad, reason] of [
+    [{ de: { title: "x" } }, /translations de: unknown keys title/u],
+    [{ de: { name: "" } }, /translations de\.name must be a non-empty string of at most 100/u],
+    [{ de: { description: "x".repeat(3001) } }, /translations de\.description must be a non-empty string of at most 3000/u],
+    [{ "not a code": { name: "x" } }, /is not a client language code/u],
+    [["de"], /translations is not an object/u],
+  ]) {
+    const plan = packLib.buildPlan([{ file: "t.json", pack: pack(bad) }], clone(vanilla));
+    assert.strictEqual(plan.rejected.length, 1, JSON.stringify(bad));
+    assert.match(plan.rejected[0].reason, reason);
+  }
 });
 
 test("T3 pack with a product collision or a typeID out of range is refused whole", () => {
@@ -1138,22 +1160,64 @@ test("SO4 shop plan: officer perType 0 deletes live ones as EXCESS, no create", 
 
 function makeFakeShopVendor(clock) {
   const world = { nextItemID: 9000, nextContractID: 700, items: new Map(), contracts: new Map(), grants: 0, creates: 0,
-    failReads: false, throwCreateOnce: false };
+    failReads: false, throwCreateOnce: false, pool: new Map(), nextCharacterID: 95000000, flushes: 0, issuerCreates: 0,
+    poolSet: [] };
   const ft = (ms) => shopRunner.fileTimeOfMs(ms);
   const matches = (item, runs) => (runs === null ? item.singleton === 1 && item.original === true
     : item.singleton === 2 && item.original === false && item.runs === runs);
+  const openOf = (characterID) => [...world.contracts.values()]
+    .filter((entry) => entry.issuerID === characterID && entry.status === 0).length;
   const vendor = {
     world,
     ensureAuthority: () => ({ ok: true, alreadyInstalled: true }),
-    validateIssuer: (id) => (id === ORE ? { ok: true, ceoID: ORE_CEO, name: "Outer Ring Excavations" } : { ok: false, reason: "ISSUER_NOT_FOUND" }),
+    validateIssuer: (id) => (id === ORE ? { ok: true, ceoID: ORE_CEO, name: "Outer Ring Excavations", stationID: 60003760 }
+      : { ok: false, reason: "ISSUER_NOT_FOUND" }),
     validateStation: (id) => (HUBS.includes(id) ? { ok: true } : { ok: false, reason: "STATION_NOT_FOUND" }),
+    listShopIssuers() {
+      const bySlot = new Map();
+      for (const [characterID, member] of [...world.pool.entries()].sort((left, right) => left[0] - right[0])) {
+        if (!bySlot.has(member.slot)) bySlot.set(member.slot, []);
+        bySlot.get(member.slot).push(characterID);
+      }
+      const slots = [...bySlot.keys()].sort((left, right) => left - right);
+      return { ok: true, issuers: slots.map((slot) => ({ slot, characterID: bySlot.get(slot)[0], name: `Clerk ${slot}` })),
+        orphans: slots.flatMap((slot) => bySlot.get(slot).slice(1)) };
+    },
+    createShopIssuer({ slot }) {
+      const characterID = world.nextCharacterID++;
+      world.pool.set(characterID, { slot, level: 5 });
+      world.issuerCreates += 1;
+      return { ok: true, characterID, name: `Clerk ${slot}` };
+    },
+    grantIssuerSkills(characterID, level) {
+      const member = world.pool.get(characterID);
+      if (member.level >= level) return { ok: true, changed: 0 };
+      member.level = level;
+      return { ok: true, changed: 3 };
+    },
+    issuerContractLimit(characterID) {
+      const level = world.pool.get(characterID).level;
+      return { ok: true, level, limit: shopIssuers.issuerLimitOf(level) };
+    },
+    flushIssuers() {
+      world.flushes += 1;
+      return { ok: true };
+    },
+    setShopIssuers(corporationID, characterIDs) {
+      world.poolSet = [...characterIDs];
+      return { ok: true, size: characterIDs.length };
+    },
     readOurs(issuer) {
       if (world.failReads) return { ok: false, reason: "SEAM_UNAVAILABLE", detail: "fake" };
       const ours = [...world.contracts.values()].filter((entry) => entry.issuerCorpID === issuer).map((entry) => ({
-        contractID: entry.contractID, stationID: entry.stationID, typeID: entry.typeID, price: entry.price,
-        kindTag: shopVendor.TAG_PATTERN.exec(entry.description)[1], status: entry.status, dateExpiredFt: entry.dateExpiredFt,
-        pending: false }));
-      return { ok: true, ours, busyStations: new Set(), outstandingStatus: 0 };
+        contractID: entry.contractID, stationID: entry.stationID, typeID: entry.typeID, issuerID: entry.issuerID || 0,
+        price: entry.price, kindTag: shopVendor.TAG_PATTERN.exec(entry.description)[1], status: entry.status,
+        dateExpiredFt: entry.dateExpiredFt, pending: false }));
+      const openByIssuer = new Map();
+      for (const entry of ours) {
+        if (entry.status === 0 && entry.issuerID) openByIssuer.set(entry.issuerID, (openByIssuer.get(entry.issuerID) || 0) + 1);
+      }
+      return { ok: true, ours, busyStations: new Set(), outstandingStatus: 0, openByIssuer, pendingByIssuer: new Map() };
     },
     takeStock({ issuer, stationID, typeID, runs }) {
       let best = null;
@@ -1172,10 +1236,15 @@ function makeFakeShopVendor(clock) {
         singleton: runs === null ? 1 : 2, original: runs === null, runs });
       return { ok: true, itemID };
     },
-    async createListing({ issuer, stationID, itemID, price, minutesExpire, title, description }) {
+    async createListing({ issuer, issuerCharacterID, stationID, itemID, price, minutesExpire, title, description }) {
       if (world.throwCreateOnce) {
         world.throwCreateOnce = false;
         throw new Error("process killed before createContract");
+      }
+      const member = world.pool.get(issuerCharacterID);
+      const limit = shopIssuers.issuerLimitOf(member ? (member.vendorLevel ?? member.level) : 0);
+      if (openOf(issuerCharacterID) >= limit) {
+        return { ok: false, reason: "CONTRACT_CREATE_FAILED", limitReached: true, detail: "ConTooManyContractsMax" };
       }
       const item = world.items.get(itemID);
       if (!item || item.ownerID !== issuer || item.locationID !== stationID || item.flagID !== 62) {
@@ -1186,8 +1255,8 @@ function makeFakeShopVendor(clock) {
       item.locationID = -contractID;
       item.flagID = 0;
       world.creates += 1;
-      world.contracts.set(contractID, { contractID, issuerCorpID: issuer, stationID, typeID: item.typeID, itemID, price, title,
-        description, status: 0, dateExpiredFt: ft(clock.ms + minutesExpire * 60000) });
+      world.contracts.set(contractID, { contractID, issuerCorpID: issuer, issuerID: issuerCharacterID, stationID,
+        typeID: item.typeID, itemID, price, title, description, status: 0, dateExpiredFt: ft(clock.ms + minutesExpire * 60000) });
       return { ok: true, contractID };
     },
     async deleteListing({ issuer, contractID }) {
@@ -1230,7 +1299,8 @@ test("T-S3 shop runner on a fake vendor: fill, refill after a sale, relist on ex
   let runner = makeRunner();
   assert.deepStrictEqual(runner.start(), { ok: true });
   assert.deepStrictEqual(timers, [30000]);
-  assert.ok(logs.includes("shop active - issuer Outer Ring Excavations (1000129), 2 hubs, 3 blueprints, 2 per type"), logs.join(" | "));
+  assert.ok(logs.includes("shop active - issuer Outer Ring Excavations (1000129), 2 hubs, 3 blueprints, 2 per type, "
+    + "2 issuers (capacity 120, target 12), created 2"), logs.join(" | "));
 
   const first = await runner.runPass();
   assert.deepStrictEqual([first.ok, first.created, first.granted, first.deleted, first.live, first.target], [true, 12, 12, 0, 12, 12]);
@@ -1343,7 +1413,7 @@ test("T-S4 shop issuer wrap: marked CEO session only, original result otherwise,
     throw new Error(`not loaded: ${relative}`);
   } });
   return (async () => {
-    const listing = { issuer: ORE, ceoID: ORE_CEO, accountKey: 1000, stationID: 60003760, itemID: 5, price: 2000000,
+    const listing = { issuer: ORE, issuerCharacterID: ORE_CEO, accountKey: 1000, stationID: 60003760, itemID: 5, price: 2000000,
       minutesExpire: 43200, title: "Bacteria Blueprint (BPO)", description: "Blueprint sold by ORE. [customTypes:shop:v1:o]" };
     assert.deepStrictEqual(await vendor.createListing(listing), { ok: true, contractID: 701 });
     assert.deepStrictEqual(await vendor.createListing(listing), { ok: false, reason: "CONTRACT_CREATE_FAILED", rejected: true, detail: "NO" });
@@ -1457,19 +1527,31 @@ test("T-S5 shop vendor facts (EveJS sources): exports, authority required at cal
   const read = (relative) => fs.readFileSync(path.join(srcRoot, ...relative.split("/")), "utf8").replace(/\r\n/gu, "\n");
   const contracts = read("services/contracts/contractRuntimeState.js");
   const limitForAll = viability.functionBodyOf(contracts, "function assertOutstandingContractLimit(info, session) {");
-  if (limitForAll) {
-    assert.ok(limitForAll.includes("throwContractUserError(\"ConTooManyContractsMax\""), "the limit throws");
-    assert.ok(viability.functionBodyOf(contracts, "async function createContract(rawInfo, session, options = {}) {")
-      .includes("const prepared = prepareContractCreationRequest(rawInfo, session);"), "createContract prepares");
-    assert.ok(viability.functionBodyOf(contracts, "function prepareContractCreationRequest(rawInfo, session) {")
-      .includes("\n  assertOutstandingContractLimit(info, session);\n"), "the limit in the request prepare");
-    assert.strictEqual(contracts.split("assertOutstandingContractLimit(").length - 1, 2, "definition + one call");
-    assert.strictEqual(report.ok, false, "the shop must DRIFT while the limit applies to its item exchanges");
-    const bad = report.reports.filter((entry) => !entry.ok);
-    assert.deepStrictEqual(bad.map((entry) => [entry.key, entry.reason]), [["contractRuntimeState",
-      "seam \"function getAuctionCreationTerms(info, session) {\" has no ConTooManyContractsMax in its body"]]);
-  } else {
-    assert.ok(report.ok, report.reports.filter((entry) => !entry.ok).map((entry) => `${entry.key}: ${entry.reason}`).join("; "));
+  assert.ok(limitForAll, "the outstanding-contract limit exists");
+  assert.ok(limitForAll.includes("throwContractUserError(\"ConTooManyContractsMax\""), "the limit throws");
+  assert.ok(viability.functionBodyOf(contracts, "async function createContract(rawInfo, session, options = {}) {")
+    .includes("const prepared = prepareContractCreationRequest(rawInfo, session);"), "createContract prepares");
+  assert.ok(viability.functionBodyOf(contracts, "function prepareContractCreationRequest(rawInfo, session) {")
+    .includes("\n  assertOutstandingContractLimit(info, session);\n"), "the limit in the request prepare");
+  assert.strictEqual(contracts.split("assertOutstandingContractLimit(").length - 1, 2, "definition + one call");
+  assert.ok(report.ok, report.reports.filter((entry) => !entry.ok).map((entry) => `${entry.key}: ${entry.reason}`).join("; "));
+  const limitDefinition = viability.SHOP_REQUIREMENTS.find((entry) => entry.key === "contractLimit");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ct-limit-"));
+  try {
+    const copyPath = path.join(tmpRoot, ...limitDefinition.file.split("/"));
+    fs.mkdirSync(path.dirname(copyPath), { recursive: true });
+    for (const [from, to] of [["NUM_CONTRACTS_BY_SKILL_CORP = Object.freeze([10, 20, 30, 40, 50, 60])",
+      "NUM_CONTRACTS_BY_SKILL_CORP = Object.freeze([10, 20, 30, 40, 50, 100])"],
+    ["    record.issuerID === getSessionCharacterID(session) &&\n", "    record.issuerCorpID === getSessionCorporationID(session) &&\n"]]) {
+      assert.ok(contracts.includes(from), from);
+      fs.writeFileSync(copyPath, contracts.replace(from, to));
+      const drift = viability.inspectSourceShape(tmpRoot, limitDefinition);
+      assert.strictEqual(drift.ok, false, to);
+      assert.strictEqual(drift.key, "contractLimit");
+      assert.match(drift.reason, /^outstanding-contract limit shape changed - /u);
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
   const exportsBlock = contracts.slice(contracts.lastIndexOf("\nmodule.exports = {"));
   for (const name of ["CONTRACT_STATUS", "CORP_ROLE_CONTRACT_MANAGER", "toFileTimeBigInt", "listContractRecords", "getContractRecord",
@@ -1486,9 +1568,6 @@ test("T-S5 shop vendor facts (EveJS sources): exports, authority required at cal
   assert.ok(delivery && delivery.includes("return forCorp ? ITEM_FLAGS.CORP_DELIVERIES : ITEM_FLAGS.HANGAR;"), delivery);
   assert.match(contracts, /const CORP_CONTRACT_ITEM_FLAGS = new Set\(\[\n {2}ITEM_FLAGS\.CORP_DELIVERIES,/u);
   assert.strictEqual(contracts.split("ConTooManyContractsMax").length - 1, 1);
-  if (!limitForAll) {
-    assert.ok(viability.functionBodyOf(contracts, "function getAuctionCreationTerms(info, session) {").includes("ConTooManyContractsMax"));
-  }
   assert.match(contracts, /rejected: true/u);
   const industry = read("services/industry/industryRuntimeState.js");
   const seed = viability.functionBodyOf(industry, "function seedBlueprintForOwner(ownerID, locationID, options = {}) {");
@@ -1524,6 +1603,170 @@ test("T-S5 shop vendor facts (EveJS sources): exports, authority required at cal
       detail: "Could not read pending contract settlements" });
   }
   assert.ok(contracts.includes("kind: \"create\",\n    requestFingerprint,\n    payload,"), "create saga payload carries baseRecord");
+});
+
+test("T-I1 issuer assignment: deterministic, least loaded, tie to the lower slot, limit kept, overflow counted", () => {
+  const { assignIssuers, requiredIssuerCount, issuerLimitOf } = shopIssuers;
+  assert.strictEqual(requiredIssuerCount(2003, 60, 64), 35);
+  assert.deepStrictEqual([requiredIssuerCount(0, 60, 64), requiredIssuerCount(1, 60, 64), requiredIssuerCount(9000, 60, 64)],
+    [0, 2, 64]);
+  assert.deepStrictEqual([0, 1, 5, 9, -1].map(issuerLimitOf), [10, 20, 60, 60, 10]);
+  const issuers = [{ slot: 1, characterID: 502, limit: 3 }, { slot: 0, characterID: 501, limit: 3 }];
+  const counts = new Map([[501, 1], [502, 0]]);
+  const creates = Array.from({ length: 7 }, (_, index) => ({ stationID: 60003760, typeID: 340300 + index }));
+  const first = assignIssuers(creates, issuers, counts);
+  assert.deepStrictEqual(first, assignIssuers(creates, issuers, counts), "same input, same answer");
+  assert.deepStrictEqual(first.assigned.map((entry) => entry.characterID), [502, 501, 502, 501, 502]);
+  assert.deepStrictEqual(first.assigned.map((entry) => entry.action), creates.slice(0, 5));
+  assert.strictEqual(first.noCapacity, 2);
+  assert.deepStrictEqual([...counts.entries()], [[501, 1], [502, 0]], "counts not mutated");
+  const tie = assignIssuers(creates.slice(0, 1), issuers, new Map());
+  assert.deepStrictEqual(tie.assigned.map((entry) => entry.characterID), [501], "tie goes to slot 0");
+  assert.deepStrictEqual(assignIssuers(creates, [], new Map()), { assigned: [], noCapacity: 7 });
+});
+
+function issuerRunnerSetup(env, clock = { ms: 1790000000000 }) {
+  const cfg = shopConfig({ EVEJS_CUSTOMTYPES_SHOP_MAX_ACTIONS_PER_PASS: "500", ...env });
+  const vendor = makeFakeShopVendor(clock);
+  const logs = [];
+  const errors = [];
+  const make = () => shopRunner.createShopRunner({ cfg, vendor, catalogOf: () => shopCatalog.buildCatalog(fixturePlan(false), cfg),
+    log: (line) => logs.push(line), logError: (line) => errors.push(line), now: () => clock.ms, setTimer: () => {} });
+  return { cfg, vendor, logs, errors, make };
+}
+
+test("T-I2 issuer pool: created once with one flush, restart creates none, skills topped up, orphan, no creates, limits", async () => {
+  const run = issuerRunnerSetup({ EVEJS_CUSTOMTYPES_SHOP_CONTRACTS_PER_TYPE: "10" });
+  const { world } = run.vendor;
+  assert.deepStrictEqual(run.make().start(), { ok: true });
+  assert.deepStrictEqual([world.issuerCreates, world.flushes, world.pool.size], [4, 1, 4], "target 150 -> 4 issuers");
+  assert.ok(run.logs[0].endsWith(", 4 issuers (capacity 240, target 150), created 4"), run.logs[0]);
+  assert.deepStrictEqual(world.poolSet, [...world.pool.keys()]);
+  const [firstID] = world.pool.keys();
+  world.pool.get(firstID).level = 0;
+  world.pool.set(world.nextCharacterID++, { slot: 1, level: 5 });
+  const restarted = run.make();
+  assert.deepStrictEqual(restarted.start(), { ok: true });
+  assert.deepStrictEqual([world.issuerCreates, world.flushes, world.pool.get(firstID).level], [4, 2, 5], "no create, skills granted");
+  assert.deepStrictEqual(run.errors, [`shop: issuer ${world.nextCharacterID - 1} ignored - orphan (duplicate slot)`]);
+  assert.ok(run.logs[1].endsWith(", 4 issuers (capacity 240, target 150), orphan 1"), run.logs[1]);
+  assert.strictEqual(run.make().start().ok, true);
+  assert.strictEqual(world.flushes, 2, "nothing changed: no flush");
+
+  world.pool.get(firstID).vendorLevel = 0;
+  const pass = await restarted.runPass();
+  assert.deepStrictEqual([pass.created, pass.failed, pass.noCapacity], [150, 1, 0], "a vendor refusal drops that issuer for the pass");
+  const perIssuer = new Map();
+  for (const contract of world.contracts.values()) perIssuer.set(contract.issuerID, (perIssuer.get(contract.issuerID) || 0) + 1);
+  assert.strictEqual(perIssuer.get(firstID), 10);
+  assert.ok([...perIssuer.values()].every((count) => count <= 60));
+  assert.ok(!perIssuer.has(ORE_CEO) && !perIssuer.has(undefined), "every create has a pool issuer");
+
+  const none = issuerRunnerSetup({ EVEJS_CUSTOMTYPES_SHOP_ISSUER_CREATES_PER_START: "0" });
+  assert.deepStrictEqual(none.make().start(), { ok: false, reason: "no issuer capacity (0 issuers)" });
+  assert.deepStrictEqual([none.vendor.world.issuerCreates, none.vendor.world.flushes], [0, 0]);
+  assert.ok(none.logs.includes("shop off - no issuer capacity (0 issuers)"), none.logs.join(" | "));
+
+  const small = issuerRunnerSetup({ EVEJS_CUSTOMTYPES_SHOP_CONTRACTS_PER_TYPE: "10", EVEJS_CUSTOMTYPES_SHOP_MAX_ISSUERS: "1" });
+  const smallRunner = small.make();
+  assert.deepStrictEqual(smallRunner.start(), { ok: true });
+  assert.ok(small.errors.includes("shop: issuer capacity 60 < target 150 - raise MAX_ISSUERS or ISSUER_CREATES_PER_START"),
+    small.errors.join(" | "));
+  const capped = await smallRunner.runPass();
+  assert.deepStrictEqual([capped.created, capped.failed, capped.noCapacity, capped.ok], [60, 0, 90, true]);
+  assert.match(small.logs[small.logs.length - 1], /, busy 0, no-capacity 90, \d+ ms$/u);
+  const delisted = issuerRunnerSetup({ EVEJS_CUSTOMTYPES_SHOP_DELIST: "1", EVEJS_CUSTOMTYPES_SHOP_ISSUER_CREATES_PER_START: "0" });
+  assert.deepStrictEqual(delisted.make().start(), { ok: true }, "DELIST needs no issuer capacity");
+  assert.deepStrictEqual([shopConfig({}).maxIssuers, shopConfig({}).issuerCreatesPerStart], [64, 64]);
+
+  const tables = { characters: {}, skills: {} };
+  const flushed = [];
+  const written = [];
+  let names = ["Bad Name", "Ann Clerk"];
+  const vendor = shopVendor.createShopVendor({ requireModule: (relative) => {
+    if (relative === shopVendor.MODULES.identity) return { reserveCharacterID: () => 96000000 + Object.keys(tables.characters).length };
+    if (relative === shopVendor.MODULES.names) {
+      return { VALIDATION_CODE: { VALID: 1, UNAVAILABLE: -8 }, getValidRandomName: () => names.shift() || "Bad Name",
+        validateCharacterName: (name) => (name === "Bad Name" ? -8 : 1) };
+    }
+    if (relative === shopVendor.MODULES.characters) {
+      return { writeCharacterRecord: (id, record) => { written.push(id); tables.characters[String(id)] = clone(record);
+        return { success: true, data: record }; } };
+    }
+    if (relative === shopVendor.MODULES.skills) {
+      return {
+        getCharacterSkillMap: (id) => new Map(Object.entries(tables.skills[String(id)] || {})
+          .map(([typeID, level]) => [Number(typeID), { typeID: Number(typeID), trainedSkillLevel: level }])),
+        grantCharacterSkillLevels: (id, levels) => {
+          tables.skills[String(id)] = { ...(tables.skills[String(id)] || {}),
+            ...Object.fromEntries(levels.map((entry) => [entry.typeID, entry.level])) };
+          return levels;
+        },
+      };
+    }
+    if (relative === shopVendor.MODULES.store) {
+      return { read: (table) => ({ success: true, data: tables[table] }),
+        flushTablesSync: (list) => { flushed.push(list); return { success: true, results: [] }; } };
+    }
+    if (relative === shopVendor.MODULES.world) {
+      return { getStationByID: (id) => (id === 60003760 ? { stationID: id, solarSystemID: 30000142, constellationID: 20000020,
+        regionID: 10000002 } : null) };
+    }
+    throw new Error(`not loaded: ${relative}`);
+  } });
+  const made = vendor.createShopIssuer({ corporationID: ORE, slot: 0, stationID: 60003760, nowMs: 1790000000000 });
+  assert.deepStrictEqual(made, { ok: true, characterID: 96000000, name: "Ann Clerk" });
+  const record = tables.characters["96000000"];
+  assert.deepStrictEqual([record.corporationID, record.accountId, record.raceID, record.bloodlineID, record.stationID,
+    record.solarSystemID, record.customTypesShopIssuer], [ORE, 0, 8, 7, 60003760, 30000142, { v: 1, corporationID: ORE, slot: 0 }]);
+  assert.deepStrictEqual(tables.skills["96000000"], { 25233: 5, 25235: 5, 73912: 5 });
+  assert.deepStrictEqual(vendor.grantIssuerSkills(96000000, 5), { ok: true, changed: 0 });
+  assert.deepStrictEqual(vendor.issuerContractLimit(96000000), { ok: true, level: 5, limit: 60 });
+  tables.characters["95999999"] = { ...clone(record), characterName: "Older Clerk" };
+  tables.characters["96000005"] = { ...clone(record), customTypesShopIssuer: { v: 1, corporationID: 1000125, slot: 0 } };
+  tables.characters["96000006"] = { ...clone(record), corporationID: 1000125 };
+  assert.deepStrictEqual(vendor.listShopIssuers(ORE), { ok: true, issuers: [{ slot: 0, characterID: 95999999, name: "Older Clerk" }],
+    orphans: [96000000] });
+  assert.deepStrictEqual(vendor.flushIssuers(), { ok: true });
+  assert.deepStrictEqual(flushed, [["characters", "skills"]]);
+  names = [];
+  const refused = vendor.createShopIssuer({ corporationID: ORE, slot: 1, stationID: 0, nowMs: 1790000000000 });
+  assert.deepStrictEqual([refused.ok, refused.reason, refused.step], [false, "ISSUER_CREATE_FAILED", "name"]);
+  assert.deepStrictEqual(written, [96000000], "no record without a valid name");
+});
+
+test("T-I3 issuer wrap: pool member is a director, CEO stays CEO, a marked non-member and an unmarked session get nothing", () => {
+  const corp = { getCorporationRecord: (id) => (id === ORE ? { corporationID: ORE, ceoID: ORE_CEO } : null) };
+  const authority = { getPersistedCorporationAuthority: () => null };
+  const pool = new Set([96000000]);
+  shopIssuer.wrapShopIssuerAuthority(authority, corp, (characterID, corporationID) => corporationID === ORE && pool.has(characterID));
+  const role = 72057594037927936n;
+  const mark = (characterID) => shopIssuer.markShopIssuer({ characterID, corporationID: ORE }, role);
+  const member = authority.getPersistedCorporationAuthority(mark(96000000));
+  assert.deepStrictEqual([member.isCEO, member.isDirector, member.characterID, member.corporationID], [false, true, 96000000, ORE]);
+  assert.strictEqual(authority.getPersistedCorporationAuthority(mark(ORE_CEO)).isCEO, true);
+  assert.strictEqual(authority.getPersistedCorporationAuthority(mark(96000001)), null, "not in the pool");
+  assert.strictEqual(authority.getPersistedCorporationAuthority({ characterID: 96000000, corporationID: ORE }), null, "unmarked");
+  pool.add(96000001);
+  assert.strictEqual(authority.getPersistedCorporationAuthority(mark(96000001)).isDirector, true, "the pool is read per call");
+});
+
+test("T-I4 vendor facts for the issuer pool: skills without a record, owner names from characters, corp delete by role", () => {
+  const read = (relative) => fs.readFileSync(path.join(srcRoot, ...relative.split("/")), "utf8").replace(/\r\n/gu, "\n");
+  const skills = read("services/skills/skillState.js");
+  const sync = viability.functionBodyOf(skills, "function syncCharacterSkillPoints(charId, totalSkillPoints) {");
+  assert.ok(sync && sync.includes("if (!record) {\n    return;\n  }"), "skill points sync tolerates a missing record");
+  const grant = viability.functionBodyOf(skills, "function grantCharacterSkillLevels(charId, skillLevels = []) {");
+  assert.ok(grant && grant.includes("skipBootstrap: true"), "grant does not bootstrap");
+  const config = read("services/config/configService.js");
+  const owners = config.slice(config.indexOf("  Handle_GetMultiOwnersEx(args, session) {"));
+  const charactersAt = owners.indexOf("characters[String(normalizedId)]");
+  const fallbackAt = owners.indexOf("`Item ${normalizedId}`");
+  assert.ok(charactersAt > 0 && fallbackAt > charactersAt, "a characters row wins over the Item fallback");
+  const contracts = read("services/contracts/contractRuntimeState.js");
+  const remove = viability.functionBodyOf(contracts, "function isIssuedBySessionWithCorpAuthority(contract, session) {");
+  assert.ok(remove && remove.includes("toPositiveInteger(contract.issuerCorpID, 0) === getSessionCorporationID(session) &&\n"
+    + "    sessionHasCorpContractManagerRole(session);"), "a corp contract is deleted by corp role, not by its issuer");
 });
 
 const OFFICER_PACK = "officer-blueprints.json";
@@ -1766,17 +2009,17 @@ test("A12 data/archaeology-relics.json: 341600-341605, sources 30834/30835/30832
   }
 });
 
-test("OB5 buildPlan: the 9 shipped packs together accepted, officer BP server rows unpublished, no product collision", () => {
+test("OB5 buildPlan: the 10 shipped packs together accepted, officer BP server rows unpublished, no product collision", () => {
   const entries = realEntries();
   assert.deepStrictEqual(entries.map((entry) => entry.file),
-    [ARCHAEOLOGY_PACK, HEAVY_SENTRY_PACK, "listening-post.json", SENTRY_PACK, OFFICER_PACK, PI_PACK, DRILL_PACK,
-      SEASON_TROPHY_PACK, TRIG_PACK]);
-  const facts = archaeologyFacts(listeningPostFacts(entries));
+    [ARCHAEOLOGY_PACK, "hangar-fleet-rigs.json", HEAVY_SENTRY_PACK, "listening-post.json", SENTRY_PACK, OFFICER_PACK,
+      PI_PACK, DRILL_PACK, SEASON_TROPHY_PACK, TRIG_PACK]);
+  const facts = hangarRigFacts(archaeologyFacts(listeningPostFacts(entries)));
   const largeIds = new Set(LARGE_BATTERY_ROWS.map((row) => row.typeID));
   facts.itemTypeRows = [...facts.itemTypeRows.filter((row) => !largeIds.has(row.typeID)), ...clone(LARGE_BATTERY_ROWS)];
   const plan = packLib.buildPlan(entries, facts);
   assert.deepStrictEqual(plan.rejected, []);
-  assert.deepStrictEqual(plan.packs.map((pack) => pack.packID), ["archaeology-relics", "heavy-sentries",
+  assert.deepStrictEqual(plan.packs.map((pack) => pack.packID), ["archaeology-relics", "hangar-fleet-rigs", "heavy-sentries",
     "listening-post", "mobile-sentries", "officer-blueprints", "pi-blueprints", "planetary-drill", "season-trophies",
     "trig-bridge"]);
   const officer = plan.packs.find((pack) => pack.packID === "officer-blueprints");
@@ -1878,6 +2121,110 @@ test("TB1 data/trig-bridge.json: core 341640 (not a fuel), BP 341641 (cat 9, Aby
   reference.readStaticRows("itemTypes");
   assert.deepStrictEqual(errors, []);
   assert.ok(logs.includes("pack trig-bridge: 2 types, 1 blueprints"), logs.join(" | "));
+});
+
+const HANGAR_RIG_PACK = "hangar-fleet-rigs.json";
+const RIG_SIZES = Object.freeze({ Small: 1, Medium: 2, Large: 3, Capital: 4 });
+const HANGAR_RIG_SOURCES = Object.freeze([
+  [31117, 1, 1, 614, 15], [31123, 1, 2, 614, 20], [31119, 2, 1, 614, 15], [31125, 2, 2, 614, 20],
+  [26072, 3, 1, 614, 15], [26304, 3, 2, 614, 20], [31121, 4, 1, 614, 15], [31127, 4, 2, 614, 20],
+  [32025, 1, 1, 459, 15000], [32029, 1, 2, 459, 20000], [32027, 2, 1, 459, 15000], [32031, 2, 2, 459, 20000],
+  [25908, 3, 1, 459, 15000], [26324, 3, 2, 459, 20000], [33277, 4, 1, 459, 15000], [33279, 4, 2, 459, 20000],
+].map(([typeID, rigSize, techLevel, bonusAttributeID, bonus]) => Object.freeze({ typeID, rigSize, techLevel,
+  bonusAttributeID, attributes: Object.freeze({ 9: 40, 422: techLevel, [bonusAttributeID]: bonus,
+    633: techLevel === 1 ? 0 : 5, 1138: -10, 1153: techLevel === 1 ? 100 : 150, 1547: rigSize }) })));
+const HANGAR_RIG_EFFECTS = Object.freeze({ 614: [836, 2663, 2712], 459: [504, 2663, 2713] });
+
+function hangarRigFacts(facts) {
+  const sources = new Map(HANGAR_RIG_SOURCES.map((source) => [source.typeID, source]));
+  const before = typeof facts.dogmaOf === "function" ? facts.dogmaOf : () => null;
+  return { ...facts,
+    dogmaOf: (typeID) => (sources.has(typeID) ? { attributes: clone(sources.get(typeID).attributes) } : before(typeID)) };
+}
+
+test("HF1 data/hangar-fleet-rigs.json: 20 rigs + 16 blueprints in 341650-341699, size then tier, rigSize of the "
+  + "source matches the name, source bonus and drawback 0, calibration, shop T1/T2, Elite without a blueprint", () => {
+  const entries = realEntries(HANGAR_RIG_PACK);
+  const [{ pack: shipped }] = entries;
+  assert.strictEqual(shipped.packID, "hangar-fleet-rigs");
+  const typeIDs = shipped.types.map((entry) => entry.typeID);
+  assert.deepStrictEqual([shipped.types.length, shipped.blueprints.length], [36, 16]);
+  assert.deepStrictEqual(typeIDs, Array.from({ length: 36 }, (_, index) => 341650 + index));
+  assert.ok(typeIDs.every((typeID) => typeID >= 341650 && typeID <= 341699), "range");
+
+  const sources = new Map(HANGAR_RIG_SOURCES.map((source) => [source.typeID, source]));
+  const rigs = shipped.types.filter((entry) => entry.sourceTypeID !== 33196);
+  assert.strictEqual(rigs.length, 20);
+  const expected = [];
+  for (const size of Object.keys(RIG_SIZES)) {
+    for (const tier of ["I", "II", "Elite"]) {
+      expected.push(tier === "Elite" ? `Elite ${size} Ship Maintenance Bay Rig` : `${size} Ship Maintenance Bay Rig ${tier}`);
+    }
+  }
+  for (const size of Object.keys(RIG_SIZES)) for (const tier of ["I", "II"]) expected.push(`${size} Hangar Wing Coordinator ${tier}`);
+  assert.deepStrictEqual(rigs.map((entry) => entry.overrides.name), expected);
+  for (const entry of rigs) {
+    const label = String(entry.typeID);
+    const name = entry.overrides.name;
+    const source = sources.get(entry.sourceTypeID);
+    assert.ok(source, `${label} source ${entry.sourceTypeID}`);
+    const size = Object.keys(RIG_SIZES).find((key) => name.split(" ").includes(key));
+    assert.strictEqual(source.rigSize, RIG_SIZES[size], `${label} rigSize`);
+    const smb = name.includes("Ship Maintenance Bay");
+    assert.strictEqual(source.bonusAttributeID, smb ? 614 : 459, label);
+    const elite = name.startsWith("Elite ");
+    assert.strictEqual(source.techLevel, name.endsWith(" I") ? 1 : 2, `${label} tier of the source`);
+    const cost = smb ? (elite ? 300 : name.endsWith(" II") ? 250 : 200) : (name.endsWith(" II") ? 200 : 150);
+    assert.deepStrictEqual(entry.dogma, { attributes: { [source.bonusAttributeID]: 0, 1138: 0, 1153: cost } }, label);
+    assert.deepStrictEqual([entry.overrides.iconID, entry.overrides.marketGroupID, entry.overrides.published],
+      [smb ? 3196 : 3200, null, true], label);
+    assert.match(entry.overrides.description, smb ? /smbForEveryShip mod/u : /shipWing mod/u, label);
+  }
+
+  const plan = packLib.buildPlan(entries, hangarRigFacts(shippedPackFacts(entries)));
+  assert.deepStrictEqual(plan.rejected, []);
+  const [pack] = plan.packs;
+  const rows = new Map(pack.typeRows.map((row) => [row.typeID, row]));
+  const blueprintIDs = Array.from({ length: 16 }, (_, index) => 341670 + index);
+  assert.ok(blueprintIDs.every((id) => rows.get(id).groupID === 787 && rows.get(id).categoryID === 9), "rig blueprint group");
+  const eliteIDs = [341652, 341655, 341658, 341661];
+  assert.deepStrictEqual(pack.definitions.map((d) => [d.blueprintTypeID, d.productTypeID]), blueprintIDs.map((id, index) =>
+    [id, rigs.map((entry) => entry.typeID).filter((typeID) => !eliteIDs.includes(typeID))[index]]));
+  for (const definition of pack.definitions) {
+    assert.ok(!("invention" in definition.activities), String(definition.blueprintTypeID));
+    assert.deepStrictEqual(definition.activities.manufacturing.products, [{ quantity: 1, typeID: definition.productTypeID }]);
+  }
+  const t2 = new Set(rigs.filter((entry) => entry.overrides.name.endsWith(" II")).map((entry) => entry.typeID));
+  const catalog = shopCatalog.buildCatalog(plan, shopConfig()).filter((entry) => entry.packID === "hangar-fleet-rigs");
+  assert.deepStrictEqual(catalog.map((entry) => [entry.typeID, entry.price]), pack.definitions.map((d) =>
+    [d.blueprintTypeID, t2.has(d.productTypeID) ? 50000000 : 5000000]));
+
+  const others = realEntries().filter((entry) => entry.file !== HANGAR_RIG_PACK).flatMap(({ pack: p }) => [
+    ...p.types.map((entry) => entry.typeID), ...(p.blueprints || []).map((b) => b.productTypeID)]);
+  assert.deepStrictEqual(others.filter((typeID) => typeID >= 341650 && typeID <= 341699), []);
+
+  for (const source of HANGAR_RIG_SOURCES) {
+    const sde = sdeRow("typeDogma.jsonl", source.typeID);
+    if (sde === undefined) continue;
+    assert.ok(sde, `${source.typeID} has a typeDogma record`);
+    const attrs = Object.fromEntries(sde.dogmaAttributes.map((a) => [String(a.attributeID), a.value]));
+    for (const [id, value] of Object.entries(source.attributes)) assert.strictEqual(attrs[id], value, `${source.typeID} ${id}`);
+    assert.deepStrictEqual(sde.dogmaEffects.map((e) => e.effectID).sort((a, b) => a - b),
+      HANGAR_RIG_EFFECTS[source.bonusAttributeID], `${source.typeID} effects`);
+  }
+  for (const definition of pack.definitions) {
+    const product = shipped.types.find((entry) => entry.typeID === definition.productTypeID);
+    const sourceBlueprint = sdeRow("blueprints.jsonl", product.sourceTypeID + 1);
+    if (!sourceBlueprint) continue;
+    assert.deepStrictEqual(sourceBlueprint.activities.manufacturing.products, [{ quantity: 1, typeID: product.sourceTypeID }]);
+    const { invention: _invention, ...sourceActivities } = sourceBlueprint.activities;
+    const expectedActivities = { ...sourceActivities, manufacturing: { ...sourceActivities.manufacturing,
+      products: [{ quantity: 1, typeID: definition.productTypeID }] } };
+    assert.deepStrictEqual([definition.activities, definition.maxProductionLimit],
+      [expectedActivities, sourceBlueprint.maxProductionLimit], String(definition.blueprintTypeID));
+  }
+  const group = sdeRow("groups.jsonl", 787);
+  if (group) assert.deepStrictEqual([group.categoryID, group.name.en], [9, "Rig Blueprint"]);
 });
 
 const LISTENING_POST_PACK = "listening-post.json";

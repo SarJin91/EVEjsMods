@@ -1,0 +1,6 @@
+{
+  "notify.drill.generic": "此钻机目前无法发射：服务器无法检查行星资源。钻机仍留在你的货柜舱中。",
+  "notify.drill.p0TooPoor": "{item} 无法在 {planet} 发射：该行星的 {p0} 储量过低，无法开采。钻机仍留在你的货柜舱中。",
+  "notify.drill.p0NotOnPlanet": "{item} 无法在 {planet} 发射：该行星没有 {p0}。{p0} 分布在 {classes} 类型的行星上。钻机仍留在你的货柜舱中。",
+  "notify.drill.precheckUnavailable": "{item} 目前无法发射：服务器无法检查行星资源。钻机仍留在你的货柜舱中。"
+}

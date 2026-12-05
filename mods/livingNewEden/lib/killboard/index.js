@@ -8,6 +8,8 @@ const { buildKbBattlesView, VIEW_ID, buildKbBattleView, buildKbFactionView, buil
 const { createKillProjector } = require("./killProjector");
 const { buildKbKillsView, buildKbKillView, buildKbCharacterView, KILLS_VIEW_ID, KILL_VIEW_ID,
   CHARACTER_VIEW_ID } = require("./views/kills");
+const { createGankProjector, gankSettingsOf } = require("./gankProjector");
+const { buildKbGanksView, GANKS_VIEW_ID } = require("./views/ganks");
 
 const INT_KEYS = Object.freeze(["passMs", "maxBattlesPerPass", "maxScanRowsPerPass", "maxPassMs", "battleOverlapMs",
   "battleBackfillMs", "maxPriceTypesPerPass", "maxBattleRows", "pruneBatch", "pageRows", "relatedKillsMax",
@@ -140,6 +142,20 @@ function startKillboard(deps) {
       writeVersion += 1;
     },
     isRunning: () => !stopped });
+  const gankRes = P.ganksEnabled === true ? gankSettingsOf(P) : null;
+  if (gankRes && !gankRes.ok) log(`killboard: ganks off - ${gankRes.detail}`);
+  const highsecLifeOf = () => (typeof deps.getHighsecLife === "function" ? deps.getHighsecLife()
+    : ctx.highsecLife || null);
+  const getFeed = () => {
+    const h = highsecLifeOf();
+    return h && h.gankFeed && typeof h.gankFeed === "object" ? h.gankFeed : null;
+  };
+  const gankProjector = gankRes && gankRes.ok ? createGankProjector({ store, repo, G: gankRes.settings, rowsCap,
+    count, gauge, getGovernor: () => ctx.governor || null, getFeed,
+    onWrite: () => {
+      writeVersion += 1;
+    },
+    isRunning: () => !stopped }) : null;
   const runBoth = () => {
     const now = clock.now();
     const battles = projector.runPass(now);
@@ -149,29 +165,59 @@ function startKillboard(deps) {
     } catch (err) {
       kills = { ok: false, reason: "PASS_FAILED", detail: String((err && err.message) || err).slice(0, 200) };
     }
-    return { ...battles, kills };
+    if (gankProjector === null) return { ...battles, kills };
+    let ganks;
+    try {
+      ganks = gankProjector.runPass(now);
+    } catch (err) {
+      ganks = { ok: false, reason: "PASS_FAILED", detail: String((err && err.message) || err).slice(0, 200) };
+    }
+    return { ...battles, kills, ganks };
   };
 
   const poller = createPoller({ runPass: runBoth, intervalMs: P.passMs,
     now: () => clock.now(), setTimer: deps.setTimer,
     onError: (err) => log(`killboard: pass failed - ${String((err && err.message) || err)}`) });
 
+  const replacementOf = (db) => {
+    const lr = ctx.lossReplacement;
+    if (!lr || typeof lr.factionTotalsInTx !== "function") return null;
+    try {
+      const labels = typeof lr.labels === "function" ? lr.labels() : {};
+      const r = lr.factionTotalsInTx(db);
+      if (!r || r.ok !== true) {
+        const reason = String((r && r.reason) || "no_result");
+        return { state: reason === "LOSS_REPLACEMENT_OFF" ? "off" : "error", reason, labels };
+      }
+      return { state: "on", sinceDays: r.sinceDays, totals: r.totals, labels };
+    } catch (err) {
+      log(`killboard: replacement totals failed - ${String((err && err.message) || err)}`);
+      return null;
+    }
+  };
+
   const registered = [];
   const views = ctx.views;
   if (views && typeof views.registerView === "function") {
     const getGovernor = () => ctx.governor || null;
     const cacheVersion = () => `kb${writeVersion}:${namesVersion}:${projector.getStatus().passes}:`
-      + `${killProjector.getStatus().passes}`;
+      + `${killProjector.getStatus().passes}${gankProjector ? `:g${gankProjector.getStatus().passes}` : ""}`;
     const common = { store, repo, pageRows: P.pageRows, getGovernor, factionName, systemOf, cacheVersion,
       relatedKillsMax: P.relatedKillsMax, relatedKillSlackMs: P.relatedKillSlackMs, relatedScanRows: P.relatedScanRows };
     const defs = [[VIEW_ID, buildKbBattlesView({ ...common, projectorStatus: () => projector.getStatus() })],
       [BATTLE_VIEW_ID, buildKbBattleView({ ...common,
         getBattleRepository: () => (ctx.battle && ctx.battle.repository) || null })],
-      [FACTION_VIEW_ID, buildKbFactionView(common)],
+      [FACTION_VIEW_ID, buildKbFactionView({ ...common, replacementOf })],
       [FACTIONS_VIEW_ID, buildKbFactionsView(common)]];
     if (P.killmailsEnabled === true) {
       defs.push([KILLS_VIEW_ID, buildKbKillsView(common)], [KILL_VIEW_ID, buildKbKillView(common)],
         [CHARACTER_VIEW_ID, buildKbCharacterView(common)]);
+    }
+    if (gankProjector) {
+      defs.push([GANKS_VIEW_ID, buildKbGanksView({ ...common, hullName: (typeId) => {
+        const feed = getFeed();
+        return feed && typeof feed.hullName === "function" ? feed.hullName(typeId) : null;
+      } })]);
     }
     for (const [id, def] of defs) {
       const r = views.registerView(id, def);
@@ -198,7 +244,7 @@ function startKillboard(deps) {
   function getStatus() {
     return Object.freeze({ available: !stopped, reason: stopped ? UNAVAILABLE : null, rowsCap,
       view: registered.length > 0, views: registered.length, writeVersion, projector: projector.getStatus(),
-      killProjector: killProjector.getStatus() });
+      killProjector: killProjector.getStatus(), ...(gankProjector ? { gankProjector: gankProjector.getStatus() } : {}) });
   }
 
   const killboard = Object.freeze({

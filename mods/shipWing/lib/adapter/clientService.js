@@ -1,6 +1,7 @@
 "use strict";
 
-const { characterIdOf: defaultCharacterIdOf } = require("./vendor");
+const { characterIdOf: defaultCharacterIdOf, languageOf } = require("./vendor");
+const { texts } = require("../texts");
 
 const SERVICE_NAME = "shipWingSvc";
 const NOTIFY = Object.freeze({ STATE: "OnShipWingState", OPEN: "OnShipWingOpen" });
@@ -98,6 +99,7 @@ function refusalWire(extra) {
 function createShipWingServiceClass(BaseService, channel, deps = {}) {
   const characterIdOf = typeof deps.characterIdOf === "function" ? deps.characterIdOf : defaultCharacterIdOf;
   const log = deps.log || null;
+  const textsOf = typeof deps.texts === "function" ? deps.texts : texts;
 
   function debug(method, err) {
     try {
@@ -187,6 +189,17 @@ function createShipWingServiceClass(BaseService, channel, deps = {}) {
       } catch (err) {
         debug("SetFormation", err);
         return refusalWire({ reason: "INTERNAL", formation: null, persisted: null });
+      }
+    }
+
+    Handle_GetTexts(_args, session) {
+      try {
+        const catalog = textsOf();
+        const lang = catalog.langOf(languageOf(session));
+        return toWire(lang === "en" ? {} : catalog.clientTexts(lang));
+      } catch (err) {
+        debug("GetTexts", err);
+        return toWire({});
       }
     }
 

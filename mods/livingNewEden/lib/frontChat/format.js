@@ -1,6 +1,7 @@
 "use strict";
 
 const { UNKNOWN } = require("../names/fallback");
+const { textsOfLang } = require("../i18n/index");
 
 const MS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
@@ -9,7 +10,9 @@ const HOURS_PER_DAY = 24;
 const PERCENT_PER_MILLE = 10;
 const STABLE = "STABLE";
 const ELLIPSIS = "...";
-const UNKNOWN_REGION = "unknown region";
+const EN = textsOfLang(null, "en");
+
+const txOf = (opts) => (opts && opts.tx && typeof opts.tx.t === "function" ? opts.tx : EN);
 
 function formatDuration(ms) {
   const totalSeconds = Math.max(0, Math.ceil((Number(ms) || 0) / MS_PER_SECOND));
@@ -27,40 +30,43 @@ function formatDuration(ms) {
 }
 
 function formatRefusal(reason, opts = {}) {
+  const tx = txOf(opts);
   switch (reason) {
     case "RATE_LIMITED":
-      return `LNE front: wait ${formatDuration(opts.waitMs)} before the next !front`;
+      return tx.t("chat.front.rateLimited", { wait: formatDuration(opts.waitMs) });
     case "BUSY":
-      return "LNE front: server busy, try again later";
+      return tx.t("chat.front.busy");
     case "NO_SYSTEM":
-      return "LNE front: no current solar system";
+      return tx.t("chat.front.noSystem");
     case "UNAVAILABLE":
-      return `LNE front unavailable (${opts.detail ? String(opts.detail) : "UNKNOWN"})`;
+      return tx.t("chat.front.unavailable", { reason: opts.detail ? String(opts.detail) : "UNKNOWN" });
     default:
-      return `LNE front unavailable (${String(reason)})`;
+      return tx.t("chat.front.unavailable", { reason: String(reason) });
   }
 }
 
-function nameOf(names, factionId) {
-  if (!Number.isSafeInteger(factionId) || factionId <= 0) return "nobody";
+function nameOf(names, factionId, tx) {
+  if (!Number.isSafeInteger(factionId) || factionId <= 0) return tx.t("chat.front.nobody");
   const n = names instanceof Map ? names.get(factionId) : null;
   return n ? String(n) : UNKNOWN.faction;
 }
 
 const percentOf = (ratioPerMille) => Math.round((Number(ratioPerMille) || 0) / PERCENT_PER_MILLE);
 
-function systemLines(card, fleets, names) {
-  if (!card || card.inWorld !== true || !card.system) return ["System: no LNE front here"];
+function systemLines(card, fleets, names, tx) {
+  if (!card || card.inWorld !== true || !card.system) return [tx.t("chat.front.noFrontHere")];
   const sys = card.system;
   const progress = card.progress || null;
   const attacker = progress ? progress.attacker : null;
-  let head = `System: ${sys.state}, held by ${nameOf(names, sys.controller)}`;
-  if (Number.isSafeInteger(attacker) && attacker > 0) head += `, attacker ${nameOf(names, attacker)}`;
+  let head = tx.t("chat.front.systemHead", { state: sys.state, holder: nameOf(names, sys.controller, tx) });
+  if (Number.isSafeInteger(attacker) && attacker > 0) {
+    head += tx.t("chat.front.attacker", { attacker: nameOf(names, attacker, tx) });
+  }
   const lines = [head];
   if (progress) {
-    let line = `Progress ${percentOf(progress.ratio)}% (${progress.status})`;
+    let line = tx.t("chat.front.progress", { percent: percentOf(progress.ratio), status: progress.status });
     if (progress.etaMs !== null && progress.etaMs !== undefined) {
-      line += ` - next phase in ${formatDuration(progress.etaMs)}`;
+      line += tx.t("chat.front.nextPhase", { eta: formatDuration(progress.etaMs) });
     }
     lines.push(line);
   }
@@ -70,26 +76,27 @@ function systemLines(card, fleets, names) {
     if (blockers.length > 0) notes.push(`${progress.status}: ${blockers[0]}`);
     else if (progress.fallback) {
       const fb = progress.fallback;
-      const eta = fb.etaMs === null || fb.etaMs === undefined ? "" : ` in ${formatDuration(fb.etaMs)}`;
-      notes.push(`${progress.status}: falls back to ${fb.to}${eta}`);
+      const eta = fb.etaMs === null || fb.etaMs === undefined ? ""
+        : tx.t("chat.front.inEta", { eta: formatDuration(fb.etaMs) });
+      notes.push(tx.t("chat.front.fallsBack", { status: progress.status, to: fb.to, eta }));
     }
   }
   const inv = card.attackerInvasion;
   if (inv) {
-    if (inv.state === "WITHDRAWING") notes.push("Invasion withdrawing");
+    if (inv.state === "WITHDRAWING") notes.push(tx.t("chat.front.invasionWithdrawing"));
     else if (inv.withdrawMs !== null && inv.withdrawMs !== undefined) {
-      notes.push(`Invasion withdraws in ${formatDuration(inv.withdrawMs)}`);
+      notes.push(tx.t("chat.front.invasionWithdrawsIn", { eta: formatDuration(inv.withdrawMs) }));
     }
   }
   if (notes.length > 0) lines.push(notes.join(" | "));
-  const present = presentLine(card, fleets, names);
+  const present = presentLine(card, fleets, names, tx);
   if (present) lines.push(present);
   return lines;
 }
 
-function presentFleets(card, fleets) {
+function presentFleets(card, fleets, tx) {
   if (fleets && Array.isArray(fleets.factions)) {
-    return { rows: fleets.factions, more: fleets.truncated === true ? ", +more" : "" };
+    return { rows: fleets.factions, more: fleets.truncated === true ? tx.t("chat.front.more") : "" };
   }
   if (!card.fleets || !Array.isArray(card.fleets.groups)) return null;
   const byFaction = new Map();
@@ -101,37 +108,40 @@ function presentFleets(card, fleets) {
   }
   const rows = [...byFaction.values()].sort((a, b) => b.ships - a.ships || a.factionId - b.factionId);
   const more = card.fleets.truncated === true
-    ? `, +more (total ${card.fleets.fleetsTotal}/${card.fleets.shipsTotal})` : "";
+    ? tx.t("chat.front.moreTotal", { fleets: card.fleets.fleetsTotal, ships: card.fleets.shipsTotal }) : "";
   return { rows, more };
 }
 
-function presentLine(card, fleets, names) {
+function presentLine(card, fleets, names, tx) {
   const parts = [];
-  const present = presentFleets(card, fleets);
+  const present = presentFleets(card, fleets, tx);
   if (present) {
     const { rows, more } = present;
-    parts.push(rows.length === 0 ? "Present: no fleets"
-      : `Present: ${rows.map((r, i) => (i === 0 ? `${nameOf(names, r.factionId)} ${r.fleets} fleets/${r.ships} ships`
-        : `${nameOf(names, r.factionId)} ${r.fleets}/${r.ships}`)).join(", ")}${more}`);
+    parts.push(rows.length === 0 ? tx.t("chat.front.presentNone")
+      : tx.t("chat.front.present", { rows: rows.map((r, i) => (i === 0
+        ? tx.t("chat.front.presentFirst", { name: nameOf(names, r.factionId, tx), fleets: r.fleets, ships: r.ships })
+        : `${nameOf(names, r.factionId, tx)} ${r.fleets}/${r.ships}`)).join(", "), more }));
   }
-  if (Array.isArray(card.sieges)) parts.push(`Sieges: ${card.sieges.length}`);
-  if (Array.isArray(card.battles)) parts.push(`Open battles: ${card.battles.filter((b) => b.open).length}`);
+  if (Array.isArray(card.sieges)) parts.push(tx.t("chat.front.sieges", { count: card.sieges.length }));
+  if (Array.isArray(card.battles)) {
+    parts.push(tx.t("chat.front.openBattles", { count: card.battles.filter((b) => b.open).length }));
+  }
   return parts.length > 0 ? parts.join(" | ") : null;
 }
 
-function regionLines(snapshot, names) {
+function regionLines(snapshot, names, tx) {
   const region = snapshot.region;
   if (!region) return [];
-  const label = `Region ${snapshot.regionName || UNKNOWN_REGION}`;
-  if (region.tooLarge) return [`${label}: ${region.systems} systems, too large to list`];
-  if (region.tracked === 0) return [`${label}: no LNE territory`];
+  const label = tx.t("chat.front.region", { region: snapshot.regionName || tx.t("chat.front.unknownRegion") });
+  if (region.tooLarge) return [tx.t("chat.front.regionTooLarge", { label, systems: region.systems })];
+  if (region.tracked === 0) return [tx.t("chat.front.regionNoTerritory", { label })];
   const contested = region.byState.filter(([state]) => state !== STABLE).reduce((sum, [, n]) => sum + n, 0);
-  const holders = region.controllers.map((c) => `${nameOf(names, c.factionId)} ${c.systems}`).join(", ");
-  const lines = [`${label}: ${region.systems} systems, ${region.tracked} tracked`
-    + `${holders ? ` - ${holders}` : ""}; contested ${contested}`];
+  const holders = region.controllers.map((c) => `${nameOf(names, c.factionId, tx)} ${c.systems}`).join(", ");
+  const lines = [tx.t("chat.front.regionSummary", { label, systems: region.systems, tracked: region.tracked,
+    holders: holders ? ` - ${holders}` : "", contested })];
   for (const row of region.contested) {
     let line = ` - ${row.name} ${row.state}`;
-    if (Number.isSafeInteger(row.attacker) && row.attacker > 0) line += ` ${nameOf(names, row.attacker)}`;
+    if (Number.isSafeInteger(row.attacker) && row.attacker > 0) line += ` ${nameOf(names, row.attacker, tx)}`;
     if (row.progress) {
       line += ` ${percentOf(row.progress.ratio)}%`;
       line += row.progress.etaMs === null || row.progress.etaMs === undefined ? ` ${row.progress.status}`
@@ -165,11 +175,12 @@ function cut(lines, maxLines, maxReplyChars, lineBreak) {
 }
 
 function formatFrontReply(snapshot, opts) {
+  const tx = txOf(opts);
   const names = snapshot.names instanceof Map ? snapshot.names : new Map();
-  const lines = [`LNE front - ${snapshot.systemName || UNKNOWN.system}`
-    + ` (${snapshot.regionName || UNKNOWN_REGION})`];
-  lines.push(...systemLines(snapshot.card, snapshot.fleets || null, names));
-  lines.push(...regionLines(snapshot, names));
+  const lines = [tx.t("chat.front.head", { system: snapshot.systemName || UNKNOWN.system,
+    region: snapshot.regionName || tx.t("chat.front.unknownRegion") })];
+  lines.push(...systemLines(snapshot.card, snapshot.fleets || null, names, tx));
+  lines.push(...regionLines(snapshot, names, tx));
   return cut(lines, opts.maxLines, opts.maxReplyChars, String(opts.lineBreak));
 }
 

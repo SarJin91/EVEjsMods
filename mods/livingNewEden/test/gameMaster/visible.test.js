@@ -60,7 +60,10 @@ module.exports = ({ test, skip }) => {
     const offFacts = J.factsOfEntries([e("GM_THREAD_STARTED", base)], { kinds: newsOff.settings.kinds,
       refs: new Map() });
     assert.deepStrictEqual([offFacts.facts, offFacts.skipped], [[], { KIND_OFF: 1 }]);
-    assert.deepStrictEqual(GM_KINDS.map((k) => KIND_DATA[KIND[k]].template), [
+    assert.deepStrictEqual(GM_KINDS.map((k) => {
+      const t = KIND_DATA[KIND[k]].template;
+      return { en: t.en, pl: t.pl };
+    }), [
       { en: "{system} ({region}): unrest around {a}.", pl: "{system} ({region}): niepokój wokół {a}." },
       { en: "{system} ({region}): the unrest around {a} is over.",
         pl: "{system} ({region}): niepokój wokół {a} dobiegł końca." }]);

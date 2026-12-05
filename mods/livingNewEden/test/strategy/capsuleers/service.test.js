@@ -382,3 +382,5 @@ module.exports = ({ test, skip }) => {
     });
   });
 };
+
+module.exports.helpers = { boot, testConfig, LINKED, CAPS };

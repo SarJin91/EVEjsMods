@@ -13,7 +13,7 @@ const { canTransitionBattle, checkMode, checkBattleInvariants, CLAIMABLE_STATES,
   require("./stateMachine");
 const { validateInput, validateResult, hashInput, buildFleetSnapshot } = require("./contract");
 const { FLEETS_TABLE_NAME } = require("../fleets/schema");
-const { settlementRowBound } = require("./settlementPlan");
+const { settlementRowBound, ledgerRowsLimitOf } = require("./settlementPlan");
 
 const BATTLE_AGGREGATE = "battle";
 const CREATED_EVENT = "BATTLE_CREATED";
@@ -138,6 +138,8 @@ function createBattleRepository(deps) {
     throw new TypeError("createBattleRepository: onCount must be a function");
   }
   const L = Object.freeze(Object.fromEntries(LIMIT_NAMES.map((name) => [name, limits[name]])));
+  const ledgerRowsPerFleet = ledgerRowsLimitOf(limits, "createBattleRepository");
+  const ledgerFixedRowsPerFleet = ledgerRowsLimitOf(limits, "createBattleRepository", "ledgerFixedRowsPerFleet");
 
   const count = (name) => {
     if (!onCount) return;
@@ -314,7 +316,7 @@ function createBattleRepository(deps) {
     const checked = validateInput(raw, L);
     if (!checked.ok) return refused(checked);
     const input = checked.input;
-    const settleRows = settlementRowBound(input);
+    const settleRows = settlementRowBound(input, ledgerRowsPerFleet, ledgerFixedRowsPerFleet);
     if (settleRows > L.maxSettlementRows) {
       return refused({ ok: false, reason: "BATTLE_TOO_LARGE_TO_SETTLE", rows: settleRows, limit: L.maxSettlementRows });
     }

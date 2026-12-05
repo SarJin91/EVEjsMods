@@ -204,7 +204,7 @@ module.exports = ({ test }) => {
       windowKey: "attackWindowMs", needsIntel: false, needsCanOccupy: false, enabled: false, occupationSignal: null,
       inPlace: false });
     assert.strictEqual(OPERATION_KINDS_V1[OPERATION_KINDS_V1.length - 2].kind, "harvest_raid");
-    assert.strictEqual(DOCTRINES_VERSION, 25);
+    assert.strictEqual(DOCTRINES_VERSION, 27);
     const runs = DOCTRINES_V1.filter((d) => d.operationTypes.includes("harvest_raid"));
     assert.deepStrictEqual(runs.map((d) => d.doctrineId), ["sansha-incursion-v1", "serpentis-territorial-v2",
       "pirate-territorial-v2"]);

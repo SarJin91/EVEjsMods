@@ -39,6 +39,11 @@
   `createWantToBuyFrom` and `deleteTradeContractFrom` of
   `mods/livingNewEden/lib/adapter/tradeContracts.js` (same repository). The shop calls the
   EveJS contract, industry and item APIs (read only, not copied).
+- `lib/shop/issuers.js` `buildIssuerRecord` - port of `buildVirtualCharacterRecord` of
+  `mods/livingNewEden/lib/virtualCorps/characterRecord.js`; `lib/shop/vendor.js`
+  `createShopIssuer` (reserve, name, write) follows `mods/livingNewEden/lib/adapter/virtualIdentities.js`
+  (same repository). The outstanding-contract limit table is the one of EveJS
+  `contractRuntimeState.js` (`NUM_CONTRACTS_BY_SKILL_CORP`), pinned by `lib/viability.js`.
 - `tools/genPiBlueprints.js` / `data/pi-blueprints.json` - generated from the EVE Online
   Static Data Export 3396210 (CCP Games, static data; `planetSchematics.jsonl`, `types.jsonl`),
   used only as generator input. No SDE file is shipped with the mod.

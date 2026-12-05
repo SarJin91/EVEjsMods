@@ -12,7 +12,37 @@
         "basePrice": 0,
         "published": true,
         "marketGroupID": null,
-        "description": "Awarded to the first pilot of a galactic season of New Eden for the defense against the crisis of that season. A keepsake without any other use."
+        "description": "Awarded to the first pilot of a galactic season of New Eden for the defense against the crisis of that season. A keepsake without any other use.",
+        "translations": {
+          "de": {
+            "name": "Saisontrophäe: Champion",
+            "description": "Verliehen an den besten Piloten einer galaktischen Saison von New Eden für die Verteidigung gegen die Krise dieser Saison. Ein Andenken ohne weiteren Nutzen."
+          },
+          "es": {
+            "name": "Trofeo de temporada: Campeón",
+            "description": "Otorgado al primer piloto de una temporada galáctica de New Eden por la defensa contra la crisis de esa temporada. Un recuerdo sin ningún otro uso."
+          },
+          "fr": {
+            "name": "Trophée de saison : Champion",
+            "description": "Décerné au premier pilote d'une saison galactique de New Eden pour la défense contre la crise de cette saison. Un souvenir sans autre usage."
+          },
+          "ja": {
+            "name": "シーズントロフィー：チャンピオン",
+            "description": "ニューエデンのギャラクティックシーズンにおいて、そのシーズンの危機に対する防衛で第1位となったパイロットに授与される。記念品であり、それ以外の用途はない。"
+          },
+          "ko": {
+            "name": "시즌 트로피: 챔피언",
+            "description": "New Eden 은하 시즌에서 해당 시즌의 위기에 맞선 방어전 1위 파일럿에게 수여됩니다. 기념품이며 다른 용도는 없습니다."
+          },
+          "ru": {
+            "name": "Трофей сезона: Чемпион",
+            "description": "Вручается первому пилоту галактического сезона Нового Эдема за оборону от кризиса этого сезона. Памятный предмет без другого применения."
+          },
+          "zh": {
+            "name": "赛季奖杯：冠军",
+            "description": "授予新伊甸某一银河赛季中排名第一的飞行员，以表彰其在该赛季危机中的防卫贡献。仅作纪念，别无他用。"
+          }
+        }
       }
     },
     {
@@ -24,7 +54,37 @@
         "basePrice": 0,
         "published": true,
         "marketGroupID": null,
-        "description": "Awarded to the top pilots of a galactic season of New Eden for the defense against the crisis of that season. A keepsake without any other use."
+        "description": "Awarded to the top pilots of a galactic season of New Eden for the defense against the crisis of that season. A keepsake without any other use.",
+        "translations": {
+          "de": {
+            "name": "Saisontrophäe: Held",
+            "description": "Verliehen an die Spitzenpiloten einer galaktischen Saison von New Eden für die Verteidigung gegen die Krise dieser Saison. Ein Andenken ohne weiteren Nutzen."
+          },
+          "es": {
+            "name": "Trofeo de temporada: Héroe",
+            "description": "Otorgado a los mejores pilotos de una temporada galáctica de New Eden por la defensa contra la crisis de esa temporada. Un recuerdo sin ningún otro uso."
+          },
+          "fr": {
+            "name": "Trophée de saison : Héros",
+            "description": "Décerné aux meilleurs pilotes d'une saison galactique de New Eden pour la défense contre la crise de cette saison. Un souvenir sans autre usage."
+          },
+          "ja": {
+            "name": "シーズントロフィー：ヒーロー",
+            "description": "ニューエデンのギャラクティックシーズンにおいて、そのシーズンの危機に対する防衛で上位となったパイロットに授与される。記念品であり、それ以外の用途はない。"
+          },
+          "ko": {
+            "name": "시즌 트로피: 영웅",
+            "description": "New Eden 은하 시즌에서 해당 시즌의 위기에 맞선 방어전 상위 파일럿에게 수여됩니다. 기념품이며 다른 용도는 없습니다."
+          },
+          "ru": {
+            "name": "Трофей сезона: Герой",
+            "description": "Вручается лучшим пилотам галактического сезона Нового Эдема за оборону от кризиса этого сезона. Памятный предмет без другого применения."
+          },
+          "zh": {
+            "name": "赛季奖杯：英雄",
+            "description": "授予新伊甸某一银河赛季中排名靠前的飞行员，以表彰其在该赛季危机中的防卫贡献。仅作纪念，别无他用。"
+          }
+        }
       }
     },
     {
@@ -36,7 +96,37 @@
         "basePrice": 0,
         "published": true,
         "marketGroupID": null,
-        "description": "Awarded to the veteran pilots of a galactic season of New Eden for the defense against the crisis of that season. A keepsake without any other use."
+        "description": "Awarded to the veteran pilots of a galactic season of New Eden for the defense against the crisis of that season. A keepsake without any other use.",
+        "translations": {
+          "de": {
+            "name": "Saisontrophäe: Veteran",
+            "description": "Verliehen an die Veteranenpiloten einer galaktischen Saison von New Eden für die Verteidigung gegen die Krise dieser Saison. Ein Andenken ohne weiteren Nutzen."
+          },
+          "es": {
+            "name": "Trofeo de temporada: Veterano",
+            "description": "Otorgado a los pilotos veteranos de una temporada galáctica de New Eden por la defensa contra la crisis de esa temporada. Un recuerdo sin ningún otro uso."
+          },
+          "fr": {
+            "name": "Trophée de saison : Vétéran",
+            "description": "Décerné aux pilotes vétérans d'une saison galactique de New Eden pour la défense contre la crise de cette saison. Un souvenir sans autre usage."
+          },
+          "ja": {
+            "name": "シーズントロフィー：ベテラン",
+            "description": "ニューエデンのギャラクティックシーズンにおいて、そのシーズンの危機に対する防衛に貢献したベテランパイロットに授与される。記念品であり、それ以外の用途はない。"
+          },
+          "ko": {
+            "name": "시즌 트로피: 베테랑",
+            "description": "New Eden 은하 시즌에서 해당 시즌의 위기에 맞선 방어전 베테랑 파일럿에게 수여됩니다. 기념품이며 다른 용도는 없습니다."
+          },
+          "ru": {
+            "name": "Трофей сезона: Ветеран",
+            "description": "Вручается пилотам-ветеранам галактического сезона Нового Эдема за оборону от кризиса этого сезона. Памятный предмет без другого применения."
+          },
+          "zh": {
+            "name": "赛季奖杯：老兵",
+            "description": "授予新伊甸某一银河赛季中的资深飞行员，以表彰其在该赛季危机中的防卫贡献。仅作纪念，别无他用。"
+          }
+        }
       }
     },
     {
@@ -48,7 +138,37 @@
         "basePrice": 0,
         "published": true,
         "marketGroupID": null,
-        "description": "Awarded to the ranked pilots of a galactic season of New Eden for their part in the defense against the crisis of that season. A keepsake without any other use."
+        "description": "Awarded to the ranked pilots of a galactic season of New Eden for their part in the defense against the crisis of that season. A keepsake without any other use.",
+        "translations": {
+          "de": {
+            "name": "Saisontrophäe: Teilnehmer",
+            "description": "Verliehen an die platzierten Piloten einer galaktischen Saison von New Eden für ihren Anteil an der Verteidigung gegen die Krise dieser Saison. Ein Andenken ohne weiteren Nutzen."
+          },
+          "es": {
+            "name": "Trofeo de temporada: Participante",
+            "description": "Otorgado a los pilotos clasificados de una temporada galáctica de New Eden por su participación en la defensa contra la crisis de esa temporada. Un recuerdo sin ningún otro uso."
+          },
+          "fr": {
+            "name": "Trophée de saison : Participant",
+            "description": "Décerné aux pilotes classés d'une saison galactique de New Eden pour leur part dans la défense contre la crise de cette saison. Un souvenir sans autre usage."
+          },
+          "ja": {
+            "name": "シーズントロフィー：参加者",
+            "description": "ニューエデンのギャラクティックシーズンにおいて、そのシーズンの危機に対する防衛に参加したランク入りのパイロットに授与される。記念品であり、それ以外の用途はない。"
+          },
+          "ko": {
+            "name": "시즌 트로피: 참가자",
+            "description": "New Eden 은하 시즌에서 해당 시즌의 위기에 맞선 방어전에 참여한 순위권 파일럿에게 수여됩니다. 기념품이며 다른 용도는 없습니다."
+          },
+          "ru": {
+            "name": "Трофей сезона: Участник",
+            "description": "Вручается пилотам рейтинга галактического сезона Нового Эдема за участие в обороне от кризиса этого сезона. Памятный предмет без другого применения."
+          },
+          "zh": {
+            "name": "赛季奖杯：参与者",
+            "description": "授予新伊甸某一银河赛季中进入排名的飞行员，以表彰其在该赛季危机防卫中所尽的一份力量。仅作纪念，别无他用。"
+          }
+        }
       }
     }
   ]

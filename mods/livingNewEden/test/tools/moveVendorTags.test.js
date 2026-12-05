@@ -14,7 +14,8 @@ const { seedDbFile } = require("../_support/dbTemplate");
 const T = Date.UTC(2026, 10, 27, 6, 30, 0);
 const ESCROW_TAGGED = { orderId: "7001", escrowType: "buy", ownerId: 1000125, price: 5.5, lneOfferId: "trade:a" };
 const ESCROW_PLAIN = { orderId: "7002", escrowType: "sell", ownerId: 90000001, price: 7 };
-const WRECK_TAGGED = { wreckID: 9000001, systemID: 30000142, dungeonSiteID: 11, lneAnomalyId: "salv:x", lneSlot: 2 };
+const WRECK_TAGGED = { wreckID: 9000001, systemID: 30000142, createdAtMs: 1764000000000, dungeonSiteID: 11,
+  lneAnomalyId: "salv:x", lneSlot: 2 };
 const WRECK_PLAIN = { wreckID: 9000002, systemID: 30000142 };
 
 function legacySave(driver, file, { leaseUntil } = {}) {
@@ -49,10 +50,15 @@ function rig(opts) {
   const vendorFile = path.join(storeRoot, "gamestore.sqlite");
   const worldFile = path.join(root, "world.sqlite");
   legacySave(driver, vendorFile, opts);
-  seedDbFile(driver, worldFile, { migrations: MIGRATIONS.slice(0, MIGRATIONS.length - 1), seed: 1 });
+  if (!(opts && opts.noWorld)) {
+    seedDbFile(driver, worldFile, { migrations: MIGRATIONS.slice(0, MIGRATIONS.length - 1), seed: 1 });
+  }
   const lines = [];
-  const run = (...mode) => main([...mode, "--store-root", storeRoot, "--db", worldFile, "--skip-space-check"],
-    { driver, env: {}, now: () => T, print: (l) => lines.push(l) });
+  const fromConfig = Boolean(opts && opts.worldFromConfig);
+  const dbArgs = fromConfig ? [] : ["--db", worldFile];
+  const env = fromConfig ? { EVEJS_DATA_ROOT: root } : {};
+  const run = (...mode) => main([...mode, "--store-root", storeRoot, ...dbArgs, "--skip-space-check"],
+    { driver, env, now: () => T, print: (l) => lines.push(l) });
   const read = (file, sql) => {
     const db = new driver.Database(file, { readonly: true });
     try {
@@ -75,8 +81,9 @@ module.exports = ({ test }) => {
       assert.strictEqual(r.run("--apply"), 0, r.lines.join("\n"));
       assert.deepStrictEqual(r.read(r.worldFile, "SELECT order_id, offer_id FROM lne_market_escrow_tags"),
         [{ order_id: "7001", offer_id: "trade:a" }]);
-      assert.deepStrictEqual(r.read(r.worldFile, "SELECT wreck_id, anomaly_id, slot FROM lne_native_wreck_tags"),
-        [{ wreck_id: 9000001, anomaly_id: "salv:x", slot: 2 }]);
+      assert.deepStrictEqual(r.read(r.worldFile,
+        "SELECT wreck_id, anomaly_id, slot, system_id, created_at_ms FROM lne_native_wreck_tags"),
+      [{ wreck_id: 9000001, anomaly_id: "salv:x", slot: 2, system_id: 30000142, created_at_ms: 1764000000000 }]);
       const escrows = new Map(r.read(r.vendorFile, "SELECT key, json FROM marketEscrow")
         .map((row) => [row.key, JSON.parse(row.json)]));
       const { lneOfferId: _o, ...escrowRest } = ESCROW_TAGGED;
@@ -111,6 +118,57 @@ module.exports = ({ test }) => {
       assert.ok(r.lines.some((l) => l.startsWith("REFUSED: the game store has an active writer")), r.lines.join("\n"));
       assert.deepStrictEqual([r.digest(r.vendorFile), r.digest(r.worldFile)], before);
       assert.deepStrictEqual(r.backups(), []);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  test("MVT3 without an LNE world at the configured path --apply backs up the save, strips the fields and imports nothing", () => {
+    const r = rig({ noWorld: true, worldFromConfig: true });
+    try {
+      assert.strictEqual(r.run("--apply"), 0, r.lines.join("\n"));
+      const configured = path.join(path.dirname(r.worldFile), "mods", "livingNewEden");
+      assert.ok(r.lines.some((l) => l.startsWith(`warning: no LNE world database at ${configured}`)), r.lines.join("\n"));
+      assert.ok(r.lines.some((l) => l.startsWith("Moved: imported=0 ") && l.includes("stripped=2")
+        && l.endsWith("(no LNE world)")), r.lines.join("\n"));
+      assert.strictEqual(fs.existsSync(r.worldFile), false);
+      const wrecks = JSON.parse(r.read(r.vendorFile, "SELECT json FROM npcWrecks WHERE key = 'wrecks'")[0].json);
+      assert.strictEqual("lneAnomalyId" in wrecks[WRECK_TAGGED.wreckID], false);
+      const dirs = r.backups();
+      assert.strictEqual(dirs.length, 1);
+      assert.deepStrictEqual(fs.readdirSync(path.join(path.dirname(r.vendorFile), dirs[0])), ["gamestore.sqlite"]);
+      assert.strictEqual(r.run("--check"), 0);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  test("MVT5 --apply with an explicit --db to a missing file fails with 3 and changes nothing", () => {
+    const r = rig({ noWorld: true });
+    try {
+      const before = r.digest(r.vendorFile);
+      assert.strictEqual(r.run("--apply"), 3, r.lines.join("\n"));
+      assert.ok(r.lines.includes(`FAILED: LNE world database not found at ${r.worldFile} - nothing changed`),
+        r.lines.join("\n"));
+      assert.strictEqual(r.digest(r.vendorFile), before);
+      assert.strictEqual(fs.existsSync(r.worldFile), false);
+      assert.deepStrictEqual(r.backups(), []);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  test("MVT4 --check maps a tool failure to 1 so it is not read as 'conversion needed'", () => {
+    const r = rig();
+    try {
+      fs.rmSync(r.vendorFile);
+      const driver = loadDriver();
+      const db = new driver.Database(r.vendorFile);
+      db.exec("CREATE TABLE other (x INTEGER)");
+      db.close();
+      assert.strictEqual(r.run("--check"), 1);
+      assert.ok(r.lines.some((l) => l.includes("no _migrations table")), r.lines.join("\n"));
+      assert.strictEqual(r.run("--apply"), 3);
     } finally {
       r.cleanup();
     }

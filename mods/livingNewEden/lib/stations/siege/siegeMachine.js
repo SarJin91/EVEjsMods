@@ -298,20 +298,29 @@ function decideStep(siege, station, hold, facts) {
   }
   const at = facts.at;
   const plan = siege.plan;
+  const exitAt = (t) => {
+    if (typeof facts.alignExit !== "function") return t;
+    const aligned = facts.alignExit(t);
+    return Number.isSafeInteger(aligned) && aligned >= t ? aligned : t;
+  };
   const assault = (phase, to) => {
     const ms = assaultMsOf(plan, phase, hold.attackerDps);
     if (!ms.ok) return { action: "REPEL", reason: "INSUFFICIENT_FORCE", stationTo: backTo };
     return { action: "ADVANCE", to, phaseEndsAt: at + ms.ms, station: null };
   };
   switch (siege.state) {
-    case S.SHIELD_ASSAULT:
-      return { action: "ADVANCE", to: S.ARMOR_TIMER, phaseEndsAt: at + plan.armorTimerMs,
-        station: { from: STATION_ONLINE, to: STATION_ARMOR, stateUntilAt: at + plan.armorTimerMs } };
+    case S.SHIELD_ASSAULT: {
+      const ends = exitAt(at + plan.armorTimerMs);
+      return { action: "ADVANCE", to: S.ARMOR_TIMER, phaseEndsAt: ends,
+        station: { from: STATION_ONLINE, to: STATION_ARMOR, stateUntilAt: ends } };
+    }
     case S.ARMOR_TIMER:
       return assault("armor", S.ARMOR_ASSAULT);
-    case S.ARMOR_ASSAULT:
-      return { action: "ADVANCE", to: S.HULL_TIMER, phaseEndsAt: at + plan.hullTimerMs,
-        station: { from: STATION_ARMOR, to: STATION_HULL, stateUntilAt: at + plan.hullTimerMs } };
+    case S.ARMOR_ASSAULT: {
+      const ends = exitAt(at + plan.hullTimerMs);
+      return { action: "ADVANCE", to: S.HULL_TIMER, phaseEndsAt: ends,
+        station: { from: STATION_ARMOR, to: STATION_HULL, stateUntilAt: ends } };
+    }
     case S.HULL_TIMER:
       return assault("hull", S.HULL_ASSAULT);
     case S.HULL_ASSAULT:

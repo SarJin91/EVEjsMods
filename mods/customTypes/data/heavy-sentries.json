@@ -11,7 +11,37 @@
         "iconID": 389,
         "published": true,
         "marketGroupID": null,
-        "description": "Heavy self-contained sentry gun built from a large starbase battery (1.7 million HP). Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only by default). No control tower and no fuel. Load ammunition into it like a starbase battery: XL projectile ammunition, as the Large Artillery Battery. Shoots NPC ships of factions hostile to you; never shoots players. Max 2 heavy sentries per system (1 per corporation) by default. Destructible."
+        "description": "Heavy self-contained sentry gun built from a large starbase battery (1.7 million HP). Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only by default). No control tower and no fuel. Load ammunition into it like a starbase battery: XL projectile ammunition, as the Large Artillery Battery. Shoots NPC ships of factions hostile to you; never shoots players. Max 2 heavy sentries per system (1 per corporation) by default. Destructible.",
+        "translations": {
+          "de": {
+            "name": "Schwerer Wachturm (Projektil)",
+            "description": "Schwerer, autarker Wachturm, gebaut aus einer großen Starbase-Batterie (1,7 Millionen HP). Setzen Sie ihn aus Ihrem Frachtraum aus und verankern Sie ihn dann 5-30 km von einem Stargate, einer NPC-Station oder einer Upwell-Struktur Ihrer Corporation entfernt (standardmäßig nur im Lowsec, Nullsec und Wurmlochraum). Kein Kontrollturm und kein Treibstoff. Laden Sie Munition wie in eine Starbase-Batterie: XL-Projektilmunition, wie bei der Large Artillery Battery. Beschießt NPC-Schiffe von Fraktionen, die Ihnen feindlich gesinnt sind; beschießt nie Spieler. Standardmäßig maximal 2 schwere Wachtürme pro System (1 pro Corporation). Zerstörbar."
+          },
+          "es": {
+            "name": "Centinela pesado (proyectil)",
+            "description": "Torreta centinela pesada y autónoma construida a partir de una batería grande de base estelar (1,7 millones de PV). Lánzala desde tu bodega y fíjala («Anchor») a 5-30 km de una puerta estelar, una estación NPC o una estructura Upwell de tu corporación (por defecto, solo en espacio de baja seguridad, nulo o de agujeros de gusano). No necesita torre de control ni combustible. Cárgale munición como a una batería de base estelar: munición de proyectil XL, como la Large Artillery Battery. Dispara a naves NPC de facciones hostiles a ti; nunca dispara a jugadores. Por defecto, máximo 2 centinelas pesados por sistema (1 por corporación). Destructible."
+          },
+          "fr": {
+            "name": "Sentinelle lourde (projectiles)",
+            "description": "Canon sentinelle lourd et autonome, construit à partir d'une grande batterie de base stellaire (1,7 million de PV). Lancez-le depuis votre soute, puis ancrez-le à 5-30 km d'une porte stellaire, d'une station PNJ ou d'une structure Upwell de votre corporation (par défaut, uniquement en lowsec, nullsec et espace de trous de ver). Aucune tour de contrôle et aucun carburant. Chargez-y les munitions comme dans une batterie de base stellaire : munitions à projectiles XL, comme la Large Artillery Battery. Tire sur les vaisseaux PNJ des factions qui vous sont hostiles ; ne tire jamais sur les joueurs. Par défaut, 2 sentinelles lourdes maximum par système (1 par corporation). Destructible."
+          },
+          "ja": {
+            "name": "ヘビーセントリー (プロジェクタイル)",
+            "description": "大型スターベース・バッテリーを改造した、自己完結型の重セントリーガン（1.7 million HP）。カーゴから発射し、スターゲート、NPCステーション、または自コーポレーションのUpwellストラクチャーから5-30 kmの位置にアンカーする（デフォルトではローセク、ヌルセク、ワームホール宙域のみ）。コントロールタワーも燃料も不要。スターベース・バッテリーと同様に弾薬を装填する：XLプロジェクタイル弾薬（Large Artillery Batteryと同じ）。自分と敵対する勢力のNPC艦船を攻撃する。プレイヤーは決して攻撃しない。デフォルトでは1星系につき最大2基（1コーポレーションにつき1基）。破壊可能。"
+          },
+          "ko": {
+            "name": "헤비 센트리 (프로젝타일)",
+            "description": "대형 스타베이스 포대로 제작한 독립형 헤비 센트리 건입니다(HP 170만). 화물칸에서 사출한 후 스타게이트, NPC 정거장 또는 소속 코퍼레이션의 Upwell 구조물에서 5-30 km 거리에 Anchor하십시오(기본 설정에서는 로우시큐리티/널시큐리티/웜홀 우주에서만 가능). 컨트롤 타워와 연료가 필요 없습니다. 스타베이스 포대처럼 탄약을 장전합니다: Large Artillery Battery와 같이 XL 프로젝타일 탄약을 사용합니다. 적대 세력의 NPC 함선을 공격하며, 플레이어는 절대 공격하지 않습니다. 기본 설정에서 항성계당 헤비 센트리는 최대 2기(코퍼레이션당 1기)입니다. 파괴될 수 있습니다."
+          },
+          "ru": {
+            "name": "Тяжёлая турель (снарядная)",
+            "description": "Тяжёлое автономное орудие, созданное на основе большой батареи станции POS (1,7 млн ед. прочности). Выпустите его из грузового отсека и закрепите («Anchor») на расстоянии 5–30 км от звёздных врат, станции NPC или структуры Upwell вашей корпорации (по умолчанию только в системах с низким уровнем безопасности, в нулевых секторах и в червоточинах). Контрольная башня и топливо не нужны. Заряжайте его как батарею станции POS: снарядные боеприпасы размера XL, как у Large Artillery Battery. Стреляет по кораблям NPC враждебных вам фракций; никогда не стреляет по игрокам. По умолчанию не более 2 тяжёлых турелей в системе (1 на корпорацию). Может быть уничтожено."
+          },
+          "zh": {
+            "name": "重型岗哨炮 (射弹)",
+            "description": "由大型星堡炮台改造而成的重型独立岗哨炮（1.7 million HP）。从货柜舱中发射，然后在距离星门、NPC 空间站或你军团的 Upwell 建筑 5-30 km 处锚定（默认仅限低安、00 区和虫洞空间）。无需控制塔，无需燃料。像星堡炮台一样为其装填弹药：XL 射弹弹药，与 Large Artillery Battery 相同。会攻击与你敌对的势力的 NPC 舰船；绝不攻击玩家。默认每个星系最多 2 座重型岗哨炮（每个军团 1 座）。可被摧毁。"
+          }
+        }
       }
     },
     {
@@ -22,7 +52,37 @@
         "iconID": 349,
         "published": true,
         "marketGroupID": null,
-        "description": "Heavy self-contained sentry gun built from a large starbase battery (1.7 million HP). Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only by default). No control tower and no fuel. Load ammunition into it like a starbase battery: XL hybrid charges, as the Large Railgun Battery. Shoots NPC ships of factions hostile to you; never shoots players. Max 2 heavy sentries per system (1 per corporation) by default. Destructible."
+        "description": "Heavy self-contained sentry gun built from a large starbase battery (1.7 million HP). Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only by default). No control tower and no fuel. Load ammunition into it like a starbase battery: XL hybrid charges, as the Large Railgun Battery. Shoots NPC ships of factions hostile to you; never shoots players. Max 2 heavy sentries per system (1 per corporation) by default. Destructible.",
+        "translations": {
+          "de": {
+            "name": "Schwerer Wachturm (Hybrid)",
+            "description": "Schwerer, autarker Wachturm, gebaut aus einer großen Starbase-Batterie (1,7 Millionen HP). Setzen Sie ihn aus Ihrem Frachtraum aus und verankern Sie ihn dann 5-30 km von einem Stargate, einer NPC-Station oder einer Upwell-Struktur Ihrer Corporation entfernt (standardmäßig nur im Lowsec, Nullsec und Wurmlochraum). Kein Kontrollturm und kein Treibstoff. Laden Sie Munition wie in eine Starbase-Batterie: XL-Hybridmunition, wie bei der Large Railgun Battery. Beschießt NPC-Schiffe von Fraktionen, die Ihnen feindlich gesinnt sind; beschießt nie Spieler. Standardmäßig maximal 2 schwere Wachtürme pro System (1 pro Corporation). Zerstörbar."
+          },
+          "es": {
+            "name": "Centinela pesado (híbrido)",
+            "description": "Torreta centinela pesada y autónoma construida a partir de una batería grande de base estelar (1,7 millones de PV). Lánzala desde tu bodega y fíjala («Anchor») a 5-30 km de una puerta estelar, una estación NPC o una estructura Upwell de tu corporación (por defecto, solo en espacio de baja seguridad, nulo o de agujeros de gusano). No necesita torre de control ni combustible. Cárgale munición como a una batería de base estelar: cargas híbridas XL, como la Large Railgun Battery. Dispara a naves NPC de facciones hostiles a ti; nunca dispara a jugadores. Por defecto, máximo 2 centinelas pesados por sistema (1 por corporación). Destructible."
+          },
+          "fr": {
+            "name": "Sentinelle lourde (hybride)",
+            "description": "Canon sentinelle lourd et autonome, construit à partir d'une grande batterie de base stellaire (1,7 million de PV). Lancez-le depuis votre soute, puis ancrez-le à 5-30 km d'une porte stellaire, d'une station PNJ ou d'une structure Upwell de votre corporation (par défaut, uniquement en lowsec, nullsec et espace de trous de ver). Aucune tour de contrôle et aucun carburant. Chargez-y les munitions comme dans une batterie de base stellaire : charges hybrides XL, comme la Large Railgun Battery. Tire sur les vaisseaux PNJ des factions qui vous sont hostiles ; ne tire jamais sur les joueurs. Par défaut, 2 sentinelles lourdes maximum par système (1 par corporation). Destructible."
+          },
+          "ja": {
+            "name": "ヘビーセントリー (ハイブリッド)",
+            "description": "大型スターベース・バッテリーを改造した、自己完結型の重セントリーガン（1.7 million HP）。カーゴから発射し、スターゲート、NPCステーション、または自コーポレーションのUpwellストラクチャーから5-30 kmの位置にアンカーする（デフォルトではローセク、ヌルセク、ワームホール宙域のみ）。コントロールタワーも燃料も不要。スターベース・バッテリーと同様に弾薬を装填する：XLハイブリッドチャージ（Large Railgun Batteryと同じ）。自分と敵対する勢力のNPC艦船を攻撃する。プレイヤーは決して攻撃しない。デフォルトでは1星系につき最大2基（1コーポレーションにつき1基）。破壊可能。"
+          },
+          "ko": {
+            "name": "헤비 센트리 (하이브리드)",
+            "description": "대형 스타베이스 포대로 제작한 독립형 헤비 센트리 건입니다(HP 170만). 화물칸에서 사출한 후 스타게이트, NPC 정거장 또는 소속 코퍼레이션의 Upwell 구조물에서 5-30 km 거리에 Anchor하십시오(기본 설정에서는 로우시큐리티/널시큐리티/웜홀 우주에서만 가능). 컨트롤 타워와 연료가 필요 없습니다. 스타베이스 포대처럼 탄약을 장전합니다: Large Railgun Battery와 같이 XL 하이브리드 차지를 사용합니다. 적대 세력의 NPC 함선을 공격하며, 플레이어는 절대 공격하지 않습니다. 기본 설정에서 항성계당 헤비 센트리는 최대 2기(코퍼레이션당 1기)입니다. 파괴될 수 있습니다."
+          },
+          "ru": {
+            "name": "Тяжёлая турель (гибридная)",
+            "description": "Тяжёлое автономное орудие, созданное на основе большой батареи станции POS (1,7 млн ед. прочности). Выпустите его из грузового отсека и закрепите («Anchor») на расстоянии 5–30 км от звёздных врат, станции NPC или структуры Upwell вашей корпорации (по умолчанию только в системах с низким уровнем безопасности, в нулевых секторах и в червоточинах). Контрольная башня и топливо не нужны. Заряжайте его как батарею станции POS: гибридные заряды размера XL, как у Large Railgun Battery. Стреляет по кораблям NPC враждебных вам фракций; никогда не стреляет по игрокам. По умолчанию не более 2 тяжёлых турелей в системе (1 на корпорацию). Может быть уничтожено."
+          },
+          "zh": {
+            "name": "重型岗哨炮 (混合)",
+            "description": "由大型星堡炮台改造而成的重型独立岗哨炮（1.7 million HP）。从货柜舱中发射，然后在距离星门、NPC 空间站或你军团的 Upwell 建筑 5-30 km 处锚定（默认仅限低安、00 区和虫洞空间）。无需控制塔，无需燃料。像星堡炮台一样为其装填弹药：XL 混合弹药，与 Large Railgun Battery 相同。会攻击与你敌对的势力的 NPC 舰船；绝不攻击玩家。默认每个星系最多 2 座重型岗哨炮（每个军团 1 座）。可被摧毁。"
+          }
+        }
       }
     },
     {
@@ -33,7 +93,37 @@
         "iconID": 352,
         "published": true,
         "marketGroupID": null,
-        "description": "Heavy self-contained sentry gun built from a large starbase battery (1.7 million HP). Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only by default). No control tower and no fuel. Load ammunition into it like a starbase battery: XL frequency crystals, as the Large Beam Laser Battery. Shoots NPC ships of factions hostile to you; never shoots players. Max 2 heavy sentries per system (1 per corporation) by default. Destructible."
+        "description": "Heavy self-contained sentry gun built from a large starbase battery (1.7 million HP). Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only by default). No control tower and no fuel. Load ammunition into it like a starbase battery: XL frequency crystals, as the Large Beam Laser Battery. Shoots NPC ships of factions hostile to you; never shoots players. Max 2 heavy sentries per system (1 per corporation) by default. Destructible.",
+        "translations": {
+          "de": {
+            "name": "Schwerer Wachturm (Laser)",
+            "description": "Schwerer, autarker Wachturm, gebaut aus einer großen Starbase-Batterie (1,7 Millionen HP). Setzen Sie ihn aus Ihrem Frachtraum aus und verankern Sie ihn dann 5-30 km von einem Stargate, einer NPC-Station oder einer Upwell-Struktur Ihrer Corporation entfernt (standardmäßig nur im Lowsec, Nullsec und Wurmlochraum). Kein Kontrollturm und kein Treibstoff. Laden Sie Munition wie in eine Starbase-Batterie: XL-Frequenzkristalle, wie bei der Large Beam Laser Battery. Beschießt NPC-Schiffe von Fraktionen, die Ihnen feindlich gesinnt sind; beschießt nie Spieler. Standardmäßig maximal 2 schwere Wachtürme pro System (1 pro Corporation). Zerstörbar."
+          },
+          "es": {
+            "name": "Centinela pesado (láser)",
+            "description": "Torreta centinela pesada y autónoma construida a partir de una batería grande de base estelar (1,7 millones de PV). Lánzala desde tu bodega y fíjala («Anchor») a 5-30 km de una puerta estelar, una estación NPC o una estructura Upwell de tu corporación (por defecto, solo en espacio de baja seguridad, nulo o de agujeros de gusano). No necesita torre de control ni combustible. Cárgale munición como a una batería de base estelar: cristales de frecuencia XL, como la Large Beam Laser Battery. Dispara a naves NPC de facciones hostiles a ti; nunca dispara a jugadores. Por defecto, máximo 2 centinelas pesados por sistema (1 por corporación). Destructible."
+          },
+          "fr": {
+            "name": "Sentinelle lourde (laser)",
+            "description": "Canon sentinelle lourd et autonome, construit à partir d'une grande batterie de base stellaire (1,7 million de PV). Lancez-le depuis votre soute, puis ancrez-le à 5-30 km d'une porte stellaire, d'une station PNJ ou d'une structure Upwell de votre corporation (par défaut, uniquement en lowsec, nullsec et espace de trous de ver). Aucune tour de contrôle et aucun carburant. Chargez-y les munitions comme dans une batterie de base stellaire : cristaux de fréquence XL, comme la Large Beam Laser Battery. Tire sur les vaisseaux PNJ des factions qui vous sont hostiles ; ne tire jamais sur les joueurs. Par défaut, 2 sentinelles lourdes maximum par système (1 par corporation). Destructible."
+          },
+          "ja": {
+            "name": "ヘビーセントリー (レーザー)",
+            "description": "大型スターベース・バッテリーを改造した、自己完結型の重セントリーガン（1.7 million HP）。カーゴから発射し、スターゲート、NPCステーション、または自コーポレーションのUpwellストラクチャーから5-30 kmの位置にアンカーする（デフォルトではローセク、ヌルセク、ワームホール宙域のみ）。コントロールタワーも燃料も不要。スターベース・バッテリーと同様に弾薬を装填する：XLフリーケンシークリスタル（Large Beam Laser Batteryと同じ）。自分と敵対する勢力のNPC艦船を攻撃する。プレイヤーは決して攻撃しない。デフォルトでは1星系につき最大2基（1コーポレーションにつき1基）。破壊可能。"
+          },
+          "ko": {
+            "name": "헤비 센트리 (레이저)",
+            "description": "대형 스타베이스 포대로 제작한 독립형 헤비 센트리 건입니다(HP 170만). 화물칸에서 사출한 후 스타게이트, NPC 정거장 또는 소속 코퍼레이션의 Upwell 구조물에서 5-30 km 거리에 Anchor하십시오(기본 설정에서는 로우시큐리티/널시큐리티/웜홀 우주에서만 가능). 컨트롤 타워와 연료가 필요 없습니다. 스타베이스 포대처럼 탄약을 장전합니다: Large Beam Laser Battery와 같이 XL 주파수 크리스탈을 사용합니다. 적대 세력의 NPC 함선을 공격하며, 플레이어는 절대 공격하지 않습니다. 기본 설정에서 항성계당 헤비 센트리는 최대 2기(코퍼레이션당 1기)입니다. 파괴될 수 있습니다."
+          },
+          "ru": {
+            "name": "Тяжёлая турель (лазерная)",
+            "description": "Тяжёлое автономное орудие, созданное на основе большой батареи станции POS (1,7 млн ед. прочности). Выпустите его из грузового отсека и закрепите («Anchor») на расстоянии 5–30 км от звёздных врат, станции NPC или структуры Upwell вашей корпорации (по умолчанию только в системах с низким уровнем безопасности, в нулевых секторах и в червоточинах). Контрольная башня и топливо не нужны. Заряжайте его как батарею станции POS: частотные кристаллы размера XL, как у Large Beam Laser Battery. Стреляет по кораблям NPC враждебных вам фракций; никогда не стреляет по игрокам. По умолчанию не более 2 тяжёлых турелей в системе (1 на корпорацию). Может быть уничтожено."
+          },
+          "zh": {
+            "name": "重型岗哨炮 (激光)",
+            "description": "由大型星堡炮台改造而成的重型独立岗哨炮（1.7 million HP）。从货柜舱中发射，然后在距离星门、NPC 空间站或你军团的 Upwell 建筑 5-30 km 处锚定（默认仅限低安、00 区和虫洞空间）。无需控制塔，无需燃料。像星堡炮台一样为其装填弹药：XL 频率晶体，与 Large Beam Laser Battery 相同。会攻击与你敌对的势力的 NPC 舰船；绝不攻击玩家。默认每个星系最多 2 座重型岗哨炮（每个军团 1 座）。可被摧毁。"
+          }
+        }
       }
     },
     {
@@ -44,7 +134,37 @@
         "iconID": 169,
         "published": true,
         "marketGroupID": null,
-        "description": "Heavy self-contained sentry gun built from a large starbase battery (1.7 million HP). Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only by default). No control tower and no fuel. Load ammunition into it like a starbase battery: XL torpedoes, as the XL Torpedo Battery. Shoots NPC ships of factions hostile to you; never shoots players. Max 2 heavy sentries per system (1 per corporation) by default. Destructible."
+        "description": "Heavy self-contained sentry gun built from a large starbase battery (1.7 million HP). Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only by default). No control tower and no fuel. Load ammunition into it like a starbase battery: XL torpedoes, as the XL Torpedo Battery. Shoots NPC ships of factions hostile to you; never shoots players. Max 2 heavy sentries per system (1 per corporation) by default. Destructible.",
+        "translations": {
+          "de": {
+            "name": "Schwerer Wachturm (Rakete)",
+            "description": "Schwerer, autarker Wachturm, gebaut aus einer großen Starbase-Batterie (1,7 Millionen HP). Setzen Sie ihn aus Ihrem Frachtraum aus und verankern Sie ihn dann 5-30 km von einem Stargate, einer NPC-Station oder einer Upwell-Struktur Ihrer Corporation entfernt (standardmäßig nur im Lowsec, Nullsec und Wurmlochraum). Kein Kontrollturm und kein Treibstoff. Laden Sie Munition wie in eine Starbase-Batterie: XL-Torpedos, wie bei der XL Torpedo Battery. Beschießt NPC-Schiffe von Fraktionen, die Ihnen feindlich gesinnt sind; beschießt nie Spieler. Standardmäßig maximal 2 schwere Wachtürme pro System (1 pro Corporation). Zerstörbar."
+          },
+          "es": {
+            "name": "Centinela pesado (misiles)",
+            "description": "Torreta centinela pesada y autónoma construida a partir de una batería grande de base estelar (1,7 millones de PV). Lánzala desde tu bodega y fíjala («Anchor») a 5-30 km de una puerta estelar, una estación NPC o una estructura Upwell de tu corporación (por defecto, solo en espacio de baja seguridad, nulo o de agujeros de gusano). No necesita torre de control ni combustible. Cárgale munición como a una batería de base estelar: torpedos XL, como la XL Torpedo Battery. Dispara a naves NPC de facciones hostiles a ti; nunca dispara a jugadores. Por defecto, máximo 2 centinelas pesados por sistema (1 por corporación). Destructible."
+          },
+          "fr": {
+            "name": "Sentinelle lourde (missiles)",
+            "description": "Canon sentinelle lourd et autonome, construit à partir d'une grande batterie de base stellaire (1,7 million de PV). Lancez-le depuis votre soute, puis ancrez-le à 5-30 km d'une porte stellaire, d'une station PNJ ou d'une structure Upwell de votre corporation (par défaut, uniquement en lowsec, nullsec et espace de trous de ver). Aucune tour de contrôle et aucun carburant. Chargez-y les munitions comme dans une batterie de base stellaire : torpilles XL, comme la XL Torpedo Battery. Tire sur les vaisseaux PNJ des factions qui vous sont hostiles ; ne tire jamais sur les joueurs. Par défaut, 2 sentinelles lourdes maximum par système (1 par corporation). Destructible."
+          },
+          "ja": {
+            "name": "ヘビーセントリー (ミサイル)",
+            "description": "大型スターベース・バッテリーを改造した、自己完結型の重セントリーガン（1.7 million HP）。カーゴから発射し、スターゲート、NPCステーション、または自コーポレーションのUpwellストラクチャーから5-30 kmの位置にアンカーする（デフォルトではローセク、ヌルセク、ワームホール宙域のみ）。コントロールタワーも燃料も不要。スターベース・バッテリーと同様に弾薬を装填する：XL魚雷（XL Torpedo Batteryと同じ）。自分と敵対する勢力のNPC艦船を攻撃する。プレイヤーは決して攻撃しない。デフォルトでは1星系につき最大2基（1コーポレーションにつき1基）。破壊可能。"
+          },
+          "ko": {
+            "name": "헤비 센트리 (미사일)",
+            "description": "대형 스타베이스 포대로 제작한 독립형 헤비 센트리 건입니다(HP 170만). 화물칸에서 사출한 후 스타게이트, NPC 정거장 또는 소속 코퍼레이션의 Upwell 구조물에서 5-30 km 거리에 Anchor하십시오(기본 설정에서는 로우시큐리티/널시큐리티/웜홀 우주에서만 가능). 컨트롤 타워와 연료가 필요 없습니다. 스타베이스 포대처럼 탄약을 장전합니다: XL Torpedo Battery와 같이 XL 토피도를 사용합니다. 적대 세력의 NPC 함선을 공격하며, 플레이어는 절대 공격하지 않습니다. 기본 설정에서 항성계당 헤비 센트리는 최대 2기(코퍼레이션당 1기)입니다. 파괴될 수 있습니다."
+          },
+          "ru": {
+            "name": "Тяжёлая турель (ракетная)",
+            "description": "Тяжёлое автономное орудие, созданное на основе большой батареи станции POS (1,7 млн ед. прочности). Выпустите его из грузового отсека и закрепите («Anchor») на расстоянии 5–30 км от звёздных врат, станции NPC или структуры Upwell вашей корпорации (по умолчанию только в системах с низким уровнем безопасности, в нулевых секторах и в червоточинах). Контрольная башня и топливо не нужны. Заряжайте его как батарею станции POS: торпеды размера XL, как у XL Torpedo Battery. Стреляет по кораблям NPC враждебных вам фракций; никогда не стреляет по игрокам. По умолчанию не более 2 тяжёлых турелей в системе (1 на корпорацию). Может быть уничтожено."
+          },
+          "zh": {
+            "name": "重型岗哨炮 (导弹)",
+            "description": "由大型星堡炮台改造而成的重型独立岗哨炮（1.7 million HP）。从货柜舱中发射，然后在距离星门、NPC 空间站或你军团的 Upwell 建筑 5-30 km 处锚定（默认仅限低安、00 区和虫洞空间）。无需控制塔，无需燃料。像星堡炮台一样为其装填弹药：XL 鱼雷，与 XL Torpedo Battery 相同。会攻击与你敌对的势力的 NPC 舰船；绝不攻击玩家。默认每个星系最多 2 座重型岗哨炮（每个军团 1 座）。可被摧毁。"
+          }
+        }
       }
     },
     {
@@ -56,7 +176,37 @@
         "iconID": 2185,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Heavy Sentry (Projectile), a heavy self-contained sentry gun built from a Large Artillery Battery: 77290 Tritanium, 26480 Pyerite, 7710 Mexallon, 5000 Isogen, 1000 Nocxium and 250 Zydrine, Industry V. See the item description."
+        "description": "Blueprint of the Heavy Sentry (Projectile), a heavy self-contained sentry gun built from a Large Artillery Battery: 77290 Tritanium, 26480 Pyerite, 7710 Mexallon, 5000 Isogen, 1000 Nocxium and 250 Zydrine, Industry V. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Schwerer Wachturm (Projektil)",
+            "description": "Blaupause des Schweren Wachturms (Projektil), eines schweren, autarken Wachturms, gebaut aus einer Large Artillery Battery: 77290 Tritanium, 26480 Pyerite, 7710 Mexallon, 5000 Isogen, 1000 Nocxium und 250 Zydrine, Industrie V. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Centinela pesado (proyectil)",
+            "description": "Plano del Centinela pesado (proyectil), una torreta centinela pesada y autónoma construida a partir de una Large Artillery Battery: 77290 Tritanium, 26480 Pyerite, 7710 Mexallon, 5000 Isogen, 1000 Nocxium y 250 Zydrine, Industry V. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Sentinelle lourde (projectiles)",
+            "description": "Plan de construction de la Sentinelle lourde (projectiles), un canon sentinelle lourd et autonome construit à partir d'une Large Artillery Battery : 77290 Tritanium, 26480 Pyerite, 7710 Mexallon, 5000 Isogen, 1000 Nocxium et 250 Zydrine, Industrie V. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "ヘビーセントリー (プロジェクタイル) ブループリント",
+            "description": "ヘビーセントリー (プロジェクタイル) のブループリント。Large Artillery Batteryを改造した自己完結型の重セントリーガン：Tritanium 77290、Pyerite 26480、Mexallon 7710、Isogen 5000、Nocxium 1000、Zydrine 250、Industry V。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "헤비 센트리 (프로젝타일) 블루프린트",
+            "description": "헤비 센트리 (프로젝타일)의 블루프린트입니다. Large Artillery Battery로 제작한 독립형 헤비 센트리 건입니다: Tritanium 77290, Pyerite 26480, Mexallon 7710, Isogen 5000, Nocxium 1000, Zydrine 250, Industry V. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Тяжёлая турель (снарядная)",
+            "description": "Чертёж тяжёлой турели (снарядной) — тяжёлого автономного орудия на основе Large Artillery Battery: 77290 Tritanium, 26480 Pyerite, 7710 Mexallon, 5000 Isogen, 1000 Nocxium и 250 Zydrine, Industry V. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "重型岗哨炮 (射弹) 蓝图",
+            "description": "重型岗哨炮 (射弹) 的蓝图，这是一种由 Large Artillery Battery 改造而成的重型独立岗哨炮：77290 三钛合金、26480 类晶体胶矿、7710 类银超金属、5000 同位聚合体、1000 超新星诺克石和 250 晶状石英核岩，需要工业学 V。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -68,7 +218,37 @@
         "iconID": 2185,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Heavy Sentry (Hybrid), a heavy self-contained sentry gun built from a Large Railgun Battery: 77290 Tritanium, 26480 Pyerite, 7710 Mexallon, 5000 Isogen, 1000 Nocxium and 250 Zydrine, Industry V. See the item description."
+        "description": "Blueprint of the Heavy Sentry (Hybrid), a heavy self-contained sentry gun built from a Large Railgun Battery: 77290 Tritanium, 26480 Pyerite, 7710 Mexallon, 5000 Isogen, 1000 Nocxium and 250 Zydrine, Industry V. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Schwerer Wachturm (Hybrid)",
+            "description": "Blaupause des Schweren Wachturms (Hybrid), eines schweren, autarken Wachturms, gebaut aus einer Large Railgun Battery: 77290 Tritanium, 26480 Pyerite, 7710 Mexallon, 5000 Isogen, 1000 Nocxium und 250 Zydrine, Industrie V. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Centinela pesado (híbrido)",
+            "description": "Plano del Centinela pesado (híbrido), una torreta centinela pesada y autónoma construida a partir de una Large Railgun Battery: 77290 Tritanium, 26480 Pyerite, 7710 Mexallon, 5000 Isogen, 1000 Nocxium y 250 Zydrine, Industry V. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Sentinelle lourde (hybride)",
+            "description": "Plan de construction de la Sentinelle lourde (hybride), un canon sentinelle lourd et autonome construit à partir d'une Large Railgun Battery : 77290 Tritanium, 26480 Pyerite, 7710 Mexallon, 5000 Isogen, 1000 Nocxium et 250 Zydrine, Industrie V. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "ヘビーセントリー (ハイブリッド) ブループリント",
+            "description": "ヘビーセントリー (ハイブリッド) のブループリント。Large Railgun Batteryを改造した自己完結型の重セントリーガン：Tritanium 77290、Pyerite 26480、Mexallon 7710、Isogen 5000、Nocxium 1000、Zydrine 250、Industry V。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "헤비 센트리 (하이브리드) 블루프린트",
+            "description": "헤비 센트리 (하이브리드)의 블루프린트입니다. Large Railgun Battery로 제작한 독립형 헤비 센트리 건입니다: Tritanium 77290, Pyerite 26480, Mexallon 7710, Isogen 5000, Nocxium 1000, Zydrine 250, Industry V. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Тяжёлая турель (гибридная)",
+            "description": "Чертёж тяжёлой турели (гибридной) — тяжёлого автономного орудия на основе Large Railgun Battery: 77290 Tritanium, 26480 Pyerite, 7710 Mexallon, 5000 Isogen, 1000 Nocxium и 250 Zydrine, Industry V. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "重型岗哨炮 (混合) 蓝图",
+            "description": "重型岗哨炮 (混合) 的蓝图，这是一种由 Large Railgun Battery 改造而成的重型独立岗哨炮：77290 三钛合金、26480 类晶体胶矿、7710 类银超金属、5000 同位聚合体、1000 超新星诺克石和 250 晶状石英核岩，需要工业学 V。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -80,7 +260,37 @@
         "iconID": 2185,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Heavy Sentry (Laser), a heavy self-contained sentry gun built from a Large Beam Laser Battery: 72000 Tritanium, 33090 Pyerite, 6210 Mexallon, 5000 Isogen, 1000 Nocxium and 250 Zydrine, Industry V. See the item description."
+        "description": "Blueprint of the Heavy Sentry (Laser), a heavy self-contained sentry gun built from a Large Beam Laser Battery: 72000 Tritanium, 33090 Pyerite, 6210 Mexallon, 5000 Isogen, 1000 Nocxium and 250 Zydrine, Industry V. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Schwerer Wachturm (Laser)",
+            "description": "Blaupause des Schweren Wachturms (Laser), eines schweren, autarken Wachturms, gebaut aus einer Large Beam Laser Battery: 72000 Tritanium, 33090 Pyerite, 6210 Mexallon, 5000 Isogen, 1000 Nocxium und 250 Zydrine, Industrie V. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Centinela pesado (láser)",
+            "description": "Plano del Centinela pesado (láser), una torreta centinela pesada y autónoma construida a partir de una Large Beam Laser Battery: 72000 Tritanium, 33090 Pyerite, 6210 Mexallon, 5000 Isogen, 1000 Nocxium y 250 Zydrine, Industry V. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Sentinelle lourde (laser)",
+            "description": "Plan de construction de la Sentinelle lourde (laser), un canon sentinelle lourd et autonome construit à partir d'une Large Beam Laser Battery : 72000 Tritanium, 33090 Pyerite, 6210 Mexallon, 5000 Isogen, 1000 Nocxium et 250 Zydrine, Industrie V. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "ヘビーセントリー (レーザー) ブループリント",
+            "description": "ヘビーセントリー (レーザー) のブループリント。Large Beam Laser Batteryを改造した自己完結型の重セントリーガン：Tritanium 72000、Pyerite 33090、Mexallon 6210、Isogen 5000、Nocxium 1000、Zydrine 250、Industry V。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "헤비 센트리 (레이저) 블루프린트",
+            "description": "헤비 센트리 (레이저)의 블루프린트입니다. Large Beam Laser Battery로 제작한 독립형 헤비 센트리 건입니다: Tritanium 72000, Pyerite 33090, Mexallon 6210, Isogen 5000, Nocxium 1000, Zydrine 250, Industry V. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Тяжёлая турель (лазерная)",
+            "description": "Чертёж тяжёлой турели (лазерной) — тяжёлого автономного орудия на основе Large Beam Laser Battery: 72000 Tritanium, 33090 Pyerite, 6210 Mexallon, 5000 Isogen, 1000 Nocxium и 250 Zydrine, Industry V. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "重型岗哨炮 (激光) 蓝图",
+            "description": "重型岗哨炮 (激光) 的蓝图，这是一种由 Large Beam Laser Battery 改造而成的重型独立岗哨炮：72000 三钛合金、33090 类晶体胶矿、6210 类银超金属、5000 同位聚合体、1000 超新星诺克石和 250 晶状石英核岩，需要工业学 V。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -92,7 +302,37 @@
         "iconID": 2185,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Heavy Sentry (Missile), a heavy self-contained sentry gun built from an XL Torpedo Battery: 82580 Tritanium, 54260 Pyerite, 7070 Mexallon, 5000 Isogen, 1000 Nocxium and 250 Zydrine, Industry V. See the item description."
+        "description": "Blueprint of the Heavy Sentry (Missile), a heavy self-contained sentry gun built from an XL Torpedo Battery: 82580 Tritanium, 54260 Pyerite, 7070 Mexallon, 5000 Isogen, 1000 Nocxium and 250 Zydrine, Industry V. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Schwerer Wachturm (Rakete)",
+            "description": "Blaupause des Schweren Wachturms (Rakete), eines schweren, autarken Wachturms, gebaut aus einer XL Torpedo Battery: 82580 Tritanium, 54260 Pyerite, 7070 Mexallon, 5000 Isogen, 1000 Nocxium und 250 Zydrine, Industrie V. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Centinela pesado (misiles)",
+            "description": "Plano del Centinela pesado (misiles), una torreta centinela pesada y autónoma construida a partir de una XL Torpedo Battery: 82580 Tritanium, 54260 Pyerite, 7070 Mexallon, 5000 Isogen, 1000 Nocxium y 250 Zydrine, Industry V. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Sentinelle lourde (missiles)",
+            "description": "Plan de construction de la Sentinelle lourde (missiles), un canon sentinelle lourd et autonome construit à partir d'une XL Torpedo Battery : 82580 Tritanium, 54260 Pyerite, 7070 Mexallon, 5000 Isogen, 1000 Nocxium et 250 Zydrine, Industrie V. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "ヘビーセントリー (ミサイル) ブループリント",
+            "description": "ヘビーセントリー (ミサイル) のブループリント。XL Torpedo Batteryを改造した自己完結型の重セントリーガン：Tritanium 82580、Pyerite 54260、Mexallon 7070、Isogen 5000、Nocxium 1000、Zydrine 250、Industry V。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "헤비 센트리 (미사일) 블루프린트",
+            "description": "헤비 센트리 (미사일)의 블루프린트입니다. XL Torpedo Battery로 제작한 독립형 헤비 센트리 건입니다: Tritanium 82580, Pyerite 54260, Mexallon 7070, Isogen 5000, Nocxium 1000, Zydrine 250, Industry V. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Тяжёлая турель (ракетная)",
+            "description": "Чертёж тяжёлой турели (ракетной) — тяжёлого автономного орудия на основе XL Torpedo Battery: 82580 Tritanium, 54260 Pyerite, 7070 Mexallon, 5000 Isogen, 1000 Nocxium и 250 Zydrine, Industry V. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "重型岗哨炮 (导弹) 蓝图",
+            "description": "重型岗哨炮 (导弹) 的蓝图，这是一种由 XL Torpedo Battery 改造而成的重型独立岗哨炮：82580 三钛合金、54260 类晶体胶矿、7070 类银超金属、5000 同位聚合体、1000 超新星诺克石和 250 晶状石英核岩，需要工业学 V。详见物品描述。"
+          }
+        }
       }
     }
   ],

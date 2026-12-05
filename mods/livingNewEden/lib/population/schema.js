@@ -35,9 +35,40 @@ const COUNTER_NAMES = Object.freeze(["deferred.GOVERNOR", "deferred.ROUTE_BUDGET
   "lifecycle.away", "lifecycle.awayCapped", "lifecycle.returned", "lifecycle.returnedHome", "lifecycle.quit",
   "lifecycle.reborn", "lifecycle.rookieFallback", "lifecycle.wakeFailed",
   "lifecycle.promoted", "lifecycle.homeMoved", "lifecycle.careerSeeded",
-  "corps.dissolvedInactive", "corps.skippedInactive",
+  "corps.dissolvedInactive", "corps.skippedInactive", "corps.dissolvedBankrupt", "corps.econ.reshipRookie",
+  "corps.econ.reequipped", "corps.econ.poolRefused", "corps.econ.poolDetached", "corps.econ.ledgerDropped",
   "near.activityEvents", "near.activitySkipped", "live.activityCandidates",
-  "registry.written", "registry.trimmed", "registry.refused", "registry.detached", "registry.nameRetry"]);
+  "registry.written", "registry.trimmed", "registry.refused", "registry.detached", "registry.nameRetry",
+  "registry.allianceRefRetry",
+  "corps.joinedReach", "corps.atTarget",
+  "corps.home.founderSkipped", "corps.home.relocated", "corps.home.relocateNone",
+  "corps.ops.picked", "corps.ops.noTarget", "corps.ops.deferred", "corps.ops.noContext", "corps.ops.deployed",
+  "corps.ops.claimed", "corps.ops.claimLost", "corps.ops.withdrawn", "corps.ops.attracted",
+  "corps.ops.fight.skirmishes", "corps.ops.fight.kills", "corps.ops.fight.killsApplied",
+  "corps.ops.fight.killsDuplicate", "corps.ops.fight.killsRateLimited", "corps.ops.fight.killsIgnored",
+  "corps.ops.fight.killsUnreported", "corps.ops.fight.outboxFull", "corps.ops.fight.losses",
+  "corps.ops.fight.podded", "corps.ops.fight.podSkipped",
+  "corps.econ.rat", "corps.econ.explore", "corps.econ.trade", "corps.econ.oreHighsec", "corps.econ.oreLowsec",
+  "corps.econ.oreNullsec", "corps.econ.hullLost", "corps.econ.reshipHull", "corps.econ.reshipIsk",
+  "corps.econ.reshipUnpaid", "corps.econ.upkeep", "corps.econ.upkeepUnpaid", "corps.econ.noteFailed",
+  "corps.econ.refineOre", "corps.econ.refineMinerals", "corps.econ.refineLoss", "corps.econ.built",
+  "corps.econ.buildMinerals", "corps.econ.oreSold", "corps.econ.mineralsSold", "corps.econ.sale",
+  "corps.econ.marketTax", "corps.econ.reshipDowngrade", "corps.econ.reshipFailed", "corps.econ.mineralsLevied",
+  "corps.goal.toGROW",
+  "corps.goal.toREARM", "corps.goal.toSTOCKPILE", "corps.goal.toWAR",
+  "virtualKill.applied", "virtualKill.refused", "virtualKill.failed",
+  "deferred.ALLIANCES_GOVERNOR", "alliances.founded", "alliances.dissolved", "alliances.joined", "alliances.left",
+  "alliances.nameRefused", "alliances.nameReserveRefused", "alliances.reachFailed", "alliances.loadOrphan", "alliances.loadTrimmed",
+  "alliances.flushDeferred", "alliances.relation.nap", "alliances.relation.war", "alliances.relation.peace",
+  "alliances.relation.napBroken", "alliances.relation.capRefused", "alliances.econ.tax", "alliances.econ.upkeep",
+  "alliances.econ.upkeepUnpaid", "alliances.econ.dissolvedLost", "alliances.econ.mineralsReturnedLost",
+  "alliances.war.routeRefused",
+  "corps.newsDropped", "corps.nameExternalTaken", "corps.nameExternalUnchecked", "alliances.nameExternalTaken",
+  "alliances.nameExternalUnchecked", "corps.nameCharactersUnchecked", "identity.bound", "identity.linked",
+  "identity.refused", "identity.released", "identity.adopted", "identity.nameTaken", "identity.noStation",
+  "identity.noPlace", "identity.budgetFull", "registry.identityPilots", "identity.allianceBound",
+  "identity.allianceLinked", "identity.allianceReleased", "identity.allianceJoin", "identity.allianceLeave",
+  "identity.allianceNameTaken"]);
 const LIVE_OUTCOMES = Object.freeze(["JUMPED", "DOCKED", "LEFT", "EXPIRED", "STUCK", "REFUSED", "KILLED"]);
 const TRAFFIC_MODES = Object.freeze(["replace", "mix"]);
 
@@ -145,6 +176,13 @@ function standingsOf(P) {
     pirateBaseMax });
 }
 
+function corpsWithObserver(C) {
+  const O = C.observer && typeof C.observer === "object" ? C.observer : {};
+  return Object.freeze({ ...C, observer: Object.freeze({ panelEnabled: O.panelEnabled === true,
+    topN: Number.isSafeInteger(O.topN) && O.topN >= 1 ? O.topN : 20,
+    refreshMs: Number.isSafeInteger(O.refreshMs) && O.refreshMs >= 1 ? O.refreshMs : 60000 }) });
+}
+
 function settingsOf(config) {
   const P = config && config.population;
   if (!P || typeof P !== "object") return null;
@@ -161,7 +199,8 @@ function settingsOf(config) {
     ? Object.freeze({ ...P.context, enabled: P.context.enabled === true }) : Object.freeze({ enabled: false });
   return Object.freeze({ ...P, dwellMaxMs, hopMaxMs, near, observer, live, context, activeLife: activeLifeOf(P),
     standings: standingsOf(P),
-    corps: require("./corps/schema").corpsSettingsOf(P),
+    corps: corpsWithObserver(require("./corps/schema").corpsSettingsOf(P)),
+    alliances: require("./alliances/schema").alliancesSettingsOf(P),
     groups: require("./groups/schema").groupsSettingsOf(P),
     hulls: hullsSettingsOf(P),
     lifecycle: require("./lifecycle/schema").lifecycleSettingsOf(P),
@@ -202,8 +241,12 @@ function upPopulation(db) {
   db.exec(DDL);
 }
 
+function upPopulationWallet(db) {
+  db.exec("ALTER TABLE world_npc_pilots ADD COLUMN isk INTEGER NOT NULL DEFAULT 0 CHECK (isk >= 0);");
+}
+
 module.exports = { PILOTS_TABLE, META_TABLE, RULES_VERSION, ARCHETYPE_NAMES, INTENT_NAMES, STATE_NAMES, ARCHETYPE,
   INTENT, STATE, BANDS, nameOf, COUNTER_NAMES, parseSystemIdList, parsePermilleList, parseIntList, settingsOf,
   standingsOf,
-  upPopulation, TIER_NAMES, TIER, SUBSTATE_NAMES, SUBSTATE, FLAG_NEAR, SUBSTATE_SHIFT, SUBSTATE_MASK, PREWARM_MASK,
+  upPopulation, upPopulationWallet, TIER_NAMES, TIER, SUBSTATE_NAMES, SUBSTATE, FLAG_NEAR, SUBSTATE_SHIFT, SUBSTATE_MASK, PREWARM_MASK,
   LIVE_OUTCOMES, TRAFFIC_MODES, MEMORY_ESTIMATE, HULL_AVOID_BANDS, parseAvoidSecClasses, hullsSettingsOf };

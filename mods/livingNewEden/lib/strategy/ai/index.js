@@ -8,6 +8,7 @@ const { planMining } = require("./mining");
 const { planProduction } = require("./production");
 const { createHullLedger } = require("./hulls");
 const { planUpkeep, shipCapOf, upgradeGrowthOf } = require("./upkeep");
+const { planBeltRelease } = require("./beltRelease");
 const { planUnitPurchase } = require("./unitPurchase");
 const { planMineralSwap } = require("./mineralSwap");
 const { planLogistics } = require("./logistics");
@@ -22,6 +23,7 @@ const { planHunts } = require("./hunt");
 const { planMerges } = require("./merge");
 const { planStrandedFleets } = require("./strandedFleets");
 const { planDeficitRelief } = require("./deficitRelief");
+const { planHullRebalance, ledgerAfterPlanned } = require("./hullRebalance");
 const { planGarrisonReinforce, planGarrisonRelease } = require("./garrison");
 const { planPatrols } = require("./patrol");
 const { planMinerRaids } = require("./minerRaids");
@@ -104,6 +106,8 @@ function withPseudo(snapshot, pseudo) {
 const DECISION_VERSION = 1;
 const MAX_REASON_LENGTH = 200;
 const DECIDE_THREW = "DECIDE_THREW";
+const RHYTHM_OFF_HOURS = "RHYTHM_OFF_HOURS";
+const RHYTHM_DEFENDER_OFF_HOURS = "RHYTHM_DEFENDER_OFF_HOURS";
 
 function firstFrameOf(err) {
   try {
@@ -207,16 +211,24 @@ function decideReview(snapshot, params) {
     const upkeep = bought.notes.length > 0
       ? { ...bought.upkeep, notes: [...bought.upkeep.notes, ...bought.notes] } : bought.upkeep;
     const proj = bought.proj;
+    const upkeepAbandon = new Set(upkeep.intents.flatMap((i) => (Array.isArray(i.abandon) ? i.abandon : [])));
+    const beltRelease = planBeltRelease(open, supply, params, { exclude: upkeepAbandon });
+    hk.intents.push(...beltRelease.intents);
     const brake = upkeep.offensiveAllowed !== true && supply.canOpenFront === true;
     const austerity = proj !== null && proj.austerity === true;
     const homeOnly = austerity && !brake;
+    const rhythm = snapshot.rhythm && typeof snapshot.rhythm === "object" ? snapshot.rhythm : null;
+    const offHours = rhythm !== null && rhythm.offHours === true;
+    const defenderOffHours = rhythm !== null && rhythm.defenderOffHours === true;
+    const rhythmNotes = [...(offHours ? [RHYTHM_OFF_HOURS] : []),
+      ...(defenderOffHours ? [RHYTHM_DEFENDER_OFF_HOURS] : [])];
     const war = proj !== null && proj.war ? proj.war : null;
     const shipCap = shipCapOf(open, upkeep, war ? { ...upkeep.projected, isk: war.room } : upkeep.projected, params);
     if (shipCap.capped) upkeep.notes.push("UPKEEP_SHIP_CAP");
     const upkept = { ...supply, affordable: shipCap.affordable,
       ...(shipCap.scoutRoom && params.reconUnblockEnabled === true ? { scoutAffordable: shipCap.scoutRoom } : {}),
-      canOpenFront: supply.canOpenFront && upkeep.offensiveAllowed && !austerity,
-      frontLimit: brake ? Math.min(supply.frontLimit, supply.frontCount) : supply.frontLimit,
+      canOpenFront: supply.canOpenFront && upkeep.offensiveAllowed && !austerity && !offHours,
+      frontLimit: brake || offHours ? Math.min(supply.frontLimit, supply.frontCount) : supply.frontLimit,
       ...(homeOnly ? { homeOnly: true } : {}), ...(war ? { war } : {}) };
     const ledger = createHullLedger(open, params);
     const replenish = withCapitalReplenish(open, upkept, params, ledger, planReplenish(open, upkept, params, ledger));
@@ -361,12 +373,13 @@ function decideReview(snapshot, params) {
         fleetIds: [...invader.fleetIds, ...bossResponse.fleetIds] };
     const structureAssault = planStructureAssault(rest, params,
       new Set([...next.intents, ...garrison.intents, ...counter.intents, ...reactive].flatMap(fleetsOf)),
-      Math.max(0, params.maxOperationsPerReview
+      defenderOffHours ? 0 : Math.max(0, params.maxOperationsPerReview
         - [...next.intents, ...garrison.intents, ...counter.intents].filter((i) => i.type === "LAUNCH").length),
       { targets: launchTargets([...next.intents, ...garrison.intents, ...counter.intents, ...reactive]) });
     const preHarvest = [...next.intents, ...garrison.intents, ...counter.intents, ...structureAssault.intents];
     const harvest = planHarvestRaid(rest, params, new Set([...preHarvest, ...reactive].flatMap(fleetsOf)),
-      Math.max(0, params.maxOperationsPerReview - preHarvest.filter((i) => i.type === "LAUNCH").length),
+      defenderOffHours ? 0 : Math.max(0, params.maxOperationsPerReview
+        - preHarvest.filter((i) => i.type === "LAUNCH").length),
       { targets: launchTargets([...preHarvest, ...reactive]) });
     const assault = { intents: [...structureAssault.intents, ...harvest.intents],
       notes: [...structureAssault.notes, ...harvest.notes],
@@ -379,7 +392,8 @@ function decideReview(snapshot, params) {
     const pursuit = planCapsuleerPursuit(rest, left, params, offensiveFleets, raidRoom,
       { targets: launchTargets([...next.intents, ...garrison.intents, ...counter.intents, ...assault.intents,
         ...reactive]) });
-    const raids = planMinerRaids(rest, left, params, offensiveFleets, Math.max(0, raidRoom - pursuit.intents.length),
+    const raids = planMinerRaids(rest, left, params, offensiveFleets,
+      offHours ? 0 : Math.max(0, raidRoom - pursuit.intents.length),
       { targets: launchTargets([...next.intents, ...garrison.intents, ...counter.intents, ...assault.intents,
         ...pursuit.intents, ...reactive]) });
     const afterGarrison = withIsk({ resourceUnits: afterNext.resourceUnits - garrison.cost.resourceUnits,
@@ -456,6 +470,12 @@ function decideReview(snapshot, params) {
     const merges = planMerges(rest, params, used);
     const stranded = planStrandedFleets(rest, upkept, params, used);
     const demobilize = planDeficitRelief(rest, upkept, params, upkeep.relief, used);
+    const convoys = logistics.intents.filter((i) => i.type === "CONVOY_DISPATCH");
+    const rebalance = params.hullRebalance ? planHullRebalance({ snapshot: rest, params,
+      ledger: ledgerAfterPlanned(ledger, logistics.intents),
+      demands: [...(garrison.hullDemand || []), ...(next.hullDemand || []), ...(replenishReturns.hullDemand || [])],
+      reserved: replenishReturns.reserved || [], chosen: logistics.chosen || [], used, planned: convoys,
+      dispatched: convoys.length }) : { intents: [], notes: [] };
 
     const treasury = planTreasury(snapshot, params,
       { produce: ladderIntents.length + production.intents.length + industry.intents.length,
@@ -470,18 +490,19 @@ function decideReview(snapshot, params) {
       trimCursor: trim.cursor,
       ...(ladder.on === true ? { ladderDiag: ladderDiagOf(ladder, ladderNotes) } : {}),
       ...(params.minerRaid ? { minerRaidsSeen: raids.seen } : {}),
+      ...(params.ownSpacePatrol && patrols.ownSpace ? { ownSpacePatrol: patrols.ownSpace } : {}),
       ...(params.invaderEconomy ? { invaderYield: yieldOf(open, params.invaderEconomy) } : {}),
       ...(params.capsuleerPursuit ? { capsuleerPursuitsSeen: pursuit.seen } : {}),
       ...(Number.isSafeInteger(raids.tooStrong) ? { minerRaidTooStrong: raids.tooStrong } : {}),
       ...(Number.isSafeInteger(raids.reordered) ? { minerRaidReordered: raids.reordered } : {}),
-      notes: [...trim.notes, ...upkeep.notes, ...relabelNoStock(replenish.notes, params), ...holdNotes, ...relief.notes, ...defense.notes, ...upgrades.notes, ...mining.notes,
-        ...ladderNotes, ...production.notes, ...industry.notes, ...swaps.notes, ...priority.notes, ...logistics.notes, ...wts.notes, ...nextNotes, ...garrison.notes,
+      notes: [...trim.notes, ...beltRelease.notes, ...upkeep.notes, ...relabelNoStock(replenish.notes, params), ...holdNotes, ...relief.notes, ...defense.notes, ...upgrades.notes, ...mining.notes,
+        ...ladderNotes, ...production.notes, ...industry.notes, ...swaps.notes, ...priority.notes, ...logistics.notes, ...wts.notes, ...nextNotes, ...rhythmNotes, ...garrison.notes,
         ...counter.notes, ...assault.notes, ...pursuit.notes, ...raids.notes, ...brood.notes, ...pool.notes, ...swarm.notes, ...construction.notes, ...sentries.notes, ...hunts.notes, ...posts.notes, ...escorts.notes,
         ...returns.notes,
         ...retire.notes,
         ...replenishReturns.notes,
         ...release.notes.filter((n) => !garrison.notes.includes(n)), ...hqReturn.notes, ...patrols.notes, ...merges.notes,
-        ...stranded.notes, ...demobilize.notes,
+        ...stranded.notes, ...demobilize.notes, ...rebalance.notes,
         ...treasury.notes],
       stuck: hk.stuck,
       hullPolicy: ledger.policy, upkeep: upkeep.rates ? { ...upkeep.rates, round: snapshot.round,
@@ -494,7 +515,7 @@ function decideReview(snapshot, params) {
         ...wts.intents, ...next.intents, ...garrison.intents, ...counter.intents, ...assault.intents, ...pursuit.intents, ...raids.intents, ...brood.intents, ...pool.intents, ...swarm.intents, ...construction.intents, ...sentries.intents, ...hunts.intents, ...posts.intents,
         ...escorts.intents, ...wts.sells, ...returns.intents,
         ...retire.intents, ...replenishReturns.intents, ...release.intents, ...hqReturn.intents, ...patrols.intents,
-        ...merges.intents, ...stranded.intents, ...demobilize.intents,
+        ...merges.intents, ...stranded.intents, ...demobilize.intents, ...rebalance.intents,
         ...treasury.intents, touch] };
   } catch (err) {
     return { ...base, ...threw(err), supply: null, target: null, notes: [], stuck: 0, intents: [] };

@@ -3,7 +3,7 @@
 const { STATE_NAMES, STATE, MEMORY_ESTIMATE } = require("./schema");
 
 const FIELDS = Object.freeze(["systemId", "prevId", "destId", "homeId", "shipTypeId", "archetype", "intent", "state",
-  "seq", "sinceAt", "dueAt", "flags", "corpId", "groupId", "gen", "career", "xp", "wealth"]);
+  "seq", "sinceAt", "dueAt", "flags", "corpId", "groupId", "gen", "career", "xp", "wealth", "isk"]);
 const EMPTY_SET = Object.freeze(new Set());
 
 function createPilotStore(capacity) {
@@ -17,6 +17,7 @@ function createPilotStore(capacity) {
     corpId: new Int32Array(n),
     groupId: new Int32Array(n),
     gen: new Int32Array(n), career: new Uint8Array(n), xp: new Int32Array(n), wealth: new Int32Array(n),
+    isk: new Float64Array(n),
   };
   const bySystem = new Map();
   const stateCounts = new Int32Array(STATE_NAMES.length + 1);
@@ -77,6 +78,7 @@ function createPilotStore(capacity) {
       size += 1;
     }
     for (const f of FIELDS) cols[f][id] = row[f];
+    if (!(cols.isk[id] >= 0)) cols.isk[id] = 0;
     indexAdd(row.systemId, id);
     stateCounts[row.state] += 1;
     return true;
@@ -152,10 +154,13 @@ function createPilotStore(capacity) {
   return Object.freeze({
     capacity: cap,
     put, apply, setDue, get, markDirty, takeDirty, listIn, localIdsIn, setFlags, idsIn, forEachSystem, archetypeCountsIn,
+    isDirty: (id) => inRange(id) && present[id] === 1 && dirtyFlag[id] === 1,
     flagsOf: (id) => (inRange(id) && present[id] ? cols.flags[id] : 0),
     homeOf: (id) => (inRange(id) && present[id] ? cols.homeId[id] : 0),
+    systemOf: (id) => (inRange(id) && present[id] ? cols.systemId[id] : 0),
     corpOf: (id) => (inRange(id) && present[id] ? cols.corpId[id] : 0),
     archetypeOf: (id) => (inRange(id) && present[id] ? cols.archetype[id] : 0),
+    shipOf: (id) => (inRange(id) && present[id] ? cols.shipTypeId[id] : 0),
     setCorp(id, corpId) {
       if (!inRange(id) || !present[id] || cols.corpId[id] === corpId) return false;
       cols.corpId[id] = corpId;

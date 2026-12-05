@@ -108,6 +108,15 @@ Flag `prewarmLocations` (`HOTPATH_PREWARM_LOCATIONS`), **on by default**. The fi
 - The probe expects `SpaceRuntime.preloadStartupSolarSystems#prewarm` and `ConfigService#prewarmDeps`; if missing: `DRIFT`, no pre-warm, the game works as without the mod.
 - If slow `call>1` lines still appear with `true`, the first call is not the only slow one; you can turn the flag off.
 
+## Anomaly list pre-warm
+
+Flag `prewarmAnomalyLists` (`HOTPATH_PREWARM_ANOMALY_LISTS`), **on by default**. The first Agency or scanner site list in a process (`DungeonInstanceCacheMgrService.Handle_Get*Instances`) builds the vendor buckets for every active shared anomaly in the universe. Each summary is hydrated with `dungeonAuthority.getTemplateByIDReadOnly`, and the first read of a template makes a deep clone and a deep freeze of the whole template (`dungeonAuthority.js` `readOnlyView`, kept per template record for the process). With many distinct site templates the first call can block the game thread for about 1 s. Later rebuilds (after the vendor cache is invalidated by a site change) reuse the views.
+
+- The mod wraps `SpaceRuntime.prototype.preloadStartupSolarSystems` and after the original calls `Handle_GetCombatAnomalyInstances` once, below the measurement and inside the index and template scopes. Then it calls the vendor `_testing.invalidateCache` and builds the lists again, to log the cost of a normal rebuild. Results are discarded; the vendor cache stays valid.
+- Log: `[hotPathPerf] prewarm anomalyLists cold=<ms>ms warm=<ms>ms` (`warm=-` when the vendor has no `_testing.invalidateCache`). Failure: `[hotPathPerf] WARN prewarm anomalyLists failed after <ms>ms: <msg>` or `... skipped: CACHE_MGR_NOT_LOADED`. Startup continues.
+- The probe expects `SpaceRuntime.preloadStartupSolarSystems#anomalyPrewarm` and `DungeonInstanceCacheMgrService#anomalyPrewarmDeps`; if missing: `DRIFT`, no pre-warm.
+- If `warm` is above `slowCallMs`, normal rebuilds after site changes are slow as well; the pre-warm does not fix that part.
+
 ## Abyssal career read
 
 Flag `careerAbyssalRead` (`HOTPATH_CAREER_ABYSSAL_READ`), **off by default**. Obsolete on EveJS 261108.1 and later (see the version notes). On older builds, `careerAbyssalSources.readRuns()` on every `careerProgress.syncCharacter` and `dungeonTrackingRuntime` `reconcileRun` calls `gameStore.readPersisted("dungeonRuntimeState", "/")`, which parses the whole table (on a large server 2511 instances, ~130 MB of JSON), while only instances with `siteFamily === "abyssal"` and `siteKind === "abyssal-pocket"` are needed.
@@ -320,8 +329,9 @@ Flag `configSnapshotMemo` (`HOTPATH_CONFIG_SNAPSHOT_MEMO`), **off by default**. 
 Key `schedulerMaxPending` (`HOTPATH_SCHEDULER_MAX_PENDING`), **default 4096**. The vendor creates the scheduler process client with `maxPending: 256` (`durableScheduler.js`) and no env override. After ~10 h of downtime the worker sends ~450 overdue jobs at once on start (sovereignty-campaign, ess), each calls `validateLease`, request 257 gets `AUTHORITY_OVERLOADED: Authority queue is full (256)` and startup ends with `[Startup] Failed while starting production owners` (exit code 1).
 
 - The export wrapper of `createOrderedProcessClient` (`services/_shared/orderedProcessClient.js`) raises `maxPending` only for the client with `authorityName: "scheduler"`, and only upwards. Wallet (`wallet`) and edge (`*-edge`) clients are unchanged. It is installed on every `Module._load` of that file (also from the cache), so before `durableScheduler.js` destructures the export.
-- The same wrapper also raises `requestTimeoutMs` of the `scheduler` client (vendor `10_000`), only upwards. Reason: after `scheduler.start()` the startup reconcilers (`productionSchedulerRuntime.js`, e.g. `sovCampaignState.reconcileSovereigntyCampaigns` over all sov systems) and the overdue job handlers run synchronously on the main thread. The event loop stalls for ~35-39 s, IPC replies wait, and the timeout counts from sending, so `schedule` from a reconciler got `AUTHORITY_REQUEST_TIMEOUT` and startup ended with code 1.
-- Line when the client is created: `[hotPathPerf] scheduler queue: maxPending 256 -> 4096, requestTimeoutMs 10000 -> 120000 (authority=scheduler)`. If `durableScheduler.js` loads without the wrapped export: `[hotPathPerf] DRIFT: orderedProcessClient.createOrderedProcessClient ...` (vendor limits apply).
+- The same wrapper also raises `requestTimeoutMs` of the `scheduler` client (vendor `10_000`; `80_000` from EveJS 261130.2), only upwards. Reason: after `scheduler.start()` the startup reconcilers (`productionSchedulerRuntime.js`, e.g. `sovCampaignState.reconcileSovereigntyCampaigns` over all sov systems) and the overdue job handlers run synchronously on the main thread. The event loop stalls for ~35-39 s, IPC replies wait, and the timeout counts from sending, so `schedule` from a reconciler got `AUTHORITY_REQUEST_TIMEOUT` and startup ended with code 1.
+- From EveJS 261130.2 the scheduler also gives every command a start deadline (`startByMs`, `40_000` ms by default); the worker rejects a command that waited longer with `AUTHORITY_REQUEST_TIMEOUT "Scheduler command X expired before execution"`. Both deadlines come from the `requestTimeoutMs` option of `createDurableScheduler`, so the mod also wraps that export (`services/scheduler/durableScheduler.js`) and raises the option to `schedulerRequestTimeoutMs`, only upwards. A caller value above it stays. Older EveJS versions read the same option only as the client timeout, which the mod already raised.
+- Lines when the scheduler is created: `[hotPathPerf] scheduler deadlines: requestTimeoutMs vendor default -> 120000 (reply and command start, authority=scheduler)` and `[hotPathPerf] scheduler queue: maxPending 256 -> 4096 (authority=scheduler)`. If `durableScheduler.js` loads without the wrapped client export: `[hotPathPerf] DRIFT: orderedProcessClient.createOrderedProcessClient ...` (vendor limits apply). If `createDurableScheduler` is missing or cannot be replaced: `[hotPathPerf] DRIFT: durableScheduler.createDurableScheduler not wrapped ...` (vendor start deadline applies).
 - `0` = vendor behaviour (the hook is not installed). Values above the maximum are clamped with a warning. Works only with `enabled=true`.
 
 | Key | Env | Default |
@@ -334,8 +344,9 @@ Key `schedulerMaxPending` (`HOTPATH_SCHEDULER_MAX_PENDING`), **default 4096**. T
 Flag `schedulerDueGate` (`HOTPATH_SCHEDULER_DUE_GATE`), **on by default**. After 11 h of downtime the scheduler worker leases all overdue jobs at once (`durableSchedulerProcess.worker.js` `dispatchDueJobs`, ~6700: `ess.settlement` 6452, `sovereignty.campaign-tick` 283) and publishes `scheduler.due`. Each event is `validateLease` + handler + `ack` in the `scheduler` client queue, ahead of the `schedule` calls of the `productionSchedulerRuntime.start()` reconcilers. Startup took 11 minutes or failed on a timeout.
 
 - The export wrapper of `createProductionSchedulerRuntime` (`services/scheduler/productionSchedulerRuntime.js`, wrapped on load, before `bootstrap.js` destructures it) opens a capture window. The first `scheduler` client created in that window (through the `createOrderedProcessClient` wrapper) gets a wrapped `onEvent` and `call`. The `npcBountySchedulerRuntime` client and other authorities are unchanged.
-- Events of the types in `schedulerDueGateTypes` are held in RAM (the same jobID with a new lease replaces the old entry). After `start()` settles (line `scheduler due gate: open (owners_ready) held=N types=...`, on error `owners_failed`, with no signal after `schedulerDueGateMaxHoldMs` `max_hold`) and after `schedulerDueGateReleaseDelayMs`, a pump releases them to the vendor: at most `schedulerDueGateBatch` per step, at most `schedulerDueGateMaxInFlight` in flight (until `ack`/`retry` or a rejected `validateLease`). A freed in-flight slot releases the next job immediately, so the rate depends on the `validateLease` -> `ack` time, not on the step interval. An entry for which the vendor never called the client (shutdown, scheduler restart) frees its slot after `schedulerDueGateUnseenReleaseMs`. An entry with less than `schedulerDueGateMinLeaseLeftMs` of lease left waits for a new lease (moved to the end of the queue, the pump takes the next one); one expired for longer than `schedulerDueGateStaleDropMs` is dropped (the worker sends it again). When empty: `scheduler due gate: drained released=... replaced=... staleDropped=... overflow=... openedAfter=...s drainMs=...`, then passthrough.
-- The gate never does `ack` or `retry`; job state stays in the vendor `scheduledJobs` (a restart in the middle loses nothing). Re-leases while held increase `attempt` (up to +10 at 300 s), as in the vendor during a lease storm.
+- Events of the types in `schedulerDueGateTypes` are held in RAM (the same jobID with a new lease replaces the old entry). After `start()` settles (line `scheduler due gate: open (owners_ready) held=N types=...`, on error `owners_failed`, or a safety limit, see below) and after `schedulerDueGateReleaseDelayMs`, a pump releases them to the vendor: at most `schedulerDueGateBatch` per step, at most `schedulerDueGateMaxInFlight` in flight (until `ack`/`retry` or a rejected `validateLease`). A freed in-flight slot releases the next job immediately, so the rate depends on the `validateLease` -> `ack` time, not on the step interval. An entry for which the vendor never called the client (shutdown, scheduler restart) frees its slot after `schedulerDueGateUnseenReleaseMs`. An entry with less than `schedulerDueGateMinLeaseLeftMs` of lease left waits for a new lease (moved to the end of the queue, the pump takes the next one); one expired for longer than `schedulerDueGateStaleDropMs` is dropped (the worker sends it again). When empty: `scheduler due gate: drained released=... replaced=... staleDropped=... overflow=... openedAfter=...s drainMs=...`, then passthrough.
+- Safety limit: `schedulerDueGateMaxHoldMs` after the first held event the gate checks whether `start()` still makes progress. Progress is a `schedule`/`cancel`/`list` call on the client during `start()`, a reply to such a call, such a call still in flight, or a late timer (>= 1 s, the main thread is busy with synchronous startup work). `validateLease`, `ack`, `retry` and `get` are not progress. With no `start()` running, or no progress, the line is `scheduler due gate: open (max_hold) ...`. With progress the gate logs `scheduler due gate: max_hold deferred held=... startMs=... calls=... ownerPending=... liveIdleMs=... lateMs=... hardInMs=...` and keeps holding; a check every 5 s opens it with `open (max_hold) ... deferredMs=...` after `schedulerDueGateIdleMs` with no progress. `schedulerDueGateMaxHoldHardMs` after the first held event it opens without conditions: `open (max_hold_hard) ... deferredMs=...`. `schedulerDueGateIdleMs=0` = always open at `schedulerDueGateMaxHoldMs`. A hard limit below `schedulerDueGateMaxHoldMs` is raised to it with a `WARN`.
+- The gate never does `ack` or `retry`; job state stays in the vendor `scheduledJobs` (a restart in the middle loses nothing). Each 30 s of holding re-leases a held job and adds one `attempt` (+10 at 300 s, +20 at the default hard limit of 600 s). The vendor moves a job to dead-letter on `retry` at `attempt` 25, so a long hold leaves fewer retries for a job that fails after release.
 - `0` = vendor behaviour. An empty type list = gate off (`scheduler due gate: off ...`). Out-of-range values are clamped with a `WARN`. Runtime not wrapped = `DRIFT: productionSchedulerRuntime.createProductionSchedulerRuntime ... due gate inactive (vendor dispatch)`.
 
 | Key | Env | Default |
@@ -351,6 +362,8 @@ Flag `schedulerDueGate` (`HOTPATH_SCHEDULER_DUE_GATE`), **on by default**. After
 | `schedulerDueGateStaleDropMs` | `HOTPATH_SCHEDULER_DUE_GATE_STALE_DROP_MS` | `120000` (1000..600000) |
 | `schedulerDueGateMaxHeld` | `HOTPATH_SCHEDULER_DUE_GATE_MAX_HELD` | `100000` (1000..1000000) |
 | `schedulerDueGateUnseenReleaseMs` | `HOTPATH_SCHEDULER_DUE_GATE_UNSEEN_RELEASE_MS` | `10000` (1000..600000) |
+| `schedulerDueGateIdleMs` | `HOTPATH_SCHEDULER_DUE_GATE_IDLE_MS` | `60000` (0..600000) |
+| `schedulerDueGateMaxHoldHardMs` | `HOTPATH_SCHEDULER_DUE_GATE_MAX_HOLD_HARD_MS` | `600000` (60000..1800000) |
 
 ## Startup stall watch
 
@@ -389,6 +402,85 @@ Flag `sovCaptureOwnedEchoSkip` (`HOTPATH_SOV_CAPTURE_OWNED_ECHO_SKIP`), **on by 
 | Key | Env | Default |
 |---|---|---|
 | `sovCaptureOwnedEchoSkip` | `HOTPATH_SOV_CAPTURE_OWNED_ECHO_SKIP` | `true` |
+
+## Sov campaign boot skip
+
+Flag `sovBootSkip` (`HOTPATH_SOV_BOOT_SKIP`), **on by default**. At start `sovCampaignState.reconcileSovereigntyCampaigns` runs `ensureOwnedHubVulnerability` and an awaited `scheduleCampaignTick` for every hub in the `secure` or `vulnerable` phase. A hub that already has a live `sovereignty.campaign-tick` job gets the same work from the job handler when the job fires, so the boot pass only repeats it.
+
+- First-load export wrappers on `sovState.listAllSovereigntySystemStates` and `sovSpaceInterop.syncSovereigntyStructureRuntime` (both destructured by `sovCampaignState`) and an export wrapper on `reconcileSovereigntyCampaigns`. Before the call the wrapper reads `scheduled_jobs` once over a read-only connection. Only the list call made synchronously by the reconcile returns systems without the hubs that meet all conditions: type 32458, hub phase `secure` or `vulnerable`, campaign not `terminal-pending` and not `completed` with a result, and a job in state `scheduled` or `running` whose key is the vendor `buildCampaignTickJob(...).jobID` and whose payload `captureEpoch` equals the hub's. Mirror repair still gets the full system. Other list callers get the vendor list.
+- One line per start: `sovBootSkip hubs=... skipped=... kept=... jobs=... readMs=... mode=on|dry-run`. A failed read (missing table, busy, no database path) logs `sovBootSkip: no filter (<reason>)` and runs the vendor path. Loaded line: `sovBootSkip=waiting|off|disabled:<reason>` (`waiting` until `sovCampaignState` loads and the wrappers attach; afterwards the state is `on` or `dry-run`).
+- Probe (60 s after start, once game modules were seen): if the wrappers never attached (a renamed or moved `sovCampaignState.js`, `sovState.js` or `sovSpaceInterop.js`), one line `WARN sovBootSkip disabled: drift (DRIFT: not hooked: <modules>)` and the vendor path stays.
+- Skipped hubs roll their window when the job fires after `owners_ready` (through the due gate) instead of during the boot.
+- Mirror repair pacing (`sovBootSkipMirrorSliceMs`, default 250 ms). Without the awaited per-hub work the vendor loop runs `syncSovereigntyStructureRuntime` for every system back to back, and every mirror upsert that is written re-clones, re-normalizes and deep-compares the whole `structures` document. On a world with ~800 hubs that was one main-thread stall of ~30 s: no timers, no lease renewal, no flushes, then a burst of flushes. With the key above 0 the wrapper first runs the same vendor mirror sync (same options) for every system in slices of that many ms and yields to the event loop between slices. Inside the reconcile the vendor call for a system is answered with the presync result when the canonical system is deep-equal to the one that was synced; otherwise the vendor sync runs. The first failed or throwing sync stops the presync, and the vendor loop repeats that system and returns its error. Dry-run and `0` keep the unpaced path.
+- Lines per start: `sovBootSkip mirror presync systems=... synced=... slices=... maxSliceMs=... totalMs=... sliceMs=...` plus, when `sharedStorePerfFix` publishes its mirror counters, `upserts skipped=... written=... passed=... (<reason>:<n>,...) errors=...`; after the reconcile `sovBootSkip mirror reuse reused=... resynced=... unused=...`.
+
+| Key | Env | Default |
+|---|---|---|
+| `sovBootSkip` | `HOTPATH_SOV_BOOT_SKIP` | `true` |
+| `sovBootSkipDryRun` | `HOTPATH_SOV_BOOT_SKIP_DRY_RUN` | `false` (count and log only) |
+| `sovBootSkipBusyTimeoutMs` | `HOTPATH_SOV_BOOT_SKIP_BUSY_MS` | `2000` (0..30000) |
+| `sovBootSkipMirrorSliceMs` | `HOTPATH_SOV_BOOT_SKIP_MIRROR_SLICE_MS` | `250` (0..5000, 0 = no presync) |
+
+## Dungeon authority boot cache
+
+Flag `authorityCache` (`HOTPATH_AUTHORITY_CACHE`), **on by default**. At start `dungeonAuthority.buildCache` reads and clones the `dungeonClientContent` and `dungeonAuthority` tables (`readCoreDungeonAuthorityPayload`) and resolves every installed content pack (`applyDungeonContentPacks`, which also reads `npcProfiles` for Anomic missions). The result depends only on those data files, the vendor code and the installed packs, so the mod keeps it in a v8 file and restores it at the next start.
+
+- First-load export wrappers on `dungeonAuthorityPayload.readCoreDungeonAuthorityPayload` and `contentPackManager.applyDungeonContentPacks`. Both are installed or neither. `moonOreAnomalies` loads later and wraps our `applyDungeonContentPacks`, so its overlay still runs on every start on top of the cached result. If its marker is already on the manager when we wrap, the feature logs `DRIFT` and stays off.
+- Only the first argument-free `readCoreDungeonAuthorityPayload()` in the process (the authority build) is handled. It computes the static key: data file fingerprints (`sha256` or `stat`), a hash of `server/src/contentPacks/**` and the other vendor files the apply step reaches, `server/package.json`, the vendor `contentPackCompatibility()`, the Node major and the mod version. When the manifest matches, it returns a placeholder instead of reading the tables. Calls with options (preflight, doctor, resource binding) always go to the vendor.
+- The apply wrapper compares the pack receipts (`id`, `version`, `packSha256`, `payloadSha256` from each loaded pack's validation, in load order) and on a match deserializes the file, checks its size and SHA-256, and re-marks the installed Security mission templates with the vendor `markInstalledSecurityMissionBinding`. Any mismatch or read error runs the vendor read and apply and rewrites the file. A placeholder is returned only when the current `applyDungeonContentPacks` export is our wrapper or the `moonOreAnomalies` wrapper.
+- The file is written only when the result's `meta.installedContentPacks` equals the pack receipts. Write: `authority-<hash16>.v8` then `authority-cache.json`, each through a temp file, `fsync` and `rename`. A failed write removes its temp file; at start and after each write, temp files of this pid, of a dead pid, or older than `authorityCacheTmpMaxAgeMin` are removed. Directory: `EVEJS_DATA_ROOT/mods/hotPathPerf/authority-cache`.
+- One line per start: `authorityCache hit|miss reason=<...> readMs=<t> bytes=<n>` (a miss adds `writeMs=` or `write=skip:<why>`). `HOTPATH_AUTHORITY_CACHE_VERIFY=1` also runs the vendor path on a hit and logs `authorityCache verify match|mismatch`; a mismatch deletes the file and returns the vendor result. Loaded line: `authorityCache=on|verify|off|disabled:<reason>`.
+
+| Key | Env | Default |
+|---|---|---|
+| `authorityCache` | `HOTPATH_AUTHORITY_CACHE` | `true` |
+| `authorityCacheVerify` | `HOTPATH_AUTHORITY_CACHE_VERIFY` | `false` |
+| `authorityCacheHashMode` | `HOTPATH_AUTHORITY_CACHE_HASH` | `sha256` (`sha256` or `stat`) |
+| `authorityCacheKeepFiles` | `HOTPATH_AUTHORITY_CACHE_KEEP` | `1` (1..4) |
+| `authorityCacheMaxMb` | `HOTPATH_AUTHORITY_CACHE_MAX_MB` | `2048` (64..8192) |
+| `authorityCacheTmpMaxAgeMin` | `HOTPATH_AUTHORITY_CACHE_TMP_MAX_AGE_MIN` | `60` (1..10080) |
+
+## Dungeon runtime read cache and preload skip
+
+Flags `dungeonReadCache` (`HOTPATH_DUNGEON_READ_CACHE`) and `preloadSkip` (`HOTPATH_PRELOAD_SKIP`), **on by default**. The `dungeonRuntimeState` preload rebuilds every row from a typed view over about 40 child tables. The mod keeps the view text of each instance row in its own SQLite file and serves it at the next start when the instance root row has not changed.
+
+- Export wrapper on `sqliteStore.loadExistingRows` (index.js calls it through the module object). Only the first `dungeonRuntimeState` call in the process is handled; later calls go to the vendor.
+- In one read snapshot of a read-only connection: the schema key (`user_version`, `application_id`, the `sqlite_master` text of the view and every table and view it reads, `server/package.json` version) must equal the cache key; the row list comes from the root tables named in the view, in view order (`row_id` per root). A row is served from the cache when the SHA-1 of its whole root row (with `subtree_digests`) equals the cached one. A root without digests, or with `subtree_digests` NULL, is always read from the view. Misses are point reads from the view. `dungeonReadCacheVerifySample` random hits are read again and compared as text; any difference deletes the cache file and the vendor read runs.
+- Cache file: `EVEJS_DATA_ROOT/mods/hotPathPerf/dungeon-read-cache.sqlite` (WAL, tables `meta` and `rows(key, fp, json)`).
+- Refresh: after `owners_ready` plus `dungeonReadCacheStartDelayMs`, a worker thread (only in the process whose preload used the wrapper) reads the rows whose fingerprint changed or is missing, in batches of `dungeonReadCacheBatch` with `dungeonReadCachePauseMs` between them. Each batch reads fingerprints and view text in one world snapshot, then writes the cache in one transaction, so each key is consistent. The schema key is written only after the last batch. It also re-reads `dungeonReadCacheVerifySample` unchanged rows; a difference logs `ERROR dungeonReadCache refreshMismatch=<n>`, deletes the file and turns the feature off until restart.
+- `preloadAll` wrapper: during the synchronous call, `fs.readdirSync` of the gameStore data directory leaves out the tables in `preloadSkipTables`. The tables load on their first read (`ensureCached`). The authority build reads them from the data files, not from the gameStore cache.
+- Lines: `dungeonReadCache rows=<n> hits=<h> misses=<m> noDigest=<z> verify=<k>/<ok> ms=<t>` (or `dungeonReadCache: vendor read (<reason>)`), `dungeonReadCache refresh written=... removed=... verified=...`, `preloadSkip tables=<list>`. Loaded line: `dungeonReadCache=on|off|disabled:<reason>, preloadSkip=on|off|disabled:<reason>`.
+
+| Key | Env | Default |
+|---|---|---|
+| `dungeonReadCache` | `HOTPATH_DUNGEON_READ_CACHE` | `true` |
+| `dungeonReadCacheVerifySample` | `HOTPATH_DUNGEON_READ_CACHE_VERIFY_SAMPLE` | `64` (0..4096) |
+| `dungeonReadCacheBatch` | `HOTPATH_DUNGEON_READ_CACHE_BATCH` | `200` (10..5000) |
+| `dungeonReadCachePauseMs` | `HOTPATH_DUNGEON_READ_CACHE_PAUSE_MS` | `50` (0..5000) |
+| `dungeonReadCacheStartDelayMs` | `HOTPATH_DUNGEON_READ_CACHE_START_DELAY_MS` | `60000` (0..3600000) |
+| `dungeonReadCacheBusyTimeoutMs` | `HOTPATH_DUNGEON_READ_CACHE_BUSY_MS` | `5000` (0..30000) |
+| `dungeonReadCacheWorkerHeapMb` | `HOTPATH_DUNGEON_READ_CACHE_WORKER_HEAP_MB` | `512` (64..4096, old-space limit of the refresh worker) |
+| `dungeonReadCachePackSize` | `HOTPATH_DUNGEON_READ_CACHE_PACK_SIZE` | `500` (50..5000 keys per point-read statement) |
+| `preloadSkip` | `HOTPATH_PRELOAD_SKIP` | `true` |
+| `preloadSkipTables` | `HOTPATH_PRELOAD_SKIP_TABLES` | `dungeonClientContent,dungeonAuthority` |
+
+## Boot timeline
+
+Flag `bootTimeline` (`HOTPATH_BOOT_TIMELINE`), **on by default**. When the overdue job gate sees the end of `productionSchedulerRuntime.start()` (`after_owners`, right before `owners_ready`), the world process logs one line:
+
+`bootTimeline loadersS=<a> sqliteOpenS=<b> leaseS=<c> recoverS=<d> authorityS=<e> preloadS=<f> ownersS=<g> totalS=<h> unaccountedS=<i>`
+
+- All values are seconds of `process.uptime()`; `-` = the step was not seen.
+- `loadersS`: from process start to the first of authority start, `preloadAll` start and `owners` (mod preloads and server module loading, including the early SQLite steps below).
+- `sqliteOpenS`, `leaseS`, `recoverS`: the first call of `sqliteStore.init` (with the init hooks of other mods that wrap it earlier), `persistenceWorker.acquireOwner` + `startOwnerLease`, `persistenceWorker.recover`. `gameStore/index.js` calls them through the module objects in `ensureSqliteReady`; later calls are not timed.
+- `authorityS`: first `readCoreDungeonAuthorityPayload` call to the return of the first `applyDungeonContentPacks` (needs `authorityCache`). The rest of `dungeonAuthority.buildCache` (sanitize, indexes) is not in it.
+- `preloadS`: the first `gameStore.preloadAll` call. `ownersS`: `owners` to `after_owners` (needs `schedulerDueGate`).
+- `unaccountedS`: `totalS` minus the union of all intervals above, so overlapping steps are not counted twice.
+- Export wrappers only time the first call; later calls go straight to the vendor. `0` = no wrapper and no line. Loaded line: `bootTimeline=on|off`. A missing export logs `WARN bootTimeline: DRIFT <module>.<name> not timed`.
+
+| Key | Env | Default |
+|---|---|---|
+| `bootTimeline` | `HOTPATH_BOOT_TIMELINE` | `true` |
 
 ## Cyno jammer broadcast only for systems with a session
 
@@ -498,6 +590,12 @@ Upstream fixed some of the clones the mod patched. With the flag on, the mod rec
 - **Drone persist coalescing: obsolete.** `tickDroneMining` no longer persists on every tick. `tickScene` calls `checkpointDroneMotion` for every drone: a non-movement field change writes at once, movement waits 2 s (`DRONE_MOTION_CHECKPOINT_INTERVAL_MS`), and `flushSceneDroneMotion` writes the rest on `disposeScene` and on `stopTicking`. With the flag on the mod reads `droneRuntime.js` on the first drone target, logs `WARN dronePersistCoalesce disabled: obsolete (EveJS checkpoints it itself: droneRuntime.checkpointDroneMotion)`, wraps nothing and the probe shows no DRIFT.
 - **Dungeon instance ref:** `processGateDefenseHazards` filters the gate defense hints before its first `getInstance`, so sites without gate defense no longer clone the instance. Sites with gate defense still clone two or three times per pass and only read the copy, so the named caller keeps the ref; its fingerprint is updated.
 - No behaviour change: `careerAbyssalSources.reconcileRun` reads through `gameStore.readDurable` (memory rows, falls back to `readPersisted`); the mission mining journal is created by one `settleExtraction` patch for direct and drone deliveries; the shared schema files only map the `incursionLifecycle` table; `taleMgrService` binds `activeTales` on every call; `server/index.js` sets the world role after the startup save check and before any other `require`, so the stall watch waits through the save check and starts on the next module load.
+
+### 261130.2
+
+- **Career fixes: obsolete.** EveJS removed the career system (`services/career/careerAbyssalSources.js`, `careerStandingSources.js`, `services/inventory/careerCombatOutcomes.js`). With `careerAbyssalRead`, `careerCombatItemsRead` or `careerStandingCorpMemo` on, the first `gameStore`/`sqliteStore`/`itemStore`/`corporationState` load sees the missing file and logs one line `WARN <flag> disabled: obsolete (EveJS removed <file>)`; nothing is wrapped and the probe shows no DRIFT.
+- **Scheduler command start deadline.** The scheduler client default `requestTimeoutMs` is 80000 (two 40 s phases) and a command must start within 40000 ms. The mod raises both to `schedulerRequestTimeoutMs` (120000) through the `createDurableScheduler` options, so a command that waits 40-120 s in the worker queue during the startup stall still runs.
+- No behaviour change: `incursionLifecycleStore.mutate` no longer flushes synchronously (the tale memo stays obsolete).
 
 ## Probe
 

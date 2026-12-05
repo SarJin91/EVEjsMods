@@ -4,7 +4,6 @@ const { slotPoint } = require("./formation");
 
 const FALLBACK_REASONS = Object.freeze(["RETURNING", "DUNGEON", "TOO_FAR", "SCRAMBLED", "NO_PLAN", "ALIGN_STOPPED",
   "START_TIMEOUT", "REFUSED"]);
-const BUSY_CODES = Object.freeze(["TASK", "DRONES", "EWAR", "PROP"]);
 const REFUSED_CODES = Object.freeze(["WARP_DISTANCE_TOO_CLOSE", "WARP_DISRUPTED_BY_BUBBLE", "SHIP_NOT_FOUND"]);
 const OTHER_CODE = "OTHER";
 
@@ -12,7 +11,6 @@ const WARP_COUNTER_NAMES = Object.freeze([
   "wingWarp.align", "wingWarp.release", "wingWarp.catchUp", "wingWarp.landed", "wingWarp.cancel",
   "wingWarp.expired", "wingWarp.wait", "wingWarp.budgetDeferred",
   ...FALLBACK_REASONS.map((reason) => `wingWarp.fallback.${reason}`),
-  ...BUSY_CODES.map((code) => `wingWarp.fallback.BUSY.${code}`),
   ...[...REFUSED_CODES, OTHER_CODE].map((code) => `wingWarp.refused.${code}`),
 ]);
 
@@ -53,7 +51,6 @@ function joinRefusal(state, obs, cfg) {
   if (obs.recordState === "RETURNING") return "RETURNING";
   if (host.dungeon === true) return "DUNGEON";
   if (!state && !(Number(obs.distanceM) <= cfg.wingWarpJoinRangeMeters)) return "TOO_FAR";
-  if (typeof obs.blocker === "string" && obs.blocker !== "") return `BUSY.${obs.blocker}`;
   return null;
 }
 
@@ -106,5 +103,4 @@ function decide(stateIn, obs, cfg) {
     catchUpSent: false, hostActivatedAtMs: Number.isFinite(host.activatedAtMs) ? host.activatedAtMs : null } };
 }
 
-module.exports = { WARP_COUNTER_NAMES, FALLBACK_REASONS, REFUSED_CODES, BUSY_CODES, landingSlots, refusedCode,
-  decide };
+module.exports = { WARP_COUNTER_NAMES, FALLBACK_REASONS, REFUSED_CODES, landingSlots, refusedCode, decide };

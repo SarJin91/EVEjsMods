@@ -4,6 +4,7 @@ const S = require("./schema");
 const { tierOf, tierTtlOf } = require("../../strategy/data/tradeTiers");
 const { MINERALS } = require("../data/mineralYield");
 const { UNKNOWN } = require("../../names/fallback");
+const { publicContractFeeIsk, CONTRACT_TYPE_ITEM_EXCHANGE } = require("../../util/contractBrokerFee");
 
 function closeWanted(offer, station, now, mode) {
   if (mode === "cleanup") return "DISABLED";
@@ -114,6 +115,9 @@ function buildIssuePayload(offer, station, issuer, cfg, factionName) {
     if (Number.isSafeInteger(cfg.privateBrokerFeeIsk) && cfg.privateBrokerFeeIsk > 0) {
       payload.brokerFeeIsk = cfg.privateBrokerFeeIsk;
     }
+  } else if (cfg.publicBrokerFee === true) {
+    payload.brokerFeeIsk = publicContractFeeIsk({ contractType: CONTRACT_TYPE_ITEM_EXCHANGE, price: 0,
+      reward: offer.iskTotal, minutesExpire });
   }
   if (isCharacter) {
     payload.issuerKind = S.ISSUER_KIND_CHARACTER;
@@ -220,6 +224,10 @@ function buildSellIssuePayload(offer, station, issuer, cfg, factionName, typeNam
     title,
     description,
   };
+  if (cfg.publicBrokerFee === true) {
+    payload.brokerFeeIsk = publicContractFeeIsk({ contractType: CONTRACT_TYPE_ITEM_EXCHANGE, price: offer.iskTotal,
+      reward: 0, minutesExpire });
+  }
   if (isCharacter) {
     payload.issuerKind = S.ISSUER_KIND_CHARACTER;
     payload.ownerId = iss.ownerId;
@@ -259,10 +267,13 @@ function planReturnOwnFirst(quantity, stacks, ownItemIds) {
   return { stacks: [...first.stacks, ...rest.stacks], planned: first.planned + rest.planned };
 }
 
-function fundIskOf(payload) {
-  const fee = payload && Number.isSafeInteger(payload.brokerFeeIsk) && payload.brokerFeeIsk > 0 ? payload.brokerFeeIsk : 0;
-  return payload.rewardIsk + fee;
+function brokerFeeOf(payload) {
+  return payload && Number.isSafeInteger(payload.brokerFeeIsk) && payload.brokerFeeIsk > 0 ? payload.brokerFeeIsk : 0;
 }
 
-module.exports = { closeWanted, issueGate, buildIssuePayload, fundIskOf, abortAllowed, planIntake, contractTtlOf, issuerOf, issuerOfPayload, stationGate, npcIssuerGate, pickIssuer,
+function fundIskOf(payload) {
+  return payload.rewardIsk + brokerFeeOf(payload);
+}
+
+module.exports = { closeWanted, issueGate, buildIssuePayload, brokerFeeOf, fundIskOf, abortAllowed, planIntake, contractTtlOf, issuerOf, issuerOfPayload, stationGate, npcIssuerGate, pickIssuer,
   buildSellIssuePayload, sellGrantGate, planReturn, planReturnOwnFirst, sellLabelOf };

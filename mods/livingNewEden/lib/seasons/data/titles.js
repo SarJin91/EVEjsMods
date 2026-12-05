@@ -1,15 +1,15 @@
 "use strict";
 
-const TITLES = Object.freeze({
-  CHAMPION: Object.freeze({ en: "Season {n} Champion", pl: "Mistrz sezonu {n}" }),
-  HERO: Object.freeze({ en: "Season {n} Hero", pl: "Bohater sezonu {n}" }),
-  VETERAN: Object.freeze({ en: "Season {n} Veteran", pl: "Weteran sezonu {n}" }),
-  PARTICIPANT: Object.freeze({ en: "Season {n} Participant", pl: "Uczestnik sezonu {n}" }),
-});
+const { langMap, templateIn } = require("../../i18n/content");
+const { LANGUAGES } = require("../../i18n.js");
+
+const TIERS = Object.freeze(["CHAMPION", "HERO", "VETERAN", "PARTICIPANT"]);
+
+const TITLES = Object.freeze(Object.fromEntries(TIERS.map((tier) => [tier, langMap(`season.title.${tier}`)])));
 
 function titleOf(tier, seasonNo, language) {
-  const t = Object.prototype.hasOwnProperty.call(TITLES, tier) ? TITLES[tier] : null;
-  const text = t ? t[language === "pl" ? "pl" : "en"] : null;
+  if (!Object.prototype.hasOwnProperty.call(TITLES, tier)) return null;
+  const text = templateIn(LANGUAGES.includes(language) ? language : "en", `season.title.${tier}`);
   return text ? text.replace("{n}", String(seasonNo)) : null;
 }
 

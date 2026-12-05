@@ -3,15 +3,16 @@
 const { performance } = require("node:perf_hooks");
 const { fingerprint } = require("../util/fingerprint");
 const { createStoreRepository } = require("./identityRepository");
-const { IDENTITY_STATES, OWNER_KINDS, OWNER_PREFIXES, identityKeyForOwnerCorporation,
-  identityKeyForOwnerCharacter, atOfClock, parseIdentityKey } = require("./schema");
-const { planIdentities, buildOwnerPlan } = require("./identityPlan");
-const { runSagaForFaction, runSagaForOwner, adoptExisting, repairExisting } = require("./identitySaga");
+const { IDENTITY_KINDS, IDENTITY_STATES, OWNER_KINDS, OWNER_PREFIXES, identityKeyForOwnerCorporation,
+  identityKeyForOwnerCharacter, identityKeyForOwnerAlliance, atOfClock, parseIdentityKey } = require("./schema");
+const { planIdentities, buildOwnerPlan, buildOwnerAlliancePlan } = require("./identityPlan");
+const { runSagaForFaction, runSagaForOwner, runOwnerAlliance, adoptExisting, repairExisting } = require("./identitySaga");
 const { createRenamePass, RENAME_STATE } = require("./rename");
 const { createVirtualIdentitiesAdapter } = require("../adapter/virtualIdentities");
 const { buildPilotCandidates, buildCivilianCandidates } = require("./pilotCandidates");
 const { buildImportRows } = require("./ownerIndex");
 const strategyData = require("../strategy/data/virtualCorps");
+const { isAllianceSlot } = require("../util/allianceSlots");
 
 let repo = null;
 let readyResolve = null;
@@ -22,6 +23,8 @@ let readyPromise = null;
 
 let corpMap = null;
 let nameMap = null;
+let ownedAllianceIds = null;
+let slotBindings = null;
 let mapVersion = 0;
 let factionMap = null;
 let linkedRows = null;
@@ -100,6 +103,15 @@ function rebuildMaps() {
   for (const row of refusedRes.rows) {
     if (row.owner_kind === "faction") factionEntry(row.owner_id).refused = true;
   }
+  const newOwnedAllianceIds = new Set();
+  for (const rows of [allRows, refusedRes.rows]) {
+    for (const row of rows) {
+      const id = Number(row.evejs_id);
+      if (row.owner_kind === OWNER_KINDS.POPULATION && row.kind === "alliance" && Number.isSafeInteger(id) && id > 0) {
+        newOwnedAllianceIds.add(id);
+      }
+    }
+  }
   const newOwnerMap = new Map();
   const byKind = emptyOwnerCounts();
   let ownerCharTotal = 0;
@@ -151,6 +163,7 @@ function rebuildMaps() {
   }
   corpMap = newCorpMap;
   nameMap = newNameMap;
+  ownedAllianceIds = newOwnedAllianceIds;
   factionMap = newFactionMap;
   linkedRows = allRows;
   issuerMap = buildIssuerMap(allRows);
@@ -219,6 +232,8 @@ function startVirtualCorps(ctx) {
     store = persistenceStore;
     repo = createStoreRepository(persistenceStore, { telemetry, logger });
     telemetryRef = telemetry || null;
+    slotBindings = strategy && strategy.allianceSlots && typeof strategy.allianceSlots.bindingOf === "function"
+      ? strategy.allianceSlots : null;
 
     const vc = config.virtualCorps || {};
     const corpsPerFaction = vc.corpsPerFaction || 2;
@@ -422,6 +437,10 @@ function startVirtualCorps(ctx) {
       getMapVersion,
       ensureOwnerIdentity,
       getOwnerIdentity,
+      ensureOwnerAlliance,
+      getOwnerAlliance,
+      corporationAllianceOf,
+      setCorporationAllianceOf,
       countOwnerCharacters,
       listImportRows,
       getStatus,
@@ -453,6 +472,8 @@ function stopVirtualCorps(ctx) {
   civilianPrint = null;
   ownerCharacterCounts = null;
   telemetryRef = null;
+  slotBindings = null;
+  ownedAllianceIds = null;
   freeSagaOptions = null;
   mapVersion = 0;
   generation += 1;
@@ -521,6 +542,8 @@ function ensureOwnerIdentity(spec) {
     }
     const adoption = s.ceoCharacterId === undefined ? null : adoptCeo(s, planned.entries);
     if (adoption && !adoption.ok) return adoption;
+    const members = s.memberCharacterIds === undefined ? null : adoptMembers(s, planned.entries);
+    if (members && !members.ok) return members;
     for (const entry of planned.entries) {
       const seen = repo.getByKey(entry.key);
       if (seen.ok) continue;
@@ -533,6 +556,12 @@ function ensureOwnerIdentity(spec) {
     const queueKey = `${s.ownerKind}:${s.ownerId}`;
     const adopted = adoption ? { ceoAdopted: adoption.adopted, ...(adoption.duplicate ? { ceoAdoptDuplicate: true }
       : {}) } : {};
+    if (members) {
+      adopted.membersAdopted = members.adopted;
+      adopted.membersAdoptedIds = members.adoptedIds;
+    }
+    const missing = (adoption && adoption.missing ? [s.ceoCharacterId] : []).concat(members ? members.missingIds : []);
+    if (missing.length > 0) adopted.missingCharacterIds = missing;
     if (ownerQueued.has(queueKey)) return { ok: true, queued: false, ...adopted };
     const corp = s.corporation;
     const ownerData = Object.freeze({ name: corp.name,
@@ -610,18 +639,64 @@ function adoptCeo(s, entries) {
   if (!peek || peek.ok !== true) {
     return { ok: false, reason: "CEO_PEEK_FAILED", detail: String((peek && peek.reason) || "PEEK_UNAVAILABLE") };
   }
-  if (!peek.record) return { ok: true, adopted: false };
+  if (!peek.record) return { ok: true, adopted: false, missing: true };
   const r = repo.adoptCharacter({ entry: head, characterId: s.ceoCharacterId, at: atOfClock(sagaContext.clock) });
   if (!r || r.ok !== true) return { ok: false, reason: (r && r.reason) || "ADOPT_FAILED" };
   return { ok: true, adopted: r.adopted === true, duplicate: r.duplicate === true };
+}
+
+function adoptMembers(s, entries) {
+  const ids = s.memberCharacterIds;
+  const isId = (v) => Number.isSafeInteger(v) && v > 0;
+  if (!Array.isArray(ids) || ids.length > s.members - 1 || !ids.every(isId) || new Set(ids).size !== ids.length
+    || ids.includes(s.ceoCharacterId)) {
+    return { ok: false, reason: "INVALID_SPEC", detail: "memberCharacterIds" };
+  }
+  const prefix = OWNER_PREFIXES[s.ownerKind];
+  const todo = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    const key = identityKeyForOwnerCharacter(prefix, s.ownerId, 0, i + 1);
+    const entry = entries.find((e) => e.key === key);
+    if (!entry) return { ok: false, reason: "INVALID_SPEC", detail: "memberCharacterIds" };
+    const seen = repo.getByKey(key);
+    if (seen.ok) continue;
+    if (seen.reason !== "NOT_FOUND") return { ok: false, reason: seen.reason };
+    todo.push({ entry, characterId: ids[i] });
+  }
+  const adapter = sagaContext.adapter;
+  const live = [];
+  const missingIds = [];
+  for (const t of todo) {
+    let peek = null;
+    try {
+      peek = adapter && typeof adapter.peekCharacterRecord === "function"
+        ? adapter.peekCharacterRecord(t.characterId) : null;
+    } catch (err) {
+      return { ok: false, reason: "CEO_PEEK_FAILED", detail: String((err && err.message) || err).slice(0, 120) };
+    }
+    if (!peek || peek.ok !== true) {
+      return { ok: false, reason: "CEO_PEEK_FAILED", detail: String((peek && peek.reason) || "PEEK_UNAVAILABLE") };
+    }
+    if (peek.record) live.push(t);
+    else missingIds.push(t.characterId);
+  }
+  const adopted = [];
+  for (const t of live) {
+    const r = repo.adoptCharacter({ entry: t.entry, characterId: t.characterId, at: atOfClock(sagaContext.clock) });
+    if (!r || r.ok !== true) return { ok: false, reason: (r && r.reason) || "ADOPT_FAILED" };
+    if (r.adopted === true && r.duplicate !== true) adopted.push(t.characterId);
+  }
+  return { ok: true, adopted: adopted.length, adoptedIds: adopted, missingIds };
 }
 
 function getOwnerIdentity(ownerKind, ownerId) {
   if (!enabled) return { ok: false, reason: "DISABLED" };
   if (!repo) return { ok: false, reason: "NOT_STARTED" };
   if (ownerKind === OWNER_KINDS.FACTION || !OWNER_PREFIXES[ownerKind]) return { ok: false, reason: "INVALID_OWNER" };
-  const e = ownerMap ? ownerMap.get(`${ownerKind}:${ownerId}`) : null;
-  if (!e) return { ok: true, state: "PENDING" };
+  const key = `${ownerKind}:${ownerId}`;
+  const pending = ownerQueued.has(key) ? { ok: true, state: "PENDING", queued: true } : { ok: true, state: "PENDING" };
+  const e = ownerMap ? ownerMap.get(key) : null;
+  if (!e) return pending;
   if (e.corp && e.ceo) {
     const sorted = e.members.slice().sort((a, b) => (a.identity_key < b.identity_key ? -1 : 1));
     const characterIds = sorted.map((r) => r.evejs_id);
@@ -635,7 +710,149 @@ function getOwnerIdentity(ownerKind, ownerId) {
       refusedMemberCount: e.refusedMembers };
   }
   if (e.refused) return { ok: true, state: "REFUSED", reason: String(e.reason || "REFUSED") };
-  return { ok: true, state: "PENDING" };
+  return pending;
+}
+
+function ensureOwnerAlliance(spec) {
+  try {
+    if (!enabled) return { ok: false, reason: "DISABLED" };
+    if (!repo || !sagaContext) return { ok: false, reason: "NOT_STARTED" };
+    const planned = buildOwnerAlliancePlan(spec);
+    if (!planned.ok) return planned;
+    const entry = planned.entry;
+    const seen = repo.getByKey(entry.key);
+    if (seen.ok) {
+      const state = seen.row.state;
+      if (state === IDENTITY_STATES.LINKED || state === IDENTITY_STATES.REFUSED
+        || state === IDENTITY_STATES.RELEASED) return { ok: true, queued: false };
+    } else if (seen.reason !== "NOT_FOUND") {
+      return { ok: false, reason: seen.reason };
+    } else {
+      const res = repo.insert({ key: entry.key, foundingOp: entry.foundingOp, kind: entry.kind,
+        ownerKind: entry.ownerKind, ownerId: entry.ownerId, name: entry.name, ticker: entry.ticker,
+        state: entry.state, at: atOfClock(sagaContext.clock) });
+      if (!res.ok && res.reason !== "DUPLICATE_KEY") return { ok: false, reason: res.reason };
+    }
+    const queueKey = `${spec.ownerKind}:${spec.ownerId}`;
+    if (ownerQueued.has(queueKey)) return { ok: true, queued: false };
+    const a = spec.alliance;
+    const sagaSpec = Object.freeze({ name: entry.name, ticker: entry.ticker,
+      description: typeof a.description === "string" && a.description !== "" ? a.description : entry.name,
+      executorCorporationId: spec.executorCorporationId, executorCeoId: spec.executorCeoId });
+    const gen = generation;
+    const ctx = sagaContext;
+    ownerQueued.add(queueKey);
+    ownerChain = ownerChain.then(() => whenReady()).then(async () => {
+      if (gen !== generation) return;
+      try {
+        await runOwnerAlliance(ctx, entry.key, sagaSpec);
+      } finally {
+        if (gen === generation) {
+          ownerQueued.delete(queueKey);
+          rebuildMaps();
+        }
+      }
+    }).catch((err) => {
+      try {
+        if (ctx && ctx.logger && typeof ctx.logger.log === "function") {
+          ctx.logger.log(`virtualCorps: owner alliance saga ${queueKey} failed - ${(err && err.message) || err}`);
+        }
+      } catch (_err) {
+      }
+    });
+    return { ok: true, queued: true };
+  } catch (err) {
+    return { ok: false, reason: `ENSURE_FAILED: ${String((err && err.message) || err).slice(0, 120)}` };
+  }
+}
+
+function getOwnerAlliance(ownerKind, ownerId) {
+  if (!enabled) return { ok: false, reason: "DISABLED" };
+  if (!repo) return { ok: false, reason: "NOT_STARTED" };
+  if (ownerKind !== OWNER_KINDS.POPULATION) return { ok: false, reason: "INVALID_OWNER" };
+  const pending = ownerQueued.has(`${ownerKind}:${ownerId}`) ? { ok: true, state: "PENDING", queued: true }
+    : { ok: true, state: "PENDING" };
+  const got = repo.getByKey(identityKeyForOwnerAlliance(OWNER_PREFIXES[ownerKind], ownerId));
+  if (!got.ok) return got.reason === "NOT_FOUND" ? pending : { ok: false, reason: got.reason };
+  const row = got.row;
+  const allianceId = Number(row.evejs_id) || 0;
+  if (row.state === IDENTITY_STATES.LINKED && allianceId > 0) {
+    const adapter = allianceSeam("checkAllianceIsNpc");
+    let peek = null;
+    try {
+      peek = adapter !== null ? adapter.checkAllianceIsNpc(allianceId) : null;
+    } catch (_err) {
+      peek = null;
+    }
+    const executor = peek && peek.ok === true && Number.isSafeInteger(peek.executorCorporationId)
+      && peek.executorCorporationId > 0 ? { executorCorporationId: peek.executorCorporationId } : {};
+    const gone = peek && peek.ok !== true && peek.reason === "ALLIANCE_NOT_FOUND" ? { gone: true } : {};
+    return { ok: true, state: "LINKED", allianceId, name: row.name, ticker: row.ticker, ...executor, ...gone };
+  }
+  if (row.state === IDENTITY_STATES.REFUSED || row.state === IDENTITY_STATES.RELEASED) {
+    const found = allianceId > 0 ? allianceId : vendorAllianceByFoundingOp(row);
+    return { ok: true, state: "REFUSED", reason: String(row.reason || "REFUSED"),
+      ...(found > 0 ? { allianceId: found } : {}) };
+  }
+  if (allianceId > 0) return { ...pending, allianceId };
+  if (pending.queued === true) return pending;
+  const found = vendorAllianceByFoundingOp(row);
+  return found > 0 ? { ...pending, allianceId: found } : pending;
+}
+
+function vendorAllianceByFoundingOp(row) {
+  const adapter = allianceSeam("virtualIdentityExists");
+  if (adapter === null || typeof row.founding_op !== "string" || row.founding_op === "") return 0;
+  try {
+    const r = adapter.virtualIdentityExists(IDENTITY_KINDS.ALLIANCE, 0, row.founding_op);
+    const id = r && r.ok === true && r.found === true ? Number(r.allianceId) : 0;
+    return Number.isSafeInteger(id) && id > 0 ? id : 0;
+  } catch (_err) {
+    return 0;
+  }
+}
+
+function allianceSeam(name) {
+  const adapter = sagaContext && sagaContext.adapter;
+  return adapter && typeof adapter[name] === "function" ? adapter : null;
+}
+
+function corporationAllianceOf(corporationId) {
+  try {
+    if (!enabled) return { ok: false, reason: "DISABLED" };
+    if (!repo || !sagaContext) return { ok: false, reason: "NOT_STARTED" };
+    if (!Number.isSafeInteger(corporationId) || corporationId <= 0) return { ok: false, reason: "INVALID_SPEC" };
+    const adapter = allianceSeam("checkCorporationAlliance");
+    if (adapter === null) return { ok: false, reason: "ADAPTER_UNAVAILABLE" };
+    const peek = adapter.checkCorporationAlliance(corporationId);
+    if (!peek || peek.ok !== true) return { ok: false, reason: String((peek && peek.reason) || "PEEK_FAILED") };
+    const allianceId = Number(peek.allianceId) || 0;
+    return { ok: true, allianceId: allianceId > 0 ? allianceId : 0 };
+  } catch (err) {
+    return { ok: false, reason: `PEEK_FAILED: ${String((err && err.message) || err).slice(0, 120)}` };
+  }
+}
+
+function setCorporationAllianceOf(corporationId, allianceId, onlyFrom) {
+  try {
+    const next = allianceId === null || allianceId === 0 ? 0 : allianceId;
+    if (next !== 0 && (!Number.isSafeInteger(next) || next <= 0)) return { ok: false, reason: "INVALID_SPEC" };
+    const current = corporationAllianceOf(corporationId);
+    if (!current.ok) return current;
+    if (current.allianceId === next) return { ok: true, changed: false, allianceId: next };
+    if (next === 0 && Number.isSafeInteger(onlyFrom) && onlyFrom > 0 && current.allianceId !== onlyFrom) {
+      return { ok: true, changed: false, allianceId: current.allianceId };
+    }
+    const adapter = allianceSeam(next === 0 ? "leaveAlliance" : "joinAlliance");
+    if (adapter === null) return { ok: false, reason: "ADAPTER_UNAVAILABLE" };
+    const r = next === 0 ? adapter.leaveAlliance(corporationId) : adapter.joinAlliance(corporationId, next);
+    if (!r || r.ok !== true) {
+      return { ok: false, reason: String((r && r.reason) || (next === 0 ? "LEAVE_FAILED" : "JOIN_FAILED")) };
+    }
+    return { ok: true, changed: true, allianceId: next };
+  } catch (err) {
+    return { ok: false, reason: `ALLIANCE_SET_FAILED: ${String((err && err.message) || err).slice(0, 120)}` };
+  }
 }
 
 function stubFacade(reason, methodReason, detail, ready) {
@@ -655,6 +872,10 @@ function stubFacade(reason, methodReason, detail, ready) {
     getMapVersion: () => 0,
     ensureOwnerIdentity: () => ({ ok: false, reason: methodReason }),
     getOwnerIdentity: () => ({ ok: false, reason: methodReason }),
+    ensureOwnerAlliance: () => ({ ok: false, reason: methodReason }),
+    getOwnerAlliance: () => ({ ok: false, reason: methodReason }),
+    corporationAllianceOf: () => ({ ok: false, reason: methodReason }),
+    setCorporationAllianceOf: () => ({ ok: false, reason: methodReason }),
     countOwnerCharacters: () => ({ ok: false, reason: methodReason }),
     listImportRows: () => ({ ok: false, reason: methodReason }),
     getStatus: () => ({ rename: { state: RENAME_STATE.IDLE, enabled: false }, ownerIndexBuilds: 0 }),
@@ -712,6 +933,8 @@ function createSagaAdapter(adapter) {
     virtualIdentityEnsureMemberStates: (entries) => (typeof adapter.virtualIdentityEnsureMemberStates === "function"
       ? adapter.virtualIdentityEnsureMemberStates(entries) : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
     joinAlliance: (corporationId, allianceId) => adapter.joinAlliance(corporationId, allianceId),
+    leaveAlliance: (corporationId) => (typeof adapter.leaveAlliance === "function"
+      ? adapter.leaveAlliance(corporationId) : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
     virtualIdentityExists: (kind, evejsId, foundingOp) => adapter.virtualIdentityExists(kind, evejsId, foundingOp),
     scanVirtualCharacters: () => adapter.scanVirtualCharacters(),
     virtualIdentityFlush: (tables) => adapter.virtualIdentityFlush(tables),
@@ -735,6 +958,20 @@ function whenReady() {
 
 function getFactionIdentity(factionId) {
   if (!repo) return { ok: false, reason: "NOT_STARTED" };
+
+  if (isAllianceSlot(factionId)) {
+    let binding = null;
+    try {
+      binding = slotBindings ? slotBindings.bindingOf(factionId) : null;
+    } catch (_err) {
+      binding = null;
+    }
+    if (binding && binding.corporationId > 0 && binding.evejsAllianceId > 0) {
+      return { ok: true, allianceId: binding.evejsAllianceId, corporationIds: [binding.corporationId],
+        characterIds: [] };
+    }
+    return { ok: true, allianceId: 0, corporationIds: [], characterIds: [] };
+  }
 
   const entry = factionMap ? factionMap.get(factionId) : null;
   if (!entry) return { ok: true, allianceId: 0, corporationIds: [], characterIds: [] };
@@ -810,7 +1047,7 @@ function nameOf(corporationOrAllianceId) {
 
 function isVirtualAlliance(allianceId) {
   if (!allianceId) return false;
-  return nameMap?.has(allianceId) === true;
+  return nameMap?.has(allianceId) === true || ownedAllianceIds?.has(allianceId) === true;
 }
 
 function isVirtualCorporation(corporationId) {
@@ -855,6 +1092,10 @@ module.exports = {
   getMapVersion,
   ensureOwnerIdentity,
   getOwnerIdentity,
+  ensureOwnerAlliance,
+  getOwnerAlliance,
+  corporationAllianceOf,
+  setCorporationAllianceOf,
   countOwnerCharacters,
   listImportRows,
   getStatus,

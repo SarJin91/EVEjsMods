@@ -53,7 +53,7 @@ module.exports = ({ test }) => {
     assert.ok(replay >= 0 && replay < body.indexOf("cloneValue(prepared.record)"), "replay before the new record");
     assert.ok(!body.includes("careerProgress"), "no career projection on the idempotent path");
     assert.match(src.slice(src.search(/^module\.exports = \{/m)), /^ {2}createKillmailRecordIdempotent,$/m);
-    assert.ok(src.slice(end).startsWith("\nfunction settleFactionWarfareAchievement(record, options) {\n"
+    assert.ok(src.slice(end).startsWith("\nfunction settleFactionWarfareAchievement(record) {\n"
       + "  if (!record.achievementFwWinnerCharacterID) return;"), "FW achievement no-op without the field");
     const dbs = readSource("services/dynamic/dynamicBountyRuntime.js");
     const q = dbs.slice(dbs.indexOf("\nfunction qualifyingLoss("), dbs.indexOf("\nfunction stampLossRecord("));

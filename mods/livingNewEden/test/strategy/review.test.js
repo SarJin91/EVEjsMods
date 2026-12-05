@@ -106,6 +106,7 @@ async function bootAll(opened, shared, env, extra = {}) {
       getLogistics: extra.logistics ? () => holder.logistics : undefined,
       getTrade: extra.getTrade || (extra.trade ? () => holder.trade : undefined), getSiege: extra.getSiege, getHunt: extra.getHunt,
       getBlockade: extra.getBlockade,
+      getCivilStructures: extra.getCivilStructures,
       getPlayerSovSiege: extra.getPlayerSovSiege,
       getTransit: extra.getTransit,
       beachheadsOf: extra.beachheadsOf,

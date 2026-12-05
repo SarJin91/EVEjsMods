@@ -85,7 +85,34 @@ function itemNameOf(variant) {
 const GENERIC_PRECHECK_TEXT = "This drill cannot be launched right now: the server cannot check the planet's resources. " +
   "The drill stays in your cargo hold.";
 
-function refusalMessage({ variant, planetName, reason }) {
+function localListText(names, lang) {
+  if (lang === "en" || names.length <= 1) return listText(names);
+  try {
+    return new Intl.ListFormat(String(lang).replace(/_/g, "-"), { type: "conjunction" }).format(names);
+  } catch (_error) {
+    return names.join(", ");
+  }
+}
+
+function catalogRefusalMessage({ variant, planetName, reason, lang, i18n }) {
+  if (!variant) return i18n.t(lang, "notify.drill.generic");
+  const params = { item: itemNameOf(variant), planet: planetName, p0: variant.p0Name };
+  if (reason === "P0_TOO_POOR") return i18n.t(lang, "notify.drill.p0TooPoor", params);
+  if (reason === "P0_NOT_ON_PLANET") {
+    return i18n.t(lang, "notify.drill.p0NotOnPlanet",
+      { ...params, classes: localListText(classesWithP0(variant.p0TypeID), lang) });
+  }
+  return i18n.t(lang, "notify.drill.precheckUnavailable", params);
+}
+
+function refusalMessage({ variant, planetName, reason, lang = "en", i18n = null }) {
+  if (i18n && typeof i18n.t === "function") {
+    try {
+      return catalogRefusalMessage({ variant, planetName, reason, lang, i18n });
+    } catch (_error) {
+      return refusalMessage({ variant, planetName, reason });
+    }
+  }
   if (!variant) return GENERIC_PRECHECK_TEXT;
   const item = itemNameOf(variant);
   if (reason === "P0_TOO_POOR") {
@@ -109,6 +136,7 @@ module.exports = {
   isLaunchType,
   itemNameOf,
   listText,
+  localListText,
   refusalMessage,
   variantOf,
 };

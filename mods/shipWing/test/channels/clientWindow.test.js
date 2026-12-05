@@ -11,6 +11,7 @@ const { formatTelemetry } = require("../../lib/core/telemetry");
 const { createWingService, hpPermille } = require("../../lib/core/wingService");
 const { createWingStore } = require("../../lib/store/wingStore");
 const { resolveConfig } = require("../../config");
+const { createLiveSettings } = require("../../lib/core/liveSettings");
 const { createChatChannel, WINDOW_TEXT } = require("../../lib/channels/chat");
 
 const CHAR = 90000001;
@@ -590,6 +591,31 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual([snap.ui.hpWarnPct, snap.ui.hpCriticalPct], [85, 25]);
     const old = toSnapshot({ ships: [] }, ALL_VERBS, { pollMs: 5000 });
     assert.deepStrictEqual([old.ui.hpWarnPct, old.ui.hpCriticalPct], [0, 0]);
+  });
+
+  test("CW-CP1 clientWindowCargoPollMs: 0 by default and no cargoPollMs key in ui (same keys as before), "
+    + "10000 -> ui.cargoPollMs 10000, 500 raised to 1000 with a warning; live settings take 0 or >= 1000 "
+    + "for both poll keys", () => {
+    const before = ["pollMs", "hpRefreshMs", "rowReasonMs", "autoOpen", "maxShips", "hpWarnPct", "hpCriticalPct",
+      "buttonColors", "activeChars"];
+    const def = config();
+    assert.strictEqual(def.clientWindowCargoPollMs, 0);
+    assert.deepStrictEqual(Object.keys(toSnapshot({ ships: [] }, ALL_VERBS, uiOf(def)).ui), before);
+    assert.strictEqual("cargoPollMs" in uiOf(def), false);
+    const on = toSnapshot({ ships: [] }, ALL_VERBS, uiOf(config({ clientWindowCargoPollMs: 10000 })));
+    assert.deepStrictEqual([Object.keys(on.ui), on.ui.cargoPollMs], [[...before, "cargoPollMs"], 10000]);
+    const low = resolveConfig({ modDir: MOD_DIR, env: { EVEJS_SHIPWING_CLIENT_WINDOW_CARGO_POLL_MS: "500" } });
+    assert.strictEqual(low.config.clientWindowCargoPollMs, 1000);
+    assert.ok(low.warnings.includes("clientWindowCargoPollMs raised to 1000"), low.warnings.join("\n"));
+    const live = createLiveSettings(def);
+    assert.deepStrictEqual(live.apply({ clientWindowCargoPollMs: 500 }),
+      { ok: false, reason: "BAD_VALUE", key: "clientWindowCargoPollMs" });
+    assert.deepStrictEqual(live.apply({ clientWindowPollMs: 999 }),
+      { ok: false, reason: "BAD_VALUE", key: "clientWindowPollMs" });
+    assert.deepStrictEqual(live.apply({ clientWindowCargoPollMs: 0 }), { ok: true, applied: ["clientWindowCargoPollMs"] });
+    assert.deepStrictEqual(live.apply({ clientWindowCargoPollMs: 10000 }),
+      { ok: true, applied: ["clientWindowCargoPollMs"] });
+    assert.strictEqual(uiOf(live.get()).cargoPollMs, 10000);
   });
 
   test("CW20 button colour switch: uiOf({}) on, clientWindowButtonColors false off "

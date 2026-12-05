@@ -43,6 +43,15 @@ const HULL_TYPES = deepFreeze({
   33470: t("EXPLORER", true, "Stratios"),
 });
 
+const ROOKIE_TYPES = deepFreeze({
+  601: t("FRIGATE", false, "Ibis"),
+  588: t("FRIGATE", false, "Reaper"),
+  596: t("FRIGATE", false, "Impairor"),
+  606: t("FRIGATE", false, "Velator"),
+});
+const ROOKIE_BY_FACTION = Object.freeze({ 500001: 601, 500002: 588, 500003: 596, 500004: 606 });
+const DEFAULT_ROOKIE = 601;
+
 const ROUTE_RESTRICTED_CLASSES = Object.freeze(["FREIGHTER"]);
 const RESTRICTED_CODES = Object.freeze(ROUTE_RESTRICTED_CLASSES.map((n) => HULL_CLASS[n]));
 
@@ -77,7 +86,21 @@ function hullClassOf(typeId) {
 }
 
 function isLiveHull(typeId) {
-  return own(HULL_TYPES, typeId) ? HULL_TYPES[typeId].live === true : true;
+  if (own(HULL_TYPES, typeId)) return HULL_TYPES[typeId].live === true;
+  return own(ROOKIE_TYPES, typeId) ? ROOKIE_TYPES[typeId].live === true : true;
+}
+
+function isRookieHull(typeId) {
+  return own(ROOKIE_TYPES, typeId);
+}
+
+function rookieOf(factionId) {
+  return own(ROOKIE_BY_FACTION, factionId) ? ROOKIE_BY_FACTION[factionId] : DEFAULT_ROOKIE;
+}
+
+function ledgerHullOf(typeId) {
+  const cls = own(HULL_TYPES, typeId) ? HULL_TYPES[typeId].cls : own(ROOKIE_TYPES, typeId) ? ROOKIE_TYPES[typeId].cls : 0;
+  return cls >= 1 ? HULL_CLASS_NAMES[cls - 1] : "UNKNOWN";
 }
 
 function isRouteRestricted(typeId) {
@@ -90,4 +113,5 @@ function routeSafePool(pool, band, avoidBands) {
 }
 
 module.exports = { HULL_CLASS_NAMES, HULL_CLASS, HULL_TYPES, POOLS, ROUTE_RESTRICTED_CLASSES, hullPoolOf, hullClassOf,
-  isLiveHull, isRouteRestricted, routeSafePool };
+  isLiveHull, isRouteRestricted, routeSafePool, ROOKIE_TYPES, ROOKIE_BY_FACTION, DEFAULT_ROOKIE, isRookieHull, rookieOf,
+  ledgerHullOf };

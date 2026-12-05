@@ -199,18 +199,24 @@ function buildGankWreckField(params, settings) {
   if (!isPositiveInt(params.factionId)) return invalid("factionId");
   if (!isPositiveInt(params.ttlMs)) return invalid("ttlMs");
   const victim = params.victim;
-  if (!victim || !HULL_GROUPS.includes(victim.hullGroup)) return invalid("victim.hullGroup");
-  if (!isPositiveInt(victim.typeId)) return invalid("victim.typeId");
+  if (victim !== null) {
+    if (!victim || !HULL_GROUPS.includes(victim.hullGroup)) return invalid("victim.hullGroup");
+    if (!isPositiveInt(victim.typeId)) return invalid("victim.typeId");
+  }
   const gankers = params.gankers;
   if (!gankers || !HULL_GROUPS.includes(gankers.hullGroup)) return invalid("gankers.hullGroup");
   if (!isPositiveInt(gankers.typeId)) return invalid("gankers.typeId");
   if (!Number.isSafeInteger(gankers.count) || gankers.count < 0) return invalid("gankers.count");
+  if (victim === null && gankers.count < 1) return invalid("victim");
+  const prefix = params.fieldIdPrefix === undefined ? GANK_FIELD_PREFIX : params.fieldIdPrefix;
+  if (!isText(prefix, MAX_FIELD_ID_LENGTH) || !prefix.startsWith(FIELD_ID_PREFIX)) return invalid("fieldIdPrefix");
   const expiresAt = params.at + params.ttlMs;
   if (!Number.isSafeInteger(expiresAt)) return invalid("expiresAt");
-  const fieldId = `${GANK_FIELD_PREFIX}${params.systemId}:${params.bucket}`;
+  const fieldId = `${prefix}${params.systemId}:${params.bucket}`;
   if (fieldId.length > MAX_FIELD_ID_LENGTH) return invalid("fieldId length");
 
-  const rows = [{ factionId: params.factionId, hullGroup: victim.hullGroup, typeId: victim.typeId, count: 1 }];
+  const rows = victim === null ? []
+    : [{ factionId: params.factionId, hullGroup: victim.hullGroup, typeId: victim.typeId, count: 1 }];
   if (gankers.count > 0) {
     rows.push({ factionId: params.factionId, hullGroup: gankers.hullGroup, typeId: gankers.typeId,
       count: gankers.count });
@@ -230,7 +236,7 @@ function buildGankWreckField(params, settings) {
     environment: GANK_ENVIRONMENT,
     outcome: OUTCOME_GANKED,
     winnerFactionId: null,
-    shipsLost: 1 + gankers.count,
+    shipsLost: (victim === null ? 0 : 1) + gankers.count,
     composition,
     salvageUnits: units(salvageBase, settings.salvageYieldFactor),
     lootUnits: units(lootBase, settings.lootYieldFactor),

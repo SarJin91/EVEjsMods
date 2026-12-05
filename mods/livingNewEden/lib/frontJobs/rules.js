@@ -6,6 +6,7 @@ const { UNKNOWN } = require("../names/fallback");
 const HOUR_MS = 3600000;
 const DAY_MS = 86400000;
 const MICRO = 1000000;
+const MAX_HELP_KEY = 256;
 
 function boardDayOf(nowMs, resetHourUtc) {
   return Math.floor((nowMs - resetHourUtc * HOUR_MS) / DAY_MS);
@@ -102,4 +103,10 @@ function drawUpTo(items, limit, rng) {
   return out;
 }
 
-module.exports = { boardDayOf, boardWindowOf, issuerOf, pickJobs, rewardOf, descriptionOf, drawUpTo, DAY_MS };
+function jobHelpOf(row, now) {
+  return { characterId: row.characterId, ownerId: row.issuerFactionId, kind: "job",
+    key: `job:${row.payoutKey}`.slice(0, MAX_HELP_KEY), systemId: row.systemId, atMs: now };
+}
+
+module.exports = { boardDayOf, boardWindowOf, issuerOf, pickJobs, rewardOf, descriptionOf, drawUpTo, jobHelpOf,
+  DAY_MS };

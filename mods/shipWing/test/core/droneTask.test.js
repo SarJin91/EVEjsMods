@@ -250,6 +250,58 @@ module.exports = ({ test }) => {
     assert.strictEqual(ab.sidecar.stats().counters["drone.abandoned"], 2);
   });
 
+  test("DT-WP1 warp pause with 2 drones out: both recalled into the bay at once (one recall), none left in "
+    + "space, drone.recall.warp 1, no launch while paused", () => {
+    const w = fakeWorld();
+    const a = deploy(w, 501);
+    step(w, a, 1000);
+    const out = [...a.rt.drones.out.keys()];
+    assert.strictEqual(out.length, 2);
+    w.calls.length = 0;
+    assert.strictEqual(w.tasks.pause(501, "WARP", { record: a.rec, scene: w.scene }).paused, true);
+    assert.deepStrictEqual(of(w.calls, "recall"), [["recall", 501, out]]);
+    assert.deepStrictEqual([a.rt.drones.out.size, a.rt.drones.phase], [0, "NONE"]);
+    assert.ok(out.every((id) => !w.scene.entities.has(id)), "no drone left in space");
+    const c = w.sidecar.stats().counters;
+    assert.deepStrictEqual([c["drone.recall.warp"], c["drone.recall.instant"], c["drone.stranded"]], [1, 0, 0]);
+    step(w, a, 2000);
+    assert.deepStrictEqual(of(w.calls, "launch"), [], "paused: no launch");
+  });
+
+  test("DT-WP2 warp pause with the recall refused: the drones left in space are abandoned (out 0, "
+    + "drone.abandoned 2), their journal entries stay for the reclaim, and after the resume no order goes to them", () => {
+    const w = fakeWorld();
+    const kept = new Set();
+    const journal = { add: (e) => kept.add(e.droneId), remove: (id) => ({ removed: kept.delete(id) }),
+      flush: () => ({ ok: true }), list: () => [] };
+    w.sidecar = createDroneSidecar({ access: w.access, scene: w.ts, combat: w.combat, config: w.config, journal,
+      wingTwins: () => [] });
+    w.tasks = createWingTasks({ sidecars: [w.sidecar], config: w.config });
+    const a = deploy(w, 501);
+    step(w, a, 1000);
+    const out = [...a.rt.drones.out.keys()];
+    assert.strictEqual(out.length, 2);
+    w.access.recall = (_scene, ship, list) => {
+      w.calls.push(["recall", ship, list.map((e) => e.itemID)]);
+      return { ok: false, reason: "ERROR" };
+    };
+    w.calls.length = 0;
+    w.tasks.pause(501, "WARP", { record: a.rec, scene: w.scene });
+    const c = w.sidecar.stats().counters;
+    assert.deepStrictEqual([a.rt.drones.out.size, a.rt.drones.phase, c["drone.stranded"], c["drone.abandoned"]],
+      [0, "NONE", 2, 2]);
+    assert.deepStrictEqual([...kept].sort(), [...out].sort(), "journal keeps the stranded drones");
+    w.tasks.resume(a.rec, null, { scene: w.scene });
+    a.rt.task = "ATTACK";
+    a.rt.combat = { targetId: RAT };
+    w.calls.length = 0;
+    w.sim += 10 * DURATION;
+    step(w, a, 2000);
+    const touched = w.calls.filter((call) => (call[0] === "orbit" || call[0] === "fire") && out.includes(call[1]));
+    assert.deepStrictEqual(touched, [], "no order to a drone left on the old grid");
+    assert.ok(out.every((id) => !a.rt.drones.out.has(id)));
+  });
+
   const REPAIR_CONFIG = { droneRepairEnabled: true, logiRepairThresholdPct: 90, logiRetargetMs: 1000 };
   const repairStack = (itemId, quantity) => ({ itemId, typeId: 23707, quantity, bandwidth: 10, kind: "repair",
     family: "remoteArmor" });

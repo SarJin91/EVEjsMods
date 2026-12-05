@@ -21,6 +21,11 @@ index backup and one rollback: one command does it all.
 | `res:/staticdata/blueprints.static` (SQLite) | one `cache` row per blueprint (clone of the 971 row: the pack's activities only, `blueprintTypeID`, `maxProductionLimit`) and one `indexes` row `productTypeID.<product>` |
 | `tq/resfileindex.txt`, `tq/resfileindex_prefetch.txt` | the entries above point at the new files (new hash and size) |
 
+The pack `hangar-fleet-rigs.json` (Ship Maintenance Bay rigs 341650-341661 and
+wing rigs 341662-341669 with their blueprints) goes to the client the same way.
+The bay size of a ship with an SMB rig is computed by the server
+(`mods/smbForEveryShip`, rig mode).
+
 New payloads are new content-addressed files under `ResFiles\`; no existing
 file in `ResFiles\` is changed. Only the two index files are replaced, after a
 backup.
@@ -201,18 +206,24 @@ therefore refuses the applied types; use it on a vanilla client or after
 
 `dogma-overlays.json` (next to this README, **not** in `data/`: the server
 never reads it) changes attributes of existing client records. Today it has
-one overlay, the client half of the "SMB for every ship" option of the
-`soloProgressionBalance` mod:
+one overlay, the client half of the `smbForEveryShip` mod
+(`mods/smbForEveryShip`):
 
 ```json
-{ "schema": 1, "smbForEveryShip": { "enabled": false, "ratioPermille": 750, "excludedGroupIds": [29], "maxCapacityM3": 0 } }
+{ "schema": 1, "smbForEveryShip": { "enabled": false, "volumeRatio": 0.75, "excludedGroupIds": [29], "maxCapacityM3": 0 } }
 ```
+
+`volumeRatio` is the fraction of the hull volume, from 0.001 to 10 with at
+most 3 decimals (the server parameter of the same name). An older file can
+have `ratioPermille` (integer 1..10000, `750` = `0.75`) instead; give exactly
+one of the two fields.
 
 With `"enabled": true`, `plan`/`apply` set on every ship record (category 6
 from the SDE, except the excluded groups) of `typedogma.fsdbinary`:
 attribute 907 `hasShipMaintenanceBay` = 1 and 908
-`shipMaintenanceBayCapacity` = `max(type value, floor(volume x ratioPermille / 1000))`
-(limit `maxCapacityM3` > 0 never cuts the type value) - the same rule as the
+`shipMaintenanceBayCapacity` = `max(type value, floor(volume x volumeRatio))`
+(computed as `floor(volume x ratio in per mille / 1000)`; limit
+`maxCapacityM3` > 0 never cuts the type value) - the same rule as the
 server. Myrmidon: 202 500 m3; Orca: 7 687 500 m3. Ships without a typedogma
 record are skipped (count in `plan.json`, `dogmaOverlays`). The ship list and
 volumes come from the SDE of the client build (`--sde <dir>`, default
@@ -225,7 +236,8 @@ client's own FSD loader).
   with the sha256 of `dogma-overlays.json`, so changing the file (ratio,
   enabled) makes the next `apply` roll back and apply again (see Re-apply).
 - **Same ratio on both sides.** The server ratio is
-  `EVEJS_SOLO_SMB_RATIO_PERMILLE` (root `.env`, default 750). `plan` warns
+  `EVEJS_SMB_VOLUME_RATIO` (root `.env`; when it is not set, the older
+  `EVEJS_SOLO_SMB_RATIO_PERMILLE` / 1000; default 0.75). `plan` warns
   (does not refuse) when the root `.env` has a different value. The window's
   capacity and fill come from the server; a different client ratio only
   changes Show Info and the client's own space check.

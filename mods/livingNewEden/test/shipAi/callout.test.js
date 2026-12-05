@@ -374,7 +374,7 @@ module.exports = ({ test, skip }) => {
     adapter.setServerSrc(SRC);
     const report = adapter.runProbe();
     assert.deepStrictEqual(Object.keys(report.disabledModules), ["shipAiCallout", "corpGrudgeAggro", "shipAiDscan",
-      "sentryDefend"],
+      "sentryDefend", "highsecLife.concord"],
       JSON.stringify(report.disabledModules));
     const sensors = adapter.shipAiSeams().seam.sensors;
     assert.deepStrictEqual(sensors.gridNpcs(JITA, { maxScan: 3 }), { ok: false, reason: "SEAM_UNAVAILABLE" });

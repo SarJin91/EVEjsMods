@@ -58,6 +58,31 @@ try:
         ('info.ShowInfo', 'info', 'ShowInfo'),
         ('contracts.ShowContract', 'contracts', 'ShowContract'),
     )
+    _LNE_T = {
+        'refresh': 'Refresh', 'near': 'Near {place}', 'loading': 'Loading...', 'mine': 'Mine',
+        'jobs': 'Front jobs', 'wars': 'War contracts', 'nearby': 'Nearby', 'front': 'Front', 'news': 'News',
+        'wanted': 'Wanted', 'nearYou': 'Near you', 'mostWanted': 'Most wanted', 'info': 'Info', 'route': 'Route',
+        'accept': 'Accept', 'drop': 'Drop', 'contract': 'Contract', 'none': 'none', 'more': '+{count} more',
+        'unavailable': 'unavailable', 'unreachable': 'server unreachable',
+    }
+
+    def _lne_t(key, **kw):
+        text = _LNE_T.get(key, key)
+        try:
+            return text.format(**kw)
+        except Exception:
+            return text
+
+    def _lne_apply_texts(texts):
+        if not isinstance(texts, dict):
+            return 0
+        applied = 0
+        for key, value in texts.items():
+            name = ('%s' % key)[13:]
+            if ('%s' % key).startswith('client.board.') and name in _LNE_T and value:
+                _LNE_T[name] = value
+                applied += 1
+        return applied
 
     def _lne_item(key, error):
         if error is None:
@@ -372,10 +397,16 @@ try:
                 return
             self.busy = True
             try:
+                if not getattr(self.owner, 'texts_loaded', False):
+                    self.owner.texts_loaded = True
+                    try:
+                        _lne_apply_texts(self.owner.sm.RemoteSvc(SVC).GetTexts())
+                    except Exception as error:
+                        self.owner.report([_lne_item('ui.texts', _lne_error_name(error))])
                 try:
                     data = self.owner.sm.RemoteSvc(SVC).GetBoard()
                 except Exception as error:
-                    self.note = 'server unreachable'
+                    self.note = _lne_t('unreachable')
                     self.owner.report([_lne_item('ui.get', _lne_error_name(error))])
                     data = None
                 if not self.alive(generation):
@@ -505,12 +536,12 @@ try:
             data = data if isinstance(data, dict) else {}
             header = self.place(cont, {'padBottom': _LNE_GAP}, parent=self.body, align=const.TOTOP,
                                 height=_LNE_BUTTON_HEIGHT)
-            refresh = self.place(button, {'padLeft': _LNE_BUTTON_GAP}, parent=header, label='Refresh',
+            refresh = self.place(button, {'padLeft': _LNE_BUTTON_GAP}, parent=header, label=_lne_t('refresh'),
                                  func=self.refresh_handler(), align=const.TORIGHT)
             self.fit(header, [refresh], _LNE_BUTTON_HEIGHT)
             box = self.place(cont, clip, parent=header, align=const.TOALL)
             where = _lne_text(data.get('sysName') or '', 32)
-            title = 'Near %s' % where if where else 'Loading...'
+            title = _lne_t('near', place=where) if where else _lne_t('loading')
             if self.note:
                 title += ' - %s' % self.note
             label(parent=box, text=title, align=const.TOLEFT)
@@ -537,23 +568,23 @@ try:
             refusals = ['%s' % r for r in (data.get('refusals') or ())]
             if 'mine' in data:
                 self.step = 'mine'
-                self.section(holder, 'Mine', data.get('mine'), _lne_int(more.get('mine')),
+                self.section(holder, _lne_t('mine'), data.get('mine'), _lne_int(more.get('mine')),
                              [r for r in refusals if r.startswith('mine:')], False)
             self.step = 'jobs'
-            self.section(holder, 'Front jobs', data.get('jobs'), _lne_int(more.get('jobs')),
+            self.section(holder, _lne_t('jobs'), data.get('jobs'), _lne_int(more.get('jobs')),
                          [r for r in refusals if r.startswith('frontJobs:')], False)
             self.step = 'wars'
-            self.section(holder, 'War contracts', data.get('wars'), _lne_int(more.get('wars')),
+            self.section(holder, _lne_t('wars'), data.get('wars'), _lne_int(more.get('wars')),
                          [r for r in refusals if r.startswith('warContracts:')], True)
             if 'near' in data:
                 self.step = 'near'
-                self.section(holder, 'Nearby', data.get('near'), _lne_int(more.get('near')),
+                self.section(holder, _lne_t('nearby'), data.get('near'), _lne_int(more.get('near')),
                              [r for r in refusals if r.split(':')[0] in _LNE_NEAR_PREFIXES], 'near')
             front = data.get('front') if isinstance(data.get('front'), dict) else {}
             front_refused = [r for r in refusals if r.startswith('front:')]
             if 'front' in data or front_refused:
                 self.step = 'front'
-                self.text_section(holder, 'Front', front.get('lines') or (), front_refused)
+                self.text_section(holder, _lne_t('front'), front.get('lines') or (), front_refused)
             news = data.get('news') if isinstance(data.get('news'), dict) else {}
             news_refused = [r for r in refusals if r.startswith('news:')]
             if 'news' in data or news_refused:
@@ -565,7 +596,7 @@ try:
                     while text:
                         lines.append(text[:_LNE_TEXT_CHARS])
                         text = text[_LNE_TEXT_CHARS:]
-                self.text_section(holder, 'News', lines, news_refused)
+                self.text_section(holder, _lne_t('news'), lines, news_refused)
             wanted = data.get('wanted') if isinstance(data.get('wanted'), dict) else {}
             wanted_refused = [r for r in refusals if r.startswith('wanted:')]
             if 'wanted' in data or wanted_refused:
@@ -575,14 +606,14 @@ try:
                 if total:
                     lines.append('%d wanted across New Eden (%s)' % (total[0], ', '.join(
                         'L%d %d' % (i, n) for i, n in enumerate(total[1:], 1) if n > 0) or 'none'))
-                for name, key in (('Near you', 'n'), ('Most wanted', 't')):
+                for name, key in ((_lne_t('nearYou'), 'n'), (_lne_t('mostWanted'), 't')):
                     rows = [r for r in (wanted.get(key) or ()) if isinstance(r, dict)]
                     if rows:
                         lines.append(name + ':')
                         lines.extend((_lne_wanted(r), _lne_int(r.get('sid')) if r.get('seen') else -1) for r in rows)
                 if _lne_int(wanted.get('m')) > 0:
-                    lines.append('+%d more' % _lne_int(wanted.get('m')))
-                self.text_section(holder, 'Wanted', lines, wanted_refused)
+                    lines.append(_lne_t('more', count=_lne_int(wanted.get('m'))))
+                self.text_section(holder, _lne_t('wanted'), lines, wanted_refused)
 
         def text_section(self, holder, name, lines, refusals):
             const = self.const
@@ -602,10 +633,10 @@ try:
                     gap = {'padLeft': _LNE_BUTTON_GAP}
                     row = cont(parent=holder, align=const.TOTOP, height=_LNE_BUTTON_HEIGHT)
                     if available.get('info.ShowInfo'):
-                        buttons.append(self.place(button, gap, parent=row, label='Info', align=const.TORIGHT,
+                        buttons.append(self.place(button, gap, parent=row, label=_lne_t('info'), align=const.TORIGHT,
                                                   func=self.info_handler(system_id)))
                     if self.ui_flag('travel') and available.get('starmap.SetWaypoint'):
-                        buttons.append(self.place(button, gap, parent=row, label='Route', align=const.TORIGHT,
+                        buttons.append(self.place(button, gap, parent=row, label=_lne_t('route'), align=const.TORIGHT,
                                                   func=self.route_handler(system_id)))
                     self.fit(row, buttons, _LNE_BUTTON_HEIGHT if buttons else _LNE_LINE_HEIGHT)
                     row = self.place(cont, {'clipChildren': True}, parent=row, align=const.TOALL)
@@ -622,14 +653,14 @@ try:
             rows = [row for row in (rows or ()) if isinstance(row, dict)]
             text = '%s (%d)' % (name, len(rows))
             if more > 0:
-                text += ', +%d more' % more
+                text += ', ' + _lne_t('more', count=more)
             if refusals:
-                text += ' - unavailable'
+                text += ' - ' + _lne_t('unavailable')
             line = self.place(cont, {'padTop': _LNE_GAP}, parent=holder, align=const.TOTOP, height=_LNE_LINE_HEIGHT)
             label(parent=line, text=text, align=const.TOLEFT)
             if not rows and not refusals:
                 empty = cont(parent=holder, align=const.TOTOP, height=_LNE_LINE_HEIGHT)
-                self.place(label, {'color': _LNE_DIM_COLOR}, parent=empty, text='none', align=const.TOLEFT)
+                self.place(label, {'color': _LNE_DIM_COLOR}, parent=empty, text=_lne_t('none'), align=const.TOLEFT)
             for row in rows:
                 self.add_row(holder, row, wars)
 
@@ -654,17 +685,17 @@ try:
                 if row.get('level'):
                     title += ' [%s]' % _lne_text(row.get('level'), 10)
             if wars is False and pin in (1, 2) and self.ui_flag('pins'):
-                buttons.append(self.place(button, gap, parent=top, label='Accept' if pin == 1 else 'Drop',
+                buttons.append(self.place(button, gap, parent=top, label=_lne_t('accept' if pin == 1 else 'drop'),
                                           align=const.TORIGHT, func=self.pin_handler(row.get('ref'), pin == 1)))
             if wars is True and _lne_int(row.get('contractId')) > 0 and self.ui_flag('contracts') \
                     and available.get('contracts.ShowContract'):
-                buttons.append(self.place(button, gap, parent=top, label='Contract', align=const.TORIGHT,
+                buttons.append(self.place(button, gap, parent=top, label=_lne_t('contract'), align=const.TORIGHT,
                                           func=self.contract_handler(_lne_int(row.get('contractId')))))
             if system_id > 0 and available.get('info.ShowInfo'):
-                buttons.append(self.place(button, gap, parent=top, label='Info', align=const.TORIGHT,
+                buttons.append(self.place(button, gap, parent=top, label=_lne_t('info'), align=const.TORIGHT,
                                           func=self.info_handler(system_id)))
             if system_id > 0 and self.ui_flag('travel') and available.get('starmap.SetWaypoint'):
-                buttons.append(self.place(button, gap, parent=top, label='Route', align=const.TORIGHT,
+                buttons.append(self.place(button, gap, parent=top, label=_lne_t('route'), align=const.TORIGHT,
                                           func=self.route_handler(system_id)))
             high = self.fit(top, buttons, _LNE_BUTTON_HEIGHT)
             title_box = self.place(cont, clip, parent=top, align=const.TOALL)

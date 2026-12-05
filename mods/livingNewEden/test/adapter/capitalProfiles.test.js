@@ -236,7 +236,7 @@ module.exports = ({ test, skip }) => {
     const entries = GAME_MODULES.filter((e) => e.path === "space/npc/capitals/capitalNpcCatalog")
       .flatMap((e) => e.symbols);
     assert.deepStrictEqual(entries.map((s) => [s.name, s.firstLoad, s.wrap, [...s.consumers]]),
-      [["getCapitalNpcGeneratedRows", true, true, ["capitalLive", "factionProfiles"]]]);
+      [["getCapitalNpcGeneratedRows", true, true, ["capitalLive", "factionProfiles", "realFits"]]]);
     if (setupTables.ok) {
       const json = setupTables.tables.capitalNpcAuthority;
       const byId = new Map(json.entries.map((e) => [e.profileID, e]));

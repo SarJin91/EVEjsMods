@@ -94,11 +94,13 @@ function rig(config) {
 module.exports = ({ test }) => {
   test("FV2-1 data: every faction of factions.js has its voice, >= 3 ASCII lines per bucket passing the chatterAi "
     + "filter at the cap, only {system}/{pilot}, ADDRESS has {pilot}, caps, speakers, colours, 52 bucket specs", () => {
-    for (const f of FACTIONS_V1) {
+    const sdeFactions = FACTIONS_V1.filter((f) => f.kind !== "alliance");
+    for (const f of sdeFactions) {
       assert.strictEqual(voiceOf(f.factionId), EXPECTED[f.factionId] || "INDEPENDENT", String(f.factionId));
     }
-    assert.deepStrictEqual([voiceOf(500022), voiceOf(1), voiceOf("500010"), voiceOf(null)], [null, null, null, null]);
-    assert.strictEqual(Object.keys(V.FACTION_VOICE).length, FACTIONS_V1.length, "nothing outside factions.js");
+    assert.deepStrictEqual([voiceOf(500022), voiceOf(1), voiceOf("500010"), voiceOf(null), voiceOf(590001)],
+      [null, null, null, null, null]);
+    assert.strictEqual(Object.keys(V.FACTION_VOICE).length, sdeFactions.length, "nothing outside factions.js");
     assert.deepStrictEqual([V.AI_VOICES.length, V.GLYPH_VOICES.length], [13, 3]);
     assert.deepStrictEqual(V.PROFANITY_CAPS, { GURISTAS: "full", ANGEL: "full", BLOOD: "full", SANSHA: "full",
       SERPENTIS: "full", DEATHLESS: "full", TRIGLAVIAN: "mild", INDEPENDENT: "mild", AMARR: "off", CALDARI: "off",

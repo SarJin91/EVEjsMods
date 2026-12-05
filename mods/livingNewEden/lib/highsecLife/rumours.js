@@ -12,6 +12,8 @@ const FC_KEY_PREFIX = "fc:";
 const BATTLE_KEY_PREFIX = "b:";
 const GANK = "GANK";
 const GANK_KEY_PREFIX = "g:";
+const MAX_GANG_NAME = 64;
+const MAX_HULL_NAME = 48;
 
 function isPositiveInt(v) {
   return Number.isSafeInteger(v) && v > 0;
@@ -52,6 +54,10 @@ function toBattleRumour(entry, placeOf, minLosses) {
     losses });
 }
 
+function boundedName(v, max) {
+  return typeof v === "string" && v.trim() !== "" && v.length <= max ? v.trim() : null;
+}
+
 function toGankRumour(event, placeOf) {
   if (!event || typeof event !== "object") return null;
   if (!isPositiveInt(event.systemId) || !isNonNegInt(event.bucket) || !Number.isFinite(event.at)
@@ -59,9 +65,12 @@ function toGankRumour(event, placeOf) {
   const place = typeof placeOf === "function" ? placeOf(event.systemId) : null;
   const systemName = place ? nameOrNull(place.name) : null;
   if (!systemName) return null;
+  const details = event.gangName !== undefined || event.hullName !== undefined
+    ? { gangName: boundedName(event.gangName, MAX_GANG_NAME), hullName: boundedName(event.hullName, MAX_HULL_NAME) }
+    : {};
   return Object.freeze({ key: `${GANK_KEY_PREFIX}${event.systemId}:${event.bucket}`, kind: GANK,
     systemId: event.systemId, at: event.at, attackerName: null, defenderName: null, systemName,
-    regionName: nameOrNull(place.regionName), losses: event.shipsLost });
+    regionName: nameOrNull(place.regionName), losses: event.shipsLost, ...details });
 }
 
 function toFreeCorpRumour(item, placeOf) {

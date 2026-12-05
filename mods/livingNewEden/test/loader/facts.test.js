@@ -6,6 +6,7 @@ const path = require("node:path");
 
 const { findServerSrcOnDisk } = require("../../lib/adapter/locator");
 const { GAME_MODULES } = require("../../lib/adapter/gameModules");
+const { localizedText } = require("../../lib/i18n.js");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const ADAPTER_DIR = path.join(MOD_DIR, "lib", "adapter");
@@ -71,6 +72,7 @@ const HEAD_LINE_EXPORTS = Object.freeze({
     "blocksCyno"]),
   "services/incursion/incursionSystemEffectContract": Object.freeze(["VERSION", "RESONANCES", "policy"]),
   "space/FireShow/showIdentity": Object.freeze(["isFireShowShip"]),
+  "services/planet/skyhookOfficeReplacement": Object.freeze(["deploy"]),
 });
 
 const FACTORY_SPREAD_EXPORTS = Object.freeze({
@@ -175,6 +177,8 @@ const INTERNAL_CALLS = Object.freeze({
   "services/starbase/starbaseDefenseRuntime.hydrateBatteryActor": 2,
   "services/dynamic/dynamicBountyRuntime.recoverLosses": 2,
   "_secondary/chat/chatRuntime.sendChannelMessage": 2,
+  "services/planet/planetaryCustomsSettlementState.settlePlanetaryCustomsSettlement": 2,
+  "space/npc/npcLoot.rollNpcLootEntries": 2,
 });
 
 const WRAP_TOGETHER = Object.freeze({
@@ -286,13 +290,14 @@ module.exports = ({ test, skip, bench }) => {
       if (!file || file.base !== "mod" || file.path !== "settings.json" || file.format !== "json") {
         problems.push(`${where}: file`);
       }
-      if (field.group === "Danger" && (field.advanced !== true || field.default !== false)) {
+      const en = (value) => localizedText(value, "en");
+      if (en(field.group) === "Danger" && (field.advanced !== true || field.default !== false)) {
         problems.push(`${where}: Danger must be advanced and off`);
       }
       const l = row.launcher || {};
-      if (field.label !== l.label) problems.push(`${where}: label`);
-      if (field.description !== `${l.description} Default: ${row.default}.`) problems.push(`${where}: description`);
-      if (field.group !== l.group) problems.push(`${where}: group`);
+      if (en(field.label) !== l.label) problems.push(`${where}: label`);
+      if (en(field.description) !== `${l.description} Default: ${row.default}.`) problems.push(`${where}: description`);
+      if (en(field.group) !== l.group) problems.push(`${where}: group`);
       if (field.advanced !== (l.advanced === true ? true : undefined)) problems.push(`${where}: advanced`);
       const step = l.step !== undefined ? l.step : (row.type === "integer" ? 1 : undefined);
       if (field.step !== step) problems.push(`${where}: step`);
@@ -412,7 +417,7 @@ module.exports = ({ test, skip, bench }) => {
     for (const dead of ["getLastRuntimeTickSummary", "_lastTickSummary", "_recentTickSummaries"]) {
       assert.ok(!all.includes(dead), `${dead} is dead on the export`);
     }
-    assert.strictEqual(new Set(GAME_MODULES.map((e) => e.path)).size, 159, "159 paths");
+    assert.strictEqual(new Set(GAME_MODULES.map((e) => e.path)).size, 166, "166 paths");
   });
 
   const P2_FAST_SCAN_DIRS = ["space", path.join("services", "character"), path.join("services", "contracts"),
@@ -447,6 +452,7 @@ module.exports = ({ test, skip, bench }) => {
         "utils/tidiAutoscaler.observeRuntimeTickSample",
         "space/npc/npcCombatDormancy.dematerializeDormantCombatControllersForScene",
         "space/npc/nativeNpcStore.upsertNativeController",
+        "space/npc/npcLoot.rollNpcLootEntries",
         "services/exploration/signatures/providers/sceneAnomalySiteProvider.listAnomalySites",
         "services/exploration/probes/probeScanRuntime.buildSignatureScanResults",
         "_secondary/chat/chatRuntime.broadcastLocalMessage",
@@ -462,6 +468,8 @@ module.exports = ({ test, skip, bench }) => {
         "services/dungeon/dungeonSiteSpawnPolicy.buildRuntimeSystemPolicyContext",
         "space/npc/beltRatRuntime.maybeSpawnForSessionArrival",
         "services/character/factionKillStandingRuntime.recordNpcFactionStandingLoss",
+        "services/security/crimewatchState.evaluateOffensiveAggression",
+        "services/security/crimewatchState.recordHighSecCriminalAggression",
         "services/sovereignty/sovPlayerDeployment.deployStructureFromInventoryItem",
         "services/sovereignty/sovCampaignState.bindDurableScheduler",
         "services/sovereignty/sovCampaignState.unbindDurableScheduler",
@@ -482,6 +490,11 @@ module.exports = ({ test, skip, bench }) => {
         "services/starbase/starbaseDefenseRuntime.hydrateBatteryActor",
         "services/starbase/starbaseInventoryRuntime.validateBatteryAmmoInventoryAccess",
         "space/transitions.boardSpaceShip",
+        "services/planet/planetOrbitalState.applyRuntimeOrbitalDamage",
+        "services/planet/planetOrbitalState.markOrbitalDestroyed",
+        "services/planet/skyhookOfficeReplacement.deploy",
+        "services/planet/planetaryCustomsSettlementState.settlePlanetaryCustomsSettlement",
+        "services/planet/planetaryCustomsSettlementState.handleDurablePlanetaryCustomsSettlement",
       ]);
       const allFiles = full ? listJs(src) : P2_FAST_SCAN_DIRS.flatMap((d) => listJs(path.join(src, d)));
       for (const w of wrapped) assert.deepStrictEqual(checkWrappedSeam(src, w.path, w.name, allFiles), [], w.name);
@@ -874,7 +887,7 @@ module.exports = ({ test, skip, bench }) => {
     const delBody = del.slice(0, del.indexOf("\n}\n"));
     assert.ok(delBody.includes("return Boolean(result && result.success);"), "deleteContract -> Promise<boolean>");
     assert.ok(delBody.includes('throwContractError("Another contract operation is already pending.");'), "pending -> exception");
-    assert.ok(/legID: "delete:reward-refund",\r?\n\s*ref: contract\.issuerWallet,/.test(contractRuntime), "delete refunds escrow to record.issuerWallet");
+    assert.ok(/legID: "delete:reward-refund", entryTypeID: JOURNAL_ENTRY_TYPE\.CONTRACT_REWARD_REFUND,\r?\n\s*ref: contract\.issuerWallet,/.test(contractRuntime), "delete refunds escrow to record.issuerWallet");
     assert.ok(contractRuntime.includes('throwContractError("Only the issuer can delete this contract.");'), "non-issuer delete throws");
     assert.ok(contractRuntime.includes("toPositiveInteger(contract.issuerID, 0) === getSessionCharacterID(session)"), "issuer = record.issuerID");
     assert.ok(contractRuntime.includes("issuerWallet: cloneWalletRef(issuerWalletRef),"), "record.issuerWallet = cloneWalletRef");
@@ -962,13 +975,15 @@ module.exports = ({ test, skip, bench }) => {
       "econnrefused", "econnreset", "enetunreach", "ehostunreach"]) assert.ok(unavailable.includes(`"${phrase}"`), phrase);
   });
 
-  test("FM7 vendor facts: marketEscrowState exports the 4 symbols, durable writes flush, _meta not listed", () => {
+  test("FM7 vendor facts: marketEscrowState exports the 4 symbols, durable writes are store writes, _meta not listed", () => {
     const source = marketText("marketEscrowState.js");
     for (const name of ["getEscrowRecord", "putEscrowRecordDurable", "removeEscrowRecordDurable", "listEscrowRecords"]) {
       assert.ok(exportsName(source, name), name);
     }
-    assert.ok(bodyOf(source, "function putEscrowRecordDurable(").includes("flushEscrowTableSync()"), "put flushes");
-    assert.ok(bodyOf(source, "function removeEscrowRecordDurable(").includes("flushEscrowTableSync()"), "remove flushes");
+    assert.ok(bodyOf(source, "function putEscrowRecordDurable(").includes("return putEscrowRecord(record);"),
+      "put answers the store write, the store group saves it");
+    assert.ok(bodyOf(source, "function removeEscrowRecordDurable(").includes("return removeEscrowRecord(orderId);"),
+      "remove answers the store write, the store group saves it");
     assert.ok(bodyOf(source, "function listEscrowRecords(").includes("key !== META_KEY"), "the saga counter row is not a record");
     assert.ok(bodyOf(source, "function getEscrowRecord(").includes("cloneValue(result.data)"), "reads are clones");
   });

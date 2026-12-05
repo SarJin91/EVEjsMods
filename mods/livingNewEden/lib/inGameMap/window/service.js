@@ -6,13 +6,16 @@ const { performance } = require("node:perf_hooks");
 const { createRateLimiter, WINDOW_MS } = require("../../frontChat/rateLimit");
 const S = require("./schema");
 const W = require("./wire");
-const { LAYER_IDS, LAYER_BIT } = require("./marks");
+const { LAYER_IDS, LAYER_BIT, LEAD_MARK } = require("./marks");
 const { factionRgb } = require("./colors");
 const { indexStatic, buildRegionScope, buildGalaxyScope, buildState } = require("./builder");
 const { createSources, STATE_ID } = require("./sources");
 const { createCorpMarks, mergeCorpMarks } = require("./corpMarks");
-const { createBountySightings, bountyCountsOf, mergeBountyMarks } = require("./bountyMarks");
-const { jumpsFrom, wantedAnswer } = require("./wanted");
+const { createBountySightings, bountyCountsOf, leadCountsOf, mergeBountyMarks } = require("./bountyMarks");
+const { jumpsFrom, wantedAnswer, withLeads } = require("./wanted");
+const { clientTextsFor } = require("../../i18n/index");
+
+const CLIENT_TEXT_PREFIX = "client.map.";
 
 const CLIENT_SOURCE = path.join(__dirname, "..", "..", "..", "client", "mapProbe.py");
 const MAP_SOURCE = path.join(__dirname, "..", "..", "..", "client", "map.py");
@@ -104,14 +107,52 @@ function createGetMap(deps) {
     return { view, st: W.keyOf([st, "lp", JSON.stringify(merged.added)]) };
   }
 
-  function withBountyMarks(scope, id, entry, out) {
+  function postSystemIdsOf(corpId) {
+    const lps = ctx.listeningPosts;
+    if (!Number.isSafeInteger(corpId) || corpId <= 0 || !lps || typeof lps.watchedSystemsOf !== "function") return null;
+    try {
+      const r = lps.watchedSystemsOf(corpId);
+      return r && r.ok === true && Array.isArray(r.systemIds) && r.systemIds.length > 0 ? r.systemIds : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function readLeads(req) {
+    const bounty = ctx.bounty;
+    let res = null;
+    if (bounty && typeof bounty.leadsFor === "function") {
+      const postSystemIds = postSystemIdsOf(req.corporationId);
+      try {
+        res = bounty.leadsFor({ characterId: req.characterId, now: clock.now(),
+          ...(postSystemIds ? { postSystemIds } : {}) });
+      } catch (_err) {
+        res = null;
+      }
+    }
+    if (res && res.ok === false && res.reason === "LEAD_OFF") {
+      bump("leadOff");
+      return { ok: false, rows: [] };
+    }
+    if (!res || res.ok !== true || !Array.isArray(res.rows)) {
+      bump("leadRefused");
+      return { ok: false, rows: [] };
+    }
+    return { ok: true, rows: res.rows };
+  }
+
+  function withBountyMarks(req, scope, id, entry, out) {
     const read = sightings.read();
-    if (!read.ok) return out;
-    const got = bountyCountsOf(read.rows, { scope, id, ids: entry.static.ids, nodeOf: entry.nodeOf });
+    const at = { scope, id, ids: entry.static.ids, nodeOf: entry.nodeOf };
+    const got = read.ok ? bountyCountsOf(read.rows, at) : { counts: new Map(), bz: 0 };
+    const leads = leadCountsOf(readLeads(req).rows, at);
+    for (const [key, n] of leads) got.counts.set(key, (got.counts.get(key) || 0) + n);
+    if (!read.ok && leads.size === 0) return out;
     const merged = mergeBountyMarks(out.view, got, { maxMarkers: settings.windowMaxMarkers,
       bountyMaxMarkers: settings.windowBountyMaxMarkers });
     if (merged.added.length === 0 && merged.bz === 0) return out;
-    bump("mapBountyMerged");
+    if (merged.added.some((m) => m[0] === LEAD_MARK.kind)) bump("mapLeadMerged");
+    if (merged.bz > 0 || merged.added.some((m) => m[0] !== LEAD_MARK.kind)) bump("mapBountyMerged");
     const view = { static: out.view.static, state: merged.state,
       trunc: { sys: out.view.trunc.sys, mk: merged.truncMk } };
     return { view, st: W.keyOf([out.st, "bh", JSON.stringify(merged.added), merged.bz]) };
@@ -193,7 +234,7 @@ function createGetMap(deps) {
         remember(cacheKey, entry);
       }
       const lp = withCorpMarks(req, scope, id, entry, st);
-      const out = bountyOn && (mask & LAYER_BIT.bounty) ? withBountyMarks(scope, id, entry, lp) : lp;
+      const out = bountyOn && (mask & LAYER_BIT.bounty) ? withBountyMarks(req, scope, id, entry, lp) : lp;
       const at = Math.floor(clock.now() / MS_PER_S);
       const answer = W.toAnswer({ scope, id, at, sk, st: out.st, ui, ...out.view },
         { knownStatic: args[3], knownState: args[4] });
@@ -234,10 +275,13 @@ function createGetMap(deps) {
       if (!admitted()) return refuseWanted("BUSY", settings.windowMinIntervalMs);
       const bounty = ctx.bounty;
       if (!bounty || typeof bounty.listWantedTab !== "function") return refuseWanted("DISABLED");
-      const res = bounty.listWantedTab({ now: clock.now(), distances: distancesOf(req.systemId),
-        topRows: settings.windowBountyTopRows });
+      const distances = distancesOf(req.systemId);
+      const res = bounty.listWantedTab({ now: clock.now(), distances, topRows: settings.windowBountyTopRows });
       if (!res || res.ok !== true) return refuseWanted(String((res && res.reason) || "NO_RESULT"));
-      const answer = wantedAnswer(res, args[1], Math.floor(clock.now() / MS_PER_S), wantedUi);
+      const leads = readLeads(req);
+      const tab = leads.rows.length > 0 ? withLeads(res, leads.rows, distances) : res;
+      if (tab !== res) bump("wantedLeadRows", tab.leads);
+      const answer = wantedAnswer(tab, args[1], Math.floor(clock.now() / MS_PER_S), wantedUi);
       bump("wantedReads");
       if (!("s" in answer)) bump("wantedUnchanged");
       return answer;
@@ -414,7 +458,9 @@ function createMapWindow(deps) {
   let svcStatus = "off";
   try {
     const registered = adapter.registerMapClientService(deps.world || null, { name: S.SERVICE_NAME,
-      handlers: { Report: report, GetMap: mapReader.getMap, GetWanted: mapReader.getWanted }, log: (line) => log(line), detachedReason: UNAVAILABLE });
+      handlers: { Report: report, GetMap: mapReader.getMap, GetWanted: mapReader.getWanted,
+        GetTexts: (req) => clientTextsFor((deps.ctx && deps.ctx.i18n) || null, req.characterId, CLIENT_TEXT_PREFIX) },
+      log: (line) => log(line), detachedReason: UNAVAILABLE });
     if (registered && registered.ok === true) {
       service = registered;
       svcStatus = "ok";

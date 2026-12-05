@@ -108,11 +108,12 @@ module.exports = ({ test }) => {
     const d = resolve({});
     assert.deepStrictEqual([d.config.trade.maxOpenOffersPerFaction, d.config.trade.wtsMaxOpenPerFaction],
       [32, 8], "defaults stay");
-    assert.ok(limitNotes(d).length >= 1, "the defaults are over the limit: the start line shows it");
+    const unskilled = { EVEJS_LNE_TRADE_CONTRACT_SKILLS_ENABLED: "0" };
+    assert.ok(limitNotes(resolve(unskilled)).length >= 1, "without the skills the defaults are over the limit");
     assert.deepStrictEqual(d.warnings.filter((w) => w.includes("ConTooManyContractsMax")), [],
       "not a config warning (a default config stays silent)");
 
-    const on = { EVEJS_LNE_TRADE_ENABLED: "1", EVEJS_LNE_STRATEGY_ENABLED: "1", EVEJS_LNE_TRADE_WTS_ENABLED: "1",
+    const on = { ...unskilled, EVEJS_LNE_TRADE_ENABLED: "1", EVEJS_LNE_STRATEGY_ENABLED: "1", EVEJS_LNE_TRADE_WTS_ENABLED: "1",
       EVEJS_LNE_TRADE_MAX_OPEN_OFFERS_PER_FACTION: "32", EVEJS_LNE_TRADE_WTS_MAX_OPEN_PER_FACTION: "8",
       EVEJS_LNE_TRADE_VIRTUAL_ISSUERS: "1", EVEJS_LNE_VIRTUALCORPS_ENABLED: "1",
       EVEJS_LNE_VIRTUAL_CORPS_CORPS_PER_FACTION: "2" };
@@ -128,7 +129,7 @@ module.exports = ({ test }) => {
       EVEJS_LNE_TRADE_WTS_ENABLED: "0" }));
     assert.deepStrictEqual(virtualOk, [], "2 offers over 2 heads = 1 per head");
 
-    const fc = { EVEJS_LNE_TRADE_MAX_OPEN_OFFERS_PER_FACTION: "1", EVEJS_LNE_FREE_CORPS_ENABLED: "1",
+    const fc = { ...unskilled, EVEJS_LNE_TRADE_MAX_OPEN_OFFERS_PER_FACTION: "1", EVEJS_LNE_FREE_CORPS_ENABLED: "1",
       EVEJS_LNE_FREE_CORPS_VENTURES_ENABLED: "1", EVEJS_LNE_FREE_CORPS_CONTRACTS_ENABLED: "1" };
     const fcOver = limitNotes(resolve({ ...fc, EVEJS_LNE_FREE_CORPS_CONTRACTS_MAX_PER_CORP: "2" }));
     assert.deepStrictEqual(fcOver.map((w) => w.split(" > ")[0]), ["freeCorps: contracts.maxPerCorp=2"]);

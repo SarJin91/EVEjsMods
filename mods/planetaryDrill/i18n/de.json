@@ -1,0 +1,6 @@
+{
+  "notify.drill.generic": "Dieser Bohrer kann gerade nicht gestartet werden: Der Server kann die Ressourcen des Planeten nicht prüfen. Der Bohrer bleibt in deinem Frachtraum.",
+  "notify.drill.p0TooPoor": "{item} kann bei {planet} nicht gestartet werden: Die {p0}-Vorkommen dieses Planeten sind zu arm für den Abbau. Der Bohrer bleibt in deinem Frachtraum.",
+  "notify.drill.p0NotOnPlanet": "{item} kann bei {planet} nicht gestartet werden: Dieser Planet hat kein {p0}. {p0} kommt auf Planeten des Typs {classes} vor. Der Bohrer bleibt in deinem Frachtraum.",
+  "notify.drill.precheckUnavailable": "{item} kann gerade nicht gestartet werden: Der Server kann die Ressourcen des Planeten nicht prüfen. Der Bohrer bleibt in deinem Frachtraum."
+}

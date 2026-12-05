@@ -251,6 +251,8 @@ test("P2 hook recognizes the game process by a require from server/src/space/", 
   }
 });
 
+require("./i18n.test.js")({ test });
+
 let failed = 0;
 for (const [status, name, detail] of results) {
   console.log(`${status} ${name}`);

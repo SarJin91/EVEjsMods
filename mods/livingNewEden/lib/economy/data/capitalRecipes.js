@@ -12,7 +12,7 @@ const HEADER = {
   "recipesVersion": 1,
   "sdeBuild": 3724492,
   "sdeReleaseDate": "2026-11-19T11:07:08Z",
-  "strengthSourceHash": "e7fc65e3eac3abee70433e5b131d78a1e8cddd0878c0d946b5deb2ac89bc7c95",
+  "strengthSourceHash": "1f00ac0700d790f8ef02a482c5beeeef11aa04f80f209f634ee643ad161832b7",
   "sourceHash": "2e1d3408acab975aeca5d113b231ddedfbe5767fae98917279727f81b674a9e8",
   "maxDepth": 4,
   "missingBlueprints": 0,

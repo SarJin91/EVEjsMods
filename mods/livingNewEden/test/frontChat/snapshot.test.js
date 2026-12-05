@@ -9,6 +9,7 @@ const { startOccupation } = require("../../lib/world/occupation");
 const { buildSystemCardView } = require("../../lib/observer/views/systemCard");
 const { createViewRegistry } = require("../../lib/observer/views");
 const { readFrontSnapshot } = require("../../lib/frontChat/snapshot");
+const { createFactionNameOverlay } = require("../../lib/adapter/factionNames");
 const { resolveConfig } = require("../../config");
 const { harness: H } = require("../battle/settlement.test");
 
@@ -17,7 +18,9 @@ const LIMITS = Object.freeze({ maxFactionsPerSystem: 8, maxBatchReadIds: 400, ma
 const CARD = Object.freeze({ refreshMs: 15000, maxRows: 5, maxFleets: 100, recentBattles: 3 });
 const SETTINGS = Object.freeze({ regionMaxSystems: 500, regionContestedRows: 3, regionProgressSystems: 1,
   maxFleets: 100 });
-const COMP = Object.freeze([Object.freeze({ hullGroup: "cruiser", count: 3 })]);
+const SLOT_A = 590001;
+const SLOT_B = 590002;
+const COMP =Object.freeze([Object.freeze({ hullGroup: "cruiser", count: 3 })]);
 
 function fakeStations(list) {
   return { getMode: () => "ready", repository: {
@@ -99,6 +102,14 @@ module.exports = ({ test, skip }) => {
       assert.ok(snap.region.contested[0].progress !== null && snap.region.contested[1].progress === null);
       assert.ok(reads <= 1 + SETTINGS.regionProgressSystems, `readProgressInTx calls ${reads}`);
       assert.strictEqual(snap.names.get(FACTION_A), "Attackers");
+
+      const overlay = createFactionNameOverlay();
+      const liveNames = overlay.wrap(names);
+      overlay.setSlotNameSource((id) => (id === SLOT_A ? "Test Alliance" : null));
+      const named = readFrontSnapshot({ ...deps, names: liveNames }, S.N7);
+      assert.ok(named.ok, JSON.stringify(named));
+      assert.deepStrictEqual([named.snapshot.names.get(SLOT_A), named.snapshot.names.get(SLOT_B),
+        named.snapshot.names.get(FACTION_A)], ["Test Alliance", "Alliance faction 2", "Attackers"]);
 
       assert.deepStrictEqual(snap.fleets, { factions: [], fleetsTotal: 0, shipsTotal: 0, truncated: false });
 

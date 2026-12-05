@@ -12,7 +12,37 @@
         "basePrice": 0,
         "published": true,
         "marketGroupID": null,
-        "description": "A data analyzer tuned on the decoded archives of a lost Jovian trail. Recovered from the last archive at the end of a Living New Eden archaeology trail. Virus strength above the Tech II analyzer."
+        "description": "A data analyzer tuned on the decoded archives of a lost Jovian trail. Recovered from the last archive at the end of a Living New Eden archaeology trail. Virus strength above the Tech II analyzer.",
+        "translations": {
+          "de": {
+            "name": "Jove-Archivanalysator",
+            "description": "Ein Datenanalysator, abgestimmt auf die entschlüsselten Archive einer verlorenen Jove-Spur. Geborgen aus dem letzten Archiv am Ende einer Living-New-Eden-Archäologiespur. Virenstärke über der des Tech-II-Analysators."
+          },
+          "es": {
+            "name": "Analizador de archivo Jovian",
+            "description": "Analizador de datos ajustado a los archivos descifrados de un rastro Jovian perdido. Recuperado del último archivo al final de un rastro arqueológico de Living New Eden. Potencia de virus superior a la del analizador Tech II."
+          },
+          "fr": {
+            "name": "Analyseur d'archives Jove",
+            "description": "Un analyseur de données calibré sur les archives décodées d'une piste Jove perdue. Récupéré dans la dernière archive, au bout d'une piste archéologique de Living New Eden. Puissance de virus supérieure à celle de l'analyseur Tech II."
+          },
+          "ja": {
+            "name": "Jovianアーカイブ・アナライザー",
+            "description": "失われたJovianの痕跡から解読されたアーカイブに合わせて調整されたデータアナライザー。Living New Eden考古学トレイルの終点にある最後のアーカイブから回収された。ウイルス強度はT2アナライザーを上回る。"
+          },
+          "ko": {
+            "name": "Jovian 아카이브 분석기",
+            "description": "잃어버린 Jovian 흔적의 해독된 아카이브에 맞춰 조정된 데이터 분석기입니다. Living New Eden 고고학 탐사의 끝에 있는 마지막 아카이브에서 회수되었습니다. 바이러스 강도가 테크 II 분석기보다 높습니다."
+          },
+          "ru": {
+            "name": "Анализатор архива Jovian",
+            "description": "Анализатор данных, настроенный на расшифрованные архивы утерянного следа Jovian. Найден в последнем архиве в конце археологического следа Living New Eden. Сила вируса выше, чем у анализатора Tech II."
+          },
+          "zh": {
+            "name": "乔维档案分析仪",
+            "description": "依据一条失落的乔维遗迹线索中破译的档案调校而成的数据分析仪。在 Living New Eden 考古线索终点的最后一座档案中寻获。病毒强度高于二级科技分析仪。"
+          }
+        }
       },
       "dogma": {
         "attributes": {
@@ -28,7 +58,37 @@
         "iconID": 21618,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Jovian Archive Analyzer, the recipe of the Data Analyzer II Blueprint. Recovered from the last archive at the end of a Living New Eden archaeology trail. Maximum 3 runs per copy."
+        "description": "Blueprint of the Jovian Archive Analyzer, the recipe of the Data Analyzer II Blueprint. Recovered from the last archive at the end of a Living New Eden archaeology trail. Maximum 3 runs per copy.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Jove-Archivanalysator",
+            "description": "Blaupause des Jove-Archivanalysators, das Rezept der Data Analyzer II Blueprint. Geborgen aus dem letzten Archiv am Ende einer Living-New-Eden-Archäologiespur. Maximal 3 Durchläufe pro Kopie."
+          },
+          "es": {
+            "name": "Plano: Analizador de archivo Jovian",
+            "description": "Plano del Analizador de archivo Jovian, con la receta del Data Analyzer II Blueprint. Recuperado del último archivo al final de un rastro arqueológico de Living New Eden. Máximo 3 ciclos por copia."
+          },
+          "fr": {
+            "name": "Plan de construction : Analyseur d'archives Jove",
+            "description": "Plan de construction de l'Analyseur d'archives Jove, la recette du Data Analyzer II Blueprint. Récupéré dans la dernière archive, au bout d'une piste archéologique de Living New Eden. 3 cycles maximum par copie."
+          },
+          "ja": {
+            "name": "Jovianアーカイブ・アナライザー ブループリント",
+            "description": "Jovianアーカイブ・アナライザーのブループリント。レシピはData Analyzer II Blueprintと同じ。Living New Eden考古学トレイルの終点にある最後のアーカイブから回収された。コピー1つにつき最大3ラン。"
+          },
+          "ko": {
+            "name": "Jovian 아카이브 분석기 블루프린트",
+            "description": "Jovian 아카이브 분석기의 블루프린트로, Data Analyzer II Blueprint의 제조법을 사용합니다. Living New Eden 고고학 탐사의 끝에 있는 마지막 아카이브에서 회수되었습니다. 사본당 최대 3회 제작 가능합니다."
+          },
+          "ru": {
+            "name": "Чертёж: Анализатор архива Jovian",
+            "description": "Чертёж анализатора архива Jovian; рецепт как у Data Analyzer II Blueprint. Найден в последнем архиве в конце археологического следа Living New Eden. Не более 3 запусков на копию."
+          },
+          "zh": {
+            "name": "乔维档案分析仪蓝图",
+            "description": "乔维档案分析仪的蓝图，配方与数据分析仪 II 蓝图相同。在 Living New Eden 考古线索终点的最后一座档案中寻获。每份拷贝最多 3 流程。"
+          }
+        }
       }
     },
     {
@@ -40,7 +100,37 @@
         "basePrice": 0,
         "published": true,
         "marketGroupID": null,
-        "description": "A relic analyzer tuned on the decoded lattice of a Drifter trail. Recovered from the last archive at the end of a Living New Eden archaeology trail. Virus strength above the Tech II analyzer."
+        "description": "A relic analyzer tuned on the decoded lattice of a Drifter trail. Recovered from the last archive at the end of a Living New Eden archaeology trail. Virus strength above the Tech II analyzer.",
+        "translations": {
+          "de": {
+            "name": "Drifter-Gitteranalysator",
+            "description": "Ein Relikt-Analysator, abgestimmt auf das entschlüsselte Gitter einer Drifter-Spur. Geborgen aus dem letzten Archiv am Ende einer Living-New-Eden-Archäologiespur. Virenstärke über der des Tech-II-Analysators."
+          },
+          "es": {
+            "name": "Analizador de retícula Drifter",
+            "description": "Analizador de reliquias ajustado a la retícula descifrada de un rastro Drifter. Recuperado del último archivo al final de un rastro arqueológico de Living New Eden. Potencia de virus superior a la del analizador Tech II."
+          },
+          "fr": {
+            "name": "Analyseur de treillis Drifter",
+            "description": "Un analyseur de reliques calibré sur le treillis décodé d'une piste Drifter. Récupéré dans la dernière archive, au bout d'une piste archéologique de Living New Eden. Puissance de virus supérieure à celle de l'analyseur Tech II."
+          },
+          "ja": {
+            "name": "ドリフター・ラティス・アナライザー",
+            "description": "ドリフターの痕跡から解読されたラティスに合わせて調整されたレリックアナライザー。Living New Eden考古学トレイルの終点にある最後のアーカイブから回収された。ウイルス強度はT2アナライザーを上回る。"
+          },
+          "ko": {
+            "name": "Drifter 격자 분석기",
+            "description": "Drifter 흔적의 해독된 격자에 맞춰 조정된 유물 분석기입니다. Living New Eden 고고학 탐사의 끝에 있는 마지막 아카이브에서 회수되었습니다. 바이러스 강도가 테크 II 분석기보다 높습니다."
+          },
+          "ru": {
+            "name": "Анализатор решётки Drifter",
+            "description": "Анализатор реликвий, настроенный на расшифрованную решётку следа Drifter. Найден в последнем архиве в конце археологического следа Living New Eden. Сила вируса выше, чем у анализатора Tech II."
+          },
+          "zh": {
+            "name": "流浪者晶格分析仪",
+            "description": "依据一条流浪者线索中破译的晶格调校而成的遗迹分析仪。在 Living New Eden 考古线索终点的最后一座档案中寻获。病毒强度高于二级科技分析仪。"
+          }
+        }
       },
       "dogma": {
         "attributes": {
@@ -56,7 +146,37 @@
         "iconID": 21618,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Drifter Lattice Analyzer, the recipe of the Relic Analyzer II Blueprint. Recovered from the last archive at the end of a Living New Eden archaeology trail. Maximum 3 runs per copy."
+        "description": "Blueprint of the Drifter Lattice Analyzer, the recipe of the Relic Analyzer II Blueprint. Recovered from the last archive at the end of a Living New Eden archaeology trail. Maximum 3 runs per copy.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Drifter-Gitteranalysator",
+            "description": "Blaupause des Drifter-Gitteranalysators, das Rezept der Relic Analyzer II Blueprint. Geborgen aus dem letzten Archiv am Ende einer Living-New-Eden-Archäologiespur. Maximal 3 Durchläufe pro Kopie."
+          },
+          "es": {
+            "name": "Plano: Analizador de retícula Drifter",
+            "description": "Plano del Analizador de retícula Drifter, con la receta del Relic Analyzer II Blueprint. Recuperado del último archivo al final de un rastro arqueológico de Living New Eden. Máximo 3 ciclos por copia."
+          },
+          "fr": {
+            "name": "Plan de construction : Analyseur de treillis Drifter",
+            "description": "Plan de construction de l'Analyseur de treillis Drifter, la recette du Relic Analyzer II Blueprint. Récupéré dans la dernière archive, au bout d'une piste archéologique de Living New Eden. 3 cycles maximum par copie."
+          },
+          "ja": {
+            "name": "ドリフター・ラティス・アナライザー ブループリント",
+            "description": "ドリフター・ラティス・アナライザーのブループリント。レシピはRelic Analyzer II Blueprintと同じ。Living New Eden考古学トレイルの終点にある最後のアーカイブから回収された。コピー1つにつき最大3ラン。"
+          },
+          "ko": {
+            "name": "Drifter 격자 분석기 블루프린트",
+            "description": "Drifter 격자 분석기의 블루프린트로, Relic Analyzer II Blueprint의 제조법을 사용합니다. Living New Eden 고고학 탐사의 끝에 있는 마지막 아카이브에서 회수되었습니다. 사본당 최대 3회 제작 가능합니다."
+          },
+          "ru": {
+            "name": "Чертёж: Анализатор решётки Drifter",
+            "description": "Чертёж анализатора решётки Drifter; рецепт как у Relic Analyzer II Blueprint. Найден в последнем архиве в конце археологического следа Living New Eden. Не более 3 запусков на копию."
+          },
+          "zh": {
+            "name": "流浪者晶格分析仪蓝图",
+            "description": "流浪者晶格分析仪的蓝图，配方与遗迹分析仪 II 蓝图相同。在 Living New Eden 考古线索终点的最后一座档案中寻获。每份拷贝最多 3 流程。"
+          }
+        }
       }
     },
     {
@@ -68,7 +188,37 @@
         "basePrice": 0,
         "published": true,
         "marketGroupID": null,
-        "description": "The core of the last archive of a Jovian trail, decoded at the end of a Living New Eden archaeology trail. A keepsake without any other use."
+        "description": "The core of the last archive of a Jovian trail, decoded at the end of a Living New Eden archaeology trail. A keepsake without any other use.",
+        "translations": {
+          "de": {
+            "name": "Jove-Archivkern",
+            "description": "Der Kern des letzten Archivs einer Jove-Spur, entschlüsselt am Ende einer Living-New-Eden-Archäologiespur. Ein Andenken ohne weiteren Nutzen."
+          },
+          "es": {
+            "name": "Núcleo de archivo Jovian",
+            "description": "El núcleo del último archivo de un rastro Jovian, descifrado al final de un rastro arqueológico de Living New Eden. Un recuerdo sin ningún otro uso."
+          },
+          "fr": {
+            "name": "Noyau d'archive Jove",
+            "description": "Le noyau de la dernière archive d'une piste Jove, décodé au bout d'une piste archéologique de Living New Eden. Un souvenir sans autre usage."
+          },
+          "ja": {
+            "name": "Jovianアーカイブ・コア",
+            "description": "Jovianの痕跡の最後のアーカイブのコア。Living New Eden考古学トレイルの終点で解読された。記念品であり、それ以外の用途はない。"
+          },
+          "ko": {
+            "name": "Jovian 아카이브 코어",
+            "description": "Jovian 흔적의 마지막 아카이브의 코어로, Living New Eden 고고학 탐사의 끝에서 해독되었습니다. 기념품이며 다른 용도는 없습니다."
+          },
+          "ru": {
+            "name": "Ядро архива Jovian",
+            "description": "Ядро последнего архива следа Jovian, расшифрованное в конце археологического следа Living New Eden. Памятный предмет без другого применения."
+          },
+          "zh": {
+            "name": "乔维档案核心",
+            "description": "一条乔维线索中最后一座档案的核心，在 Living New Eden 考古线索的终点破译而得。仅作纪念，别无他用。"
+          }
+        }
       }
     },
     {
@@ -80,7 +230,37 @@
         "basePrice": 0,
         "published": true,
         "marketGroupID": null,
-        "description": "The core of the last lattice of a Drifter trail, decoded at the end of a Living New Eden archaeology trail. A keepsake without any other use."
+        "description": "The core of the last lattice of a Drifter trail, decoded at the end of a Living New Eden archaeology trail. A keepsake without any other use.",
+        "translations": {
+          "de": {
+            "name": "Drifter-Gitterkern",
+            "description": "Der Kern des letzten Gitters einer Drifter-Spur, entschlüsselt am Ende einer Living-New-Eden-Archäologiespur. Ein Andenken ohne weiteren Nutzen."
+          },
+          "es": {
+            "name": "Núcleo de retícula Drifter",
+            "description": "El núcleo de la última retícula de un rastro Drifter, descifrado al final de un rastro arqueológico de Living New Eden. Un recuerdo sin ningún otro uso."
+          },
+          "fr": {
+            "name": "Noyau de treillis Drifter",
+            "description": "Le noyau du dernier treillis d'une piste Drifter, décodé au bout d'une piste archéologique de Living New Eden. Un souvenir sans autre usage."
+          },
+          "ja": {
+            "name": "ドリフター・ラティス・コア",
+            "description": "ドリフターの痕跡の最後のラティスのコア。Living New Eden考古学トレイルの終点で解読された。記念品であり、それ以外の用途はない。"
+          },
+          "ko": {
+            "name": "Drifter 격자 코어",
+            "description": "Drifter 흔적의 마지막 격자의 코어로, Living New Eden 고고학 탐사의 끝에서 해독되었습니다. 기념품이며 다른 용도는 없습니다."
+          },
+          "ru": {
+            "name": "Ядро решётки Drifter",
+            "description": "Ядро последней решётки следа Drifter, расшифрованное в конце археологического следа Living New Eden. Памятный предмет без другого применения."
+          },
+          "zh": {
+            "name": "流浪者晶格核心",
+            "description": "一条流浪者线索中最后一组晶格的核心，在 Living New Eden 考古线索的终点破译而得。仅作纪念，别无他用。"
+          }
+        }
       }
     }
   ],

@@ -15,6 +15,7 @@ const { planBattle } = require("../../lib/killboard/battlePlan");
 const { createKillboardRepository } = require("../../lib/killboard/repository");
 const { createBattleProjector } = require("../../lib/killboard/battleProjector");
 const { startKillboard } = require("../../lib/killboard");
+const { createUnavailableLossReplacement } = require("../../lib/lossReplacement");
 const { createViewRegistry } = require("../../lib/observer/views");
 const { createRouter } = require("../../lib/observer/router");
 
@@ -185,8 +186,9 @@ module.exports = ({ test, skip }) => {
   const k6 = "KB6 view kb-battle: garrison + structure -> sides, hulls, ISK, unpriced; NOT_FOUND; summaryOnly";
   const k7 = "KB7 views kb-faction + kb-factions: totals, paging before, order by isk_killed";
   const k8 = "KB8 kb-battle 64 fleets x 8 hulls < 256 KB; GOVERNOR_HOLD on kb-battle / kb-faction / kb-factions";
+  const k7r = "KB7R kb-faction replacement: no key with the module off, off on a stopped facade, error on a refusal";
   if (!driver.ok) {
-    for (const k of [k2, k3, k4, k5, k6, k7, k8]) skip(k, `better-sqlite3 unavailable (${driver.detail})`);
+    for (const k of [k2, k3, k4, k5, k6, k7, k7r, k8]) skip(k, `better-sqlite3 unavailable (${driver.detail})`);
     return;
   }
 
@@ -195,7 +197,7 @@ module.exports = ({ test, skip }) => {
     const gov = { admit: true };
     const ctx = { persistence: { store: h.store }, battle: { repository: battleRepositoryOf() }, views,
       governor: { admits: () => gov.admit }, graph: { getGraph: () => ({ ok: true, graph: { getSystem: (id) => (
-        id === 30000142 ? { name: "Jita", security: 0.946 } : null) } }) } };
+        id === 30000142 ? { name: "Jita", security: 0.946 } : null) } }) }, ...(extra.ctx || {}) };
     const adapter = { readItemTypeFacts: extra.facts || facts({ 587: ["Rifter", 1000] }),
       readFactionNames: () => ({ ok: true, names: new Map([[A, "Amarr Empire"], [B, "Caldari State"]]) }) };
     const started = startKillboard({ config: { killboard: { ...KB_DEFAULTS, enabled: true, ...(extra.P || {}) },
@@ -317,6 +319,30 @@ module.exports = ({ test, skip }) => {
       const none = env.get("kb-faction", "?faction=999").body.data;
       assert.deepStrictEqual([none.available, none.totals, none.battles], [true, null, []]);
       assert.strictEqual(env.get("kb-faction", "?faction=1&before=x").status, 400);
+    });
+  });
+
+  test(k7r, () => {
+    withStore(driver, (h) => {
+      h.battle("r1", "COMPLETED", NOW - HOUR, [["fb-r1", B, "frigate", 587, 1]]);
+      const factionOf = (lossReplacement) => {
+        const env = bootKb(h, { ctx: { lossReplacement } });
+        env.kb.runPassNow();
+        const data = env.get("kb-faction", `?faction=${A}`).body.data;
+        env.kb.stop();
+        return data;
+      };
+      const disabled = factionOf(createUnavailableLossReplacement("LOSS_REPLACEMENT_DISABLED", "disabled_by_config"));
+      assert.strictEqual(disabled.available, true);
+      assert.strictEqual(Object.prototype.hasOwnProperty.call(disabled, "replacement"), false);
+      const absent = factionOf(undefined);
+      assert.strictEqual(Object.prototype.hasOwnProperty.call(absent, "replacement"), false);
+      const facade = (reason) => ({ labels: () => ({ off: "L:off" }),
+        factionTotalsInTx: () => ({ ok: false, reason }) });
+      const off = factionOf(facade("LOSS_REPLACEMENT_OFF")).replacement;
+      assert.deepStrictEqual([off.state, off.reason], ["off", "LOSS_REPLACEMENT_OFF"]);
+      const bad = factionOf(facade("LOSS_REPLACEMENT_INVALID_INPUT")).replacement;
+      assert.deepStrictEqual([bad.state, bad.reason], ["error", "LOSS_REPLACEMENT_INVALID_INPUT"]);
     });
   });
 

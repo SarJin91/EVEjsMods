@@ -1,5 +1,7 @@
 "use strict";
 
+const { isSaveCallRefused } = require("./gameStoreFlush");
+
 const vendorNameKey = (name) => String(name).normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 
 const IDENTITY_ALLOCATOR = "services/_shared/identityAllocator";
@@ -361,6 +363,18 @@ function createVirtualIdentitiesAdapter(deps) {
     }
   }
 
+  function leaveAlliance(corporationId) {
+    try {
+      const mod = loadModule(requireGame, CORPORATION_STATE);
+      if (!mod.ok) return { ok: false, reason: mod.reason };
+      const fn = mod.exports.setCorporationAlliance;
+      if (typeof fn !== "function") return { ok: false, reason: "setCorporationAlliance_not_a_function" };
+      return mapVendorResult(fn(corporationId, null));
+    } catch (err) {
+      return { ok: false, reason: `ALLIANCE_LEAVE_FAILED: ${String((err && err.message) || err)}` };
+    }
+  }
+
   function findCorporationByFoundingOp(foundingOp) {
     try {
       const mod = loadModule(requireGame, CORPORATION_STATE);
@@ -489,6 +503,7 @@ function createVirtualIdentitiesAdapter(deps) {
       const result = fn(tableList);
       return mapVendorResult(result);
     } catch (err) {
+      if (isSaveCallRefused(err)) return { ok: true, deferred: true };
       return { ok: false, reason: `FLUSH_FAILED: ${String((err && err.message) || err)}` };
     }
   }
@@ -516,7 +531,9 @@ function createVirtualIdentitiesAdapter(deps) {
       if (typeof fn !== "function") return { ok: false, reason: "getAllianceRecord_not_a_function" };
       const record = fn(allianceId);
       if (!record) return { ok: false, reason: "ALLIANCE_NOT_FOUND" };
-      return { ok: true, isNpc: record.isNPC === true };
+      const executor = Number(record.executorCorporationID);
+      return { ok: true, isNpc: record.isNPC === true,
+        executorCorporationId: Number.isSafeInteger(executor) && executor > 0 ? executor : 0 };
     } catch (err) {
       return { ok: false, reason: `CHECK_ALLIANCE_NPC_FAILED: ${String((err && err.message) || err)}` };
     }
@@ -538,6 +555,7 @@ function createVirtualIdentitiesAdapter(deps) {
     joinCorporation,
     ensureMemberStates,
     joinAlliance,
+    leaveAlliance,
     findCorporationByFoundingOp,
     findAllianceByFoundingOp,
     exists,

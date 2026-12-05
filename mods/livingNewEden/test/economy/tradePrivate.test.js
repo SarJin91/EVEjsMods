@@ -648,4 +648,61 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     assert.strictEqual(lines.filter((l) => l.includes("fee_unknown")).length, 1, lines.join("\n"));
     if (typeof started.trade.stop === "function") started.trade.stop();
   }));
+
+  needsDriver("PF6 public fee: vendor wants reward + public fee -> fund R+F, wallet 0, budget pays F; reward-only "
+    + "funding refused; expire releases R only; fee seam drift holds public offers", () => H.withStore(driver, async (reopen) => {
+    const opened = reopen();
+    insertStation(opened.store, CLOCK);
+    const { journal, budgets, offers, priceCache } = createRepos();
+    const tx = (fn) => { const r = opened.store.transaction("test", fn); assert.ok(r.ok, JSON.stringify(r)); return r.value; };
+    fundBudget(tx, budgets);
+    const before = getBudget(tx, budgets);
+    const offer = createOffer(tx, offers, "pf6");
+    const adapter = createFakeTradeAdapter({}, { publicBrokerFee: true });
+    const PUBLIC_FEE = 11000;
+    const { counts, telemetry } = counter();
+    const executor = createExecutor({ store: opened.store, journal, offers, budgets, adapter, priceCache, telemetry });
+    executor.start();
+    runExecutorAndAssert(await executor.runPass(), { issued: 1, opened: 1 });
+    const outbox = tx((db) => journal.findByKey(db, S.issueOutboxKey(offer.offerId)));
+    assert.deepStrictEqual([outbox.entry.payload.minutesExpire, outbox.entry.payload.brokerFeeIsk], [4320, PUBLIC_FEE]);
+    assert.strictEqual(getOffer(tx, offers, offer.offerId).state, "OPEN");
+    assert.strictEqual(adapter._state.wallets.get(CORP)[1006], 0, "fund R+F, the vendor took R+F");
+    const b = getBudget(tx, budgets);
+    assert.strictEqual(b.availableIsk, before.availableIsk - 1100 - PUBLIC_FEE);
+    assert.strictEqual(b.spentTotal, before.spentTotal + PUBLIC_FEE);
+    assert.strictEqual(counts.get("trade.privateFeeIsk"), PUBLIC_FEE);
+
+    const bare = createFakeTradeAdapter({}, { publicBrokerFee: true });
+    bare._setWalletBalance(CORP, 1006, 1100);
+    const refused = await bare.tradeCreateContract(outbox.entry.payload);
+    assert.deepStrictEqual([refused.ok, /does not have enough funds/.test(refused.detail)], [false, true],
+      JSON.stringify(refused));
+    assert.strictEqual(bare._state.wallets.get(CORP)[1006], 1100, "a refused create keeps the wallet");
+
+    adapter._state.pendingCreates.clear();
+    const restore = advanceClock(259200000 + 1);
+    let expirePass;
+    try {
+      expirePass = await executor.runPass();
+    } finally { restore(); }
+    assert.ok(expirePass.ok && expirePass.closed === 1, JSON.stringify(expirePass));
+    assert.strictEqual(adapter._state.wallets.get(CORP)[1006], 0, "delete refunds R, defund R");
+    const after = getBudget(tx, budgets);
+    assert.strictEqual(after.availableIsk, before.availableIsk - PUBLIC_FEE, "the fee stays spent");
+    executor.stop();
+
+    const held = createOffer(tx, offers, "pf6held", { itemKey: "type:35", typeId: 35 });
+    const drifting = createFakeTradeAdapter({}, { publicBrokerFee: true });
+    drifting.tradePrivateContractFee = () => ({ ok: false, reason: "PRIVATE_FEE_DRIFT", detail: "publicFormula" });
+    const spy = counter();
+    const exec2 = createExecutor({ store: opened.store, journal, offers, budgets, adapter: drifting, priceCache,
+      telemetry: spy.telemetry });
+    exec2.start();
+    runExecutorAndAssert(await exec2.runPass(), {});
+    assert.strictEqual(getOffer(tx, offers, held.offerId).state, "PLANNED");
+    assert.strictEqual(drifting._state.contracts.size, 0);
+    assert.strictEqual(spy.counts.get("trade.privateFeeUnavailable"), 1);
+    exec2.stop();
+  }));
 };

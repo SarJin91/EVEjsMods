@@ -14,16 +14,25 @@ function createUnavailableTreasury(reason, detail) {
   const status = Object.freeze({ state: "off", reason: String(reason) });
   const off = Object.freeze({ ok: true, treasury: Object.freeze({ mode: "off" }) });
   const refuse = () => Object.freeze({ ok: false, reason: String(reason), ...(detail ? { detail: String(detail) } : {}) });
+  const disabled = String(reason) === "TREASURY_DISABLED";
   return Object.freeze({
     getMode: () => "off",
     fundsTrade: () => false,
     readForReview: () => off,
     settleIntentInTx: refuse,
     creditTradeProceedsInTx: refuse,
+    creditIncomeInTx: () => Object.freeze({ ok: false, reason: "TREASURY_OFF" }),
+    creditMarketSalesInTx: () => Object.freeze({ ok: false, reason: "TREASURY_OFF" }),
+    settleMarketInTx: () => Object.freeze({ ok: false, reason: "TREASURY_OFF" }),
+    readMarketAccountInDb: () => Object.freeze({ ok: true, mode: "off" }),
     readMercAccountInDb: () => Object.freeze({ ok: true, mode: "off" }),
     readUnpaidDaysInDb: () => Object.freeze({ ok: true, mode: "off" }),
     chargeMercInTx: () => Object.freeze({ ok: false, reason: "TREASURY_OFF" }),
     chargeWarSpendInTx: () => Object.freeze({ ok: false, reason: "TREASURY_OFF" }),
+    chargeTradeOutInTx: () => Object.freeze({ ok: false, reason: "TREASURY_OFF" }),
+    chargeMarketFeeInTx: () => Object.freeze({ ok: false, reason: "TREASURY_OFF" }),
+    seedAllianceInTx: disabled ? () => Object.freeze({ ok: false, reason: "TREASURY_OFF" }) : refuse,
+    forfeitAllInTx: disabled ? () => Object.freeze({ ok: false, reason: "TREASURY_OFF" }) : refuse,
     listForPanel: refuse,
     lossConsequence: null,
     count() {},

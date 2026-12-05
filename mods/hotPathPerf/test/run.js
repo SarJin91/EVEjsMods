@@ -14,17 +14,24 @@ const { POINTS, CACHE_MGR_HANDLERS, targetOf, createState, patchTarget, installH
 
 const SERVER_SRC = path.resolve(__dirname, "../../../server/src");
 const results = [];
+const pending = [];
 
 function test(name, fn) {
   try {
-    fn();
+    const out = fn();
+    if (out && typeof out.then === "function") {
+      pending.push(Promise.resolve(out).then(() => results.push(["PASS", name]),
+        (error) => results.push(["FAIL", name, error && error.stack || String(error)])));
+      return;
+    }
     results.push(["PASS", name]);
   } catch (error) {
     results.push(["FAIL", name, error && error.stack || String(error)]);
   }
 }
 
-const config = loadConfig({ env: { HOTPATH_SOV_CAPTURE_OWNED_ECHO_SKIP: "0", HOTPATH_CYNO_BROADCAST_SESSION_FILTER: "0" },
+const config = loadConfig({ env: { HOTPATH_SOV_CAPTURE_OWNED_ECHO_SKIP: "0", HOTPATH_CYNO_BROADCAST_SESSION_FILTER: "0",
+  HOTPATH_PREWARM_ANOMALY_LISTS: "0" },
   settingsPath: path.join(__dirname, "missing.json") });
 
 function manualClock(msList) {
@@ -326,7 +333,7 @@ test("Probe wraps a target from the require cache (cycle on first load)", () => 
   assert.ok(exp.getUniversePersistentLifecycleBoundary.__hotPathPerf);
 });
 
-test("Wallet authority helper with career/template/retention: infrastructure targets wrapped, but the mod is silent", () => {
+test("Wallet authority helper with career/template/retention: infrastructure targets recognized, but the mod is silent", () => {
   const c = loadConfig({
     env: { HOTPATH_CAREER_ABYSSAL_READ: "1", HOTPATH_TEMPLATE_READONLY: "1", HOTPATH_SCENE_RETENTION: "1", HOTPATH_DUNGEON_INDEX: "1" },
     settingsPath: path.join(__dirname, "missing.json"),
@@ -351,8 +358,9 @@ test("Wallet authority helper with career/template/retention: infrastructure tar
     Module._load(path.join(SERVER_SRC, "services", "chat", "sessionRegistry"), walletState, false);
     Module._load(path.join(SERVER_SRC, "gameStore", "sqliteStore"), { filename: gameStoreFile }, false);
     assert.strictEqual(loaded.length, 3);
-    assert.ok(helper.patched.has("gameStore.readPersisted#gate"), "gameStore target recognized and wrapped");
-    assert.ok(helper.patched.has("sqliteStore.loadExistingTableObject#serve"), "sqliteStore target recognized and wrapped");
+    assert.strictEqual(helper.career.status().disabledReason, "obsolete", "gameStore target recognized, career system removed upstream");
+    assert.ok(!helper.patched.has("gameStore.readPersisted#gate"), "obsolete: gameStore not wrapped");
+    assert.ok(!helper.patched.has("sqliteStore.loadExistingTableObject#serve"), "obsolete: sqliteStore not wrapped");
     const cacheEntry = path.join(SERVER_SRC, "gameStore", "sqliteStore.js");
     assert.strictEqual(loader.patchFromCache(helper, worker, { [cacheEntry]: { loaded: true, exports: {} } }) >= 0, true);
     assert.strictEqual(helper.gameSeen, false, "infrastructure targets do not set gameSeen");
@@ -1271,13 +1279,27 @@ require("./hotpathCareerReprocessing").register({ test, src, listJs, capture, co
 
 require("./hotpathRequireMemo").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
 
-let failed = 0;
-for (const [status, name, detail] of results) {
-  console.log(`${status} ${name}`);
-  if (status === "FAIL") {
-    failed += 1;
-    console.log(detail);
+require("./hotpathAnomalyPrewarm").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
+
+require("./hotpathSovBootSkip").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
+
+require("./hotpathAuthorityCache").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
+
+require("./hotpathDungeonReadCache").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
+
+require("./hotpathBootTimeline").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
+
+require("./i18n.test.js")({ test });
+
+Promise.all(pending).then(() => {
+  let failed = 0;
+  for (const [status, name, detail] of results) {
+    console.log(`${status} ${name}`);
+    if (status === "FAIL") {
+      failed += 1;
+      console.log(detail);
+    }
   }
-}
-console.log(`\n${results.length - failed}/${results.length} PASS`);
-process.exitCode = failed > 0 ? 1 : 0;
+  console.log(`\n${results.length - failed}/${results.length} PASS`);
+  process.exitCode = failed > 0 ? 1 : 0;
+});

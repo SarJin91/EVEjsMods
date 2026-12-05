@@ -141,7 +141,7 @@ function judgeFaction(input) {
     return result(VERDICT.ERROR, `All review decisions refused (${memory.refused}); last refusal: `
       + `${x.lastRefusal || "none"}.`, blocks, waits);
   }
-  if (ev && ev.found === false && row && row.status !== "ELIMINATED" && s.aiState === "on"
+  if (ev && ev.found === false && row && row.status === "ACTIVE" && s.aiState === "on"
     && s.state === "running" && !(memory && memory.outcome === "SKIPPED")) {
     return result(VERDICT.ERROR, "No scheduled review — the review chain is broken.", blocks, waits);
   }

@@ -12,6 +12,7 @@ const { planCapitalEscort, escortDistOf, CAPITAL_ESCORT_NOTE } = require("./capi
 const { escalationLevelOf, templateLadderWithDropsOf } = require("./escalation");
 const { chooseTargetSystem, usableKinds, effectiveIntel, describe, attackKind, captureOnlyOf, captureBlock, isFresh,
   ttlOf } = require("./targeting");
+const { addHullDemand, demandGroupsOf, isMissingNote, isScatteredNote } = require("./hullRebalance");
 
 const IDLE = "IDLE";
 const MINING_ROLE = "mining";
@@ -24,6 +25,7 @@ const RAID_OPERATION_TYPE = "raid";
 const PERMILLE = 1000;
 const LIMIT_NOTES = new Set(["MOBILIZE_LIMIT", "FLEET_LIMIT", "SCOUT_LIMIT"]);
 const CAPITAL_NOT_AT_STATION = "CAPITAL_NOT_AT_STATION";
+const OPERATION_DEMAND = "operation";
 
 function capitalStationsFirst(list, lg, classes) {
   if (classes === null) return list;
@@ -40,6 +42,7 @@ function chooseNextOperation(snapshot, supply, params, rng, ledger) {
   const intents = [];
   const notes = [];
   const targets = [];
+  const hullDemand = params.hullRebalance ? [] : null;
   const fronts = new Set(supply.frontTargets);
   const war = supply.war || null;
   const budget = { resourceUnits: supply.affordable.resourceUnits, reserveUnits: supply.affordable.reserveUnits,
@@ -96,6 +99,12 @@ function chooseNextOperation(snapshot, supply, params, rng, ledger) {
       && typeof snapshot.neighbors === "function";
   }
 
+  function addOperationDemand(note, template, target) {
+    if (hullDemand === null || !(isMissingNote(note) || isScatteredNote(note))) return;
+    addHullDemand(hullDemand, params, { kind: OPERATION_DEMAND, systemId: target,
+      groups: demandGroupsOf(template, params.production), maxJumps: params.maxAssemblyJumps });
+  }
+
   function mobilize(role, distT, target, opts) {
     const lg = (opts && opts.lg) || ledger;
     const allowFar = !opts || opts.allowFar !== false;
@@ -141,7 +150,10 @@ function chooseNextOperation(snapshot, supply, params, rng, ledger) {
           }
         }
       }
-      if (!result.picked) return { note: result.note };
+      if (!result.picked) {
+        if (!(opts && opts.ladderRung === true)) addOperationDemand(result.note, template, target);
+        return { note: result.note };
+      }
       lg.take(result.picked.stationId, result.picked.hulls);
       ({ systemId, stationId, hulls } = result.picked);
       if (params.capitalAttach) {
@@ -195,13 +207,14 @@ function chooseNextOperation(snapshot, supply, params, rng, ledger) {
     let m = null;
     for (let i = top; i >= 0; i -= 1) {
       m = mobilize(ladder[i].role, distT, target, { ...opts, template: ladder[i].template, escalation: i,
-        capitalLevel: level });
+        capitalLevel: level, ladderRung: true });
       if (m.intent) {
         if (i < top) m.intent.escalationFallback = true;
         return marked(m);
       }
       if (LIMIT_NOTES.has(m.note)) return m;
     }
+    addOperationDemand(m.note, ladder[0].template, target);
     return m;
   }
 
@@ -406,6 +419,7 @@ function chooseNextOperation(snapshot, supply, params, rng, ledger) {
     const mobs = [];
     let lastNote = null;
     let notAtStation = false;
+    const demandMark = hullDemand === null ? null : hullDemand.map((x) => ({ ...x, groups: { ...x.groups } }));
     while (sum < required && chosen.length + mobs.length < params.maxFleetsPerOperation) {
       const m = mobilizeLadder(kind, level, distT, T, { allowFar: false });
       if (!m.intent) {
@@ -433,6 +447,7 @@ function chooseNextOperation(snapshot, supply, params, rng, ledger) {
         trialSum += m.strength;
       }
       if (sum + trialSum >= required) {
+        if (demandMark !== null) hullDemand.splice(0, hullDemand.length, ...demandMark);
         for (const m of farMobs) {
           ledger.take(m.intent.stationId, m.intent.hulls);
           mobs.push(m.intent);
@@ -496,7 +511,7 @@ function chooseNextOperation(snapshot, supply, params, rng, ledger) {
     launch(kind, T, chosen, mobs,
       facts.hive === true && kind.captures === true && params.hive ? params.hive.captureSlowFactor : 1, reserve);
   }
-  return { intents, notes, targets, frontCount: fronts.size };
+  return { intents, notes, targets, frontCount: fronts.size, ...(hullDemand !== null ? { hullDemand } : {}) };
 }
 
 module.exports = { chooseNextOperation, stagingOf, liveCombatFleets };

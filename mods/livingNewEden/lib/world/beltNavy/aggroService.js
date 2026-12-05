@@ -11,7 +11,11 @@ const METRIC_EXPIRED = "world.beltNavy.expired";
 const METRIC_FAILED = "world.beltNavy.failed";
 const METRIC_PASS_MS = "world.beltNavy.passMs";
 const METRIC_NPC_ORDERS = "world.beltNavy.npcOrders";
+const METRIC_GRUDGE_SPARED = "world.beltNavy.grudgeSpared";
+const METRIC_GRUDGE_HOSTILE = "world.beltNavy.grudgeHostile";
 const HOSTILITY_READY = "ready";
+const GRUDGE_LIST_LIMIT = 64;
+const HIGHSEC = "highsec";
 
 const SCENE_NOT_LOADED = "SCENE_NOT_LOADED";
 const ATTACK = "ATTACK";
@@ -34,6 +38,9 @@ function createAggroService(deps) {
   const setTimer = typeof deps.setTimer === "function" ? deps.setTimer : defaultSetTimer;
   const nowMs = typeof deps.nowMs === "function" ? deps.nowMs : () => performance.now();
   const getNpcHostility = typeof deps.getNpcHostility === "function" ? deps.getNpcHostility : () => null;
+  const grudge = deps.grudge && typeof deps.grudge === "object" ? deps.grudge : null;
+  const getCorpMemory = typeof deps.getCorpMemory === "function" ? deps.getCorpMemory : () => null;
+  const getGraph = typeof deps.getGraph === "function" ? deps.getGraph : () => null;
   const groups = new Map();
   let timer = null;
   let cursor = 0;
@@ -78,6 +85,47 @@ function createAggroService(deps) {
         cache.set(key, read && read.ok === true ? read.standing : NaN);
       }
       return cache.get(key);
+    };
+  }
+
+  function isHighsec(systemId) {
+    const svc = getGraph();
+    let graph = svc && typeof svc.getSystem === "function" ? svc : null;
+    if (graph === null && svc && typeof svc.getGraph === "function") {
+      const read = svc.getGraph();
+      graph = read && read.ok === true && read.graph && typeof read.graph.getSystem === "function" ? read.graph : null;
+    }
+    const sys = graph ? graph.getSystem(systemId) : null;
+    return Boolean(sys) && sys.secClass === HIGHSEC;
+  }
+
+  function grudgeOwnersOf(cm, characterId) {
+    try {
+      const list = cm.grudgesOf(characterId, { minTier: grudge.minTier, limit: GRUDGE_LIST_LIMIT });
+      if (Array.isArray(list)) return new Set(list.filter((g) => g && positiveId(g.ownerId)).map((g) => g.ownerId));
+      noteFailure("grudge", "NOT_A_LIST");
+    } catch (err) {
+      noteFailure("grudge", messageOf(err));
+    }
+    return new Set();
+  }
+
+  function grudgeReader(group, ships, cache) {
+    if (grudge === null) return undefined;
+    let cm;
+    try {
+      if (grudge.highsecEnabled === false && isHighsec(group.systemId)) return undefined;
+      cm = getCorpMemory();
+    } catch (err) {
+      noteFailure("grudge", messageOf(err));
+      return undefined;
+    }
+    if (!cm || typeof cm.grudgesOf !== "function") return undefined;
+    const owners = new Set(ships.map((s) => (s.ownerId > 0 ? s.ownerId : group.factionId)));
+    return (characterId) => {
+      if (!cache.has(characterId)) cache.set(characterId, grudgeOwnersOf(cm, characterId));
+      for (const o of cache.get(characterId)) if (owners.has(o)) return true;
+      return false;
     };
   }
 
@@ -167,19 +215,33 @@ function createAggroService(deps) {
     bump(METRIC_EXPIRED, 1);
   }
 
-  function runGroup(group, at, cache) {
+  function runGroup(group, at, cache, grudgeCache) {
     try {
       const players = readPlayers(group.systemId);
       const read = scene.readGroup(group.systemId, group.entityIds);
       if (!read || read.ok !== true) throw new Error(`GROUP_${(read && read.reason) || "NO_RESULT"}`);
       const hostility = readyHostility();
       const npcs = scanNpcs(hostility, group, read.ships, players);
+      const grudgeOf = grudgeReader(group, read.ships, grudgeCache);
+      let grudgeHits = 0;
+      const countedGrudge = grudgeOf === undefined ? undefined : (characterId) => {
+        const hit = grudgeOf(characterId);
+        if (hit) grudgeHits += 1;
+        return hit;
+      };
       const plan = planGroup(group, { ships: read.ships, players, npcs }, standingReader(group.factionId, cache),
-        settings, at);
+        settings, at, countedGrudge);
+      bump(METRIC_GRUDGE_HOSTILE, grudgeHits);
       for (const [entityId, stamp] of plan.seen) group.seenAggressedAt.set(entityId, stamp);
       for (const characterId of plan.attacks) group.provoked.add(characterId);
       bump(METRIC_ATTACKS, plan.attacks.length);
-      for (const characterId of plan.attacks) charge(group, characterId, at);
+      for (const characterId of plan.attacks) {
+        if (grudgeOf !== undefined && grudgeOf(characterId)) {
+          bump(METRIC_GRUDGE_SPARED, 1);
+          continue;
+        }
+        charge(group, characterId, at);
+      }
       if (plan.expire) retire(group);
       else {
         syncNpcs(hostility, group, plan.assign);
@@ -209,7 +271,8 @@ function createAggroService(deps) {
     const taken = Math.min(settings.maxGroupsPerPass, list.length);
     const at = clock.now();
     const standingCache = new Map();
-    for (let i = 0; i < taken; i += 1) runGroup(list[(cursor + i) % list.length], at, standingCache);
+    const grudgeCache = new Map();
+    for (let i = 0; i < taken; i += 1) runGroup(list[(cursor + i) % list.length], at, standingCache, grudgeCache);
     cursor = list.length > 0 ? (cursor + taken) % list.length : 0;
     metric("gauge", METRIC_GROUPS, groups.size);
     metric("observe", METRIC_PASS_MS, Math.round((nowMs() - t0) * 100) / 100);
@@ -235,7 +298,7 @@ function createAggroService(deps) {
       return { ok: false, reason: "DUPLICATE" };
     }
     for (const id of entityIds) if (!group.entityIds.includes(id)) group.entityIds.push(id);
-    runGroup(group, atMs, new Map());
+    runGroup(group, atMs, new Map(), new Map());
     arm();
     return { ok: true };
   }
@@ -257,7 +320,7 @@ function createAggroService(deps) {
       seenAggressedAt: new Map(), kind };
     groups.set(spawnSiteId, group);
     metric("gauge", METRIC_GROUPS, groups.size);
-    runGroup(group, atMs, new Map());
+    runGroup(group, atMs, new Map(), new Map());
     arm();
     return { ok: true };
   }

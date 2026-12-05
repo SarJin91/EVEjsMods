@@ -157,6 +157,12 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(pseam.applySiegeHit(501, "shield"), { ok: false, reason: "TAGGED" });
     assert.deepStrictEqual([pseam.readStructure(501).view.tagged, pseam.readStructure(502).view.tagged], [true, false],
       "playerSiege targetOf refuses the tagged view");
+    const civilRow = { ...fcRow, structureID: 503, name: "civil", devFlags: { lneCivilId: "cv:1:2", lneWorld: 42 } };
+    const civilSeam = playerModules([civilRow, { ...player, structureID: 504 }]);
+    assert.strictEqual(civilSeam.readStructure(503).view.tagged, true, "a civil row is tagged");
+    const civilIdx = civilSeam.listCandidates({ nowMs: 1, ttlMs: 1, families: ["citadel"], maxStructures: 10 });
+    assert.deepStrictEqual(civilIdx.bySystem.get(30002000).map((s) => s.structureId), [504]);
+    assert.deepStrictEqual(civilSeam.applySiegeHit(503, "shield"), { ok: false, reason: "TAGGED" });
 
     const real = structures.createStructureSeam({ requireGame: () => ({ ok: false, reason: "test" }) });
     for (const m of structures.FC_SEAM_METHODS) assert.strictEqual(typeof real[m], "function", m);

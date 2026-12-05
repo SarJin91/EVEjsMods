@@ -10,6 +10,7 @@ const { GROUPS: STRENGTH_GROUPS } = require("../battle/data/strengthCatalog");
 const { expandStrengthGroups } = require("../battle/strength");
 const { capitalPowerOverlayOf } = require("../battle/data/capitalStrengthRows");
 const { CARRIER_GROUPS } = require("../economy/data/cargoVolumes");
+const { createFitPilots } = require("./fitPilots");
 
 const MATERIALIZATION_METHODS = Object.freeze(["runPass", "getStatus", "stop", "liveLossesByFleet", "liveSideOf",
   "inboundFleets"]);
@@ -167,6 +168,7 @@ function startMaterialization(deps) {
       isFactionEnemy: typeof deps.isFactionEnemy === "function" ? deps.isFactionEnemy : null,
       readStanding: typeof adapter.readCharacterStanding === "function"
         ? (characterId, factionId) => adapter.readCharacterStanding(characterId, factionId) : null,
+      corpGrudgeHostile: typeof deps.corpGrudgeHostile === "function" ? deps.corpGrudgeHostile : null,
       excludedFactionIds: deps.huntExcludedFactionIds } : null;
     let groupSeam;
     const getBeltNavyScene = () => {
@@ -254,9 +256,11 @@ function startMaterialization(deps) {
       settings: { ...M, maxLiveMaterializationsPerSystem: limits.maxLiveMaterializationsPerSystem,
         garrisonLive: config.battle && config.battle.garrisonLive ? config.battle.garrisonLive : null },
       telemetry, logger, hooks: deps.hooks, nowMs: deps.nowMs,
-      getFleets: deps.getFleets, ownerFactionIds: deps.ownerFactionIds,
+      getFleets: deps.getFleets, ownerFactionIds: deps.ownerFactionIds, ownerCorporationOf: deps.ownerCorporationOf,
       lossTracker, lossImportOn, liveEnd: { enabled: endCfg.enabled === true, timeoutMs: endCfg.timeoutMs }, hunt,
       exposure, patrol, relationColors, sentries, sentryHold, presence,
+      fitPilots: createFitPilots({ getLivePilots: deps.getLivePilots,
+        secClassOf: ambushLookups(deps, adapter).secClassOf }),
       readDormancyGuardStats: typeof adapter.readDormancyGuardStats === "function"
         ? () => adapter.readDormancyGuardStats() : null,
       ...(slcOn ? { structureSeam: safeCall(() => adapter.getStructureSeam()) } : {}) });

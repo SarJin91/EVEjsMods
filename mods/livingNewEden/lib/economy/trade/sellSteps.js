@@ -1,8 +1,9 @@
 "use strict";
 
 const S = require("./schema");
-const { abortAllowed, issuerOf, issuerOfPayload, sellGrantGate, planReturn, closeWanted } = require("./executorRules");
+const { abortAllowed, issuerOf, issuerOfPayload, sellGrantGate, planReturn, closeWanted, brokerFeeOf } = require("./executorRules");
 const { characterSeamsOk } = require("./orphans");
+const { feeOf } = require("./marketFees");
 
 const METRIC_WTS_ISSUED = "trade.wtsIssued";
 const METRIC_WTS_GRANT_FAILED = "trade.wtsGrantFailed";
@@ -19,7 +20,9 @@ const METRIC_WTS_PROCEEDS_BURNED = "trade.wtsProceedsBurned";
 const METRIC_WTS_PROCEEDS_FAILED = "trade.wtsProceedsFailed";
 const METRIC_WTS_PROCEEDS_WAIT = "trade.wtsProceedsWait";
 
-const PROCEEDS_PERMANENT = Object.freeze(["INSUFFICIENT_FUNDS", "CORPORATION_NOT_FOUND", "CHARACTER_NOT_FOUND"]);
+const FEE_LEG = "fee";
+const FEE_DEFUND_LEG = "feeDefund";
+const PROCEEDS_PERMANENT =Object.freeze(["INSUFFICIENT_FUNDS", "CORPORATION_NOT_FOUND", "CHARACTER_NOT_FOUND"]);
 const TREASURY_NOT_READY = "TREASURY_NOT_READY";
 
 class SellRollback extends Error {
@@ -75,17 +78,50 @@ function readIssueState(deps, offerId, issueKey) {
   return r.value;
 }
 
-function openInTx(deps, offer, journalId, contractId, now) {
-  const { store, journal, offers } = deps;
+function openInTx(deps, offer, journalId, contractId, now, feeIsk) {
+  const { store, journal, offers, telemetry } = deps;
   const tx = store.transaction("trade.sell.issuing_open", (db) => {
-    ensure(offers.transitionOfferInTx(db, {
+    const t = ensure(offers.transitionOfferInTx(db, {
       offerId: offer.offerId, expectedVersion: offer.version, from: S.ISSUING, to: S.OPEN, reason: "", at: now,
-      patch: { contractId },
+      patch: { contractId }, ...(feeIsk > 0 ? { feeIsk } : {}),
     }, S.transitionKey(offer.offerId, offer.stateSeq + 1, S.OPEN)), "TRANSITION_FAILED");
     ensure(journal.markApplied(db, journalId), "MARK_FAILED");
-    return { ok: true };
+    return { ok: true, feeChargedIsk: t.feeChargedIsk, feeShortIsk: t.feeShortIsk };
   });
-  return tx.ok ? { ok: true } : { ok: false, reason: txReason(tx) };
+  if (!tx.ok) return { ok: false, reason: txReason(tx) };
+  const charged = tx.value && Number.isSafeInteger(tx.value.feeChargedIsk) ? tx.value.feeChargedIsk : 0;
+  if (charged > 0) {
+    metric(telemetry, "trade.privateFeeCharged", 1);
+    metric(telemetry, "trade.privateFeeIsk", charged);
+  }
+  if (tx.value && Number.isSafeInteger(tx.value.feeShortIsk) && tx.value.feeShortIsk > 0) {
+    metric(telemetry, "trade.privateFeeShort", 1);
+  }
+  return { ok: true };
+}
+
+function feeLeg(adapter, iss, offerId, leg, deltaIsk) {
+  return adapter.tradeAdjustWallet({
+    ownerKind: iss.kind, ownerId: iss.ownerId, corporationId: iss.corporationId, accountKey: iss.accountKey,
+    deltaIsk, commandId: S.walletCommandId(offerId, leg), description: `lne-trade ${leg} ${offerId}`,
+  });
+}
+
+async function unwindFee(deps, iss, offerId, feeIsk) {
+  if (!(feeIsk > 0)) return { ok: true };
+  const { adapter, telemetry } = deps;
+  const funded = await feeLeg(adapter, iss, offerId, FEE_LEG, feeIsk);
+  if (!funded || funded.ok !== true) {
+    return funded && funded.permanent === true ? { ok: true } : { ok: false, reason: (funded && funded.reason) || "FEE_FUND_FAILED" };
+  }
+  const back = await feeLeg(adapter, iss, offerId, FEE_DEFUND_LEG, -feeIsk);
+  if (back && back.ok === true) return { ok: true };
+  if (back && back.reason === "INSUFFICIENT_FUNDS") {
+    metric(telemetry, "trade.defundShort", 1);
+    return { ok: true };
+  }
+  if (back && back.permanent === true) return { ok: true };
+  return { ok: false, reason: (back && back.reason) || "FEE_DEFUND_FAILED" };
 }
 
 async function stepIssueSell(deps, offer) {
@@ -109,8 +145,9 @@ async function stepIssueSell(deps, offer) {
   const findRes = await adapter.tradeFindContract({ ownerKind: iss.kind, ownerId: iss.ownerId, offerId: current.offerId });
   if (!findRes || !findRes.ok) return { action: "error", reason: (findRes && findRes.reason) || "FIND_FAILED" };
 
+  const feeIsk = brokerFeeOf(payload);
   if (findRes.found === "record") {
-    const opened = openInTx(deps, current, journalId, findRes.contractId, now);
+    const opened = openInTx(deps, current, journalId, findRes.contractId, now, feeIsk);
     if (!opened.ok) return { action: "error", reason: opened.reason };
     lastPermanent.delete(current.offerId);
     if (findRes.duplicates > 0) log(logger, `[tradeExecutor] duplicate WTS contracts for ${current.offerId}: ${findRes.duplicates}`);
@@ -133,6 +170,15 @@ async function stepIssueSell(deps, offer) {
       log(logger, `[tradeExecutor] WTS offer ${current.offerId}: ${gate} - no grant`);
     }
     return { action: "error", reason: gate };
+  }
+
+  if (feeIsk > 0) {
+    const funded = await feeLeg(adapter, iss, current.offerId, FEE_LEG, feeIsk);
+    if (!funded || funded.ok !== true) {
+      if (funded && funded.permanent === true) lastPermanent.set(current.offerId, true);
+      log(logger, `[tradeExecutor] WTS broker fee fund failed offer ${current.offerId}: ${(funded && (funded.detail || funded.reason)) || "no_result"}`);
+      return { action: "retry", reason: (funded && funded.reason) || "FEE_FUND_FAILED" };
+    }
   }
 
   const grant = await adapter.tradeGrantStock({
@@ -160,7 +206,7 @@ async function stepIssueSell(deps, offer) {
     return { action: "retry", reason: (createRes && createRes.reason) || "CONTRACT_CREATE_FAILED" };
   }
   if (!Number.isSafeInteger(createRes.contractId) || createRes.contractId <= 0) return { action: "retry", reason: "NO_CONTRACT_ID" };
-  const opened = openInTx(deps, current, journalId, createRes.contractId, now);
+  const opened = openInTx(deps, current, journalId, createRes.contractId, now, feeIsk);
   if (!opened.ok) return { action: "error", reason: opened.reason };
   lastPermanent.delete(current.offerId);
   metric(telemetry, METRIC_WTS_ISSUED, 1);
@@ -195,6 +241,9 @@ async function abortSell(deps, offer, reason, opts) {
   }
 
   if (!sellSeamsOk(adapter)) return { action: "error", reason: "SELL_SEAMS_UNAVAILABLE" };
+  const unwound = await unwindFee(deps, issuerOfPayload(payload, tradeCfg.walletAccountKey), current.offerId,
+    brokerFeeOf(payload));
+  if (!unwound.ok) return { action: "retry", reason: unwound.reason };
   const receipt = await adapter.tradeGrantReceipt(payload.grantKey);
   if (!receipt || (!receipt.ok && receipt.reason !== "GRANT_RECEIPT_AMBIGUOUS")) {
     return { action: "error", reason: (receipt && receipt.reason) || "GRANT_RECEIPT_FAILED" };
@@ -425,10 +474,14 @@ function treasuryContextOf(deps) {
   return { capIsk, treasuryOn, tr, trReady };
 }
 
-function settleProceedsTx(db, deps, cur, isk, at, tctx) {
+function settleProceedsTx(db, deps, cur, grossIsk, at, tctx, taxPermille) {
   const { budgets } = deps;
   const { capIsk, treasuryOn, tr, trReady } = tctx || treasuryContextOf(deps);
-  if (!Number.isSafeInteger(isk) || isk < 1) return { creditedIsk: 0, treasuryIsk: 0, burnedIsk: 0 };
+  if (!Number.isSafeInteger(grossIsk) || grossIsk < 1) return { creditedIsk: 0, treasuryIsk: 0, burnedIsk: 0 };
+  const taxIsk = feeOf(grossIsk, taxPermille);
+  const taxed = taxIsk > 0 ? { taxIsk } : {};
+  const isk = grossIsk - taxIsk;
+  if (isk < 1) return { creditedIsk: 0, treasuryIsk: 0, burnedIsk: 0, ...taxed };
   const c = ensure(budgets.creditProceedsInTx(db, { factionId: cur.factionId, isk, capIsk, at },
     S.proceedsBudgetKey(cur.offerId)), "BUDGET_CREDIT_FAILED");
   let treasuryIsk = 0;
@@ -447,7 +500,7 @@ function settleProceedsTx(db, deps, cur, isk, at, tctx) {
     }
   }
   ensure(budgets.recordProceedsSplitInDb(db, cur.factionId, { treasuryIsk, burnedIsk }, at), "BUDGET_SPLIT_FAILED");
-  return { creditedIsk: c.creditedIsk, treasuryIsk, burnedIsk };
+  return { creditedIsk: c.creditedIsk, treasuryIsk, burnedIsk, ...taxed };
 }
 
 async function stepProceeds(deps, offer) {

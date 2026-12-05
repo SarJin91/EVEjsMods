@@ -2,7 +2,7 @@
 
 const { createSessions } = require("./sessions");
 const { createSettingsRoutes } = require("./routes");
-const { createSettingsChat, matchSettingsCommand, FAIL_REPLY } = require("./chat");
+const { createSettingsChat, matchSettingsCommand } = require("./chat");
 
 const COMMAND_NAME = "settings";
 const MAX_DETAIL = 120;
@@ -56,7 +56,7 @@ function startSettingsWeb(deps) {
 
   const chat = createSettingsChat({ settings, frontChatSettings: config.frontChat || {},
     inGameMapSettings: config.inGameMap || {}, observerSettings: config.observer, sessions, clock: deps.clock,
-    isRunning: deps.isRunning, bump, log, getModSettings: deps.getModSettings });
+    isRunning: deps.isRunning, bump, log, getModSettings: deps.getModSettings, i18n: deps.i18n || null });
   let registered = false;
   if (!adapter || typeof adapter.installChatCommand !== "function") {
     state.chat = "refused:adapter_unavailable";
@@ -64,7 +64,7 @@ function startSettingsWeb(deps) {
     let r;
     try {
       r = adapter.installChatCommand({ name: COMMAND_NAME, match: matchSettingsCommand, handle: chat.handle,
-        failReply: FAIL_REPLY });
+        failReply: chat.failReply });
     } catch (err) {
       r = { ok: false, reason: "THREW", detail: messageOf(err) };
     }

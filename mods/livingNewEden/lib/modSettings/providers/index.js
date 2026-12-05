@@ -8,6 +8,7 @@ const npcKillsGiveSp = require("./npcKillsGiveSp");
 const aud = require("./aud");
 const simpleMods = require("./simpleMods");
 const solo = require("./solo");
+const smbForEveryShip = require("./smbForEveryShip");
 const blueprintDrops = require("./blueprintDrops");
 const droneClassBalance = require("./droneClassBalance");
 
@@ -22,6 +23,8 @@ const FLAT_PROVIDERS = Object.freeze({
     create: npcKillsGiveSp.createNpcKillsGiveSpProvider }),
   moonOreAnomalies: simple("moonOreAnomalies"),
   [solo.MOD_ID]: Object.freeze({ need: solo.NEED, create: solo.createSoloProvider }),
+  [smbForEveryShip.MOD_ID]: Object.freeze({ need: smbForEveryShip.NEED,
+    create: smbForEveryShip.createSmbForEveryShipProvider }),
   autopilotJumpZero: simple("autopilotJumpZero"),
   [droneClassBalance.MOD_ID]: Object.freeze({ need: droneClassBalance.NEED,
     create: droneClassBalance.createDroneClassBalanceProvider }),

@@ -189,14 +189,14 @@ module.exports = ({ test, skip }) => {
     assert.ok(!block.includes("deferSave"), "SV-VF1 the vendor added deferSave: review the twin salvage credit");
   });
 
-  test("SV-VF2 recordContribution honours deferSave and writeCharacterCheckpoint returns before the "
-    + "synchronous flush when it is set", () => {
+  test("SV-VF2 writeCharacterCheckpoint never flushes synchronously, so every contribution uses the normal "
+    + "save schedule and deferSave is not needed", () => {
     const text = src("services/achievement/achievementState.js");
-    has(text, "const deferSave = contribution.deferSave === true;", "SV-VF2");
-    has(text, "writeCharacterCheckpoint(previous, next, { deferSave })", "SV-VF2");
+    has(text, "writeCharacterCheckpoint(previous, next);", "SV-VF2");
     const block = fnBlock(text, "function writeCharacterCheckpoint(", "SV-VF2");
-    const early = block.indexOf("if (deferSave) return { success: true };");
-    assert.ok(early > 0 && early < block.indexOf("flushCheckpoint()"), "SV-VF2 early return before the flush");
+    has(block, "repo.write(TABLE_NAME, change.previous.pathSuffix, change.data)", "SV-VF2");
+    assert.ok(!/flushTableSync|flushCheckpoint/.test(text), "SV-VF2 the vendor added a synchronous flush: "
+      + "review the twin salvage credit");
   });
 
   test("SV-VF3 the salvager onWreckSalvaged reads characterID only for recordSalvage; the cycle calls it after "

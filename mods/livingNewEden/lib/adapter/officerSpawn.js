@@ -8,6 +8,9 @@ const SITE_PREFIX = "lneOfficer";
 const ANCHOR_KIND = "ship";
 const OFFICER_KIND = "officer";
 const SPREAD_METERS = 0;
+const SITE_REINF_OPERATOR_KIND = "lneSiteReinf";
+const COMMANDER_KIND = "commander";
+const MAX_GROUP_COUNT = 12;
 
 const OFFICER_FACTION_KEYS = Object.freeze({
   500010: "guristas", 500011: "angels", 500012: "blood", 500019: "sanshas", 500020: "serpentis",
@@ -30,6 +33,20 @@ function messageOf(err) {
 function factionKeyOf(factionId) {
   const id = toPositiveInt(factionId);
   return id && Object.prototype.hasOwnProperty.call(OFFICER_FACTION_KEYS, id) ? OFFICER_FACTION_KEYS[id] : null;
+}
+
+function planData(plan) {
+  const data = plan && plan.success === true && plan.data ? plan.data : null;
+  return data && Array.isArray(data.definitions) && data.definitions.length > 0 ? data : null;
+}
+
+function notEligible(plan) {
+  return { ok: false, reason: "NOT_ELIGIBLE", detail: String((plan && plan.errorMsg) || "NO_PLAN")
+    .slice(0, MAX_DETAIL) };
+}
+
+function profileIdsOf(data) {
+  return (Array.isArray(data.profileIDs) ? data.profileIDs : []).map(String);
 }
 
 function spawnedEntityIds(spawned) {
@@ -87,11 +104,9 @@ function createOfficerSpawnSeam(deps) {
     return { systemId, characterId, distance, factionKey, reserve: input.reserve };
   }
 
-  function spawnOfficer(input) {
+  function spawnAtPilot(i, buildPlans, opts) {
     let reserved = false;
     try {
-      const i = validInput(input);
-      if (!i) return { ok: false, reason: "INVALID_INPUT" };
       const belt = load("belt");
       const runtime = load("runtime");
       const tools = typeof getSpawnTools === "function" ? getSpawnTools() : null;
@@ -104,15 +119,9 @@ function createOfficerSpawnSeam(deps) {
       if (!sc.ok) return sc;
       const pilot = findPilot(sc.scene, i.characterId);
       if (!pilot.ok) return { ok: false, reason: "NO_SHIP", detail: pilot.reason };
-      const plan = belt.buildBeltRatSpawnPlan(i.systemId, { skipSpecialSpawns: true,
-        forceSpecialSpawnKind: OFFICER_KIND, ...(i.factionKey ? { factionKey: i.factionKey } : {}) });
-      const data = plan && plan.success === true && plan.data ? plan.data : null;
-      if (!data || data.specialSpawnKind !== OFFICER_KIND || !Array.isArray(data.definitions)
-        || data.definitions.length === 0) {
-        return { ok: false, reason: "NOT_ELIGIBLE", detail: String((plan && plan.errorMsg) || "NO_PLAN")
-          .slice(0, MAX_DETAIL) };
-      }
-      const gate = admit(i.systemId, data.definitions.length, "officerSpawn");
+      const plan = buildPlans(belt);
+      if (!plan.ok) return plan;
+      const gate = admit(i.systemId, plan.definitions.length, opts.admitSource);
       if (gate.ok !== true) return gate;
       const r = i.reserve();
       reserved = true;
@@ -123,18 +132,18 @@ function createOfficerSpawnSeam(deps) {
       const ship = pilot.ship;
       const shipId = toPositiveInt(ship.itemID);
       seq += 1;
-      const spawnSiteID = `${SITE_PREFIX}:${i.characterId}:${seq}`;
-      const selectionID = `${SITE_PREFIX}:${String(data.selectionID || "")}`;
-      const selectionName = String(data.selectionName || selectionID);
+      const spawnSiteID = `${opts.sitePrefix}:${i.characterId}:${seq}`;
+      const selectionID = `${opts.sitePrefix}:${String(plan.selectionID || "")}`;
+      const selectionName = String(plan.selectionName || selectionID);
       const anchorName = String(ship.itemName || ship.slimName || ANCHOR_KIND);
       const context = { systemID: i.systemId, scene: sc.scene, anchorEntity: ship, preferredTargetID: shipId,
         anchorKind: ANCHOR_KIND, anchorLabel: anchorName };
-      const selection = { success: true, data: { selectionKind: OPERATOR_KIND, selectionID, selectionName,
-        definitions: data.definitions } };
+      const selection = { success: true, data: { selectionKind: opts.operatorKind, selectionID, selectionName,
+        definitions: plan.definitions } };
       const res = tools.spawnNativeDefinitionsInContext(context, selection, {
         entityType: "npc", transient: true, broadcast: false, deferGroupBehaviorTick: true, preferredTargetID: shipId,
-        spawnDistanceMeters: i.distance, spreadMeters: SPREAD_METERS, selectionKind: OPERATOR_KIND, selectionID,
-        selectionName, operatorKind: OPERATOR_KIND, anchorKind: ANCHOR_KIND, anchorID: shipId, anchorName,
+        spawnDistanceMeters: i.distance, spreadMeters: SPREAD_METERS, selectionKind: opts.operatorKind, selectionID,
+        selectionName, operatorKind: opts.operatorKind, anchorKind: ANCHOR_KIND, anchorID: shipId, anchorName,
         spawnSiteID,
       });
       const spawned = res && res.success === true && res.data && Array.isArray(res.data.spawned) ? res.data.spawned
@@ -143,15 +152,91 @@ function createOfficerSpawnSeam(deps) {
         return { ok: false, reason: "SPAWN_FAILED", detail: String((res && res.errorMsg) || "NO_RESULT")
           .slice(0, MAX_DETAIL) };
       }
-      return { ok: true, entityIds: spawnedEntityIds(spawned),
-        profileIds: (Array.isArray(data.profileIDs) ? data.profileIDs : []).map(String),
-        factionKey: String(data.factionKey || i.factionKey || "") };
+      return { ok: true, entityIds: spawnedEntityIds(spawned), ...plan.result };
     } catch (err) {
       return { ok: false, reason: reserved ? "SPAWN_FAILED" : "SEAM_UNAVAILABLE", detail: messageOf(err) };
     }
   }
 
-  return Object.freeze({ factionKeyOf, spawnOfficer });
+  function spawnOfficer(input) {
+    let i;
+    try {
+      i = validInput(input);
+    } catch (err) {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: messageOf(err) };
+    }
+    if (!i) return { ok: false, reason: "INVALID_INPUT" };
+    return spawnAtPilot(i, (belt) => {
+      const plan = belt.buildBeltRatSpawnPlan(i.systemId, { skipSpecialSpawns: true,
+        forceSpecialSpawnKind: OFFICER_KIND, ...(i.factionKey ? { factionKey: i.factionKey } : {}) });
+      const data = planData(plan);
+      if (!data || data.specialSpawnKind !== OFFICER_KIND) return notEligible(plan);
+      return { ok: true, definitions: data.definitions, selectionID: data.selectionID,
+        selectionName: data.selectionName, result: { profileIds: profileIdsOf(data),
+          factionKey: String(data.factionKey || i.factionKey || "") } };
+    }, { operatorKind: OPERATOR_KIND, sitePrefix: SITE_PREFIX, admitSource: "officerSpawn" });
+  }
+
+  function validGroupInput(input) {
+    const base = validInput(input);
+    if (!base || typeof base.factionKey !== "string") return null;
+    const count = Number(input.count);
+    if (!Number.isSafeInteger(count) || count < 1 || count > MAX_GROUP_COUNT) return null;
+    const specialKind = input.specialKind === null || input.specialKind === undefined ? null : input.specialKind;
+    if (specialKind !== null && specialKind !== COMMANDER_KIND) return null;
+    return { ...base, count, specialKind };
+  }
+
+  function commanderPlan(belt, i) {
+    if (i.specialKind !== COMMANDER_KIND) return null;
+    const data = planData(belt.buildBeltRatSpawnPlan(i.systemId, { forceSpecialSpawnKind: COMMANDER_KIND,
+      factionKey: i.factionKey }));
+    if (!data || data.specialSpawnKind !== COMMANDER_KIND || data.factionKey !== i.factionKey) return null;
+    return { definitions: data.definitions.slice(0, 1), profileIds: profileIdsOf(data).slice(0, 1),
+      selectionID: data.selectionID, selectionName: data.selectionName };
+  }
+
+  function ratGroupPlans(belt, i) {
+    const commander = commanderPlan(belt, i);
+    const n = commander ? i.count - 1 : i.count;
+    let group = null;
+    if (n > 0) {
+      const plan = belt.buildBeltRatSpawnPlan(i.systemId, { skipSpecialSpawns: true, minCount: n, maxCount: n,
+        factionKey: i.factionKey });
+      const data = planData(plan);
+      if (!data) return notEligible(plan);
+      if (data.factionKey !== i.factionKey) {
+        return { ok: false, reason: "NOT_ELIGIBLE", detail: "FACTION_KEY_MISMATCH" };
+      }
+      group = { definitions: data.definitions, profileIds: profileIdsOf(data), selectionID: data.selectionID,
+        selectionName: data.selectionName };
+    }
+    const lead = group || commander;
+    return { ok: true, definitions: [...(group ? group.definitions : []), ...(commander ? commander.definitions : [])],
+      selectionID: lead.selectionID, selectionName: lead.selectionName,
+      result: { profileIds: [...(group ? group.profileIds : []), ...(commander ? commander.profileIds : [])],
+        factionKey: i.factionKey, commander: commander !== null } };
+  }
+
+  /**
+   * @param {{systemId:number, characterId:number, factionKey:string, count:number,
+   *   specialKind:"commander"|null, distanceMeters:number, reserve:() => {ok:boolean, reason?:string}}} input
+   * @returns {{ok:true, entityIds:number[], profileIds:string[], factionKey:string, commander:boolean} |
+   *   {ok:false, reason:string, detail?:string}}
+   */
+  function spawnRatGroupAtPilot(input) {
+    let i;
+    try {
+      i = validGroupInput(input);
+    } catch (err) {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: messageOf(err) };
+    }
+    if (!i) return { ok: false, reason: "INVALID_INPUT" };
+    return spawnAtPilot(i, (belt) => ratGroupPlans(belt, i), { operatorKind: SITE_REINF_OPERATOR_KIND,
+      sitePrefix: SITE_REINF_OPERATOR_KIND, admitSource: "siteReinforcements" });
+  }
+
+  return Object.freeze({ factionKeyOf, spawnOfficer, spawnRatGroupAtPilot });
 }
 
 function checkOfficerSpawnSeamsFrom(requireGame) {
@@ -173,5 +258,5 @@ function checkOfficerSpawnSeamsFrom(requireGame) {
   return missing.length === 0 ? { ok: true } : { ok: false, reason: "SEAM_UNAVAILABLE", missing };
 }
 
-module.exports = { OPERATOR_KIND, SITE_PREFIX, OFFICER_FACTION_KEYS, PATHS, factionKeyOf, createOfficerSpawnSeam,
-  checkOfficerSpawnSeamsFrom };
+module.exports = { OPERATOR_KIND, SITE_PREFIX, SITE_REINF_OPERATOR_KIND, OFFICER_FACTION_KEYS, PATHS, factionKeyOf,
+  createOfficerSpawnSeam, checkOfficerSpawnSeamsFrom };

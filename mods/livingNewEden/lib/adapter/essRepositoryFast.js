@@ -1,4 +1,4 @@
-// Semantics adapted from essRepository.js (EveJS): the same root shape and key order, the same write order (store.write, flushTableSync, rollback with force:true), the same errors.
+// Semantics adapted from essRepository.js (EveJS): the same root shape and key order, a store write with no save call (the store saves in its group), the same errors.
 
 "use strict";
 
@@ -23,7 +23,7 @@ const WRAPPED = Symbol.for("livingNewEden.essRepositoryFast");
 const WRAPPED_JOB = Symbol.for("livingNewEden.essSettlementJobs");
 
 const FILE_FINGERPRINTS = Object.freeze({
-  "services/dynamic/essRepository.js": "f35723ec3e29277e428240cfe9b942932f17b35e",
+  "services/dynamic/essRepository.js": "fea8f4ad51aba17cc58712040e10558d66ccd3b2",
   "services/dynamic/dynamicResourceState.js": "48fe655d5646c305da83a9a9ae20fd036da94f9e",
   "services/dynamic/essSettlementRuntime.js": "109f87490090b3260b906ad37cfd9ed9cb16d7d8",
   "services/dynamic/essReserveRuntime.js": "520c3e6d3933b3cc663b94ad5e643076549ffab2",
@@ -37,11 +37,13 @@ const FUNCTION_FINGERPRINTS = Object.freeze({
     getKnownRootWriteSegments: "dc03ead4c5aaa6a5cb37b07a47ea677991bf9907",
     markRootWriteDirty: "c9db4bef52967cc86d1ac5ce95123cde673139a2",
     markRowDirty: "df32ca6ba9e9ac6edee5ce330ae37f5151f5d916",
-    flushTableSync: "095009139b47ee6512f9f3027bd29f1410938537",
     readPersisted: "300422729ed0bacb51c2be5709eba43150459440",
+    noteTableWrite: "97bb4993c6602e558756a7cfc40ba4ffd144b52c",
+    getTableWriteGeneration: "7703e94f44d144f9112551f90a08a74ff42653b3",
+    flushDurable: "b0ffc727ec5251588811b017d9c5c043934b08df",
   }),
   "gameStore/tableRepository.js": Object.freeze({
-    createTableRepository: "0ef0a47fb05806b359722c307bd54ed4a35efd17",
+    createTableRepository: "25a7d87fa58c053e6f112ce32f4e44fc65cfce5c",
   }),
 });
 const OWNER_FUNCTIONS = Object.freeze(["read", "write", "mutate", "check"]);
@@ -324,13 +326,6 @@ function buildCommitFull(handle) {
   return { next, paths: null, reason: "full" };
 }
 
-function previousRoot(live) {
-  const root = { version: 1 };
-  for (const name of GROUPS) root[name] = {};
-  for (const key of Object.keys(live)) putKey(root, key, live[key]);
-  return root;
-}
-
 function emptyTimer() {
   return { calls: 0, sumMs: 0, maxMs: 0 };
 }
@@ -341,7 +336,7 @@ function emptyWindow() {
     materialized: Object.fromEntries(GROUPS.map((g) => [g, 0])),
     commits: Object.fromEntries(COMMIT_REASONS.map((r) => [r, 0])),
     fallbacks: { error: 0, vendorWrite: 0, shape: 0, replaced: 0 },
-    parity: { checks: 0, fails: 0 },
+    parity: { checks: 0, fails: 0, skipped: 0 },
     jobs: {},
   };
 }
@@ -371,6 +366,7 @@ function createEssRepositoryFast(o) {
   let disabledReason = null;
   let commitCount = 0;
   let pendingGeneration = null;
+  let parityInFlight = false;
   let win = emptyWindow();
 
   function disable(reason, detail) {
@@ -441,7 +437,8 @@ function createEssRepositoryFast(o) {
       const current = repo.read(table, "/");
       if (current && current.success === true && current.data) {
         repo.write(table, "/", current.data, { force: true });
-        const raw = typeof o.flushRepair === "function" ? o.flushRepair(table) : repo.flushTableSync(table);
+        if (typeof o.flushRepair !== "function") return;
+        const raw = o.flushRepair(table);
         const settled = afterValue(raw, (r) => {
           if (!r || r.success !== true) repairFailed(r && r.errorMsg);
         }, (err) => repairFailed(err && err.message));
@@ -456,16 +453,10 @@ function createEssRepositoryFast(o) {
     log(`WARN essRepositoryFast parity repair flush failed (${fit(detail)})`);
   }
 
-  function runParity() {
-    if (typeof o.readPersisted !== "function") return;
+  function compareParity(cacheData, cacheJson) {
     win.parity.checks += 1;
-    let cacheJson;
     let diskJson;
-    let cacheData = null;
     try {
-      const current = repo.read(table, "/");
-      cacheData = current && current.success === true ? current.data : null;
-      cacheJson = canonicalJson(cacheData);
       const disk = o.readPersisted(table, "/");
       diskJson = disk && disk.success === true ? canonicalJson(disk.data) : `!${disk && disk.errorMsg}`;
     } catch (err) {
@@ -476,6 +467,40 @@ function createEssRepositoryFast(o) {
       return;
     }
     pendingGeneration = { generation: cacheData, json: cacheJson };
+  }
+
+  function runParity() {
+    if (parityInFlight || typeof o.readPersisted !== "function" || typeof o.flushDurable !== "function"
+      || typeof o.writeGeneration !== "function") return;
+    let cacheData;
+    let cacheJson;
+    let generation;
+    let raw;
+    try {
+      const current = repo.read(table, "/");
+      cacheData = current && current.success === true ? current.data : null;
+      cacheJson = canonicalJson(cacheData);
+      generation = o.writeGeneration(table);
+      raw = o.flushDurable(table);
+    } catch (_err) {
+      win.parity.skipped += 1;
+      return;
+    }
+    parityInFlight = true;
+    const settled = afterValue(raw, (r) => {
+      parityInFlight = false;
+      if (disabledReason !== null) return;
+      const same = r && r.success === true && o.writeGeneration(table) === generation;
+      if (!same) {
+        win.parity.skipped += 1;
+        return;
+      }
+      compareParity(cacheData, cacheJson);
+    }, () => {
+      parityInFlight = false;
+      win.parity.skipped += 1;
+    });
+    if (isThenable(settled)) settled.catch(() => undefined);
   }
 
   function commit(handle) {
@@ -494,17 +519,6 @@ function createEssRepositoryFast(o) {
     if (out.reason === "partial") onCount("commitPartial");
     else if (out.reason !== "empty") onCount("commitFull");
     originals.check(repo.write(table, "/", out.next, out.paths ? { knownChangedPaths: out.paths } : undefined));
-    let flush;
-    try {
-      flush = repo.flushTableSync(table);
-      originals.check(flush);
-    } catch (error) {
-      const restored = repo.write(table, "/", previousRoot(live), { force: true });
-      if (restored && restored.success && flush && flush.errorMsg === "FLUSH_ERROR" && error && typeof error === "object") {
-        error.code = "DYNAMIC_RESOURCE_FLUSH_ERROR";
-      }
-      throw error;
-    }
     commitCount += 1;
     if (parityEvery > 0 && commitCount % parityEvery === 0 && disabledReason === null) runParity();
   }
@@ -594,7 +608,7 @@ function createEssRepositoryFast(o) {
       + `commits=partial:${s.commits.partial},stale:${s.commits.stale},badKey:${s.commits.badKey},`
       + `empty:${s.commits.empty},full:${s.commits.full} `
       + `fallback=error:${s.fallbacks.error},vendorWrite:${s.fallbacks.vendorWrite},shape:${s.fallbacks.shape},`
-      + `replaced:${s.fallbacks.replaced} parity=${s.parity.checks}/${s.parity.fails} `
+      + `replaced:${s.fallbacks.replaced} parity=${s.parity.checks}/${s.parity.fails}/skip${s.parity.skipped} `
       + `jobs=${jobs.length > 0 ? jobs.join(",") : "-"}`;
   }
 
@@ -652,8 +666,11 @@ function install(essExports, deps) {
     if (drift === null) {
       const store = cachedExports(deps.requireCache, nodePath.join(srcDir, "gameStore", "index.js"));
       const repoModule = cachedExports(deps.requireCache, nodePath.join(srcDir, "gameStore", "tableRepository.js"));
+      const durable = typeof store.flushTableDurable === "function" ? (t) => flushTable(store, t) : undefined;
       fastDeps = { tableRepo: repoModule.createTableRepository("service:dynamic"),
-        flushRepair: typeof store.flushTableDurable === "function" ? (t) => flushTable(store, t) : undefined,
+        flushRepair: durable, flushDurable: durable,
+        writeGeneration: typeof store.getTableWriteGeneration === "function"
+          ? (t) => store.getTableWriteGeneration(t) : undefined,
         readPersisted: typeof store.readPersisted === "function"
           ? (t, p) => store.readPersisted(t, p) : undefined };
     }

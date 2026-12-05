@@ -5,7 +5,9 @@ const path = require("node:path");
 
 const { resolveConfig } = require("../../config");
 const { HULL_GROUPS } = require("../../lib/fleets/schema");
-const { FACTION_KINDS: REGISTRY_KINDS } = require("../../lib/strategy/registry");
+const { FACTION_KINDS: ALL_REGISTRY_KINDS, DYNAMIC_KINDS } = require("../../lib/strategy/registry");
+
+const REGISTRY_KINDS = ALL_REGISTRY_KINDS.filter((k) => !DYNAMIC_KINDS.includes(k));
 const { createRng } = require("../../lib/util/rng");
 const { MIGRATIONS, LATEST_SCHEMA_VERSION, validateMigrations } = require("../../lib/persistence/migrations");
 const S = require("../../lib/heavyEvents/schema");

@@ -12,6 +12,7 @@ const KEYS = Object.freeze({
   maxPerCorporation: "EVEJS_PDRILL_MAX_PER_CORPORATION",
   launchTypeID: "EVEJS_PDRILL_LAUNCH_TYPE_ID",
   drillItemsOnly: "EVEJS_PDRILL_DRILL_ITEMS_ONLY",
+  language: "EVEJS_PDRILL_LANGUAGE",
 });
 
 const DEFAULTS = Object.freeze({
@@ -23,6 +24,7 @@ const DEFAULTS = Object.freeze({
   maxPerCorporation: 10,
   launchTypeID: 340100,
   drillItemsOnly: false,
+  language: "auto",
 });
 
 const BOOLEAN_FIELDS = Object.freeze(["enabled", "drillItemsOnly"]);
@@ -80,6 +82,7 @@ function parseInteger(value, [min, max]) {
 }
 
 const { IGNORE_ENV: OVERRIDE_IGNORE_ENV, overridePathOf, readOverrideFile } = require("./lib/settingsOverride");
+const { LANGUAGES, normalizeLanguage } = require("./lib/i18n");
 
 const OVERRIDE_DATA_ID = "planetaryDrill";
 
@@ -101,7 +104,7 @@ function overrideEnvOf(modDir, env, options) {
     if (!Object.prototype.hasOwnProperty.call(values, field) || typeof KEYS[field] !== "string") continue;
     const value = values[field];
     const kind = typeof DEFAULTS[field];
-    if (typeof value === kind && (kind === "boolean" || (kind === "number" && Number.isFinite(value)))) {
+    if (typeof value === kind && (kind === "boolean" || kind === "string" || (kind === "number" && Number.isFinite(value)))) {
       out[KEYS[field]] = String(value);
     }
   }
@@ -162,7 +165,37 @@ function load(modDir, environment = process.env, options = {}) {
     }
   }
 
-  return Object.freeze({ ...values, problems: Object.freeze(problems) });
+  const warnings = [];
+  {
+    const key = KEYS.language;
+    const raw = !isBlank(pick(key)) ? pick(key) : readSettingsLanguage(opts(options).settingsPath || path.join(modDir, "settings.json"));
+    values.language = parseLanguage(raw);
+    if (values.language === null) {
+      warnings.push(`${key} must be auto or one of ${LANGUAGES.join(", ")}, got ${JSON.stringify(String(raw))} - auto used`);
+      values.language = DEFAULTS.language;
+    }
+  }
+
+  return Object.freeze({ ...values, problems: Object.freeze(problems), warnings: Object.freeze(warnings) });
+}
+
+function opts(options) {
+  return options !== null && typeof options === "object" ? options : {};
+}
+
+function readSettingsLanguage(file) {
+  try {
+    const text = fs.readFileSync(file, "utf8");
+    const doc = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    return doc !== null && typeof doc === "object" && typeof doc.language === "string" ? doc.language : "";
+  } catch (_error) {
+    return "";
+  }
+}
+
+function parseLanguage(raw) {
+  if (isBlank(raw) || String(raw).trim().toLowerCase() === "auto") return DEFAULTS.language;
+  return normalizeLanguage(String(raw));
 }
 
 module.exports = {

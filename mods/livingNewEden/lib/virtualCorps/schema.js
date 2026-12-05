@@ -33,12 +33,16 @@ const OWNER_KINDS = Object.freeze({
   CIVILIAN: "civilian",
   FREE: "free",
   OUTLAW: "outlaw",
+  GANKER: "ganker",
+  POPULATION: "population",
 });
 
 const FLEET_OWNER_KINDS = Object.freeze([OWNER_KINDS.FACTION, OWNER_KINDS.CAPSULEER]);
 
-const OWNER_PREFIXES = Object.freeze({ faction: "f", capsuleer: "c", civilian: "v", free: "i", outlaw: "o" });
-const PREFIX_OWNER = Object.freeze({ f: "faction", c: "capsuleer", v: "civilian", i: "free", o: "outlaw" });
+const OWNER_PREFIXES = Object.freeze({ faction: "f", capsuleer: "c", civilian: "v", free: "i", outlaw: "o",
+  ganker: "g", population: "p" });
+const PREFIX_OWNER = Object.freeze({ f: "faction", c: "capsuleer", v: "civilian", i: "free", o: "outlaw",
+  g: "ganker", p: "population" });
 
 function identityKeyForOwnerAlliance(prefix, ownerId) {
   return `${prefix}:${ownerId}:alliance`;

@@ -29,6 +29,13 @@ function upVendorTags(db) {
   `);
 }
 
+function upVendorWreckMarks(db) {
+  db.exec(`
+    ALTER TABLE ${WRECK_TABLE} ADD COLUMN system_id INTEGER CHECK (system_id IS NULL OR system_id > 0);
+    ALTER TABLE ${WRECK_TABLE} ADD COLUMN created_at_ms INTEGER CHECK (created_at_ms IS NULL OR created_at_ms > 0);
+  `);
+}
+
 function isOrderId(value) {
   return typeof value === "string" && ORDER_ID_RE.test(value);
 }
@@ -49,14 +56,26 @@ function slotOf(value) {
   return Number.isSafeInteger(value) ? value : -1;
 }
 
+function markOf(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function marksAgree(a, b) {
+  return a === null || b === null || a === b;
+}
+
 function escrowTagOf(row) {
   return row ? { orderId: String(row.order_id), offerId: String(row.offer_id), createdAt: Number(row.created_at) } : null;
 }
 
 function wreckTagOf(row) {
   return row ? { wreckId: Number(row.wreck_id), anomalyId: String(row.anomaly_id), slot: Number(row.slot),
-    createdAt: Number(row.created_at) } : null;
+    createdAt: Number(row.created_at), systemId: markOf(row.system_id), createdAtMs: markOf(row.created_at_ms) } : null;
 }
+
+const WRECK_COLUMNS = "wreck_id, anomaly_id, slot, created_at, system_id, created_at_ms";
 
 function invalid(what) {
   return new RangeError(`vendor tag: invalid ${what}`);
@@ -100,28 +119,29 @@ function deleteEscrowTagsInTx(tx, orderIds) {
 
 function getWreckTagInTx(tx, wreckId) {
   if (!isWreckId(wreckId)) return null;
-  return wreckTagOf(tx.prepare(`SELECT wreck_id, anomaly_id, slot, created_at FROM ${WRECK_TABLE} WHERE wreck_id = ?`)
-    .get(wreckId));
+  return wreckTagOf(tx.prepare(`SELECT ${WRECK_COLUMNS} FROM ${WRECK_TABLE} WHERE wreck_id = ?`).get(wreckId));
 }
 
 function listWreckTagsInTx(tx) {
-  return tx.prepare(`SELECT wreck_id, anomaly_id, slot, created_at FROM ${WRECK_TABLE} ORDER BY wreck_id`)
-    .all().map(wreckTagOf);
+  return tx.prepare(`SELECT ${WRECK_COLUMNS} FROM ${WRECK_TABLE} ORDER BY wreck_id`).all().map(wreckTagOf);
 }
 
-function putWreckTagInTx(tx, { wreckId, anomalyId, slot, at } = {}) {
+function putWreckTagInTx(tx, { wreckId, anomalyId, slot, at, systemId, createdAtMs } = {}) {
   if (!isWreckId(wreckId)) throw invalid("wreckId");
   if (!isOwnerId(anomalyId)) throw invalid("anomalyId");
   if (!isAt(at)) throw invalid("at");
   const s = slotOf(slot);
+  const sys = markOf(systemId);
+  const born = markOf(createdAtMs);
   const existing = getWreckTagInTx(tx, wreckId);
   if (existing) {
-    const same = existing.anomalyId === anomalyId && existing.slot === s;
+    const same = existing.anomalyId === anomalyId && existing.slot === s
+      && marksAgree(existing.systemId, sys) && marksAgree(existing.createdAtMs, born);
     return { outcome: same ? "PRESENT" : "CONFLICT", tag: existing };
   }
-  tx.prepare(`INSERT INTO ${WRECK_TABLE} (wreck_id, anomaly_id, slot, created_at) VALUES (?, ?, ?, ?)`)
-    .run(wreckId, anomalyId, s, at);
-  return { outcome: "WRITTEN", tag: { wreckId, anomalyId, slot: s, createdAt: at } };
+  tx.prepare(`INSERT INTO ${WRECK_TABLE} (${WRECK_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(wreckId, anomalyId, s, at, sys, born);
+  return { outcome: "WRITTEN", tag: { wreckId, anomalyId, slot: s, createdAt: at, systemId: sys, createdAtMs: born } };
 }
 
 function deleteWreckTagsInTx(tx, wreckIds) {
@@ -143,7 +163,7 @@ function importTagsInTx(tx, { escrows, wrecks, at } = {}) {
   }
   for (const w of Array.isArray(wrecks) ? wrecks : []) {
     count(putWreckTagInTx(tx, { wreckId: w.wreckId, anomalyId: w.anomalyId, slot: w.slot,
-      at: isAt(w.createdAt) ? w.createdAt : at }).outcome);
+      at: isAt(w.createdAt) ? w.createdAt : at, systemId: w.systemId, createdAtMs: w.createdAtMs }).outcome);
   }
   return out;
 }
@@ -203,6 +223,7 @@ module.exports = {
   WRECK_TABLE,
   TAG_STORE_METHODS,
   upVendorTags,
+  upVendorWreckMarks,
   isOrderId,
   getEscrowTagInTx,
   listEscrowTagsInTx,

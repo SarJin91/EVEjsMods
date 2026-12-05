@@ -21,7 +21,7 @@ function resolve(env = {}) {
     EVEJS_LNE_CORP_MEMORY_ENABLED: "1", ...env } });
 }
 
-function rig(env) {
+function rig(env, parts = {}) {
   const calls = [];
   const timers = [];
   const state = { grudges: [{ ownerId: CORP_A, heat: 50 }], npcs: new Map([[1, { entityId: 1, ownerId: CORP_A,
@@ -64,8 +64,10 @@ function rig(env) {
     timers.push(t);
     return t;
   };
+  if (parts.orderAttack) grudgeScene.orderAttack = parts.orderAttack;
   const resolved = resolve(env);
-  const started = startCorpMemoryAggro({ config: resolved.config, corpMemory, presence, adapter,
+  const started = startCorpMemoryAggro({ config: resolved.config, corpMemory: parts.corpMemory || corpMemory,
+    presence: parts.presence || presence, adapter: { ...adapter, getHuntScene: () => parts.hunt || hunt },
     clock: { now: () => T0 }, getGraph: () => null, logger: { log() {} }, setTimer, nowMs: () => 0 });
   return { started, calls, timers, state };
 }
@@ -110,6 +112,45 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(r.calls, [["release", SYSTEM, [{ entityId: 1, targetShipId: SHIP }]]]);
     assert.strictEqual(aggro.getStatus().state, "stopped");
     assert.ok(r.timers.every((t) => t.cancelled), "the poller timer is cancelled");
+  });
+
+  test("CPM22b corpMemoryAggro: the player cursor moves by the players served; a throw for one player or "
+    + "system does not stop the others", () => {
+    const presence = { listPresence: () => [1, 2, 3].map((s) => ({ systemId: s,
+      characters: [{ characterId: 10 + s, state: "space" }] })) };
+    const hunt = { readPlayerShips(systemId) {
+      if (systemId === failSystem) throw new Error("scene boom");
+      seen.push(systemId);
+      return { ok: true, ships: [{ characterId: 10 + systemId, entityId: SHIP + systemId,
+        position: { x: 1000, y: 0, z: 0 }, capsule: false, cloaked: false }] };
+    } };
+    let failSystem = 0;
+    let failChar = 0;
+    const seen = [];
+    const corpMemory = { grudgesOf: (cid) => {
+      if (cid === failChar) throw new Error("grudge boom");
+      return [{ ownerId: CORP_A, heat: 50 }];
+    } };
+    const orderAttack = () => ({ ok: false, reason: "REFUSED" });
+    const r = rig({ EVEJS_LNE_CORP_MEMORY_AGGRO_MAX_PLAYERS_PER_PASS: "2",
+      EVEJS_LNE_CORP_MEMORY_AGGRO_MAX_ORDERS_PER_PASS: "1" }, { presence, hunt, corpMemory, orderAttack });
+    assert.strictEqual(r.started.ok, true, JSON.stringify(r.started));
+    const aggro = r.started.corpMemoryAggro;
+    for (let k = 0; k < 4; k += 1) aggro.runPass();
+    assert.deepStrictEqual(seen, [1, 2, 3, 1], "one system per pass, none skipped");
+
+    const r2 = rig({ EVEJS_LNE_CORP_MEMORY_AGGRO_MAX_PLAYERS_PER_PASS: "2" }, { presence, hunt, corpMemory,
+      orderAttack });
+    seen.length = 0;
+    failChar = 11;
+    failSystem = 2;
+    r2.started.corpMemoryAggro.runPass();
+    r2.started.corpMemoryAggro.runPass();
+    assert.deepStrictEqual(seen, [3], "the third player is reached past both throws");
+    const counters = r2.started.corpMemoryAggro.getStatus().counters;
+    assert.deepStrictEqual([counters.passFailed, counters.readFailed], [0, 3]);
+    r.started.corpMemoryAggro.stop();
+    r2.started.corpMemoryAggro.stop();
   });
 
   test("CPM24 config: aggro keys and defaults, the operator kind check, W294 only without presence", () => {

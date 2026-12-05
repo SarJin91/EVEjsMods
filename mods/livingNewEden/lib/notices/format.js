@@ -2,11 +2,17 @@
 
 const { STRUCTURE_TYPE_IDS } = require("../stations/data/structureTypes");
 const { UNKNOWN } = require("../names/fallback");
+const { textsOfLang } = require("../i18n/index");
 
+const EN = textsOfLang(null, "en");
 const TITLE_PREFIX = "LNE: ";
 const ELLIPSIS = "...";
-const FOOTER = "-- Living New Eden front report. This mail is sent automatically; replies are not read.";
+const FOOTER = EN.t("notice.mail.footer");
 const DEFAULTS = Object.freeze({ lineBreak: "<br>", maxBodyChars: 8000, maxTitleChars: 150 });
+
+function txOf(opts) {
+  return opts && opts.tx && typeof opts.tx.t === "function" ? opts.tx : EN;
+}
 
 function escapeHtml(text) {
   return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -22,25 +28,26 @@ function cut(text, max) {
   return `${text.slice(0, max - ELLIPSIS.length)}${ELLIPSIS}`;
 }
 
-function titleOf(lines, maxTitleChars) {
+function titleOf(lines, maxTitleChars, tx) {
   if (lines.length === 1) {
     const one = oneLine(lines[0]);
-    return cut(one ? `${TITLE_PREFIX}${one}` : "LNE front report", maxTitleChars);
+    return cut(one ? tx.t("notice.mail.titleOne", { line: one }) : tx.t("notice.mail.titleEmpty"), maxTitleChars);
   }
-  return cut(`LNE front report: ${lines.length} events`, maxTitleChars);
+  return cut(tx.tn("notice.mail.titleMany", lines.length), maxTitleChars);
 }
 
 function formatMail(lines, opts) {
   const o = { ...DEFAULTS, ...(opts || {}) };
+  const tx = txOf(opts);
   const list = (Array.isArray(lines) ? lines : []).map((l) => oneLine(l)).filter((l) => l.length > 0);
-  const title = titleOf(list.length > 0 ? list : [""], o.maxTitleChars);
+  const title = titleOf(list.length > 0 ? list : [""], o.maxTitleChars, tx);
   const br = String(o.lineBreak);
-  const tail = `${br}${br}${FOOTER}`;
+  const tail = `${br}${br}${tx.t("notice.mail.footer")}`;
   const body = list.map(escapeHtml);
   let kept = body.length;
   const build = (n) => {
     const head = body.slice(0, n).join(br);
-    const more = n < body.length ? `${n > 0 ? br : ""}${ELLIPSIS} ${body.length - n} more` : "";
+    const more = n < body.length ? `${n > 0 ? br : ""}${tx.t("notice.mail.more", { count: body.length - n })}` : "";
     return `${head}${more}${tail}`;
   };
   let text = build(kept);
@@ -60,8 +67,8 @@ function factionOf(names, id) {
   return name ? oneLine(name) : UNKNOWN.faction;
 }
 
-function possessive(name) {
-  return /s$/i.test(name) ? `${name}'` : `${name}'s`;
+function possessive(name, tx) {
+  return tx.t(/s$/i.test(name) ? "notice.possessiveS" : "notice.possessive", { name });
 }
 
 function clockOf(at) {
@@ -69,53 +76,59 @@ function clockOf(at) {
   return Number.isNaN(d.getTime()) ? "--:--" : d.toISOString().slice(11, 16);
 }
 
-const SIEGE_END_TEXT = Object.freeze({
-  REPELLED: (a, d) => `${d || "the owner"} repelled ${a || "the attackers"}.`,
-  DESTROYED: (a) => `station destroyed by ${a || "the attackers"}.`,
-  CAPTURED: (a) => `station captured by ${a || "the attackers"}.`,
-  SACKED: (a) => `station sacked by ${a || "the attackers"}.`,
-  ABORTED: (a) => `${a || "the attackers"} called off the siege.`,
+const SIEGE_END_KEY = Object.freeze({
+  REPELLED: "notice.siegeEnd.repelled",
+  DESTROYED: "notice.siegeEnd.destroyed",
+  CAPTURED: "notice.siegeEnd.captured",
+  SACKED: "notice.siegeEnd.sacked",
+  ABORTED: "notice.siegeEnd.aborted",
 });
 
 const STRUCTURE_NAMES = new Map(Object.entries(STRUCTURE_TYPE_IDS)
   .map(([name, typeId]) => [typeId, `${name.charAt(0).toUpperCase()}${name.slice(1)}`]));
-const STRUCTURE_SIEGE_END_TEXT = Object.freeze({
-  DESTROYED: (a) => `destroyed by ${a || "the attackers"}`,
-  REPELLED: (a) => `held, ${a || "the attackers"} withdrew`,
-  HALTED: (a) => `${a || "the attackers"} halted the siege`,
-  ABORTED: (a) => `${a || "the attackers"} called off the siege`,
+const STRUCTURE_SIEGE_END_KEY = Object.freeze({
+  DESTROYED: "notice.structureEnd.destroyed",
+  REPELLED: "notice.structureEnd.repelled",
+  HALTED: "notice.structureEnd.halted",
+  ABORTED: "notice.structureEnd.aborted",
 });
-const STRUCTURE_SIEGE_REASON_TEXT = Object.freeze({
+const STRUCTURE_SIEGE_REASON_KEY = Object.freeze({
   DESTROYED: null,
-  REPAIRED: "the structure was repaired",
-  ATTACKER_GONE: "the attacking fleet left",
-  INSUFFICIENT_FORCE: "the attacking fleet was too weak",
-  CONTESTED_TIMEOUT: "the system stayed contested",
-  OWNER_OFFLINE: "no member of the owner corporation was active recently",
-  OWNER_UNKNOWN: "the activity of the owner corporation could not be read",
-  FINAL_DISABLED: "final assaults are disabled on this server",
-  NO_ASSET_SAFETY: "the structure has no asset safety",
-  STRUCTURE_GONE: "the structure is gone",
-  OWNER_CHANGED: "the structure changed owner",
-  STATE_CHANGED: "the structure state changed",
-  VENDOR_STUCK: "the structure timer did not move",
-  VENDOR_REFUSED: "the structure refused the damage",
-  HIT_NO_EFFECT: "the damage had no effect",
-  STEP_LOST: "the siege lost track of its next step",
+  REPAIRED: "notice.structureReason.repaired",
+  ATTACKER_GONE: "notice.structureReason.attackerGone",
+  INSUFFICIENT_FORCE: "notice.structureReason.insufficientForce",
+  CONTESTED_TIMEOUT: "notice.structureReason.contestedTimeout",
+  OWNER_OFFLINE: "notice.structureReason.ownerOffline",
+  OWNER_UNKNOWN: "notice.structureReason.ownerUnknown",
+  FINAL_DISABLED: "notice.structureReason.finalDisabled",
+  NO_ASSET_SAFETY: "notice.structureReason.noAssetSafety",
+  STRUCTURE_GONE: "notice.structureReason.structureGone",
+  OWNER_CHANGED: "notice.structureReason.ownerChanged",
+  STATE_CHANGED: "notice.structureReason.stateChanged",
+  VENDOR_STUCK: "notice.structureReason.vendorStuck",
+  VENDOR_REFUSED: "notice.structureReason.vendorRefused",
+  HIT_NO_EFFECT: "notice.structureReason.hitNoEffect",
+  STEP_LOST: "notice.structureReason.stepLost",
 });
 
-function structureOf(typeId) {
-  const name = STRUCTURE_NAMES.get(typeId);
-  if (name) return name;
-  return "structure";
+function own(table, key) {
+  return Object.prototype.hasOwnProperty.call(table, key);
 }
 
-function structureSiegeEnd(event, a) {
-  const head = STRUCTURE_SIEGE_END_TEXT[event.outcome] ? STRUCTURE_SIEGE_END_TEXT[event.outcome](a)
-    : String(event.outcome);
+function structureOf(typeId, tx) {
+  const name = STRUCTURE_NAMES.get(typeId);
+  if (name) return name;
+  return tx.t("notice.structure");
+}
+
+function structureSiegeEnd(event, a, tx) {
+  const head = own(STRUCTURE_SIEGE_END_KEY, event.outcome)
+    ? tx.t(STRUCTURE_SIEGE_END_KEY[event.outcome], { a: a || tx.t("notice.theAttackers") }) : String(event.outcome);
   const code = typeof event.endReason === "string" ? event.endReason : null;
-  const why = code === null ? null : (Object.prototype.hasOwnProperty.call(STRUCTURE_SIEGE_REASON_TEXT, code)
-    ? STRUCTURE_SIEGE_REASON_TEXT[code] : code);
+  let why = code;
+  if (code !== null && own(STRUCTURE_SIEGE_REASON_KEY, code)) {
+    why = STRUCTURE_SIEGE_REASON_KEY[code] === null ? null : tx.t(STRUCTURE_SIEGE_REASON_KEY[code]);
+  }
   return why ? `${head} (${why}).` : `${head}.`;
 }
 
@@ -126,169 +139,165 @@ function allianceOf(event) {
 
 const MS_PER_HOUR = 3600000;
 
-const HEAVY_EVENT_LABEL = Object.freeze({ redoubt: "Redoubt", foundry: "Field Foundry", defense: "Outpost Defense" });
+const HEAVY_EVENT_KEY = Object.freeze({ redoubt: "notice.heavy.redoubt", foundry: "notice.heavy.foundry",
+  defense: "notice.heavy.defense" });
 const HEAVY_TIER_LABEL = Object.freeze(["I", "II", "III"]);
 
 const MS_PER_MINUTE = 60000;
 const MAX_LOSS_ITEMS_IN_LINE = 6;
 const HARVEST_TARGET_NAME = Object.freeze({ metenox: "Metenox Moon Drill", skyhook: "Orbital Skyhook" });
-const HARVEST_RAID_END_TEXT = Object.freeze({
-  REPELLED: (a) => `the ${a || "hostile"} raiders left or were destroyed. Nothing was taken.`,
-  EXPIRED: (a) => `the ${a || "hostile"} raiders ran out of time. Nothing was taken.`,
+const HARVEST_RAID_END_KEY = Object.freeze({
+  REPELLED: "notice.harvestEnd.repelled",
+  EXPIRED: "notice.harvestEnd.expired",
 });
-const HARVEST_RAID_REASON_TEXT = Object.freeze({
-  TARGET_GONE: "the structure is gone",
-  TARGET_DESTROYED: "the structure was destroyed",
-  OWNER_CHANGED: "the structure changed owner",
-  SIEGE_OPEN: "a siege of the structure started",
-  STEP_LOST: "the raid lost track of its next step",
-  NOTHING_TAKEN: "the moon material was moved out",
+const HARVEST_RAID_REASON_KEY = Object.freeze({
+  TARGET_GONE: "notice.harvestReason.targetGone",
+  TARGET_DESTROYED: "notice.harvestReason.targetDestroyed",
+  OWNER_CHANGED: "notice.harvestReason.ownerChanged",
+  SIEGE_OPEN: "notice.harvestReason.siegeOpen",
+  STEP_LOST: "notice.harvestReason.stepLost",
+  NOTHING_TAKEN: "notice.harvestReason.nothingTaken",
   WALL_DEADLINE: null,
   NO_HOLD: null,
   TAKEN: null,
 });
 
-function harvestTargetOf(event) {
-  return Object.prototype.hasOwnProperty.call(HARVEST_TARGET_NAME, event.targetKind)
-    ? HARVEST_TARGET_NAME[event.targetKind] : "structure";
+function harvestTargetOf(event, tx) {
+  return own(HARVEST_TARGET_NAME, event.targetKind) ? HARVEST_TARGET_NAME[event.targetKind] : tx.t("notice.structure");
 }
 
-function harvestReasonOf(event) {
+function harvestReasonOf(event, tx) {
   const code = typeof event.endReason === "string" ? event.endReason : null;
   if (code === null) return null;
-  return Object.prototype.hasOwnProperty.call(HARVEST_RAID_REASON_TEXT, code) ? HARVEST_RAID_REASON_TEXT[code] : code;
+  if (!own(HARVEST_RAID_REASON_KEY, code)) return code;
+  return HARVEST_RAID_REASON_KEY[code] === null ? null : tx.t(HARVEST_RAID_REASON_KEY[code]);
 }
 
-function lossText(loss) {
+function lossText(loss, tx) {
   const list = (Array.isArray(loss) ? loss : []).slice()
     .sort((x, y) => y.units - x.units || x.typeId - y.typeId);
   const shown = list.slice(0, MAX_LOSS_ITEMS_IN_LINE).map((l) => `${typeof l.name === "string" && l.name !== ""
-    ? oneLine(l.name) : "moon material"} x ${l.units}`);
+    ? oneLine(l.name) : tx.t("notice.moonMaterial")} x ${l.units}`);
   const rest = list.length - shown.length;
-  return rest > 0 ? `${shown.join(", ")} and ${rest} more types` : shown.join(", ");
+  return rest > 0 ? tx.t("notice.lossMore", { shown: shown.join(", "), rest }) : shown.join(", ");
 }
 
-function harvestRaidWarned(event, a, place) {
+function harvestRaidWarned(event, a, place, tx) {
   const minutes = Number.isSafeInteger(event.leadMs) && event.leadMs >= 0
     ? Math.round(event.leadMs / MS_PER_MINUTE) : null;
-  const when = minutes === null ? "Soon they take part of the moon material."
-    : `In about ${minutes} minutes of online time they take part of the moon material.`;
-  return `Raid warning: ${a || "hostile"} raiders are at your ${harvestTargetOf(event)} in ${place}. ${when} The `
-    + "time counts only while a member of your corporation is online. To stop it: move the moon material out of the "
-    + "structure, or destroy their fleet.";
+  const when = minutes === null ? tx.t("notice.harvestWhenSoon") : tx.t("notice.harvestWhenMinutes", { minutes });
+  return tx.t("notice.harvestWarned", { a: a || tx.t("notice.hostile"), target: harvestTargetOf(event, tx), place,
+    when });
 }
 
-function harvestRaidEnded(event, a, place) {
-  const head = `Raid over in ${place}: your ${harvestTargetOf(event)} - `;
-  const why = harvestReasonOf(event);
-  if (Object.prototype.hasOwnProperty.call(HARVEST_RAID_END_TEXT, event.outcome)) {
-    return `${head}${HARVEST_RAID_END_TEXT[event.outcome](a)}`;
-  }
-  if (event.outcome === "ABORTED") {
-    return `${head}the raid was called off${why ? ` (${why})` : ""}. Nothing was taken.`;
-  }
-  if (event.outcome === "SETTLED") {
+function harvestRaidEnded(event, a, place, tx) {
+  const why = harvestReasonOf(event, tx);
+  const whyText = why ? tx.t("notice.why", { why }) : "";
+  let end;
+  if (own(HARVEST_RAID_END_KEY, event.outcome)) {
+    end = tx.t(HARVEST_RAID_END_KEY[event.outcome], { a: a || tx.t("notice.hostile") });
+  } else if (event.outcome === "ABORTED") {
+    end = tx.t("notice.harvestAborted", { why: whyText });
+  } else if (event.outcome === "SETTLED") {
     const loss = Array.isArray(event.loss) ? event.loss : [];
-    if (loss.length > 0) return `${head}${a || "the raiders"} took ${lossText(loss)}.`;
-    return `${head}nothing was taken${why ? ` (${why})` : ""}.`;
+    end = loss.length > 0 ? tx.t("notice.harvestTook", { a: a || tx.t("notice.theRaiders"), loss: lossText(loss, tx) })
+      : tx.t("notice.harvestNothing", { why: whyText });
+  } else {
+    end = `${String(event.outcome)}.`;
   }
-  return `${head}${String(event.outcome)}.`;
+  return tx.t("notice.harvestEnded", { place, target: harvestTargetOf(event, tx), end });
 }
 
-function reinforceSentence(event) {
+function reinforceSentence(event, tx) {
   const hours = Number.isSafeInteger(event.reinforceMs) ? Math.round((event.reinforceMs / MS_PER_HOUR) * 10) / 10
     : null;
   const until = Number.isSafeInteger(event.reinforcedUntil) ? new Date(event.reinforcedUntil) : null;
   const end = until && !Number.isNaN(until.getTime())
-    ? `${until.toISOString().slice(0, 10)} ${until.toISOString().slice(11, 16)} UTC` : "unknown";
-  return `The reinforcement timer (${hours === null ? "?" : hours} h) runs only while a member of your corporation `
-    + `is online; earliest end ${end}.`;
+    ? `${until.toISOString().slice(0, 10)} ${until.toISOString().slice(11, 16)} UTC` : tx.t("notice.unknown");
+  return tx.t("notice.reinforce", { hours: hours === null ? "?" : hours, end });
+}
+
+const GANK_VICTIM_KEY = Object.freeze({
+  VICTIM_KILLED: "notice.gank.killed",
+  VICTIM_SURVIVED: "notice.gank.survived",
+  VICTIM_ESCAPED: "notice.gank.escaped",
+});
+
+function noticeText(event, o, place, tx) {
+  const a = factionOf(o.names, event.attacker);
+  const d = factionOf(o.names, event.defender);
+  const forces = a || tx.t("notice.unknownForces");
+  const holder = d || tx.t("notice.theHolder");
+  switch (event.kind) {
+    case "ATTACK_STARTED":
+      return d ? tx.t("notice.attackStarted", { a: forces, d, place })
+        : tx.t("notice.attackStartedNoDefender", { a: forces, place });
+    case "SYSTEM_CAPTURED":
+      return tx.t("notice.captured", { place, a: forces, was: d ? tx.t("notice.capturedWas", { d }) : "" });
+    case "SYSTEM_RELEASED":
+      return tx.t("notice.released", { d: holder, place, helped: o.personal ? tx.t("notice.releasedHelped") : "" });
+    case "ATTACK_REPELLED":
+      return a ? tx.t("notice.repelled", { d: holder, place, a }) : tx.t("notice.repelledNoAttacker", { d: holder, place });
+    case "SIEGE_STARTED":
+      return d === UNKNOWN.faction ? tx.t("notice.siegeStartedUnknown", { a: forces, d, place })
+        : tx.t("notice.siegeStarted", { a: forces, d: d || tx.t("notice.local"), place });
+    case "SIEGE_ENDED": {
+      let end;
+      if (event.endReason === END_REASON_NATIVE) end = tx.t("notice.siegeEnd.native");
+      else if (own(SIEGE_END_KEY, event.outcome)) {
+        end = tx.t(SIEGE_END_KEY[event.outcome], { a: a || tx.t("notice.theAttackers"), d: d || tx.t("notice.theOwner") });
+      } else end = `${String(event.outcome)}.`;
+      return tx.t("notice.siegeEnded", { place, end });
+    }
+    case "PLAYER_IMPACT":
+      return d ? tx.t("notice.playerImpact", { holder: possessive(d, tx), place })
+        : tx.t("notice.playerImpactNoHolder", { place });
+    case "STRUCTURE_SIEGE_STARTED":
+      return tx.t("notice.structureSiegeStarted", { a: forces, structure: structureOf(event.structureTypeId, tx), place });
+    case "STRUCTURE_SIEGE_ENDED":
+      return tx.t("notice.structureSiegeEnded", { place, structure: structureOf(event.structureTypeId, tx),
+        end: structureSiegeEnd(event, a, tx) });
+    case "PLAYER_SOV_SIEGE":
+      return tx.t("notice.sovSiege", { a: forces, alliance: allianceOf(event), place });
+    case "PLAYER_SOV_REINFORCED":
+      return tx.t("notice.sovReinforced", { a: forces, alliance: allianceOf(event), place,
+        reinforce: reinforceSentence(event, tx) });
+    case "PLAYER_SOV_LOST":
+      return tx.t("notice.sovLost", { a: forces, place, alliance: allianceOf(event) });
+    case "HEAVY_EVENT_STARTED": {
+      const label = tx.t(HEAVY_EVENT_KEY[event.eventType] || "notice.heavy.generic");
+      const tier = HEAVY_TIER_LABEL[event.tier - 1] || "?";
+      const hostile = a || tx.t("notice.hostileForces");
+      if (event.eventType !== "defense") return tx.t("notice.heavySetUp", { label, tier, a: hostile, place });
+      if (d === UNKNOWN.faction) return tx.t("notice.heavyDefenseUnknown", { label, tier, a: hostile, d, place });
+      return d ? tx.t("notice.heavyDefense", { label, tier, a: hostile, d, place })
+        : tx.t("notice.heavyDefenseNoDefender", { label, tier, a: hostile, place });
+    }
+    case "HUNT_WARNING":
+      return a === UNKNOWN.faction ? tx.t("notice.huntWarningUnknown", { a, place })
+        : tx.t("notice.huntWarning", { a: a || tx.t("notice.hostile"), place });
+    case "HARVEST_RAID_WARNED":
+      return harvestRaidWarned(event, a, place, tx);
+    case "HARVEST_RAID_ENDED":
+      return harvestRaidEnded(event, a, place, tx);
+    case "NATIVE_INCURSION_STARTED":
+      return tx.t("notice.nativeStarted", { place });
+    case "NATIVE_INCURSION_ENDED":
+      return tx.t(event.outcome === "defeated" ? "notice.nativeDefeated" : "notice.nativeEnded", { place });
+    case "GANK_VICTIM":
+      return tx.t(own(GANK_VICTIM_KEY, event.outcome) ? GANK_VICTIM_KEY[event.outcome] : "notice.gank.generic",
+        { place });
+    default:
+      return tx.t("notice.event", { place });
+  }
 }
 
 function formatNoticeLine(event, opts) {
   const o = opts || {};
+  const tx = txOf(o);
   const sys = o.systemName ? oneLine(o.systemName) : UNKNOWN.system;
   const place = o.regionName ? `${sys} (${oneLine(o.regionName)})` : sys;
-  const a = factionOf(o.names, event.attacker);
-  const d = factionOf(o.names, event.defender);
-  let text;
-  switch (event.kind) {
-    case "ATTACK_STARTED":
-      text = d ? `Invasion: ${a || "unknown forces"} attack ${d} in ${place}.`
-        : `Invasion: ${a || "unknown forces"} attack ${place}.`;
-      break;
-    case "SYSTEM_CAPTURED":
-      text = `Captured: ${place} is now held by ${a || "unknown forces"}${d ? ` (was ${d})` : ""}.`;
-      break;
-    case "SYSTEM_RELEASED":
-      text = `Released: ${d || "the holder"} lost control of ${place}.${o.personal ? " Your kills helped." : ""}`;
-      break;
-    case "ATTACK_REPELLED":
-      text = a ? `Repelled: ${d || "the holder"} held ${place} against ${a}.`
-        : `Repelled: ${d || "the holder"} held ${place}.`;
-      break;
-    case "SIEGE_STARTED":
-      text = `Siege: ${a || "unknown forces"} besiege ${d === UNKNOWN.faction ? d : `a ${d || "local"}`} station in ${place}.`;
-      break;
-    case "SIEGE_ENDED": {
-      const end = event.endReason === END_REASON_NATIVE ? "station destroyed by capsuleers."
-        : (SIEGE_END_TEXT[event.outcome] ? SIEGE_END_TEXT[event.outcome](a, d) : `${String(event.outcome)}.`);
-      text = `Siege over in ${place}: ${end}`;
-      break;
-    }
-    case "PLAYER_IMPACT":
-      text = `Your kills weakened ${d ? `${possessive(d)} hold on` : "the hold on"} ${place}.`;
-      break;
-    case "STRUCTURE_SIEGE_STARTED":
-      text = `Structure siege: ${a || "unknown forces"} attack your ${structureOf(event.structureTypeId)} in ${place}.`
-        + " The shield assault has begun.";
-      break;
-    case "STRUCTURE_SIEGE_ENDED":
-      text = `Structure siege over in ${place}: your ${structureOf(event.structureTypeId)} - `
-        + structureSiegeEnd(event, a);
-      break;
-    case "PLAYER_SOV_SIEGE":
-      text = `Sovereignty siege: ${a || "unknown forces"} besiege the sovereignty hub of ${allianceOf(event)} in `
-        + `${place}. The siege advances only while a member of your corporation is online.`;
-      break;
-    case "PLAYER_SOV_REINFORCED":
-      text = `Sovereignty reinforced: ${a || "unknown forces"} reinforced the sovereignty hub of ${allianceOf(event)} `
-        + `in ${place}. ${reinforceSentence(event)}`;
-      break;
-    case "PLAYER_SOV_LOST":
-      text = `Sovereignty lost: ${a || "unknown forces"} retook ${place} from ${allianceOf(event)}.`;
-      break;
-    case "HEAVY_EVENT_STARTED": {
-      const label = HEAVY_EVENT_LABEL[event.eventType] || "Heavy event";
-      const tier = HEAVY_TIER_LABEL[event.tier - 1] || "?";
-      text = event.eventType === "defense"
-        ? `${label} (tier ${tier}): ${a || "hostile forces"} move against ${d === UNKNOWN.faction ? d : (d ? `a ${d}` : "an")} outpost in ${place}.`
-          + " Defend it until the last wave."
-        : `${label} (tier ${tier}): ${a || "hostile forces"} have set up in ${place}. Find the beacon on the scanner.`;
-      break;
-    }
-    case "HUNT_WARNING":
-      text = `Scout report: ${a === UNKNOWN.faction ? a : `a ${a || "hostile"}`} scout spotted you in ${place}. `
-        + "Hunters are on their way.";
-      break;
-    case "HARVEST_RAID_WARNED":
-      text = harvestRaidWarned(event, a, place);
-      break;
-    case "HARVEST_RAID_ENDED":
-      text = harvestRaidEnded(event, a, place);
-      break;
-    case "NATIVE_INCURSION_STARTED":
-      text = `Sansha's Nation incursion: the Nation has moved on ${place}. Its forces push the claim on this system.`;
-      break;
-    case "NATIVE_INCURSION_ENDED":
-      text = event.outcome === "defeated"
-        ? `Sansha's Nation incursion in ${place} was defeated. The Nation's claim is weakened.`
-        : `Sansha's Nation incursion in ${place} has ended. The Nation holds its ground.`;
-      break;
-    default:
-      text = `Event in ${place}.`;
-  }
-  return cut(oneLine(`[${clockOf(event.at)} UTC] ${text}`), MAX_NOTICE_LINE);
+  return cut(oneLine(`[${clockOf(event.at)} UTC] ${noticeText(event, o, place, tx)}`), MAX_NOTICE_LINE);
 }
 
 module.exports = { formatMail, formatNoticeLine, FOOTER, TITLE_PREFIX, MAX_LOSS_ITEMS_IN_LINE };

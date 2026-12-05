@@ -3,10 +3,12 @@
 const { performance } = require("node:perf_hooks");
 const { deriveSeed } = require("../util/rng");
 const { decideReview } = require("./ai");
+const { scaledThreshold } = require("../rhythm/curve");
 const { createDecideThrewLog } = require("./decideThrewLog");
 const { strengthOf } = require("./ai/strength");
 const { observationOrder, observationFronts, STRANDED_PURPOSE } = require("./ai/housekeeping");
 const { REPLENISH_RETURN_PURPOSE } = require("./ai/replenishReturn");
+const { HULLS_REBALANCE_PURPOSE } = require("./ai/hullRebalance");
 const { GARRISON_RETURN } = require("./ai/patrol");
 const { GARRISON_CONSOLIDATE_PURPOSE } = require("./ai/garrison");
 const { STRANDED_ROLES, STRANDED_PURPOSE: COMBAT_STRANDED_PURPOSE, STRANDED_REASON } = require("./ai/strandedFleets");
@@ -14,7 +16,7 @@ const { RELIEF_ROLES, RELIEF_REASON } = require("./ai/deficitRelief");
 const { CAPSULEER_PURSUIT_PURPOSE } = require("./ai/capsuleerPursuit");
 const { CAPSULEER_FACTION_ID } = require("./data/capsuleers");
 const { parseClaimHoldStates } = require("./ai/claimHold");
-const { kindsByType } = require("./ai/supply");
+const { kindsByType, beltCaptureOnly } = require("./ai/supply");
 const { FACTION_AGGREGATE, EVENT_STRATEGY_INTENT, MAX_UNPAID_PERIODS } = require("./schema");
 const { HULL_VOLUMES, MINERAL_VOLUME, CARRIER_GROUPS, CAPITAL_CARRIER_GROUPS, VOLUME_UNITS_PER_M3 } =
   require("../economy/data/cargoVolumes");
@@ -51,6 +53,7 @@ const { SIEGE_ROLES } = require("../stations/siege/schema");
 const TS = require("../economy/trade/schema");
 const { SIDE_SELL } = require("./data/tradeStates");
 const { pressureOf, pressureParamsOf } = require("./data/warPricePressure");
+const { commodityOfItemKey } = require("./data/tradePricing");
 const { INVADER_ECONOMY_FACTIONS, INVADER_UNIT_ONLY_FACTIONS } = require("./data/invaderEconomy");
 const { invaderRaidAnchorsOf, invaderDoctrineOverlay, invaderEntryFronts } = require("./ai/invaderEconomy");
 const { STATION_STATES, DESTROYED_STATION_STATE } = require("../stations/schema");
@@ -75,10 +78,12 @@ const STATION_ONLINE = "ONLINE";
 const MAX_REASON_LENGTH = 120;
 const MAX_PLAN_NOTE_CODES = 16;
 const MS_DECIMALS = 100;
+const RHYTHM_FACTION = "FACTION";
+const RHYTHM_CAPSULEER = "CAPSULEER";
 const COUNTER_NAMES = Object.freeze(["runs", "skipped", "deferred", "launches", "recon", "attacks", "mobilized",
   "observed", "opsClosed", "opsStuck", "refitRequests", "intentRefused", "frontLimit", "noTarget", "insufficientForce",
   "insufficientResources", "touchRefused", "signalRefused", "signalSkipped", "territoryMarks", "minersMobilized", "mineDispatched",
-  "mineRefused", "minersReleased", "produced", "produceRefused", "noHulls", "hullsTaken", "mobilizeLegacy",
+  "mineRefused", "minersReleased", "produced", "produceRefused", "noHulls", "hullsScattered", "hullsTaken", "mobilizeLegacy",
   "upkeepCharged", "upkeepUnits", "upkeepIncome", "upkeepUnpaid", "upkeepForgiven", "upkeepAbandoned",
   "upkeepReserveBlocked", "convoysDispatched", "convoyRefused", "logisticsMobilized", "replenished", "replenishHulls",
   "replenishRefused", "borderTargets", "returns", "returnNoBase", "returnNoIdleSince", "inactive",
@@ -99,7 +104,7 @@ const COUNTER_NAMES = Object.freeze(["runs", "skipped", "deferred", "launches", 
   "merged", "mergeRefused",
   "garrisonReinforced",
   "garrisonConsolidated",
-  "garrisonHullsOutOfReach",
+  "garrisonHullsOutOfReach", "garrisonMobilizeFar",
   "garrisonReleased", "garrisonReleaseRefused",
   "patrolsLaunched", "picketsLaunched", "garrisonReturns",
   "minerRaidsLaunched", "minerRaidTargets", "minerRaidReadFailed",
@@ -120,6 +125,7 @@ const COUNTER_NAMES = Object.freeze(["runs", "skipped", "deferred", "launches", 
   "minerRaidUnescortedFirst",
   "capsuleerPursuits", "capsuleerPursuitTargets", "capsuleerPursuitReadFailed",
   "replenishReturns", "replenishReturnNoStock", "replenishNoStock",
+  "rebalanceConvoys", "rebalanceNoSource", "rebalanceNoCarrier", "rebalanceNoDest",
   "sentryBuilds",
   "scoutLimit", "raidFrontLimit",
   "strandedReturns", "strandedDisbanded", "strandedDisbandHulls", "strandedDisbandHullsLost", "strandedRefused",
@@ -133,7 +139,8 @@ const COUNTER_NAMES = Object.freeze(["runs", "skipped", "deferred", "launches", 
   "bossResponseLaunch", "bossResponseInsufficient",
   "intrudersSighted", "intruderScanTruncated",
   "unitPurchases", "unitPurchaseUnits", "unitPurchaseIsk", "unitPurchaseRefused",
-  "truceActive"]);
+  "truceActive",
+  "ownSpacePatrolNoTarget"]);
 const RELIEF_KIND = "defense";
 const SENTRY_OWNER_ROLE = "station";
 const BLOCKADE_OPERATION_TYPE = "blockade";
@@ -175,7 +182,9 @@ const MINING_PARAM_KEYS = Object.freeze(["maxFleetsPerFaction", "maxFleetsPerSys
   "ownStationSystemsEnabled",
   "ownStationMinInfluence",
   "stockCoverEnabled", "stockCoverRebuilds", "coveredMaxOpenTrips",
-  "candidateIntelEnabled", "candidateIntelMaxSystems", "beltCooldownEnabled"]);
+  "candidateIntelEnabled", "candidateIntelMaxSystems", "beltCooldownEnabled",
+  "secBandPermille", "civilRefineryFleetsPermille"]);
+const NEUTRAL_SEC_BAND_PERMILLE = 1000;
 const MINING_ROLE = "mining";
 const HUNTER_ROLE = "hunter";
 const GARRISON_ROLE = "garrison";
@@ -187,7 +196,8 @@ const UPKEEP_PARAM_KEYS = Object.freeze(["periodMs", "maxCatchUpPeriods", "incom
   "shipCapScoutShips",
   "deficitReliefEnabled", "deficitReliefAfterUnpaidPeriods", "deficitReliefMarginPermille", "maxDisbandsPerReview",
   "iskTopUpEnabled", "iskPerUnit", "iskTopUpMaxUnitsPerPeriod", "iskTopUpKinds", "iskTopUpFloorPermille",
-  "iskTopUpHeadroomPeriods", "iskTopUpRoomSharePermille"]);
+  "iskTopUpHeadroomPeriods", "iskTopUpRoomSharePermille",
+  "incomePerCivilStructure", "costPerCivilStructure", "costPerCivilAnchoring"]);
 const TREASURY_PARAM_KEYS = Object.freeze(["periodMs", "maxCatchUpPeriods", "initialIskEmpire", "initialIskPolice",
   "initialIskPirate", "initialIskInvader", "initialIskNeutral", "baseIncomeIskPerDayEmpire", "baseIncomeIskPerDayPolice",
   "baseIncomeIskPerDayPirate", "baseIncomeIskPerDayInvader", "baseIncomeIskPerDayNeutral", "incomeIskPerSystemPerDay",
@@ -261,9 +271,11 @@ function readOutpostSites(db, input) {
     const v = safe(() => graph.getSystem(id), null);
     return Boolean(v) && v.secClass === OUTPOST_SEC_CLASS;
   };
+  const inBelt = typeof input.inBelt === "function" ? input.inBelt : null;
   const candidates = [];
   for (const { systemId } of territory) {
     if (stationSystems.has(systemId) || building.has(systemId) || !isNull(systemId)) continue;
+    if (inBelt !== null && !inBelt(systemId)) continue;
     let borderNeighbours = 0;
     for (const n of safe(() => graph.getNeighbors(systemId), null) || []) if (!own.has(n) && isNull(n)) borderNeighbours += 1;
     if (borderNeighbours >= C.outpostMinBorderNeighbours) candidates.push({ systemId, borderNeighbours });
@@ -284,6 +296,16 @@ function readOutpostSites(db, input) {
 }
 const PERMILLE = 1000;
 
+function constructionBeltOf(params, border, stationsMode) {
+  if (!beltCaptureOnly(params, border, stationsMode)) return null;
+  const reach = border.reach;
+  return (id) => reach.has(id);
+}
+
+function constructionTargetableOf(graph, inBelt) {
+  return (id) => call(() => (inBelt === null || inBelt(id) === true) && isExpansionTarget(graph.getSystem(id)), false);
+}
+
 function garrisonEstimateOf(config) {
   const S = config.strategy || {};
   const B = config.battle;
@@ -303,13 +325,16 @@ const NOTE_COUNTERS = Object.freeze({ FRONT_LIMIT: "frontLimit", INSUFFICIENT_FO
   INSUFFICIENT_RESOURCES: "insufficientResources", RETURN_NO_BASE: "returnNoBase",
   RETURN_NO_IDLE_SINCE: "returnNoIdleSince", INACTIVE: "inactive", MOBILIZE_FAR: "mobilizeFar",
   INDUSTRY_PRIORITY: "industryPriorityReviews",
-  GARRISON_HULLS_OUT_OF_REACH: "garrisonHullsOutOfReach",
+  GARRISON_HULLS_OUT_OF_REACH: "garrisonHullsOutOfReach", GARRISON_MOBILIZE_FAR: "garrisonMobilizeFar",
   REPLENISH_NO_STOCK: "replenishNoStock", REPLENISH_NO_STOCK_LOCAL: "replenishNoStock",
   REPLENISH_RETURN_NO_STOCK: "replenishReturnNoStock",
+  REBALANCE_NO_SOURCE: "rebalanceNoSource", REBALANCE_NO_CARRIER: "rebalanceNoCarrier",
+  REBALANCE_NO_DEST: "rebalanceNoDest",
   SCOUT_LIMIT: "scoutLimit", RAID_FRONT_LIMIT: "raidFrontLimit",
   STRANDED_NO_BASE: "strandedNoBase",
   HQ_HOLD: "hqHold", HQ_UNHELD: "hqUnheld",
-  UPGRADE_DEFICIT: "upgradeDeficit", UPKEEP_ABANDON_NO_GAIN: "abandonNoGain" });
+  UPGRADE_DEFICIT: "upgradeDeficit", UPKEEP_ABANDON_NO_GAIN: "abandonNoGain",
+  OWN_SPACE_PATROL_NO_TARGET: "ownSpacePatrolNoTarget" });
 function isNoHullsNote(note) {
   return note === "NO_HULLS" || note.startsWith("NO_HULLS:");
 }
@@ -371,6 +396,13 @@ function replenishReturnParamsOf(config) {
   if (!L || L.enabled !== true || L.replenishEnabled !== true || L.replenishReturnEnabled !== true) return null;
   return Object.freeze({ maxJumps: L.replenishReturnMaxJumps, minMissingPermille: L.replenishReturnMinMissingPermille,
     maxPerReview: L.maxReplenishReturnsPerReview, maxSearches: L.replenishReturnMaxSearchesPerReview });
+}
+
+function hullRebalanceParamsOf(config) {
+  if (!logisticsOn(config) || config.logistics.rebalanceEnabled !== true) return null;
+  const L = config.logistics;
+  return Object.freeze({ maxPerReview: L.rebalanceMaxPerReview, maxDemands: L.rebalanceMaxDemands,
+    maxSourceJumps: L.rebalanceMaxSourceJumps, keepPermille: L.rebalanceKeepPermille });
 }
 
 function logisticsOn(config) {
@@ -608,7 +640,62 @@ function invaderCounterParamsOf(config) {
   return Object.freeze(out);
 }
 
-const WORLD_BOSS_RESPONSE_PARAM_KEYS = Object.freeze(["maxPerReview", "rangeJumps", "strengthPermille", "windowMs",
+const EMPIRE_BELT_PARAM_KEYS = Object.freeze(["maxJumps", "theatreExempt", "releaseEnabled",
+  "releasePerReview"]);
+
+function empireBeltParamsOf(config) {
+  const C = config.strategy && config.strategy.empireBelt;
+  if (!C || C.enabled !== true) return null;
+  return Object.freeze({ enabled: true, ...Object.fromEntries(EMPIRE_BELT_PARAM_KEYS.map((k) => [k, C[k]])) });
+}
+
+const OWN_SPACE_PATROL_PARAM_KEYS = Object.freeze(["highsecPermille", "lowsecPermille", "excludeSystemIds",
+  "maxPerReview"]);
+const OWN_SPACE_PATROL_DEFAULTS = Object.freeze({ enabled: false, highsecPermille: 600, lowsecPermille: 250,
+  excludeSystemIds: "", maxPerReview: 2 });
+const OWN_SPACE_PATROL_MAX_PER_REVIEW = 8;
+const PERMILLE_MAX = 1000;
+
+function systemIdListOf(text) {
+  const ids = String(text === null || text === undefined ? "" : text).split(",").map((s) => s.trim())
+    .filter((s) => s !== "").map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
+  return Object.freeze([...new Set(ids)]);
+}
+
+function ownSpacePatrolParamsOf(config) {
+  const C = (config && config.strategy && config.strategy.ownSpacePatrol) || {};
+  const get = (k) => (C[k] === undefined ? OWN_SPACE_PATROL_DEFAULTS[k] : C[k]);
+  if (get("enabled") !== true) return null;
+  const permille = (v) => (Number.isSafeInteger(v) ? Math.max(0, Math.min(PERMILLE_MAX, v)) : 0);
+  const highsecPermille = permille(get("highsecPermille"));
+  const lowsecPermille = Math.min(permille(get("lowsecPermille")), PERMILLE_MAX - highsecPermille);
+  const max = get("maxPerReview");
+  return Object.freeze({ highsecPermille, lowsecPermille, excludeSystemIds: systemIdListOf(get("excludeSystemIds")),
+    maxPerReview: Number.isSafeInteger(max) ? Math.max(0, Math.min(OWN_SPACE_PATROL_MAX_PER_REVIEW, max)) : 0 });
+}
+
+function ownSpaceSystemsOf(params, entry, border, f) {
+  if (!params || !params.ownSpacePatrol || !entry || entry.kind !== "empire") return null;
+  if (!border || typeof border.ownSpaceOf !== "function") return null;
+  const r = call(() => border.ownSpaceOf(f), null);
+  if (!r || r.ok !== true || r.mode !== "ready" || !(r.highsec instanceof Set) || !(r.lowsec instanceof Set)) return null;
+  return { highsec: r.highsec, lowsec: r.lowsec };
+}
+
+const FULL_BELT_THREW = Object.freeze({ ok: false, reason: "BORDER_FAILED" });
+
+function trimBorderOf(params, border, trimmed, readFullBelt) {
+  if (!params || !params.trim || !params.empireBelt || !trimmed || trimmed.mode !== "ready") return null;
+  if (!border || border.mode !== "ready" || typeof readFullBelt !== "function") return null;
+  const full = call(readFullBelt, FULL_BELT_THREW);
+  if (full && full.ok === true && full.mode === "ready" && full.reach instanceof Map) {
+    return { mode: "ready", reach: full.reach };
+  }
+  if (full && full.ok === true) return null;
+  return { mode: "failed" };
+}
+
+const WORLD_BOSS_RESPONSE_PARAM_KEYS =Object.freeze(["maxPerReview", "rangeJumps", "strengthPermille", "windowMs",
   "maxTargetsRead", "minLeadMs"]);
 const WORLD_BOSS_RESPONSE_DEFAULT_KINDS = Object.freeze(["empire", "pirate"]);
 
@@ -635,6 +722,17 @@ function harvestRaidParamsOf(config) {
     factionKinds: Object.freeze(kinds && kinds.length > 0 ? [...kinds] : [...HARVEST_RAID_DEFAULT_KINDS]),
     maxDispatchPerReview: C.maxDispatchPerReview, dispatchMaxJumps: C.dispatchMaxJumps,
     maxTargetsReadPerReview: C.maxTargetsReadPerReview });
+}
+
+function reviewRhythmOf(rhythm, { worldSeed, factionId, round, at, weightPermille }) {
+  if (!rhythm || rhythm.available !== true) return null;
+  try {
+    const eff = scaledThreshold(PERMILLE, rhythm.entityPermille(RHYTHM_FACTION, factionId, at), weightPermille);
+    const roll = deriveSeed(worldSeed, "rhythm", "strategy", factionId, round) % PERMILLE;
+    return { offHours: roll >= eff, defenderOffHours: rhythm.isPrime(RHYTHM_CAPSULEER, 0, at) === false };
+  } catch (_err) {
+    return null;
+  }
 }
 
 function createReviewService(deps) {
@@ -668,6 +766,9 @@ function createReviewService(deps) {
   const telemetry = deps.telemetry || null;
   const nowMs = typeof deps.nowMs === "function" ? deps.nowMs : () => performance.now();
   const hooks = deps.hooks || {};
+  const rhythmOn = S.rhythmEnabled === true && typeof deps.getRhythm === "function";
+  const rhythmOf = (f, b, at) => (rhythmOn ? reviewRhythmOf(call(deps.getRhythm, null),
+    { worldSeed, factionId: f, round: b, at, weightPermille: S.rhythmWeightPermille }) : null);
   const virtualCorpFor = getVirtualCorps && typeof getVirtualCorps === "function"
     ? (f, role) => {
         const vc = getVirtualCorps();
@@ -743,6 +844,7 @@ function createReviewService(deps) {
         ...(config.logistics.replenishFreeHullsEnabled === true ? { freeHulls: true } : {}) }) : null,
     capitalReplenish: capitalReplenishParamsOf(config),
     replenishReturn: replenishReturnParamsOf(config),
+    hullRebalance: hullRebalanceParamsOf(config),
     upkeep: config.upkeep && config.upkeep.enabled === true ? Object.freeze({ ...Object.fromEntries(UPKEEP_PARAM_KEYS
       .map((k) => [k, config.upkeep[k]])), maxResourceUnits: strategyRepository.limits.maxResourceUnits,
     maxUnpaidPeriods: MAX_UNPAID_PERIODS }) : null,
@@ -763,6 +865,8 @@ function createReviewService(deps) {
       fleetRoles: SIEGE_ROLES }) : null,
     playerSiege: playerSiegeParamsOf(config, deps.strengthGroups),
     invaderCounter: invaderCounterParamsOf(config),
+    empireBelt: empireBeltParamsOf(config),
+    ownSpacePatrol: ownSpacePatrolParamsOf(config),
     bossResponse: worldBossResponseParamsOf(config),
     harvestRaid: harvestRaidParamsOf(config),
     playerSov: playerSovParamsOf(config),
@@ -797,6 +901,9 @@ function createReviewService(deps) {
            "warStationAskGuardEnabled", "warStationAskCapPermille"].map((k) => [k, config.trade[k]])),
         ...(config.trade.commodityOffersEnabled === true ? Object.fromEntries(
           ["commodityOffersEnabled", "commodityOffersPerReview", "commodityFloatPermille", "commodityMinSellUnits"]
+            .map((k) => [k, config.trade[k]])) : {}),
+        ...(config.trade.priceIndexEnabled === true || config.trade.marketFeesEnabled === true ? Object.fromEntries(
+          ["priceIndexEnabled", "marketFeesEnabled", "brokerFeePermille", "salesTaxPermille"]
             .map((k) => [k, config.trade[k]])) : {}) })
       : null,
     hunt: config.hunt && config.hunt.enabled === true ? Object.freeze({
@@ -845,7 +952,8 @@ function createReviewService(deps) {
     garrison: S.garrisonReinforceEnabled === true
       ? Object.freeze({ maxPerReview: S.maxGarrisonReinforcePerReview,
         ...(S.garrisonConsolidateEnabled === true ? { consolidate: true } : {}),
-        ...(S.garrisonEscalationEnabled === true && S.escalationEnabled === true ? { escalation: true } : {}) })
+        ...(S.garrisonEscalationEnabled === true && S.escalationEnabled === true ? { escalation: true } : {}),
+        ...(S.garrisonFarFallbackEnabled === true ? { farFallback: S.garrisonFarFallbackMaxSearches } : {}) })
       : null,
     garrisonRelease: S.garrisonReleaseEnabled === true ? Object.freeze({ maxPerReview: S.maxGarrisonReleasesPerReview,
       fleetsTarget: config.occupation ? config.occupation.garrisonFleetsTarget : 0 }) : null,
@@ -1079,9 +1187,22 @@ function createReviewService(deps) {
       if (!cd || !cd.ok) return cd || { ok: false, reason: "MINING_READ_FAILED" };
       cooldown = Object.freeze([...cd.systemIds]);
     }
-    return { ok: true, mining: { mode, sites, openByBelt: site.openByBelt, busyFleetIds: site.busyFleetIds,
+    return { ok: true, mining: { mode, sites: sitesWithSecClass(sites), openByBelt: site.openByBelt,
+      busyFleetIds: site.busyFleetIds,
       ...(escortOn ? { openTrips: Array.isArray(site.openTrips) ? site.openTrips : [] } : {}),
       ...(cooldown !== null ? { cooldownSystemIds: cooldown } : {}) } };
+  }
+
+  function sitesWithSecClass(sites) {
+    const bands = params.mining ? params.mining.secBandPermille : null;
+    if (!bands || typeof bands !== "object"
+      || !Object.values(bands).some((v) => Number.isSafeInteger(v) && v !== NEUTRAL_SEC_BAND_PERMILLE)) return sites;
+    const g = currentGraph();
+    if (!g) return sites;
+    return sites.map((s) => {
+      const v = call(() => g.getSystem(s.systemId), null);
+      return v && typeof v.secClass === "string" ? { ...s, secClass: v.secClass } : s;
+    });
   }
 
   function readMinerTargets(db, f, at) {
@@ -1208,11 +1329,13 @@ function createReviewService(deps) {
     const c = constructionService();
     if (!c || !params.construction) return { ok: true, construction: null };
     const mode = call(() => c.getMode(), "off");
-    const targetable = (id) => call(() => isExpansionTarget(graph.getSystem(id)), false);
+    const inBelt = typeof ctx.inBelt === "function" ? ctx.inBelt : null;
+    const targetable = constructionTargetableOf(graph, inBelt);
+    const belt = inBelt === null ? {} : { siteAllowed: inBelt };
     const kit = mode === STATION_READY ? call(() => c.getKit(params.construction.kitId), null) : null;
     if (mode !== STATION_READY || !kit) {
       return { ok: true, construction: { mode, kit: null, open: [], truncated: false, targetable, openTotal: 0,
-        liveTotal: 0, sinceLastBuildMs: null, outposts: OUTPOSTS_OFF } };
+        liveTotal: 0, sinceLastBuildMs: null, outposts: OUTPOSTS_OFF, ...belt } };
     }
     const r = c.readOpen(db, f, { limit: params.construction.maxOpenBuildsPerFaction });
     if (!r || !r.ok) return r || { ok: false, reason: "CONSTRUCTION_READ_FAILED" };
@@ -1221,12 +1344,13 @@ function createReviewService(deps) {
     const sinceLastBuildMs = last === null ? null : Math.max(0, at - last);
     const o = readOutpostSites(db, { C: params.construction, factionId: f, entry: ctx.entry, doctrine: ctx.doctrine,
       territory: ctx.territory, stations: ctx.stations, open: r.builds, sinceLastBuildMs, graph,
-      repository: ctx.st ? ctx.st.repository : null });
+      repository: ctx.st ? ctx.st.repository : null, ...(inBelt === null ? {} : { inBelt }) });
     if (!o.ok) return o;
     const devLevels = readDevLevels(params.construction, deps.getDevIndices, f, ctx);
     return { ok: true, construction: { mode, kit: { kitId: kit.kitId, items: { ...kit.items } }, open: r.builds,
-      truncated: r.truncated === true, targetable, openTotal: count(r.openTotal), liveTotal: count(r.liveTotal),
-      sinceLastBuildMs, outposts: o.outposts, ...(devLevels ? { devLevels } : {}) } };
+      truncated: r.truncated === true, factionCapped: r.factionCapped === true, targetable,
+      openTotal: count(r.openTotal), liveTotal: count(r.liveTotal),
+      sinceLastBuildMs, outposts: o.outposts, ...(devLevels ? { devLevels } : {}), ...belt } };
   }
 
   function sentriesService() {
@@ -1466,14 +1590,62 @@ function createReviewService(deps) {
       austerity: Boolean(t && t.accountMode === "AUSTERITY") }, pressureParamsOf(params.trade));
   }
 
-  function readTrade(db, f, stations, at, warPressurePermille) {
+  function readTrade(db, f, stations, at, warPressurePermille, priceIndex) {
     const tr = tradeService();
     if (!params.trade) return { ok: true, trade: null };
     if (!tr) return { ok: true, trade: { mode: "off" } };
+    const entry = registry.getFaction(f);
+    if (entry && entry.kind === "alliance") return { ok: true, trade: { mode: "off" } };
     const limit = params.trade.maxOpenOffersPerFaction;
     const opts = { stations, at, limit };
     if (warPressurePermille !== undefined) opts.warPressurePermille = warPressurePermille;
-    return withDevDiscounts(tr.readForReview(db, f, opts), stations);
+    const r = withDevDiscounts(tr.readForReview(db, f, opts), stations);
+    return typeof priceIndex === "function" ? withPriceIndex(r, priceIndex) : r;
+  }
+
+  function priceIndexOf() {
+    if (!params.trade || params.trade.priceIndexEnabled !== true || typeof deps.getPrices !== "function") return null;
+    const prices = call(() => deps.getPrices(), null);
+    const g = currentGraph();
+    if (!prices || typeof prices.indexOf !== "function" || !g) return null;
+    const regionOf = (systemId) => {
+      const v = call(() => g.getSystem(systemId), null);
+      return v && Number.isSafeInteger(v.regionId) ? v.regionId : null;
+    };
+    const indexOf = (regionId, commodity) => {
+      const v = call(() => prices.indexOf(regionId, commodity), PERMILLE);
+      return Number.isSafeInteger(v) && v > 0 ? v : PERMILLE;
+    };
+    return Object.assign(indexOf, { regionOf });
+  }
+
+  function withPriceIndex(r, priceIndex) {
+    if (!r || r.ok !== true || !r.trade || r.trade.mode !== "ready" || !Array.isArray(r.trade.stations)) return r;
+    const t = r.trade;
+    const keys = new Set();
+    const addKeys = (m) => { if (m && typeof m === "object") for (const k of Object.keys(m)) keys.add(k); };
+    addKeys(t.quotes);
+    addKeys(t.warQuotes);
+    addKeys(t.sellQuotes);
+    for (const m of Object.values(t.privateQuotes || {})) addKeys(m);
+    if (t.commodity && t.commodity.ok === true) {
+      addKeys(t.commodity.quotes);
+      addKeys(t.commodity.sellQuotes);
+    }
+    const stations = t.stations.map((s) => ({ ...s, regionId: priceIndex.regionOf(s.systemId) }));
+    const byRegion = {};
+    for (const s of stations) {
+      if (s.regionId === null || Object.prototype.hasOwnProperty.call(byRegion, s.regionId)) continue;
+      const m = {};
+      for (const k of [...keys].sort()) {
+        const c = commodityOfItemKey(k);
+        const v = c === null ? PERMILLE : priceIndex(s.regionId, c);
+        if (v !== PERMILLE) m[k] = v;
+      }
+      byRegion[s.regionId] = m;
+    }
+    return { ...r, trade: { ...t, stations,
+      priceIndex: { capMilli: params.trade.maxUnitPriceMilli, byRegion } } };
   }
 
   function withDevDiscounts(r, stations) {
@@ -1491,7 +1663,8 @@ function createReviewService(deps) {
     return map.size > 0 ? { ...r, trade: { ...r.trade, devWtsDiscounts: map } } : r;
   }
 
-  function readUpkeep(db, f, row, at, capturedRows, capturedTruncated, fleetList, stations, doctrine, footholdList) {
+  function readUpkeep(db, f, row, at, capturedRows, capturedTruncated, fleetList, stations, doctrine, footholdList,
+    civilRead) {
     const world = deps.world && deps.world.repository;
     if (!params.upkeep || !world || typeof world.countControlledByFaction !== "function") {
       return { ok: true, upkeep: { mode: "off" } };
@@ -1524,7 +1697,43 @@ function createReviewService(deps) {
       capturedTruncated, liveShips: fleetList.reduce((n, x) => n + (x.shipCount || 0), 0),
       stationCount: stations.length + (doctrine && doctrine.hive === true && Array.isArray(footholdList)
         ? footholdList.length : 0), tradeReady, tradeReason,
-      ...(params.upkeep.homeSpaceIncomeEnabled === true ? { homeSpaceSystems: homeSpaceSystemsOf(f) } : {}) } };
+      ...(params.upkeep.homeSpaceIncomeEnabled === true ? { homeSpaceSystems: homeSpaceSystemsOf(f) } : {}),
+      ...civilUpkeepOf(civilRead || civilReaderOf(db, f)) } };
+  }
+
+  function civilCountsOf(db, f) {
+    const c = typeof deps.getCivilStructures === "function" ? call(deps.getCivilStructures, null) : null;
+    if (!c || typeof c.getMode !== "function" || typeof c.readForUpkeepInTx !== "function") return null;
+    if (call(() => c.getMode(), "off") !== "ready") return null;
+    const r = call(() => c.readForUpkeepInTx(db, f), null);
+    if (!r || r.ok !== true || !Number.isSafeInteger(r.online) || !Number.isSafeInteger(r.anchoring)) return null;
+    return r;
+  }
+
+  function civilReaderOf(db, f) {
+    let done = false;
+    let value = null;
+    return () => {
+      if (!done) {
+        done = true;
+        value = civilCountsOf(db, f);
+      }
+      return value;
+    };
+  }
+
+  function civilUpkeepOf(read) {
+    const r = read();
+    return r ? { civilOnline: r.online, civilAnchoring: r.anchoring } : {};
+  }
+
+  function civilRefineriesOf(mining, read) {
+    if (!mining || mining.mode !== "ready" || !params.mining || !(params.mining.civilRefineryFleetsPermille > 0)) {
+      return mining;
+    }
+    const r = read();
+    return r && Number.isSafeInteger(r.refineries) && r.refineries >= 0
+      ? { ...mining, civilRefineries: r.refineries } : mining;
   }
 
   function homeSpaceSystemsOf(f) {
@@ -1726,6 +1935,7 @@ function createReviewService(deps) {
       if (!entry) return { ok: true, skip: "NOT_IN_REGISTRY" };
       if (!registry.isActive(f)) return { ok: true, skip: "INACTIVE" };
       if (row.status === "ELIMINATED") return { ok: true, skip: "ELIMINATED" };
+      if (row.status === "DORMANT") return { ok: true, skip: "DORMANT" };
       const registryDoctrine = registry.getDoctrine(row.doctrineId) || registry.getDoctrine(entry.doctrineId);
       if (!registryDoctrine) return { ok: true, skip: "NO_DOCTRINE" };
       const theatre = [...new Set(registry.getCampaignsForFaction(f).filter((c) => deps.isCampaignOk(c.campaignId))
@@ -1968,8 +2178,9 @@ function createReviewService(deps) {
           if (lostHome.truncated) counters.lostHomeTruncated += 1;
         }
       }
+      const civilRead = civilReaderOf(db, f);
       const upkept = readUpkeep(db, f, row, at, capturedRows, territoryTruncated, fleetList, stations, doctrine,
-        footholdList);
+        footholdList, civilRead);
       if (!upkept.ok) return upkept;
       const fronts = observationFronts(operations);
       const sightIds = observationOrder(fleetList, fronts, theatre, S.maxObservationsPerReview);
@@ -2019,8 +2230,9 @@ function createReviewService(deps) {
             && presence.isObserved(id) === true), false) };
       });
 
-      const mined = readMining(db, f, systems, stations.map((s) => s.systemId), doctrine, at);
-      if (!mined.ok) return mined;
+      const minedRead = readMining(db, f, systems, stations.map((s) => s.systemId), doctrine, at);
+      if (!minedRead.ok) return minedRead;
+      const mined = { ...minedRead, mining: civilRefineriesOf(minedRead.mining, civilRead) };
       const minerTargets = readMinerTargets(db, f, at);
       const capsuleerTargets = readCapsuleerTargets(db, f);
       const produced = readProduction(db, f, stations, st, mode, at);
@@ -2030,7 +2242,7 @@ function createReviewService(deps) {
       const shipped = readLogistics(db, f, fl.fleets.slice(0, S.maxFleetsReadPerReview));
       if (!shipped.ok) return shipped;
       const built = readConstruction(db, f, graph, at, { territory, entry, doctrine, stations, systems,
-        st: mode === "ready" ? st : null });
+        st: mode === "ready" ? st : null, inBelt: constructionBeltOf(params, border, mode) });
       if (!built.ok) return built;
       const besieged = readSiege(db, f);
       if (!besieged.ok) return besieged;
@@ -2048,13 +2260,20 @@ function createReviewService(deps) {
         warOn ? params.trade.warPricingWindowDays : undefined);
       if (!treasured.ok) return treasured;
       const traded = readTrade(db, f, stationRecords, at,
-        warOn ? warPressureOf(treasured.treasury, threats.items.length) : undefined);
+        warOn ? warPressureOf(treasured.treasury, threats.items.length) : undefined, priceIndexOf());
       if (!traded.ok) return traded;
       const sentried = readSentries(db, f, graph, { rows, systems, stations });
       if (!sentried.ok) return sentried;
       const trimmed = readTrim(db, f, doctrine, mode, st);
+      const trimBorder = trimBorderOf(params, border, trimmed, deps.border && typeof deps.border.fullBeltOf === "function"
+        ? () => deps.border.fullBeltOf(f) : null);
+      const release = params.empireBelt && params.empireBelt.releaseEnabled === true && world
+        && typeof world.listByOccupier === "function" ? { mode: "ready",
+        truncated: territoryTruncated, rows: capturedRows.map((x) => ({ systemId: x.systemId, state: x.occupationState,
+          capturedAt: x.capturedAt === undefined ? null : x.capturedAt, homeOwn: x.homeFactionId === f })) } : null;
       const tributed = readTribute(db, f, at, st, mode);
       if (!tributed.ok) return tributed;
+      const ownSpaceSystems = ownSpaceSystemsOf(params, entry, deps.border, f);
 
       const intelIds = [...new Set([...theatre, ...sightIds, ...expansion, ...border.candidates, ...raidTargets,
         ...threats.items.map((x) => x.systemId), ...lostHome.systemIds])];
@@ -2222,6 +2441,9 @@ function createReviewService(deps) {
         production: productionRead, upkeep: upkept.upkeep, logistics: shipped.logistics,
         ...(ladderOn || params.capitalAttach ? { capitalClasses: capitalClassesOf(f) } : {}),
         construction: built.construction, siege: besieged.siege, trade: traded.trade, trim: trimmed,
+        ...(trimBorder === null ? {} : { trimBorder }),
+        ...(release === null ? {} : { release }),
+        ...(ownSpaceSystems === null ? {} : { ownSpaceSystems }),
         ...(playerBesieged.playerSiege === null ? {} : { playerSiege: playerBesieged.playerSiege }),
         ...(harvestRaid === null ? {} : { harvestRaid }),
         ...(playerSovRead === null ? {} : playerSovRead),
@@ -2249,6 +2471,37 @@ function createReviewService(deps) {
       });
     if (!tx.ok) return { ok: false, reason: tx.reason || "TX_FAILED" };
     return tx.value;
+  }
+
+  function releaseInTx(db, snapshot, intent, ik, at) {
+    const f = snapshot.factionId;
+    const E = params.empireBelt;
+    if (!E || E.releaseEnabled !== true) return { ok: false, reason: "BELT_RELEASE_DISABLED" };
+    const occ = occupationService();
+    if (!occ || typeof occ.abandonInTx !== "function") return { ok: false, reason: "OCCUPATION_UNAVAILABLE" };
+    const id = intent.systemId;
+    if (!isId(id)) return { ok: false, reason: "BELT_RELEASE_STALE" };
+    const worldRepo = deps.world && deps.world.repository;
+    if (!worldRepo || typeof worldRepo.getSystem !== "function") return { ok: false, reason: "WORLD_UNAVAILABLE" };
+    const r = worldRepo.getSystem(db, id, { includeInfluence: false });
+    if (!r || !r.ok) return r || { ok: false, reason: "WORLD_READ_FAILED" };
+    const s = r.system;
+    const bastions = getCoreIndex(config).bastions;
+    if (!s || s.controllerFactionId !== f || s.occupationState !== "STABLE" || s.capturedAt === null
+      || s.capturedAt === undefined || s.homeFactionId === f
+      || (snapshot.faction && snapshot.faction.homeSystemId === id) || (bastions instanceof Map && bastions.get(id) === f)) {
+      return { ok: false, reason: "BELT_RELEASE_STALE" };
+    }
+    const { st } = stationsService();
+    if (!st || !st.repository || typeof st.repository.countLiveBySystem !== "function") {
+      return { ok: false, reason: "STATIONS_UNAVAILABLE" };
+    }
+    const c = st.repository.countLiveBySystem(db, [id]);
+    if (!c || !c.ok) return c || { ok: false, reason: "STATIONS_READ_FAILED" };
+    if (c.rows.some((x) => x.factionId === f && x.count > 0)) return { ok: false, reason: "BELT_RELEASE_STALE" };
+    const a = occ.abandonInTx(db, { systemId: id, at, factionId: f }, `${ik}:release:${id}`);
+    if (!a || !a.ok) return a || { ok: false, reason: "ABANDON_FAILED" };
+    return { ok: true, released: a.changed === true, systemId: id };
   }
 
   function mobilizeInTx(db, snapshot, mob, key, local, at) {
@@ -2870,6 +3123,8 @@ function createReviewService(deps) {
         return r && r.ok ? { ok: true, planned: intent.systemIds.length }
           : { ok: false, reason: (r && r.reason) || "ENQUEUE_FAILED" };
       }
+      case "TERRITORY_RELEASE":
+        return releaseInTx(db, snapshot, intent, ik, at);
       case "TERRITORY_TRIM_DONE": {
         const r = journal.applyOnce(db, { key: trimDoneKey(f), aggregate: { type: FACTION_AGGREGATE, id: String(f) },
           eventType: TRIM_DONE_EVENT, payload: { factionId: f } }, () => ({ ok: true }));
@@ -2914,7 +3169,9 @@ function createReviewService(deps) {
       warOffers: 0,
       warRepriced: 0,
       warStationCapped: 0,
-      warIsk: 0 };
+      warIsk: 0,
+      ...(params.empireBelt && params.empireBelt.releaseEnabled === true
+        ? { beltReleased: [], beltReleaseRefused: 0 } : {}) };
     const needsHulls = (role) => params.production && params.production.mobilizeHulls === "required"
       && (role !== MINING_ROLE || params.production.miningNeedsHulls === true)
       && (role !== LOGISTICS_ROLE || params.production.logisticsNeedsHulls === true)
@@ -2979,6 +3236,7 @@ function createReviewService(deps) {
             ...(intent.purpose === GARRISON_CONSOLIDATE_PURPOSE ? { consolidate: true } : {}),
             ...(intent.purpose === COMBAT_STRANDED_PURPOSE ? { combatStranded: true } : {}),
             ...(intent.purpose === CAPSULEER_PURSUIT_PURPOSE ? { capsuleerPursuit: true } : {}),
+            ...(typeof intent.ownSpaceBand === "string" ? { ownSpaceBand: intent.ownSpaceBand } : {}),
             ...(value.scanRefused === true ? { scanRefused: true } : {}),
             ...(value.blockadeScan ? { blockadeScan: value.blockadeScan } : {}) });
           out.mobilized += value.mobilized;
@@ -3024,7 +3282,8 @@ function createReviewService(deps) {
           out.tributeForfeited.push(value.forfeited);
         }
         else if (intent.type === "CONVOY_DISPATCH") out.convoys.push({ local: value.local === true,
-          pruned: value.pruned || 0, tribute: value.tribute === true });
+          pruned: value.pruned || 0, tribute: value.tribute === true,
+          ...(intent.purpose === HULLS_REBALANCE_PURPOSE ? { rebalance: true } : {}) });
         else if (intent.type === "BUILD_PLAN") out.builds.push({ ...value, systemId: intent.systemId });
         else if (intent.type === "SENTRY_BUILD") out.sentryBuilds.push({ ...value, anchorKind: intent.anchorKind });
         else if (intent.type === "DISBAND") out.disbands.push({ fleetId: value.fleetId, reason: value.reason,
@@ -3038,6 +3297,9 @@ function createReviewService(deps) {
         }
         else if (intent.type === "TERRITORY_TRIM") out.trimPlanned += value.planned || 0;
         else if (intent.type === "TERRITORY_TRIM_DONE") out.trimDone = true;
+        else if (intent.type === "TERRITORY_RELEASE" && value.released === true && out.beltReleased) {
+          out.beltReleased.push({ systemId: intent.systemId, jumps: intent.jumps === undefined ? null : intent.jumps });
+        }
         else if (intent.type === "TRADE_OFFER" && isId(intent.assigneeCharacterId)) out.privateOffers += 1;
         else if (intent.type === "TRADE_OFFER" && intent.purpose === "stockpile") out.stockpileOffers += 1;
         if (intent.type === "TRADE_OFFER" && !isId(intent.assigneeCharacterId)
@@ -3075,6 +3337,7 @@ function createReviewService(deps) {
         out.retireRefused += 1;
       }
       if (intent.type === "DISBAND" && intent.reason === RELIEF_REASON) out.upkeepDisbandRefused += 1;
+      if (intent.type === "TERRITORY_RELEASE" && out.beltReleased) out.beltReleaseRefused += 1;
       if (intent.type === "LAUNCH" && reason.startsWith("HIVE_SWARM_")) out.hiveSwarmRefused += 1;
       if (intent.type === "LAUNCH" && intent.purpose === STRANDED_PURPOSE) out.strandedRefused += 1;
       if ((intent.type === "DISBAND" && intent.reason === STRANDED_REASON)
@@ -3162,6 +3425,7 @@ function createReviewService(deps) {
     for (const note of decision.notes) {
       if (NOTE_COUNTERS[note]) bump(NOTE_COUNTERS[note]);
       if (isNoHullsNote(note)) bump("noHulls");
+      if (note === "NO_HULLS_SCATTERED" || note.startsWith("NO_HULLS_SCATTERED:")) bump("hullsScattered");
       if (note.startsWith("NO_TARGET")) bump("noTarget");
       if (note.startsWith("HQ_RETURN:")) bump("hqReturnPlanned");
       if (note === "UPKEEP_RESERVE" || note === "UPKEEP_UNPAID") bump("upkeepReserveBlocked");
@@ -3186,6 +3450,15 @@ function createReviewService(deps) {
     if (Number.isSafeInteger(decision.minerRaidsSeen)) bump("minerRaidTargets", decision.minerRaidsSeen);
     if (Number.isSafeInteger(decision.capsuleerPursuitsSeen)) {
       bump("capsuleerPursuitTargets", decision.capsuleerPursuitsSeen);
+    }
+    if (decision.ownSpacePatrol && decision.ownSpacePatrol.hubSkipped > 0) {
+      metric("count", "strategy.ownSpacePatrol.excludedHub", decision.ownSpacePatrol.hubSkipped);
+    }
+    if (summary && Array.isArray(summary.launches)) {
+      const hs = summary.launches.filter((l) => l.ownSpaceBand === "highsec").length;
+      const ls = summary.launches.filter((l) => l.ownSpaceBand === "lowsec").length;
+      if (hs > 0) metric("count", "strategy.ownSpacePatrol.launchedHighsec", hs);
+      if (ls > 0) metric("count", "strategy.ownSpacePatrol.launchedLowsec", ls);
     }
     if (Number.isSafeInteger(decision.minerRaidTooStrong)) bump("minerRaidTooStrong", decision.minerRaidTooStrong);
     if (Number.isSafeInteger(decision.minerRaidReordered)) {
@@ -3241,6 +3514,13 @@ function createReviewService(deps) {
         }
       }
       bump("territoryMarks", summary.marks);
+      if (Array.isArray(summary.beltReleased)) {
+        if (summary.beltReleased.length > 0) metric("count", "strategy.beltReleaseSystems", summary.beltReleased.length);
+        if (summary.beltReleaseRefused > 0) metric("count", "strategy.beltReleaseRefused", summary.beltReleaseRefused);
+        for (const x of summary.beltReleased) {
+          log(`strategy: ${f} belt release ${x.systemId} jumps=${x.jumps === null ? "far" : x.jumps}`);
+        }
+      }
       if (summary.upkeep) {
         const u = summary.upkeep.intent;
         bump("upkeepCharged", u.charged);
@@ -3352,6 +3632,7 @@ function createReviewService(deps) {
       }
       bump("logisticsMobilized", summary.logisticsMobilized);
       bump("convoysDispatched", summary.convoys.length);
+      bump("rebalanceConvoys", summary.convoys.filter((x) => x.rebalance === true).length);
       const convoyRefused = summary.refused.filter((x) => x.type === "CONVOY_DISPATCH");
       bump("convoyRefused", convoyRefused.length);
       const lg = summary.convoys.length + convoyRefused.length + summary.tributeForfeited.length > 0
@@ -3569,8 +3850,11 @@ function createReviewService(deps) {
         expansionLogged.add(f);
         log(`strategy: ${f} expansion candidates=${read.snapshot.expansion.length}`);
       }
+      const rhythm = rhythmOf(f, b, at);
+      if (rhythm && rhythm.offHours) metric("count", "strategy.rhythmOffHours", 1);
+      if (rhythm && rhythm.defenderOffHours) metric("count", "strategy.rhythmDefenderOffHours", 1);
       const t1 = nowMs();
-      let decision = decideReview(read.snapshot, paramsFor(f));
+      let decision = decideReview(rhythm ? { ...read.snapshot, rhythm } : read.snapshot, paramsFor(f));
       metric("observe", "strategy.decideMs", Math.round((nowMs() - t1) * MS_DECIMALS) / MS_DECIMALS);
       threwLog.note(f, decision);
       if (typeof hooks.beforeEffect === "function") decision = hooks.beforeEffect(decision, read.snapshot) || decision;
@@ -3606,7 +3890,8 @@ function createReviewService(deps) {
       const listed = read.ok ? read.value : read;
       if (!listed || !listed.ok) return { ok: false, reason: (listed && listed.reason) || "TX_FAILED" };
       const now = clock.now();
-      const specs = listed.records.filter((r) => r.status !== "ELIMINATED" && registry.isActive(r.factionId))
+      const specs = listed.records.filter((r) => r.status !== "ELIMINATED" && r.status !== "DORMANT"
+        && registry.isActive(r.factionId))
         .map((r) => {
           const n = nextOf(r.factionId, now);
           return { eventType: EVENT_TYPE, aggregateId: String(r.factionId), dueAt: n.dueAt, payload: n.payload,
@@ -3625,6 +3910,23 @@ function createReviewService(deps) {
     }
   }
 
+  function enqueueReview(factionId) {
+    try {
+      if (stopped) return { ok: false, reason: "STRATEGY_STOPPED" };
+      const f = Number(factionId);
+      if (!Number.isSafeInteger(f) || f <= 0) return { ok: false, reason: "INVALID_INPUT", detail: "factionId" };
+      const ready = call(() => scheduler.getStatus().state === SCHEDULER_READY, false);
+      if (!ready || typeof scheduler.enqueueMany !== "function") return { ok: false, reason: "SCHEDULER_UNAVAILABLE" };
+      const n = nextOf(f, clock.now());
+      const r = scheduler.enqueueMany([{ eventType: EVENT_TYPE, aggregateId: String(f), dueAt: n.dueAt,
+        payload: n.payload, idempotencyKey: n.idempotencyKey }]);
+      if (!r || !r.ok) return { ok: false, reason: (r && r.reason) || "ENQUEUE_FAILED" };
+      return { ok: true, enqueued: r.enqueued };
+    } catch (err) {
+      return { ok: false, reason: `ENQUEUE_FAILED: ${messageOf(err)}` };
+    }
+  }
+
   function getStatus() {
     return Object.freeze({ state: stopped ? "stopped" : "on", seq, counters: Object.freeze({ ...counters }),
       lastRefusal, bootstrap: Object.freeze({ ...bootstrapped }),
@@ -3634,6 +3936,7 @@ function createReviewService(deps) {
   return Object.freeze({
     handler,
     bootstrap,
+    enqueueReview,
     getStatus,
     getMemory: (f) => memory.get(Number(f)) || null,
     getCapitalUsage: (f) => capitalUsage.get(Number(f)) || null,
@@ -3648,7 +3951,9 @@ function createReviewService(deps) {
 
 module.exports = { createReviewService, EVENT_TYPE, LIVE_FLEET_STATES, logisticsParamsOf, treasuryParamsOf,
   TREASURY_PARAM_KEYS, LOWSEC_PARAM_KEYS, lowsecIdsOf, garrisonEstimateOf, intelKey, capitalAttachParamsOf,
-  fleetCompositionOf, COUNTER_NAMES, NOTE_COUNTERS, isNoHullsNote, replenishReturnParamsOf, readOutpostSites,
+  fleetCompositionOf, COUNTER_NAMES, NOTE_COUNTERS, isNoHullsNote, replenishReturnParamsOf, hullRebalanceParamsOf, readOutpostSites,
   ownInfluenceOf, readIntrudersOf, playerSovParamsOf, PLAYER_SOV_PARAM_KEYS, playerValueParamsOf,invaderEconomyParamsOf, INVADER_ECONOMY_PARAM_KEYS,
   invaderFactionParamsOf, mineralSwapParamsOf, escalationParamsOf, capitalLevelParamsOf, capitalEscortParamsOf,
-  capitalReplenishParamsOf, readDevLevels };
+  capitalReplenishParamsOf, readDevLevels, empireBeltParamsOf, trimBorderOf, constructionBeltOf,
+  ownSpacePatrolParamsOf, ownSpaceSystemsOf, OWN_SPACE_PATROL_PARAM_KEYS, UPKEEP_PARAM_KEYS,
+  constructionTargetableOf, reviewRhythmOf };

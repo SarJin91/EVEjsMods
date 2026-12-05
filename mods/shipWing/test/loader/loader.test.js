@@ -787,6 +787,58 @@ module.exports = ({ test }) => {
     assert.ok((await run(false, true)).ready.endsWith(" board=off boardOrphan=off wingWarp=no_goto"));
   });
 
+  test("L-R1 wing rigs: flag off -> no rigs field in the ready line; on -> ends ` rigs=ok`; on without the probe "
+    + "-> one log line and ` rigs=probe_wingRigs_unavailable`", async () => {
+    const adapterIndex = require("../../lib/adapter/index");
+    const vendor = require("../../lib/adapter/vendor");
+    const originalCreate = adapterIndex.createAdapter;
+    const originalLive = vendor.createLiveAdapter;
+    const run = async (flag, probe) => {
+      const games = { "services/inventory/itemStore": { listContainerItems: () => [] } };
+      adapterIndex.createAdapter = (deps) => {
+        const adapter = originalCreate(deps);
+        const base = adapter.isConsumerAvailable;
+        const baseRequire = adapter.requireGame;
+        adapter.isConsumerAvailable = (name) => (name === "wingRigs" ? probe : base(name));
+        adapter.requireGame = (rel) => (games[rel] ? { ok: true, exports: games[rel] } : baseRequire(rel));
+        return adapter;
+      };
+      vendor.createLiveAdapter = () => ({ ok: true, lossReason: "probe_loss_unavailable", boardReason: null,
+        formationReason: "probe_formation_unavailable",
+        adapter: { launchFromBay: () => ({ ok: true }), sceneOf: () => null, hostEntity: () => null,
+          isDestroying: () => false } });
+      const dir = emptyModDir();
+      try {
+        const env = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_GAMESTORE_OWNER_ROLE: "world", EVEJS_DATA_ROOT: dir,
+          EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED: flag ? "1" : "0" };
+        const moduleApi = fakeModuleApi({ [BOOTSTRAP]: bootstrapFixture([]).exports });
+        const logger = fakeLogger();
+        const result = loader.install({ env, moduleApi, globalObj: {}, isMainThread: true, logger,
+          timers: { setInterval: () => ({ unref() {} }), clearInterval() {} },
+          loadConfig: () => loadConfig({ env, modDir: dir }) });
+        await moduleApi._load(BOOTSTRAP, INDEX).bootWorld({});
+        await new Promise((resolve) => setImmediate(resolve));
+        const ready = logger.lines.find((l) => l.startsWith("ready v")) || "";
+        const rigLines = logger.lines.filter((l) => l.startsWith("wing rigs off"));
+        result.ctx.stop("test");
+        return { ready, rigLines };
+      } finally {
+        adapterIndex.createAdapter = originalCreate;
+        vendor.createLiveAdapter = originalLive;
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const off = await run(false, true);
+    assert.ok(off.ready.includes(" wingWarp=") && !off.ready.includes(" rigs="), off.ready);
+    const on = await run(true, true);
+    assert.ok(on.ready.endsWith(" rigs=ok"), on.ready);
+    assert.deepStrictEqual(on.rigLines, []);
+    const noProbe = await run(true, false);
+    assert.ok(noProbe.ready.endsWith(" rigs=probe_wingRigs_unavailable"), noProbe.ready);
+    assert.deepStrictEqual(noProbe.rigLines,
+      ["wing rigs off - probe_wingRigs_unavailable; the wing limit stays maxWingPerPilot"]);
+  });
+
   test("ET5 ewarEnabled off -> the ready line as before, no `ewar` sidecar, the plan "
     + "without ewarFamilyOf; on (fake probe) -> ends ` ewar=ok`, the sidecar right after `active`, ewarFamilyOf "
     + "given; DRIFT of `ewar` -> one NOT available line, ` ewar=probe_ewar_unavailable`", async () => {

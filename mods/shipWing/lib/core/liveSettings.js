@@ -4,8 +4,9 @@ const { MOD_ID, SCHEMA } = require("../../config");
 
 const LIVE_REGISTRY_KEY = Symbol.for("evejs.modSettings.live");
 const LIVE_KEYS = Object.freeze(["hpWarnPct", "hpCriticalPct", "clientWindowButtonColors", "clientWindowPollMs",
-  "commandCooldownMs"]);
+  "clientWindowCargoPollMs", "commandCooldownMs"]);
 const CLIENT_WINDOW_POLL_MIN_MS = 1000;
+const POLL_KEYS = new Set(["clientWindowPollMs", "clientWindowCargoPollMs"]);
 const ROW_OF = new Map(SCHEMA.filter((r) => LIVE_KEYS.includes(r.key)).map((r) => [r.key, r]));
 
 function validOf(key, value) {
@@ -15,7 +16,7 @@ function validOf(key, value) {
   if (row.type !== "int" || !Number.isSafeInteger(value)) return false;
   if (typeof row.min === "number" && value < row.min) return false;
   if (typeof row.max === "number" && value > row.max) return false;
-  return key !== "clientWindowPollMs" || value === 0 || value >= CLIENT_WINDOW_POLL_MIN_MS;
+  return !POLL_KEYS.has(key) || value === 0 || value >= CLIENT_WINDOW_POLL_MIN_MS;
 }
 
 function createLiveSettings(bootConfig) {

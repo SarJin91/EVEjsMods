@@ -440,6 +440,42 @@ module.exports = ({ test }) => {
     }
   });
 
+  test("ME-WP1 warp pause of MINE: one engine stop, the modules off, task FOLLOW, the virtual hold kept (no jetcan, "
+    + "mining.oreLostM3 0), no step while paused; resume -> MINE again (task.order.ok.mine +1, wingWarp.resume.ok)",
+  () => {
+    const w = fakeWorld({ overflow: true });
+    w.addRock(rock(5001, 3000));
+    const twin = twinEntity(4200000000000016);
+    const rec = deploy(w, 501, twin);
+    const rt = w.tasks.context(501);
+    for (let i = 0; i < 6 && rt.sub !== "MINING"; i += 1) step(w, rec, twin, 1000 + i * 500);
+    assert.strictEqual(rt.sub, "MINING");
+    assert.strictEqual(twin.activeModuleEffects.size, 1);
+    fillHold(rt, 4);
+    const stop = w.engine.stop;
+    let stops = 0;
+    w.engine.stop = (...args) => {
+      stops += 1;
+      return stop(...args);
+    };
+    assert.deepStrictEqual(w.tasks.pause(501, "WARP", { record: rec, scene: w.scene }),
+      { ok: true, paused: true, verb: "mine" });
+    assert.deepStrictEqual(w.tasks.pause(501, "WARP", { record: rec, scene: w.scene }),
+      { ok: true, paused: false, verb: null }, "a second pause is a no-op");
+    assert.deepStrictEqual([stops, rt.task, rt.targetId, rt.sub, rt.hold.usedM3, twin.activeModuleEffects.size],
+      [1, "FOLLOW", null, null, 40, 0]);
+    assert.deepStrictEqual(step(w, rec, twin, 9000), { controlsMovement: false });
+    let c = w.tasks.stats().counters;
+    assert.deepStrictEqual([w.cans.length, c["mining.oreLostM3"], c["task.order.ok.mine"]], [0, 0, 1]);
+
+    assert.deepStrictEqual(w.tasks.resume(rec, null, { twin, scene: w.scene }), { ok: true, verb: "mine" });
+    c = w.tasks.stats().counters;
+    assert.deepStrictEqual([rt.paused, rt.task, rt.sub, rt.hold.usedM3, c["task.order.ok.mine"],
+      c["wingWarp.resume.ok"], c["wingWarp.resume.refused"]], [false, "MINE", "SEEK", 40, 2, 1, 0]);
+    assert.deepStrictEqual(w.tasks.resume(rec, null, { twin, scene: w.scene }), { ok: true, verb: null },
+      "nothing paused: no second order");
+  });
+
   test("ME-RC1 flag off -> no deposit call; flag on: FULL whose hold the "
     + "deposit emptied -> SEEK, the ore in the real ship 501, the next deposit after miningRealCargoIntervalMs; "
     + "beforeEnd(WARP) deposits before the jetcan", () => {

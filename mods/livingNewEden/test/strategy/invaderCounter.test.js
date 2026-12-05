@@ -206,9 +206,9 @@ module.exports = ({ test, skip }) => {
     const op = (operationType) => ({ operationId: "o1", version: 1, state: "ACTIVE", operationType,
       originSystemId: 20, targetSystemId: 26, dueAt: AT + HOUR, members: 1, orderedMembers: 1 });
     assert.ok(!evaluateSupplyAndFronts(snap({ operations: [op("counter")] }), PARAMS).frontTargets.includes(26));
-    assert.strictEqual(DOCTRINES_VERSION, 25);
+    assert.strictEqual(DOCTRINES_VERSION, 27);
     assert.deepStrictEqual(DOCTRINES_V1.filter((d) => d.operationTypes.includes("counter")).map((d) => d.kind),
-      ["pirate", "empire", "pirate", "pirate", "empire"]);
+      ["pirate", "empire", "pirate", "pirate", "empire", "alliance", "alliance"]);
     const serpentis = DOCTRINES_V1.find((d) => d.doctrineId === "serpentis-territorial-v2");
     const pirateSnap = snap({ fleets: [fleet("c1", 20, 9)], beachheads: [beachhead(24)],
       operationTypes: [...serpentis.operationTypes] });

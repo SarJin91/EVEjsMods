@@ -50,7 +50,21 @@ const KIND = Object.freeze({
   NATIVE_INCURSION_HELD: "NATIVE_INCURSION_HELD",
   FACTION_INCURSION_DEFEATED: "FACTION_INCURSION_DEFEATED",
   FACTION_INCURSION_HELD: "FACTION_INCURSION_HELD",
+  GANKS_CYCLE: "GANKS_CYCLE",
+  GANK_FREIGHTER: "GANK_FREIGHTER",
+  POP_ALLIANCE_FOUNDED: "POP_ALLIANCE_FOUNDED",
+  POP_ALLIANCE_DISSOLVED: "POP_ALLIANCE_DISSOLVED",
+  POP_ALLIANCE_WAR: "POP_ALLIANCE_WAR",
+  POP_ALLIANCE_PEACE: "POP_ALLIANCE_PEACE",
+  POP_CORP_CLAIM_WON: "POP_CORP_CLAIM_WON",
+  POP_CORP_CLAIM_LOST: "POP_CORP_CLAIM_LOST",
+  POP_CORP_HULLS_UP: "POP_CORP_HULLS_UP",
+  POP_CORP_HULLS_DOWN: "POP_CORP_HULLS_DOWN",
+  POP_CORP_BANKRUPT: "POP_CORP_BANKRUPT",
+  CORP_VENDETTA: "CORP_VENDETTA",
+  FACTION_HONORED: "FACTION_HONORED",
 });
+const CORP_MEMORY_KINDS = Object.freeze([KIND.CORP_VENDETTA, KIND.FACTION_HONORED]);
 const SEASON_KINDS = Object.freeze([KIND.SEASON_STARTED, KIND.SEASON_STAGE, KIND.SEASON_FINALE, KIND.SEASON_ENDED]);
 const GM_KINDS = Object.freeze([KIND.GM_THREAD_STARTED, KIND.GM_THREAD_ENDED]);
 const FAME_TIER_KINDS = Object.freeze([KIND.FAME_LEGEND, KIND.FAME_PUBLIC_ENEMY]);
@@ -58,6 +72,12 @@ const WORLD_BOSS_KINDS = Object.freeze([KIND.WORLD_BOSS_EMERGED, KIND.WORLD_BOSS
   KIND.WORLD_BOSS_WITHDREW]);
 const NATIVE_INCURSION_KINDS = Object.freeze([KIND.NATIVE_INCURSION_DEFEATED, KIND.NATIVE_INCURSION_HELD]);
 const FACTION_INCURSION_KINDS = Object.freeze([KIND.FACTION_INCURSION_DEFEATED, KIND.FACTION_INCURSION_HELD]);
+const GANK_KINDS = Object.freeze([KIND.GANKS_CYCLE, KIND.GANK_FREIGHTER]);
+const POP_ALLIANCE_KINDS = Object.freeze([KIND.POP_ALLIANCE_FOUNDED, KIND.POP_ALLIANCE_DISSOLVED,
+  KIND.POP_ALLIANCE_WAR, KIND.POP_ALLIANCE_PEACE]);
+const POP_CLAIM_KINDS = Object.freeze([KIND.POP_CORP_CLAIM_WON, KIND.POP_CORP_CLAIM_LOST]);
+const POP_CORPS_KINDS = Object.freeze([...POP_ALLIANCE_KINDS, ...POP_CLAIM_KINDS, KIND.POP_CORP_HULLS_UP,
+  KIND.POP_CORP_HULLS_DOWN]);
 const KINDS = Object.freeze(Object.values(KIND));
 const WAR_KINDS = Object.freeze([KIND.SYSTEM_CAPTURED, KIND.ATTACK_REPELLED, KIND.SYSTEM_RELEASED,
   KIND.ATTACK_STARTED, KIND.SIEGE_STARTED, KIND.SIEGE_ENDED, KIND.STRUCTURE_SIEGE_STARTED,
@@ -71,7 +91,8 @@ const COUNTER_NAMES = Object.freeze(["tailRows", "tailSkippedLag", "warFacts", "
   "deferrals", "errors",
   "aiRequests", "aiAccepted", "aiRejected",
   "readersTouched", "deliveriesQueued", "mailsSent", "mailsFailed", "mailsLost", "mailsExpired", "recipientsTruncated",
-  "chatReplies", "chatErrors", "optOuts"]);
+  "chatReplies", "chatErrors", "optOuts", "gankFacts", "gankCycleFacts", "gankScanTruncated", "gankFeedUnavailable",
+  "populationCorpsFacts", "populationCorpsDropped", "populationCorpsFeedUnavailable"]);
 const OBSERVE_NAMES = Object.freeze(["passMs", "tailMs"]);
 const NEWS_METHODS = Object.freeze(["getStatus", "stop", "runPassNow", "listEditions", "latestHeadline",
   "listRecentFacts"]);
@@ -95,6 +116,14 @@ const INT_RULES = Object.freeze([
   ["aiMaxAttempts", 1, 5], ["draftDeadlineMs", 60000, 21600000], ["minBodyChars", 50, 6000],
   ["maxBodyChars", 200, 6000], ["minParagraphs", 1, 20], ["maxParagraphs", 1, 20], ["minCoveredFacts", 0, 30],
 ]);
+const GANK_DEFAULTS = Object.freeze({ maxGankRowsPerPass: 200, gankLookbackMs: 3600000,
+  gankFreighterMinIsk: 500000000, gankPeriodsBack: 2, gankSettleLagMs: 1800000, gankScanLimit: 5000 });
+const GANK_INT_RULES = Object.freeze([
+  ["maxGankRowsPerPass", 1, 2000], ["gankLookbackMs", 600000, 86400000], ["gankFreighterMinIsk", 0, 100000000000],
+  ["gankPeriodsBack", 1, 7], ["gankSettleLagMs", 0, 86400000], ["gankScanLimit", 100, 50000],
+]);
+const POP_CORPS_DEFAULTS = Object.freeze({ maxPopulationCorpsEventsPerPass: 50 });
+const POP_CORPS_INT_RULES = Object.freeze([["maxPopulationCorpsEventsPerPass", 1, 1000]]);
 const MAIL_INT_RULES = Object.freeze([
   ["readerActiveMs", 3600000, 2592000000], ["readerTouchMs", 60000, 86400000], ["maxRecipientsPerEdition", 1, 500],
   ["maxMailsPerPass", 1, 50], ["maxDeliveryAgeMs", 3600000, 2592000000], ["senderId", 0, 2147483647],
@@ -130,6 +159,22 @@ function newsSettingsOf(config) {
   if (out.minFactsPerEdition > out.maxFactsPerEdition) return bad("news.minFactsPerEdition: <= maxFactsPerEdition");
   if (typeof n.aiEnabled !== "boolean") return bad("news.aiEnabled: boolean");
   out.aiEnabled = n.aiEnabled;
+  if (n.ganksEnabled !== undefined && typeof n.ganksEnabled !== "boolean") return bad("news.ganksEnabled: boolean");
+  out.ganksEnabled = n.ganksEnabled === true;
+  for (const [key, min, max] of GANK_INT_RULES) {
+    const v = n[key] === undefined ? GANK_DEFAULTS[key] : n[key];
+    if (!Number.isSafeInteger(v) || v < min || v > max) return bad(`news.${key}: integer ${min}..${max}`);
+    out[key] = v;
+  }
+  if (n.populationCorpsEnabled !== undefined && typeof n.populationCorpsEnabled !== "boolean") {
+    return bad("news.populationCorpsEnabled: boolean");
+  }
+  out.populationCorpsEnabled = n.populationCorpsEnabled === true;
+  for (const [key, min, max] of POP_CORPS_INT_RULES) {
+    const v = n[key] === undefined ? POP_CORPS_DEFAULTS[key] : n[key];
+    if (!Number.isSafeInteger(v) || v < min || v > max) return bad(`news.${key}: integer ${min}..${max}`);
+    out[key] = v;
+  }
   out.minBodyChars = Math.min(out.minBodyChars, out.maxBodyChars);
   out.minParagraphs = Math.min(out.minParagraphs, out.maxParagraphs);
   const cm = config.chatterAi && config.chatterAi.newsMaxPromptChars;
@@ -174,6 +219,17 @@ function newsSettingsOf(config) {
   const fm = config.fame;
   const fameOn = Boolean(fm && fm.enabled === true && fm.newsEnabled === true);
   const fameBountyOn = fameOn && fm.bountyEnabled === true;
+  const pc = config.population && config.population.corps;
+  const popCorpsOn = out.populationCorpsEnabled && Boolean(pc && pc.enabled === true);
+  const popAlliancesOn = popCorpsOn && Boolean(config.population.alliances
+    && config.population.alliances.enabled === true);
+  const popClaimsOn = popCorpsOn && Boolean(pc.ops && pc.ops.enabled === true);
+  const lr = config.lossReplacement;
+  const popBankruptOn = popCorpsOn && Boolean(lr && lr.enabled === true && lr.population
+    && lr.population.bankruptcyEnabled === true && lr.population.bankruptNewsEnabled === true);
+  const cmem = config.corpMemory;
+  const corpMemoryOn = Boolean(cmem && cmem.enabled === true && cmem.reactions
+    && cmem.reactions.newsEnabled === true);
   out.kinds = Object.freeze((kinds.length === 0 ? [...KINDS] : [...new Set(kinds)])
     .filter((k) => gmOn || !GM_KINDS.includes(k))
     .filter((k) => fameOn || !FAME_TIER_KINDS.includes(k))
@@ -185,7 +241,13 @@ function newsSettingsOf(config) {
     .filter((k) => seasonsOn || !SEASON_KINDS.includes(k))
     .filter((k) => worldBossesOn || !WORLD_BOSS_KINDS.includes(k))
     .filter((k) => nativeIncursionsOn || !NATIVE_INCURSION_KINDS.includes(k))
-    .filter((k) => factionIncursionsOn || !FACTION_INCURSION_KINDS.includes(k)));
+    .filter((k) => factionIncursionsOn || !FACTION_INCURSION_KINDS.includes(k))
+    .filter((k) => out.ganksEnabled || !GANK_KINDS.includes(k))
+    .filter((k) => popCorpsOn || !POP_CORPS_KINDS.includes(k))
+    .filter((k) => popAlliancesOn || !POP_ALLIANCE_KINDS.includes(k))
+    .filter((k) => popClaimsOn || !POP_CLAIM_KINDS.includes(k))
+    .filter((k) => popBankruptOn || k !== KIND.POP_CORP_BANKRUPT)
+    .filter((k) => corpMemoryOn || !CORP_MEMORY_KINDS.includes(k)));
   if (typeof n.capitalClasses !== "string" || !isCapitalClassList(n.capitalClasses)) {
     return bad("news.capitalClasses: a CSV of the capital hull groups");
   }
@@ -265,6 +327,7 @@ function upNewsMail(db) {
 }
 
 module.exports = { STATE_TABLE, FACTS_TABLE, EDITIONS_TABLE, READERS_TABLE, DELIVERIES_TABLE, DELIVERY_STATE, OPEN_SQL,
-  KIND, KINDS, WAR_KINDS, EDITION_STATE, SOURCE, COUNTER_NAMES, OBSERVE_NAMES, NEWS_METHODS, LANGUAGES, CAPITAL_CLASSES,
+  KIND, KINDS, WAR_KINDS, GANK_KINDS, GANK_DEFAULTS, POP_CORPS_KINDS, POP_ALLIANCE_KINDS, POP_CLAIM_KINDS,
+  POP_CORPS_DEFAULTS, CORP_MEMORY_KINDS, EDITION_STATE, SOURCE, COUNTER_NAMES, OBSERVE_NAMES, NEWS_METHODS, LANGUAGES, CAPITAL_CLASSES,
   MAX_FACT_KEY, MAX_DATA_BYTES, MAX_NAME_CHARS, DATA_VERSION, MS_PER_HOUR, csvOf, isKindList, isCapitalClassList,
   newsSettingsOf, upNewsTables, upNewsMail };

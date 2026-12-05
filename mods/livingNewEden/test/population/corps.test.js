@@ -254,6 +254,33 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual(b, { first: 1200, corpsRows: 100 });
   });
 
+  test("ON3 hwm: the dissolved corporation with the highest persisted id is never expired while a newer one is "
+    + "unwritten; a crash before its write reuses only the unwritten id; written() releases the old top", async () => {
+    await F.withStore(driver, async (store) => {
+      const S = corpsOn({ membersMin: 50, retentionMs: MIN });
+      const a = await booted(store, { corps: S });
+      const ca = a.svc.corps();
+      ca.step(T0);
+      for (let i = 1; i <= 3; i += 1) ca.step(T0 + i * (MIN + 1));
+      assert.strictEqual(ca.corp(1).state, CORP_STATE.DISSOLVED);
+      a.svc.stop();
+      const later = T0 + 30 * MIN;
+      const b = await booted(store, { corps: S, t: later });
+      const cb = b.svc.corps();
+      assert.deepStrictEqual([cb.persistedTop(), cb.expiredIds(later - MIN, 10)], [1, []]);
+      assert.strictEqual(cb.step(later).founded, 1);
+      assert.deepStrictEqual([cb.corp(2).state, cb.isDirty(2), cb.expiredIds(later - MIN, 10)],
+        [CORP_STATE.ACTIVE, true, []]);
+      const c = await booted(store, { corps: S, t: later });
+      const cc = c.svc.corps();
+      assert.strictEqual(cc.step(later).founded, 1);
+      assert.deepStrictEqual([cc.getStatus().maxIdSeen, cc.corp(1).state, cc.corp(2).state],
+        [2, CORP_STATE.DISSOLVED, CORP_STATE.ACTIVE]);
+      cb.written(cb.takeDirty(10));
+      assert.deepStrictEqual([cb.persistedTop(), cb.expiredIds(later - MIN, 10)], [2, [1]]);
+    });
+  });
+
   test("PC5 off bit for bit, migration 124 on 123, worldReset WIPE, config (W253, W254), compose and .env.example",
     async () => {
       const passes = [T0 + 6 * 3600000, T0 + 6 * 3600000 + 5000, T0 + 7 * 3600000];
@@ -322,9 +349,31 @@ module.exports = ({ test, skip }) => {
         membersMax: 120, corplessPermille: 300, foundPerPass: 1, foundingIntervalMs: 30000, maxCorpsPerPass: 4,
         reviewMs: 3600000, scanPerReview: 64, recruitsPerReview: 5, leavePermille: 20, joinMaxDistance: 60,
         focusMatchPermille: 800, otherFocusPermille: 200, dissolveAfterMs: 86400000, retentionMs: 604800000,
-        flushRowsPerSlice: 100, maxNameAttempts: 8 });
+        flushRowsPerSlice: 100, maxNameAttempts: 8, externalNameCheck: true, nameIndexTtlMs: 600000,
+        sizeTiers: { enabled: false, tierPermille: "700,230,60,10",
+          tierMax: "30,150,600,1500", growthPermille: 100, recruitRegionHops: 1 },
+        home: { enabled: false, secClasses: "highsec,lowsec", relocateMaxJumps: 10, relocationsPerPass: 2 },
+        ops: { enabled: false, minMembers: 20, maxJumps: 10, minBorderJumps: 3, scanMaxSystems: 3000,
+          candidatesMax: 48, cacheMax: 256, picksPerPass: 1, freeWeight: 1000, pirateWeight: 1500, jumpPenalty: 50,
+          crowdPenalty: 300, deployArchetypes: "RATTER", deployPermille: 500, presenceJumps: 1, minPresence: 3,
+          stagingMaxReviews: 12, claimReviews: 6, holdGraceReviews: 3, cooldownMs: 21600000, maxDurationMs: 43200000,
+          fight: { enabled: false, killsPerMemberPermille: 200, killsMaxPerReview: 10, lossPermilleContested: 20,
+            lossPermillePirate: 50, lossesMaxPerReview: 5, reportsPerPass: 2, outboxMax: 256 } },
+        economy: { enabled: false, orePerActivity: "4000,6000,9000", iskPerActivity: "300000,600000,1200000",
+          iskPerTrade: 400000, corpTaxPermille: 100, upkeepIskPerMember: 5000,
+          hullIskCost: "500000,1500000,10000000,50000000,180000000,1000000,25000000,900000000,2000000,120000000,"
+            + "1500000000,1000000" },
+        smallFaction: { enabled: false, refineYieldPermille: 700, buildsPerReview: 2,
+          hullMineralCost: "25000,75000,500000,2500000,9000000,50000,1250000,45000000,100000,6000000,75000000,50000",
+          oreSellIsk: "8,10,14", mineralSellIsk: 10, marketTaxPermille: 50, rearmBelowPermille: 100,
+          rearmDonePermille: 250, stockpileAboveIsk: 500000000, growRecruitPermille: 1500,
+          combatClasses: "FRIGATE,DESTROYER,CRUISER,BATTLECRUISER,BATTLESHIP", warStockPermille: 500,
+          warUpkeepPermille: 1500, stockpileExitPermille: 500 },
+        observer: { panelEnabled: false, topN: 20, refreshMs: 60000 }, newsFeedMax: 256, newsHullDeltaMin: 20,
+        identity: { enabled: false, minMembers: 150, maxIdentities: 40, characters: 5, intervalMs: 60000,
+          recheckMs: 30000, maxOpsPerTick: 4, retentionMs: 604800000, fallbackFactionId: 500001 } });
       assert.ok(!def.warnings.some((x) => /W25[34]/.test(x)));
-      assert.strictEqual(config.SCHEMA.filter((r) => r.key.startsWith("population.corps.")).length, 19);
+      assert.strictEqual(config.SCHEMA.filter((r) => r.key.startsWith("population.corps.")).length, 95);
       const on = { ...env0, EVEJS_LNE_POPULATION_ENABLED: "1", EVEJS_LNE_POPULATION_CORPS_ENABLED: "1" };
       const w1 = resolveConfig({ modDir: MOD_DIR, env: on }).warnings;
       assert.ok(w1.some((x) => /\(W253\)/.test(x)), w1.join(" | "));

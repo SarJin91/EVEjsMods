@@ -1,0 +1,6 @@
+{
+  "notify.drill.generic": "Tego wiertła nie można teraz uruchomić: serwer nie może sprawdzić zasobów planety. Wiertło zostaje w ładowni.",
+  "notify.drill.p0TooPoor": "Nie można uruchomić {item} przy {planet}: złoża {p0} na tej planecie są zbyt ubogie do wydobycia. Wiertło zostaje w ładowni.",
+  "notify.drill.p0NotOnPlanet": "Nie można uruchomić {item} przy {planet}: ta planeta nie ma {p0}. {p0} występuje na planetach typu {classes}. Wiertło zostaje w ładowni.",
+  "notify.drill.precheckUnavailable": "Nie można teraz uruchomić {item}: serwer nie może sprawdzić zasobów planety. Wiertło zostaje w ładowni."
+}

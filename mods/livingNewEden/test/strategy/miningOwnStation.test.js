@@ -411,6 +411,89 @@ module.exports = ({ test, skip }) => {
         Math.min(3, P.mining.maxDispatchesPerReview), JSON.stringify(plan));
       assert.ok(!plan.notes.some((n) => n.startsWith("MINING_STOCK_COVERED")), plan.notes.join());
     });
+
+  needsDriver("SB4: review round with the capital ladder on keeps secClass on production stations, with neutral and "
+    + "with non-neutral belt weights", async () => {
+    const graph = R.graphOf();
+    const first = (env) => H.withStore(driver, async (reopen) => {
+      const clock = createManualClock(R.START_MS);
+      const shared = { clock, ids: createIdGenerator({ clock, rng: createRng(63) }), graph,
+        controllers: new Map(R.THEATRE.map((id) => [id, R.SANSHA])) };
+      const snaps = [];
+      const hooks = { beforeEffect: (d, s) => {
+        if (d.factionId === R.SANSHA) snaps.push(s);
+        return d;
+      } };
+      const e = await R.bootAll(reopen(), shared, { EVEJS_LNE_STRATEGY_ACTIVE_FACTIONS: String(R.SANSHA),
+        EVEJS_LNE_PRODUCTION_CAPITAL_LADDER_ENABLED: "1", ...env }, { mining: true, production: true, hooks });
+      await R.passesAt(e, shared, R.START_MS + R.I);
+      const runs = e.strategy.getStatus().ai.review.counters.runs;
+      e.strategy.stop("test");
+      return { snaps, runs };
+    });
+    for (const env of [{}, { EVEJS_LNE_MINING_SEC_BAND_HIGHSEC_PERMILLE: "1300" }]) {
+      const { snaps, runs } = await first(env);
+      assert.ok(snaps.length >= 1 && runs >= 1, `a Sansha round ran: ${JSON.stringify(env)}`);
+      const stations = snaps[0].production && snaps[0].production.stations;
+      assert.ok(Array.isArray(stations) && stations.length > 0, JSON.stringify(snaps[0].production));
+      assert.deepStrictEqual(stations.map((s) => s.secClass), stations.map((s) => graph.getSystem(s.systemId).secClass),
+        JSON.stringify(env));
+      const weighted = Object.keys(env).length > 0;
+      assert.ok(snaps[0].mining.sites.every((s) => ("secClass" in s) === weighted),
+        "sites carry secClass only with a non-neutral weight");
+    }
+  });
+
+  test("SB1: sec band 1000/1000/1000 and refinery permille 0 -> the plan deepEqual to a snapshot without "
+    + "secClass and refineries", () => {
+    const P = serviceParams({}).mining;
+    const plain = planMining(bandSnapshot(), SOE_SUPPLY, coverParams(P));
+    const banded = planMining(bandSnapshot({ secClasses: { [X7]: "highsec", [JC]: "lowsec" }, refineries: 3 }),
+      SOE_SUPPLY, coverParams({ ...P, secBandPermille: { highsec: 1000, lowsec: 1000, nullsec: 1000 },
+        civilRefineryFleetsPermille: 0 }));
+    assert.deepStrictEqual(banded, plain);
+    assert.strictEqual(dispatchTarget(plain), JC, "equal richness and jumps: the lower system id");
+  });
+
+  test("SB2: highsec 1500 moves the dispatch to the highsec belt at equal richness", () => {
+    const P = serviceParams({}).mining;
+    const snap = bandSnapshot({ secClasses: { [X7]: "highsec", [JC]: "lowsec" } });
+    const plan = planMining(snap, SOE_SUPPLY, coverParams({ ...P,
+      secBandPermille: { highsec: 1500, lowsec: 1000, nullsec: 1000 } }));
+    assert.strictEqual(dispatchTarget(plan), X7, JSON.stringify(plan));
+  });
+
+  test("SB3: civil refineries raise fleetsWanted through the per-station limit; maxFleetsPerFaction stays the cap",
+    () => {
+      const base = coverParams({ ...serviceParams({}).mining, civilRefineryFleetsPermille: 500 });
+      const want = (snapOver, over = {}) => planMining(bandSnapshot(snapOver), SOE_SUPPLY, { ...base,
+        mining: { ...base.mining, fleetsPerStationPermille: 1000, targetFleetsPerSystemPermille: 8000, ...over } })
+        .fleetsWanted;
+      assert.strictEqual(want({}), 5, "5 stations x 1000 permille");
+      assert.strictEqual(want({ refineries: 4 }), 7, "ceil((5 x 1000 + 4 x 500) / 1000)");
+      assert.strictEqual(want({ refineries: 1 }), 6, "ceil((5 x 1000 + 500) / 1000)");
+      assert.strictEqual(want({}, { fleetsPerStationPermille: 2000 }), 10, "5 stations x 2000 permille");
+      assert.strictEqual(want({ refineries: 1 }, { fleetsPerStationPermille: 2000 }), 11,
+        "one refinery at 2000 / 500 permille adds one fleet");
+      assert.strictEqual(want({ refineries: 4 }, { maxFleetsPerFaction: 6 }), 6, "the faction cap");
+    });
+};
+
+function bandSnapshot(o = {}) {
+  const s = coverSnapshot();
+  const all = [X7, JC, RO];
+  s.neighbors = (id) => all.filter((x) => x !== id);
+  s.fleets = [{ fleetId: "m-a", version: 1, state: "IDLE", fleetRole: "mining", systemId: RO, refitPending: false,
+    operationId: null }];
+  s.mining = { ...s.mining, sites: [X7, JC].map((systemId) => ({ systemId, richnessPermille: 400, projected: false,
+    ...(o.secClasses && o.secClasses[systemId] ? { secClass: o.secClasses[systemId] } : {}) })),
+  ...(o.refineries !== undefined ? { civilRefineries: o.refineries } : {}) };
+  return s;
+}
+
+const dispatchTarget = (plan) => {
+  const d = plan.intents.find((i) => i.type === "MINE_DISPATCH");
+  return d ? d.beltSystemId : null;
 };
 
 const COVER_ENV = "EVEJS_LNE_MINING_STOCK_COVER_ENABLED";

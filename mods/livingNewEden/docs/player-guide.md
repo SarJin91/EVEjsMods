@@ -69,10 +69,19 @@ These features are in the mod, but they are off by default. The server operator 
 - A Rogue Drone swarm as a faction.
 - Faction AI that reacts to your kills.
 - Faction loot crates in pirate war sites (described below).
+- Pirate reinforcements in combat anomalies (described below).
 
 ### Faction loot crates (when the operator turns them on)
 
 In a nullsec system that a pirate is fighting for, or that a pirate has just taken, a "Supply Depot" or "War Vault" site of that pirate can appear. The site starts when you are in the system or 1 jump from it. In the site, about 5 km from the center, there is a wreck crate. The crate holds normal loot and can hold ammunition or a faction module of the pirate (for example Domination, Dark Blood). The chance of a faction module is small. There is one crate per event. The number of crates per day has a limit. The crate disappears after the event ends. The sites are visible on the observer map (events layer).
+
+### Pirate reinforcements in combat anomalies (when the operator turns them on)
+
+When you farm the combat anomalies of a pirate faction and your standing to that faction is -1 or lower, the pirate can send reinforcements. After 3 rat kills of yours in one anomaly, each next kill can bring a wave of rats of that pirate near your ship. The lower your standing, the bigger the wave and the higher the chance: from 2 to 3 ships at standing -1, up to 4 to 6 ships with a commander at standing -5 or lower. In highsec a wave is always small and has no commander. One anomaly gives you at most 2 waves, with at least 2 minutes between them. The number of waves per system and per day has a limit. A wave leaves some time after you leave the system. Killing wave rats does not call more waves.
+
+### Bounty hunters after a public enemy (when the operator turns them on)
+
+When a pirate faction declares you a public enemy, it can put a price on your head and send hunters after you in lowsec and nullsec. The operator can make this depend on recent kills: the faction sends hunters only while its corporations still remember that you killed their pilots. When you stop killing them, the memory fades and the hunters stop coming. The operator can also size the hunters to your ship: in a frigate you meet at most 2 escorts and nothing bigger than a destroyer, in a bigger ship the hunters are bigger too. Specialised hulls count by their size: an interceptor, electronic attack ship, logistics frigate or expedition frigate counts as a frigate, an interdictor as a destroyer, a heavy interdictor, recon, logistics cruiser, hauler or transport ship as a cruiser, and a mining barge or exhumer as a battlecruiser. A strategic cruiser counts as a cruiser, and a corvette or shuttle as a frigate. Freighters, the Orca, the Rorqual and capital ships always face the full squad. The hunters also look into your Ship Maintenance Bay: if you carry a bigger assembled ship there, they come sized for that ship.
 
 ### DED complexes and battle ruins (when the operator turns them on)
 

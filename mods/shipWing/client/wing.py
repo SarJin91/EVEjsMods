@@ -86,8 +86,6 @@ try:
     }
     _SW_CARGO_BAR_LABELS = {'closed': 'Crg', 'open': 'Crg-'}
     _SW_CARGO_MOVE_LABEL = 'Mv'
-    _SW_CARGO_COLLECT_LABEL = 'Collect'
-    _SW_CARGO_COLLECT_ARMED = 'Collect?'
     _SW_BUTTON_COLORS = {
         'all': None,
         'launch': '0xFF55DD55',
@@ -135,6 +133,22 @@ try:
         'TYPE_NOT_ALLOWED': 'no hold takes it', 'NO_ROOM': 'no room', 'QUANTITY_INVALID': 'nothing to move',
         'MOVE_FAILED': 'move failed', 'NOTHING_TO_COLLECT': 'nothing to collect',
     }
+    _SW_TEXT = {
+        'out': '{deployed}/{limit} out', 'more': '+{count} more', 'notSaved': 'not saved', 'nothing': 'nothing to do',
+        'notSent': '{count} more not sent', 'cargoHead': 'Holds of your ship and its bay',
+        'section': '{name} ({stacks} stacks, {used}/{cap} m3)', 'moreStacks': '+{count} more stacks',
+        'showAll': 'Show all', 'hidden': '... +{count} more', 'confirm': 'click Collect again',
+        'collected': 'collected {stacks} stacks ({m3} m3)', 'left': '{count} left', 'noRoom': '{count} no room',
+        'noHold': '{count} no matching hold', 'refusedBy': '{count} refused by the server',
+        'full': 'your ship is full', 'again': '{count} left - press Collect again',
+        'againIn': '{count} left - press Collect again in {seconds}s',
+        'open': 'Ship Wing: {deployed}/{limit} out, {ships} ships', 'collect': 'Collect', 'collectArmed': 'Collect?',
+        'refresh': 'Refresh', 'to': 'To: {name}', 'loading': 'loading...', 'formation': 'Formation:',
+        'form': 'Form: {name}', 'busy': 'busy',
+    }
+    _SW_TABLES = {'state': _SW_STATE_TEXT, 'task': _SW_TASK_TEXT, 'reason': _SW_REASON_TEXT, 'verb': _SW_VERB_LABELS,
+                  'hint': _SW_BUTTON_HINTS, 'formation': _SW_FORMATION_LABELS, 'hold': _SW_CARGO_KINDS,
+                  'text': _SW_TEXT}
     _SW_MAX_REPORTED = 64
     _SW_DEFAULT_SIZE = (460, 300)
     _SW_MIN_SIZE = (440, 200)
@@ -297,6 +311,27 @@ try:
         code = '%s' % code
         return table.get(code, code.lower().replace('_', ' '))
 
+    def _sw_f(key, **kw):
+        text = _SW_TEXT.get(key, key)
+        try:
+            return text.format(**kw)
+        except Exception:
+            return text
+
+    def _sw_apply_texts(texts):
+        if not isinstance(texts, dict):
+            return 0
+        applied = 0
+        for key, value in texts.items():
+            parts = ('%s' % key).split('.', 3)
+            if len(parts) != 4 or parts[0] != 'client' or parts[1] != 'wing' or not value:
+                continue
+            table = _SW_TABLES.get(parts[2])
+            if table is not None and parts[3] in table:
+                table[parts[3]] = value
+                applied += 1
+        return applied
+
     class NoClass(Exception):
         pass
 
@@ -378,9 +413,9 @@ try:
 
         def header_text(self, snapshot):
             s = snapshot if isinstance(snapshot, dict) else {}
-            text = '%d/%d out' % (_sw_int(s.get('deployed')), _sw_int(s.get('limit')))
+            text = _sw_f('out', deployed=_sw_int(s.get('deployed')), limit=_sw_int(s.get('limit')))
             if _sw_int(s.get('truncated')) > 0:
-                text += ', +%d more' % _sw_int(s.get('truncated'))
+                text += ', ' + _sw_f('more', count=_sw_int(s.get('truncated')))
             if s.get('refusal'):
                 text += ', %s' % _sw_words(s.get('refusal'), _SW_REASON_TEXT)
             if self.note:
@@ -803,13 +838,13 @@ try:
                 spot = {'padRight': _SW_GAP, 'padTop': max(0, (_SW_BUTTON_HEIGHT - _SW_LINE_HEIGHT) // 2)}
                 if after:
                     spot['padLeft'] = _SW_GAP
-                made.append(self.place(label, spot, parent=row, text='Formation:', align=const.TOLEFT))
+                made.append(self.place(label, spot, parent=row, text=_sw_f('formation'), align=const.TOLEFT))
                 kind = 'combo'
                 control = self.add_combo(row, formation)
                 if control is None:
                     kind = 'button'
                     button = self.make('button', _SW_BUTTON_CLASSES)
-                    control = button(parent=row, label='Form: %s' % self.formation_label(formation[0]),
+                    control = button(parent=row, label=_sw_f('form', name=self.formation_label(formation[0])),
                                      func=self.formation_cycle_handler(), align=const.TOLEFT)
                 made.append(control)
                 self.emit([_sw_item('ui.formation.class.' + kind, None)])
@@ -879,7 +914,7 @@ try:
                 if code == formation[0] or code not in formation[1]:
                     return
                 if self.busy:
-                    self.set_note('busy')
+                    self.set_note(_sw_f('busy'))
                     self.request_render()
                     return
                 self.busy = True
@@ -913,7 +948,7 @@ try:
                 self.emit([_sw_item('ui.wire', 'Mismatch')])
                 return
             if result.get('ok'):
-                self.note = 'not saved' if result.get('persisted') is False else ''
+                self.note = _sw_f('notSaved') if result.get('persisted') is False else ''
             else:
                 self.note = _sw_words(result.get('reason') or 'REFUSED', _SW_REASON_TEXT)
 
@@ -990,6 +1025,7 @@ try:
                         return
                     self.refresh_rows()
                     self.owner.cargo_watch()
+                    self.owner.cargo_tick(step)
                     waited += step
                     poll = self.ui_value(snapshot, 'pollMs', 0)
                     if poll > 0 and waited >= poll:
@@ -1064,7 +1100,7 @@ try:
                 self.emit([_sw_item('ui.poll', _sw_error_name(error))])
                 return
             if self.alive(generation) and self.owner.take_state(state):
-                self.owner.cargo_state(before)
+                self.owner.cargo_state(before, False)
                 self.state_changed(before)
 
         def layout(self, snapshot):
@@ -1128,11 +1164,11 @@ try:
         def click(self, verb, ids):
             try:
                 if self.busy:
-                    self.set_note('busy')
+                    self.set_note(_sw_f('busy'))
                     return
                 wanted = [ship_id for ship_id in ids if verb in self.row_verbs(self.ship_of(ship_id))]
                 if not wanted:
-                    self.set_note('nothing to do')
+                    self.set_note(_sw_f('nothing'))
                     return
                 cap = self.ui_value(self.owner.state, 'maxShips', 0)
                 rest = 0
@@ -1163,7 +1199,7 @@ try:
                 if generation == self.generation:
                     self.take_result(result)
                     if rest > 0:
-                        more = '%d more not sent' % rest
+                        more = _sw_f('notSent', count=rest)
                         self.note = '%s, %s' % (self.note, more) if self.note else more
             except Exception as error:
                 self.emit([_sw_item('ui.cmd', _sw_error_name(error))])
@@ -1174,11 +1210,11 @@ try:
         def drones_click(self, ids):
             try:
                 if self.busy:
-                    self.set_note('busy')
+                    self.set_note(_sw_f('busy'))
                     return
                 wanted = [ship_id for ship_id in ids if self.drones_of(self.ship_of(ship_id)) is not None]
                 if not wanted:
-                    self.set_note('nothing to do')
+                    self.set_note(_sw_f('nothing'))
                     return
                 modes = [self.drones_of(self.ship_of(ship_id)).get('mode') for ship_id in wanted]
                 mode = 'off' if 'auto' in modes else 'auto'
@@ -1201,7 +1237,7 @@ try:
                     if isinstance(result, dict):
                         self.take_result(result)
                         if rest > 0:
-                            more = '%d more not sent' % rest
+                            more = _sw_f('notSent', count=rest)
                             self.note = '%s, %s' % (self.note, more) if self.note else more
                     else:
                         self.drones_ok = False
@@ -1219,11 +1255,11 @@ try:
         def engage_click(self, ids):
             try:
                 if self.busy:
-                    self.set_note('busy')
+                    self.set_note(_sw_f('busy'))
                     return
                 wanted = [ship_id for ship_id in ids if self.engage_of(self.ship_of(ship_id)) is not None]
                 if not wanted:
-                    self.set_note('nothing to do')
+                    self.set_note(_sw_f('nothing'))
                     return
                 modes = [self.engage_of(self.ship_of(ship_id)) for ship_id in wanted]
                 mode = 'off' if 'on' in modes else 'on'
@@ -1246,7 +1282,7 @@ try:
                     if isinstance(result, dict):
                         self.take_result(result)
                         if rest > 0:
-                            more = '%d more not sent' % rest
+                            more = _sw_f('notSent', count=rest)
                             self.note = '%s, %s' % (self.note, more) if self.note else more
                     else:
                         self.engage_ok = False
@@ -1322,8 +1358,10 @@ try:
             self.holder = None
             self.scroll_ok = True
             self.collect_until = 0
+            self.waited = 0
 
         def forget(self):
+            self.waited = 0
             self.cargo_data = None
             self.cargo_to = 0
             self.cargo_fold = {}
@@ -1409,7 +1447,7 @@ try:
             return isinstance(snapshot, dict) and snapshot.get('cargo') is True and self.cargo_ok
 
         def header_text(self, snapshot):
-            return self.note or 'Holds of your ship and its bay'
+            return self.note or _sw_f('cargoHead')
 
         def toggle(self):
             try:
@@ -1433,6 +1471,7 @@ try:
                         return
                     self.close('reopen')
                     self.note = ''
+                    self.waited = 0
                     elapsed = _sw_now() - self.fetched_at
                     if elapsed < 0 or elapsed > _SW_CARGO_STALE_MS:
                         self.fetching = False
@@ -1472,12 +1511,12 @@ try:
             header = self.place(cont, {'clipChildren': True}, parent=self.body, align=const.TOTOP,
                                 height=_SW_LINE_HEIGHT)
             self.header_label = label(parent=header, text=self.header_text(snapshot), align=const.TOLEFT)
-            specs = [('Refresh', lambda *a, **k: self.cargo_refresh(), None)]
+            specs = [(_sw_f('refresh'), lambda *a, **k: self.cargo_refresh(), None)]
             if self.collect_shown():
-                label_text = _SW_CARGO_COLLECT_ARMED if self.collect_armed() else _SW_CARGO_COLLECT_LABEL
+                label_text = _sw_f('collectArmed') if self.collect_armed() else _sw_f('collect')
                 specs.insert(0, (label_text, lambda *a, **k: self.cargo_collect(), _SW_BUTTON_HINTS['cargo.collect']))
             if self.cargo_ships():
-                specs.insert(0, ('To: %s' % self.cargo_name(self.cargo_to), lambda *a, **k: self.cargo_cycle(),
+                specs.insert(0, (_sw_f('to', name=self.cargo_name(self.cargo_to)), lambda *a, **k: self.cargo_cycle(),
                                  None))
             line = self.place(cont, {'padTop': _SW_BUTTON_GAP, 'padBottom': _SW_GAP, 'clipChildren': True},
                               parent=self.body, align=const.TOTOP, height=_SW_BUTTON_HEIGHT)
@@ -1489,7 +1528,7 @@ try:
             if isinstance(self.cargo_data, dict):
                 self.add_cargo_rows(holder)
             else:
-                label(parent=holder, text='loading...', align=const.TOTOP)
+                label(parent=holder, text=_sw_f('loading'), align=const.TOTOP)
             self.holder = holder
             self.scroll_restore(holder, position)
             self.drawn = self.signature()
@@ -1515,7 +1554,20 @@ try:
                 self.close('render')
                 self.owner.window.request_render()
 
-        def state_changed(self, before):
+        def cargo_poll_ms(self):
+            return self.ui_value(self.owner.state, 'cargoPollMs', 0)
+
+        def cargo_tick(self, step):
+            poll = self.cargo_poll_ms()
+            if poll <= 0 or not self.is_open():
+                self.waited = 0
+                return
+            self.waited += step
+            if self.waited >= poll:
+                self.waited = 0
+                self.cargo_refresh()
+
+        def state_changed(self, before, pushed=True):
             if not self.is_open():
                 return
             if not self.cargo_on(self.owner.state):
@@ -1525,6 +1577,8 @@ try:
             if self.player_closed():
                 self.close('player')
                 self.owner.window.request_render()
+                return
+            if not pushed and self.cargo_poll_ms() > 0:
                 return
             gap = min(_SW_CARGO_REFETCH_MS - (_sw_now() - self.fetched_at), _SW_CARGO_REFETCH_MS)
             if gap <= 0:
@@ -1556,14 +1610,18 @@ try:
         def ship_holds(self, ship):
             return [hold for hold in (ship.get('holds') or ()) if isinstance(hold, dict)]
 
+        def hold_stacks(self, hold):
+            listed = len([i for i in (hold.get('items') or ()) if isinstance(i, dict)])
+            return max(_sw_int(hold.get('stacks')), listed + max(0, _sw_int(hold.get('more'))))
+
         def section_text(self, ship, open_):
             holds = self.ship_holds(ship)
             text = '%s %s' % ('[-]' if open_ else '[+]', _sw_short(ship.get('name') or '?', _SW_NAME_CHARS))
             if holds:
-                stacks = sum([len([i for i in (hold.get('items') or ()) if isinstance(i, dict)]) for hold in holds])
+                stacks = sum([self.hold_stacks(hold) for hold in holds])
                 used = sum([_sw_int(hold.get('used')) for hold in holds])
                 cap = sum([_sw_int(hold.get('cap')) for hold in holds])
-                text += ' (%d stacks, %d/%d m3)' % (stacks, used, cap)
+                text = _sw_f('section', name=text, stacks=stacks, used=used, cap=cap)
             return text
 
         def section_open(self, ship_id):
@@ -1604,9 +1662,6 @@ try:
                 cont = self.make('cont', _SW_CONT_CLASSES)
                 button = self.make('button', _SW_BUTTON_CLASSES)
                 label = self.make('label', _SW_LABEL_CLASSES)
-                more = _sw_int(self.cargo_data.get('truncated'))
-                if more > 0:
-                    label(parent=holder, text='+%d more stacks' % more, align=const.TOTOP)
                 for ship in self.cargo_ships():
                     ship_id = _sw_int(ship.get('shipItemID'))
                     open_ = self.section_open(ship_id)
@@ -1623,7 +1678,7 @@ try:
                     for hold in self.ship_holds(ship):
                         items = [item for item in (hold.get('items') or ()) if isinstance(item, dict)]
                         if cap is not None and shown >= cap:
-                            hidden += len(items)
+                            hidden += len(items) + max(0, _sw_int(hold.get('more')))
                             continue
                         kind = _SW_CARGO_KINDS.get(hold.get('kind'), '%s' % hold.get('kind'))
                         label(parent=holder, text='  %s %d/%d m3' % (kind, _sw_int(hold.get('used')),
@@ -1646,12 +1701,15 @@ try:
                                                          _sw_int(item.get('qty')), _sw_int(item.get('m3')))
                             label(parent=line, text=text, align=const.TOLEFT)
                             self.fit(line, made, _SW_LINE_HEIGHT)
+                        unlisted = max(0, _sw_int(hold.get('more')))
+                        if unlisted > 0:
+                            label(parent=holder, text='   ' + _sw_f('moreStacks', count=unlisted), align=const.TOTOP)
                     if hidden > 0:
                         line = self.place(cont, {'clipChildren': True}, parent=holder, align=const.TOTOP,
                                           height=_SW_LINE_HEIGHT)
-                        made = [self.place(button, {'padLeft': _SW_BUTTON_GAP}, parent=line, label='Show all',
+                        made = [self.place(button, {'padLeft': _SW_BUTTON_GAP}, parent=line, label=_sw_f('showAll'),
                                            func=self.all_rows_handler(ship_id), align=const.TORIGHT)]
-                        label(parent=line, text='   ... +%d more' % hidden, align=const.TOLEFT)
+                        label(parent=line, text='   ' + _sw_f('hidden', count=hidden), align=const.TOLEFT)
                         self.fit(line, made, _SW_LINE_HEIGHT)
             except Exception as error:
                 self.cargo_ok = False
@@ -1668,6 +1726,7 @@ try:
                 return
             self.fetching = True
             self.fetched_at = _sw_now()
+            self.waited = 0
             self.fetch_generation = self.generation
             _sw_uthread.new(self.fetch_cargo, self.generation)
 
@@ -1722,10 +1781,10 @@ try:
         def cargo_move(self, item_id):
             try:
                 if self.busy:
-                    self.set_note('busy')
+                    self.set_note(_sw_f('busy'))
                     return
                 if not self.cargo_to or not item_id:
-                    self.set_note('nothing to do')
+                    self.set_note(_sw_f('nothing'))
                     return
                 self.busy = True
                 self.set_note('Move...')
@@ -1758,6 +1817,7 @@ try:
                 self.fetching = True
                 self.fetch_generation = generation
                 self.fetched_at = _sw_now()
+                self.waited = 0
                 self.fetch_cargo(generation)
 
         def collect_shown(self):
@@ -1770,19 +1830,19 @@ try:
         def cargo_collect(self):
             try:
                 if self.busy:
-                    self.set_note('busy')
+                    self.set_note(_sw_f('busy'))
                     return
                 data = self.cargo_data if isinstance(self.cargo_data, dict) else {}
                 confirm = max(0, _sw_int(data.get('collectConfirmMs')))
                 if confirm > 0 and not self.collect_armed():
                     self.collect_until = _sw_now() + confirm
-                    self.set_note('click Collect again')
+                    self.set_note(_sw_f('confirm'))
                     self.request_render()
                     _sw_uthread.new(self.collect_disarm, self.generation, confirm)
                     return
                 self.collect_until = 0
                 self.busy = True
-                self.set_note('Collect...')
+                self.set_note('%s...' % _sw_f('collect'))
                 self.request_render()
                 _sw_uthread.new(self.collect_cargo, self.generation)
             except Exception as error:
@@ -1803,10 +1863,26 @@ try:
                 if generation == self.generation:
                     if isinstance(result, dict) and result.get('v') == WIRE:
                         if result.get('ok'):
-                            self.note = 'collected %d stacks (%d m3)' % (_sw_int(result.get('movedStacks')),
-                                                                         _sw_int(result.get('movedM3')))
-                            if _sw_int(result.get('pendingStacks')) > 0:
-                                self.note += ', %d left' % _sw_int(result.get('pendingStacks'))
+                            self.note = _sw_f('collected', stacks=_sw_int(result.get('movedStacks')),
+                                              m3=_sw_int(result.get('movedM3')))
+                            pending = _sw_int(result.get('pendingStacks'))
+                            again = result.get('stop') in ('LIMIT', 'BUDGET') and pending > 0
+                            if pending > 0 and not again:
+                                self.note += ', ' + _sw_f('left', count=pending)
+                            if _sw_int(result.get('noRoom')) > 0:
+                                self.note += ', ' + _sw_f('noRoom', count=_sw_int(result.get('noRoom')))
+                            if _sw_int(result.get('typeNotAllowed')) > 0:
+                                self.note += ', ' + _sw_f('noHold', count=_sw_int(result.get('typeNotAllowed')))
+                            if _sw_int(result.get('moveFailed')) > 0:
+                                self.note += ', ' + _sw_f('refusedBy', count=_sw_int(result.get('moveFailed')))
+                            if result.get('stop') == 'HOST_FULL':
+                                self.note += ', ' + _sw_f('full')
+                            if again:
+                                wait = (max(0, _sw_int(result.get('againMs'))) + 999) // 1000
+                                if wait > 0:
+                                    self.note += ', ' + _sw_f('againIn', count=pending, seconds=wait)
+                                else:
+                                    self.note += ', ' + _sw_f('again', count=pending)
                         else:
                             self.note = _sw_words(result.get('reason') or 'REFUSED', _SW_REASON_TEXT)
                     else:
@@ -1878,9 +1954,15 @@ try:
             except Exception as error:
                 self.report([_sw_item('ui.cargo.state', _sw_error_name(error))])
 
-        def cargo_state(self, previous):
+        def cargo_state(self, previous, pushed=True):
             try:
-                self.cargo.state_changed(previous)
+                self.cargo.state_changed(previous, pushed)
+            except Exception as error:
+                self.report([_sw_item('ui.cargo.state', _sw_error_name(error))])
+
+        def cargo_tick(self, step):
+            try:
+                self.cargo.cargo_tick(step)
             except Exception as error:
                 self.report([_sw_item('ui.cargo.state', _sw_error_name(error))])
 
@@ -2060,6 +2142,7 @@ try:
             try:
                 if not self.current() or generation != self.generation:
                     return
+                self.ensure_texts(items)
                 shown = self.window.open(snapshot, items)
             except Exception as error:
                 items.append(_sw_item('ui.win', _sw_error_name(error)))
@@ -2075,9 +2158,22 @@ try:
                 deployed = int(snapshot.get('deployed') or 0)
                 limit = int(snapshot.get('limit') or 0)
                 ships = len(snapshot.get('ships') or ())
-            return 'Ship Wing: %d/%d out, %d ships' % (deployed, limit, ships)
+            return _sw_f('open', deployed=deployed, limit=limit, ships=ships)
+
+        def ensure_texts(self, items):
+            if getattr(self, 'texts_loaded', False):
+                return
+            self.texts_loaded = True
+            try:
+                texts = self.sm.RemoteSvc(SVC).GetTexts()
+                items.append(_sw_item('ui.texts', None if isinstance(texts, dict) else 'Absent'))
+                if _sw_apply_texts(texts) > 0:
+                    self.window.request_render()
+            except Exception as error:
+                items.append(_sw_item('ui.texts', _sw_error_name(error)))
 
         def show_open(self, snapshot, generation, items):
+            self.ensure_texts(items)
             self.notice(snapshot, generation, items)
             self.report(items)
 
@@ -2086,7 +2182,10 @@ try:
                 if not self.current() or generation != self.generation:
                     return
                 text = self.open_text(snapshot)
-                print(text)
+                try:
+                    print(text)
+                except Exception:
+                    pass
                 shown = False
                 try:
                     show = getattr(self.lookup('eve'), 'Message', None)

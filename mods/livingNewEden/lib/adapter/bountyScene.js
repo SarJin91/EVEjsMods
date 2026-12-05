@@ -7,6 +7,7 @@ const { factionKeyOf } = require("./officerSpawn");
 const freighters = require("./data/factionLiveProfiles");
 const { admitOrPass } = require("./sceneNpcBudget");
 const { GATE_EVENT, broadcastGateEvent } = require("./gateJumpFx");
+const { scrambledOf } = require("./warpScramble");
 
 const MAX_DETAIL = 120;
 const SITE_PREFIX = "lneBounty";
@@ -496,15 +497,6 @@ function createBountyScene(deps) {
       const cur = layerSumOf(damage.getEntityCurrentHealthLayers(entity, max));
       if (!Number.isFinite(cur)) return null;
       return Math.min(1000, Math.max(0, Math.floor((1000 * cur) / full)));
-    } catch (_err) {
-      return null;
-    }
-  };
-
-  const scrambledOf = (scene, entity) => {
-    if (typeof scene.isShipWarpScrambled !== "function") return null;
-    try {
-      return scene.isShipWarpScrambled(entity) === true;
     } catch (_err) {
       return null;
     }

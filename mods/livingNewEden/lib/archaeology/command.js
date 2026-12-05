@@ -1,6 +1,7 @@
 "use strict";
 
-const { relicReply, textsOf, cut } = require("./hints");
+const { relicReply, cut } = require("./hints");
+const { textsFor } = require("../i18n/index");
 
 const COMMAND_NAME = "relic";
 const COMMAND_RE = /^!\s*(relic|relikt)(?:\s+[\s\S]*)?$/i;
@@ -13,8 +14,7 @@ function matchRelicCommand(text) {
 
 function createRelicChat(deps) {
   const { readChainOf, isRunning, bump, log } = deps;
-  const language = deps.settings && deps.settings.language === "pl" ? "pl" : "en";
-  const t = textsOf(language);
+  const i18n = deps.i18n || null;
   const max = deps.chat && Number.isSafeInteger(deps.chat.maxReplyChars) ? deps.chat.maxReplyChars : DEFAULT_MAX_REPLY;
   const getGraph = typeof deps.getGraph === "function" ? deps.getGraph : () => null;
 
@@ -32,32 +32,33 @@ function createRelicChat(deps) {
   }
 
   function handle(rec, _text, ctx) {
+    const tx = textsFor(i18n, ctx);
     try {
       if (!isRunning() || !rec || !Number.isSafeInteger(rec.characterId) || rec.characterId <= 0) {
         bump("command.errors");
-        return t.failed;
+        return tx.t("chat.relic.failed");
       }
       const r = readChainOf(rec.characterId);
       if (!r || r.ok !== true) {
         bump("command.errors");
-        return t.failed;
+        return tx.t("chat.relic.failed");
       }
       bump("command.replies");
-      if (!r.chain) return cut(t.none, max);
+      if (!r.chain) return cut(tx.t("chat.relic.none"), max);
       const c = r.chain.stageKind === "WH" && r.chain.entrySystemId
         ? { ...r.chain, systemId: r.chain.entrySystemId } : r.chain;
       const full = Boolean(ctx && ctx.transport === TRANSPORT_PRIVATE);
-      return relicReply({ language, full, max, theme: c.theme, stageNo: c.stageNo, stageCount: c.stageCount,
+      return relicReply({ tx, full, max, theme: c.theme, stageNo: c.stageNo, stageCount: c.stageCount,
         systemId: c.systemId, regionId: c.regionId, stageKind: c.stageKind, stageState: c.stageState,
         deadlineAt: c.deadlineAt, ...(full ? namesOf(c) : { systemName: null, regionName: null }) });
     } catch (err) {
       bump("command.errors");
       log(`!relic failed - ${String((err && err.message) || err).slice(0, 120)}`);
-      return t.failed;
+      return tx.t("chat.relic.failed");
     }
   }
 
-  return Object.freeze({ handle, failReply: t.failed });
+  return Object.freeze({ handle, failReply: (ctx) => textsFor(i18n, ctx).t("chat.relic.failed") });
 }
 
 function installRelicCommand(adapter, chat) {

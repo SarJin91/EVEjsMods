@@ -20,6 +20,7 @@ const FREE_CORPS_RECYCLE = "freeCorpsRecycle";
 const FREE_SAGA_LEAN = "freeSagaLean";
 const SHIP_AI = "shipAi";
 const SHIP_AI_TOOLS = "shipAiTools";
+const SENTRY_FIRE = "sentryFire";
 const SHIP_AI_CALLOUT = "shipAiCallout";
 const BUILD_INPUTS = "buildInputs";
 const SHIP_AI_DSCAN = "shipAiDscan";
@@ -85,10 +86,12 @@ const POPULATION_HULLS = "population.hulls";
 const SENTRY_DEFEND = "sentryDefend";
 const SOV_PHYSICAL = "sovStructuresPhysical";
 const FC_STRUCTURES = "freeCorpsStructures";
+const CIVIL_STRUCTURES = "civilStructures";
 const MINING_ENCOUNTERS = "miningEncounters";
 const OFFICER_SPAWNS = "officerSpawns";
 const BOUNTY = "bounty";
 const BOUNTY_REVENGE = "bountyRevenge";
+const BOUNTY_REVENGE_SMB = "bountyRevenge.smb";
 const BOUNTY_PORTRAITS = "bountyPortraits";
 const NEMESIS_EWAR = "nemesisEwar";
 const PLAYER_SOV = "playerSov";
@@ -101,9 +104,15 @@ const HIGHSEC_TRAFFIC = "highsecTraffic";
 const HIGHSEC_TRAFFIC_EXPLORER = "highsecTraffic.explorer";
 const HIGHSEC_TRAFFIC_MINING_SITES = "highsecTraffic.miningSites";
 const HIGHSEC_TRAFFIC_OWNER = "highsecTraffic.owner";
+const HIGHSEC_TRAFFIC_CARGO = "highsecTraffic.cargo";
+const HIGHSEC_TRAFFIC_WRECK_ORE = "highsecTraffic.wreckOre";
+const HS_CONCORD = "highsecLife.concord";
+const HS_GANK = "highsecLife.gank";
+const HS_GANK_LIVE = "highsecLife.gankLive";
 const SITUATIONS = "situations";
 const SEASON_REWARDS = "seasonRewards";
 const CORP_MEMORY = "corpMemory";
+const SITE_REINFORCEMENTS = "siteReinforcements";
 const CORP_GRUDGE_AGGRO = "corpGrudgeAggro";
 const GRID_ANCHORS = "gridAnchors";
 const CAPSULE_SWEEP = "capsuleSweep";
@@ -111,6 +120,9 @@ const CONVOY_CARGO = "convoyCargo";
 const KILLBOARD_PRICES = "killboard.prices";
 const KILLBOARD_KILLS = "killboard.vendorKills";
 const KILLBOARD_NAMES = "killboard.names";
+const TRADE_CONTRACT_SKILLS = "trade.contractSkills";
+const CORP_MEMORY_NAMES = "corpMemory.names";
+const POP_ORG_NAMES = "population.orgNames";
 const JOB_BOARD = "jobBoard";
 const IN_GAME_MAP_WINDOW = "inGameMap.window";
 const TRIG_BRIDGE = "trigBridge";
@@ -119,8 +131,15 @@ const HARVEST_RAID_SKYHOOK = "harvestRaidSkyhook";
 const EXTRACTION = "extraction";
 const POP_STANDING_AGGRO = "populationStandingAggro";
 const BOOKMARK_SITE_WARP = "bookmarkSiteWarp";
+const DSCAN_NAMES = "dscanNames";
 const CAPSULE_FX = "capsuleFx";
 const NPC_HOSTILITY = "npcHostility";
+const CUSTOMS_OVERLAY = "customsOffices.overlay";
+const CUSTOMS_PRESENTATION = "customsOffices.presentation";
+const CUSTOMS_CONTEST = "customsOffices.contest";
+const CUSTOMS_SKYHOOK_GUARD = "customsOffices.skyhookGuard";
+const CUSTOMS_TAX_INCOME = "customsOffices.taxIncome";
+const REAL_FITS = "realFits";
 
 const GAME_MODULES = Object.freeze([
   mod("services/ship/beyonceService", [
@@ -232,7 +251,7 @@ const GAME_MODULES = Object.freeze([
     sym("ensureLoaded", "export", ["graph"], "graph load"),
     ...["getSolarSystems", "getSolarSystemByID", "getStargateByID"]
       .map((name) => sym(name, "export",
-        name === "getSolarSystemByID" ? ["sites", TRIG_BRIDGE, FAME_CONCORD] : ["sites"],
+        name === "getSolarSystemByID" ? ["sites", TRIG_BRIDGE, FAME_CONCORD, HS_GANK, HS_GANK_LIVE] : ["sites"],
         "sites; graph reads ensureLoaded; trig bridge jump scope")),
     sym("getMovementAttributesForType", "export", [TRIG_BRIDGE], "trig bridge ship mass of the type"),
     sym("getStargatesForSystem", "export", ["sites", MATERIALIZATION, SENTRIES, GRID_ANCHORS, BOUNTY_REVENGE],
@@ -244,7 +263,7 @@ const GAME_MODULES = Object.freeze([
       "buy order station_metadata; dock gate; highsec traffic undock point; "
       + "season reward station"),
     sym("getCelestialsForSystem", "export", ["sites", "structures", PLAYER_HUNT, GRID_ANCHORS, FC_STRUCTURES,
-      BOUNTY_REVENGE, EXTRACTION], "hunt sweep; grid sun; anchors; "
+      CIVIL_STRUCTURES, BOUNTY_REVENGE, EXTRACTION], "hunt sweep; grid sun; anchors; "
       + "bounty revenge; moon/PI yield"),
     sym("getAsteroidBeltsForSystem", "export", ["sites", MATERIALIZATION, GRID_ANCHORS, BOUNTY_REVENGE, SITUATIONS],
       "spawn anchor; grid belts; bounty revenge; situation belt names"),
@@ -269,32 +288,34 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("space/runtime", [
     sym("scenes", "property", [MATERIALIZATION, SALVAGE, AMBIENT_RATS, HEAVY_EVENTS, HIGHSEC_TRAFFIC, SHIP_AI_WING,
-      OFFICER_SPAWNS, BOUNTY, TRIG_BRIDGE, SITUATIONS, FACTION_INCURSION_EFFECTS, CAPSULE_FX, CORP_GRUDGE_AGGRO],
+      OFFICER_SPAWNS, BOUNTY, TRIG_BRIDGE, SITUATIONS, FACTION_INCURSION_EFFECTS, CAPSULE_FX, CORP_GRUDGE_AGGRO,
+      SITE_REINFORCEMENTS, CUSTOMS_PRESENTATION],
     "scene read without"
       + " loading readGrid; ambient rats; heavy events; highsec traffic; ship-ai wing; officer spawns; bounty scene;"
       + " trig bridge look; situation anchors; faction incursion effects refresh; capsule effect scene fallback;"
-      + " corporation grudge aggro"),
-    ...["spawnDynamicShip", "getSceneByDescriptor"].map((name) => sym(name, "prototypeMethod", [CAPSULE_FX],
-      "capsule effect spawn; scene by descriptor without loading")),
+      + " corporation grudge aggro; site reinforcement waves; customs office owners in loaded scenes"),
+    sym("spawnDynamicShip", "prototypeMethod", [CAPSULE_FX, REAL_FITS],
+      "capsule effect spawn; real fit NPC all-V skill map", { wrap: true }),
+    sym("getSceneByDescriptor", "prototypeMethod", [CAPSULE_FX], "scene by descriptor without loading"),
     sym("droneInterop", "export", [CAPITAL_FIGHTERS, CAPITAL_FAX], "fighter strike; FAX repair",
       { valueType: "object" }),
     ...PRESENCE_NUDGE.map((name) => sym(name, "prototypeMethod", [], "nudge (optional, poll-only on DRIFT)")),
     ...VENDOR_PAUSE.map((name) => sym(name, "prototypeMethod", [VENDOR_PAUSES],
       "faction gate defense vendor pause excuse of the governor", { wrap: true })),
     ...RUNTIME_SCENE.map((name) => sym(name, "prototypeMethod",
-      name === "getSceneForSession" ? [SENTRIES, CAPSULE_SWEEP, BOOKMARK_SITE_WARP] : [],
-      "vendor fact; not used; sentry ammo access; capsule sweep board scene; bookmark warp scene")),
+      name === "getSceneForSession" ? [SENTRIES, CAPSULE_SWEEP, BOOKMARK_SITE_WARP, DSCAN_NAMES] : [],
+      "vendor fact; not used; sentry ammo access; capsule sweep board scene; bookmark warp scene; d-scan names scene")),
     sym("getEntity", "prototypeMethod", [SENTRIES, SHIP_AI_TOOLS, TRIG_BRIDGE],
       "sentry ammo access (entityQueries.js); ship sensors; trig bridge ship mass"),
     sym("spawnDynamicInventoryEntity", "prototypeMethod", [SENTRY_FACTION],
       "sentry faction sentry entity (dynamicEntities.js), only after isSolarSystemSceneLoaded"),
     sym("isSolarSystemSceneLoaded", "prototypeMethod", [SALVAGE, MATERIALIZATION, SENTRIES, SENTRY_FACTION,
       AMBIENT_RATS, HEAVY_EVENTS, HIGHSEC_TRAFFIC, SHIP_AI_WING, OFFICER_SPAWNS, BOUNTY, TRIG_BRIDGE, SITUATIONS,
-      FAME_CONCORD, CORP_GRUDGE_AGGRO],
+      FAME_CONCORD, CORP_GRUDGE_AGGRO, SITE_REINFORCEMENTS, HS_GANK_LIVE],
     "vendor fact; scene"
       + " guard; spawn guard; sentry heal guard; sentry faction guard; faction ambient rats scene guard"
       + " heavy events scene guard; highsec traffic scene guard; ship-ai wing scene guard; officer spawns scene guard;"
-      + " bounty scene guard; corporation grudge aggro scene guard"),
+      + " bounty scene guard; corporation grudge aggro scene guard; CONCORD on live gankers scene guard"),
     sym("getStationUndockSpawnState", "prototypeMethod", [HIGHSEC_TRAFFIC],
       "highsec traffic undock spawn state and dock point"),
     sym("syncStructureSceneState", "prototypeMethod", [TRIG_BRIDGE], "trig bridge Jump in the menu after a link"),
@@ -309,45 +330,53 @@ const GAME_MODULES = Object.freeze([
       { wrap: true, classExport: "SolarSystemScene" }),
     sym("queueBubbleHistory", "classPrototypeMethod", [HIGHSEC_TRAFFIC],
       "highsec traffic warping effect to the bubble of the ball", { classExport: "SolarSystemScene" }),
+    sym("broadcastSlimItemChanges", "classPrototypeMethod", [CUSTOMS_PRESENTATION],
+      "customs office owner change sent to the scene", { classExport: "SolarSystemScene" }),
   ], { factDir: "space/runtime/scene" }),
   mod("gameStore/index", [
     sym("registerShutdownHook", "export", ["persistence"], "persistence shutdown hook"),
     sym("onPersistenceOwnerLost", "export", ["persistence"], "persistence owner lost hook"),
     sym("_processRole", "property", ["core"], "process role"),
     sym("flushTableSync", "export", ["structures", SALVAGE, LIBERATION_REWARDS, PLAYER_SIEGE, SOV_PHYSICAL,
-      FC_STRUCTURES],
+      FC_STRUCTURES, CIVIL_STRUCTURES],
       "wreck tables (DRIFT = no flush); ISK durability; player siege; "
         + "TCU flush; flush"),
     sym("flushTableDurable", "export", [], "persistence worker flush (optional, flushTableSync without it)"),
-    sym("read", "export", ["virtualCorps", CONTRACT_LIST_LIVE, SHIP_AI_DB, NATIVE_INCURSIONS, FACTION_INCURSION_HUD],
+    sym("read", "export", ["virtualCorps", CONTRACT_LIST_LIVE, SHIP_AI_DB, NATIVE_INCURSIONS, FACTION_INCURSION_HUD,
+      "sitePolicyHubs"],
       "read game store for scan/adopt; contract list live read; missions; "
-        + "incursion tale list version"),
+        + "incursion tale list version; sov hub installed upgrades"),
     sym("flushTablesSync", "export", ["virtualCorps"], "flush game store tables"),
     sym("write", "export", [ESS_REPOSITORY_FAST], "ess fast read: root write with knownChangedPaths"),
     sym("readPersisted", "export", [ESS_REPOSITORY_FAST], "ess fast read: parity"),
   ]),
   mod("space/npc/npcService", [
     sym("setBehaviorOverrides", "export", [MATERIALIZATION, AMBIENT_RATS, BOUNTY_REVENGE, POP_STANDING_AGGRO,
-      NPC_HOSTILITY], "ambient rats setAggro; bounty revenge search / attack; population standing aggro;"
-        + " npcHostility friendly-target flag"),
+      NPC_HOSTILITY, HS_GANK_LIVE, HIGHSEC_TRAFFIC], "ambient rats setAggro; bounty revenge search / attack;"
+        + " population standing aggro; npcHostility friendly-target flag; live gankers attack; highsec traffic pilot"
+        + " target arm and release"),
     ...["issueManualOrder", "wakeNpcController"]
       .map((name) => sym(name, "export", [MATERIALIZATION, BELT_NAVY_AGGRO, MINING_ENCOUNTERS, BOUNTY,
-        POP_STANDING_AGGRO, CORP_GRUDGE_AGGRO, NPC_HOSTILITY],
+        POP_STANDING_AGGRO, CORP_GRUDGE_AGGRO, NPC_HOSTILITY, HS_GANK_LIVE, HIGHSEC_TRAFFIC],
       "belt navy; mining encounters hauler warp-off; bounty runner warp-off; population standing aggro;"
-        + " corporation grudge aggro; npcHostility attack and resume")),
+        + " corporation grudge aggro; npcHostility attack and resume; live gankers attack;"
+        + " highsec traffic escort and mining beam orders")),
     sym("destroyNpcControllerByEntityID", "export", [MATERIALIZATION, BELT_NAVY_AGGRO, HEAVY_EVENTS, HIGHSEC_TRAFFIC,
-      BOUNTY], "belt navy; heavy events despawn; highsec traffic despawn; bounty despawn"),
+      BOUNTY, HS_GANK_LIVE], "belt navy; heavy events despawn; highsec traffic despawn; bounty despawn;"
+        + " live gankers despawn"),
     sym("noteNpcIncomingAggression", "export", [], "vendor fact; not used"),
     sym("getControllerByEntityID", "export", [PLAYER_HUNT, BELT_NAVY_AGGRO, AMBIENT_RATS, MINING_ENCOUNTERS, BOUNTY,
-      POP_STANDING_AGGRO, CORP_GRUDGE_AGGRO, NPC_HOSTILITY], "hunt retaliation; belt navy; ambient rats setAggro"
-      + " state; mining encounters hauler warp-off; bounty aggression; population standing aggro; corporation"
-      + " grudge aggro; npcHostility live controller kind"),
+      POP_STANDING_AGGRO, CORP_GRUDGE_AGGRO, NPC_HOSTILITY, HS_GANK_LIVE, HIGHSEC_TRAFFIC], "hunt retaliation; belt"
+      + " navy; ambient rats setAggro state; mining encounters hauler warp-off; bounty aggression; population standing"
+      + " aggro; corporation grudge aggro; npcHostility live controller kind; live gankers attack and warp; highsec"
+      + " traffic threats, fleet escort and mining beams"),
     sym("spawnNpcGroupInSystem", "export", [], "vendor fact; spawns single ships"),
   ]),
   mod("space/npc/npcRuntime", [
-    sym("warpToPoint", "export", [PLAYER_HUNT, HIGHSEC_TRAFFIC, BOUNTY_REVENGE],
-      "hunt warp; highsec traffic warp; bounty revenge warp"),
-    sym("spawnGroupInSystem", "export", [FAME_CONCORD], "fame CONCORD spawn on the highsec hunters"),
+    sym("warpToPoint", "export", [PLAYER_HUNT, HIGHSEC_TRAFFIC, BOUNTY_REVENGE, HS_GANK_LIVE],
+      "hunt warp; highsec traffic warp; bounty revenge warp; live gankers warp"),
+    sym("spawnGroupInSystem", "export", [FAME_CONCORD, HS_GANK_LIVE],
+      "fame CONCORD spawn on the highsec hunters; CONCORD on live gankers"),
   ]),
   mod("space/npc/npcCombatDormancy", [
     sym("canDematerializeDormantCombatController", "export", [DORMANCY_GUARD],
@@ -360,14 +389,21 @@ const GAME_MODULES = Object.freeze([
   mod("space/npc/nativeNpcStore", [
     sym("allocateEntityID", "export", [CAPSULE_FX], "capsule effect transient entity id"),
     sym("listNativeControllers", "export", [], "vendor fact; not used"),
-    sym("getNativeEntity", "export", [HIGHSEC_TRAFFIC, CONVOY_CARGO, BOUNTY],
-      "highsec traffic hauler bounty 0 in the store record; cargo owner; bounty loot"),
-    sym("upsertNativeEntity", "export", [HIGHSEC_TRAFFIC], "highsec traffic hauler bounty 0 in the store record"),
+    sym("getNativeEntity", "export", [HIGHSEC_TRAFFIC, CONVOY_CARGO, BOUNTY, HIGHSEC_TRAFFIC_CARGO, HS_GANK_LIVE,
+      REAL_FITS], "highsec traffic hauler bounty 0 in the store record; cargo owner; bounty loot; ganker identity;"
+      + " real fit loadout of a spawning NPC"),
+    sym("upsertNativeEntity", "export", [HIGHSEC_TRAFFIC, HS_GANK_LIVE],
+      "highsec traffic hauler bounty 0 in the store record; ganker corporation, faction 0, bounty 0"),
     sym("upsertNativeController", "export", [NPC_HOSTILITY],
       "npcHostility drops its borrowed friendly-target flag from the stored controller record", { wrap: true }),
     ...["allocateCargoID", "upsertNativeCargo"]
-      .map((name) => sym(name, "export", [CONVOY_CARGO, BOUNTY],
-        "convoy carrier cargo hold; boss loot")),
+      .map((name) => sym(name, "export", [CONVOY_CARGO, BOUNTY, HIGHSEC_TRAFFIC_CARGO],
+        "convoy carrier cargo hold; boss loot; hauler cargo")),
+    sym("listNativeCargoForEntity", "export", [HIGHSEC_TRAFFIC_CARGO, HIGHSEC_TRAFFIC_WRECK_ORE],
+      "hauler cargo difference fill; barge ore lookup on hauler unload"),
+    sym("buildNativeCargoItems", "export", [HIGHSEC_TRAFFIC_CARGO, HIGHSEC_TRAFFIC_WRECK_ORE],
+      "cargo scanner snapshot; barge ore lookup on hauler unload"),
+    sym("removeNativeCargo", "export", [HIGHSEC_TRAFFIC_WRECK_ORE], "mining fleet barge ore cleared on hauler unload"),
     sym("getNativeController", "export", [DORMANCY_PURGE, AMBIENT_RATS],
       "Despawn purge; dormant ids"),
     sym("removeNativeEntityCascade", "export", [DORMANCY_PURGE],
@@ -384,16 +420,18 @@ const GAME_MODULES = Object.freeze([
     .map((name) => sym(name, "export", [SALVAGE], "native wreck spawn / destroy"))),
   mod("space/wreckUtils", ["resolveEntityWreckType", "resolveShipWreckType"]
     .map((name) => sym(name, "export", [SALVAGE], "wreck type"))),
-  mod("space/npc/npcLoot", [sym("rollNpcLootEntries", "export", [SALVAGE, BOUNTY],
-    "loot roll; bounty officer loot")]),
+  mod("space/npc/npcLoot", [sym("rollNpcLootEntries", "export", [SALVAGE, BOUNTY, REAL_FITS],
+    "loot roll; bounty officer loot; first-load wrap adds part of a real fit to the wreck",
+    { firstLoad: true, wrap: true })]),
   mod("services/inventory/itemTypeRegistry", [
     sym("resolveItemByTypeID", "export", [SALVAGE, TRADE_CATALOG, SENTRY_FACTION, FREE_CORPS_CONTRACTS,
       FREE_CORPS_COURIERS, CONVOY_CARGO, KILLBOARD_PRICES, BOUNTY, TRIG_BRIDGE, HARVEST_RAID, HARVEST_RAID_SKYHOOK,
-      SENTRY_LOOK, POPULATION_HULLS],
+      SENTRY_LOOK, POPULATION_HULLS, HIGHSEC_TRAFFIC_CARGO, REAL_FITS],
     "item / fallback wreck types; trade catalog; sentry charge volume; portion; "
       + "courier volume; cargo hold type; basePrice; bounty hunters "
       + "boss loot type; trig bridge core type; harvest raid moon material; harvest raid skyhook reagent volume; "
-      + "graphicID of the look type; population graphicID of the civilian hull pairs"),
+      + "graphicID of the look type; population graphicID of the civilian hull pairs; "
+      + "hauler cargo volume and basePrice; item type of a real fit wreck drop"),
     sym("resolveItemByName", "export", [SALVAGE, SHIP_AI_TOOLS],
       "item / fallback wreck types; item by name"),
     sym("listItemTypes", "export", [SHIP_AI_TOOLS], "ship-ai fuzzy item search by name fragments"),
@@ -408,7 +446,8 @@ const GAME_MODULES = Object.freeze([
     sym("setLifecycleState", "export", ["sites"], "site lifecycle"),
     sym("purgeInstance", "export", ["sites"], "site purge"),
     sym("peekNextInstanceID", "export", ["sites"], "site instance id"),
-    sym("getInstanceSummary", "export", [SITE_NAVY, CAPSULE_FX], "site family, origin, flags; capsule mission source"),
+    sym("getInstanceSummary", "export", [SITE_NAVY, CAPSULE_FX, SITE_REINFORCEMENTS],
+      "site family, origin, flags; capsule mission source; site reinforcement site facts"),
     sym("getInstanceRef", "export", [SITE_NAVY, SHIP_AI_CALLOUT, ARCHAEOLOGY],
       "decision after a restart; ship-ai callout site faction of a dungeon NPC; "
         + "hack receipts of an archive site"),
@@ -439,11 +478,19 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("services/exploration/scanMgrService", [
     sym("notifyAnomalyDeltaForSystem", "method", [SITE_SCANNER], "Scanner delta after a hide"),
-    sym("Handle_ConeScan", "classPrototypeMethod", [SHIP_AI_DSCAN], "ship-ai d-scan 360 (vendor filters)"),
+    sym("Handle_ConeScan", "classPrototypeMethod", [SHIP_AI_DSCAN, DSCAN_NAMES],
+      "ship-ai d-scan 360 (vendor filters); d-scan names: the last scan of a session", { wrap: true }),
     sym("_getSystemID", "classPrototypeMethod", [SHIP_AI_DSCAN], "ship-ai d-scan: the only `this` of ConeScan"),
   ]),
+  mod("services/config/configService", [
+    sym("Handle_GetMultiLocationsEx", "classPrototypeMethod", [DSCAN_NAMES],
+      "d-scan names of LNE traffic ships in the location rows", { wrap: true }),
+  ]),
+  mod("services/_shared/clientNameUtils", [
+    sym("toClientSafeDisplayName", "export", [DSCAN_NAMES], "d-scan names: the vendor sanitation of a location name"),
+  ]),
   mod("services/exploration/probes/probeScanRuntime", [
-    sym("buildSignatureScanResults", "export", ["frontJobs"], "SCAN observation",
+    sym("buildSignatureScanResults", "export", ["frontJobs", "bountyLead"], "SCAN observation",
       { firstLoad: false, wrap: true }),
   ]),
   mod("_secondary/chat/chatRuntime", [
@@ -502,13 +549,14 @@ const GAME_MODULES = Object.freeze([
     ...["createStructure", "updateStructureRecord", "destroyStructure", "removeStructure", "listStructures",
       "getStructureTypeByID"]
       .map((name) => sym(name, "export", name === "listStructures" || name === "updateStructureRecord"
-        ? ["structures", SOV_PHYSICAL, FC_STRUCTURES, TRIG_BRIDGE] : ["structures", SOV_PHYSICAL, FC_STRUCTURES],
+        ? ["structures", SOV_PHYSICAL, FC_STRUCTURES, CIVIL_STRUCTURES, TRIG_BRIDGE]
+        : ["structures", SOV_PHYSICAL, FC_STRUCTURES, CIVIL_STRUCTURES],
       "TCU; trig bridge pair (listStructures, refresh:false)")),
     sym("registerStructureChangeListener", "export", ["structures"], "structure change listener"),
-    sym("getStructureByID", "export", ["structures", PLAYER_SIEGE, SOV_PHYSICAL, FC_STRUCTURES, TRIG_BRIDGE,
-      HARVEST_RAID], "player siege one structure (refresh:false); TCU; "
+    sym("getStructureByID", "export", ["structures", PLAYER_SIEGE, SOV_PHYSICAL, FC_STRUCTURES, CIVIL_STRUCTURES,
+      TRIG_BRIDGE, HARVEST_RAID], "player siege one structure (refresh:false); TCU; "
       + "trig bridge; harvest raid Metenox"),
-    sym("STRUCTURES_TABLE", "property", ["structures", PLAYER_SIEGE, SOV_PHYSICAL, FC_STRUCTURES],
+    sym("STRUCTURES_TABLE", "property", ["structures", PLAYER_SIEGE, SOV_PHYSICAL, FC_STRUCTURES, CIVIL_STRUCTURES],
       "table name of the flush; player siege"),
     ...["peekStructures", "applyAdminStructureDamage", "resolveStructureEffectiveHitpoints",
       "resolveStructureLayerDamageLimits"]
@@ -518,9 +566,11 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("services/structure/structureConstants", [
     ...["STRUCTURE_STATE", "STRUCTURE_UPKEEP_STATE"]
-      .map((name) => sym(name, "export", ["structures", PLAYER_SIEGE, SOV_PHYSICAL, FC_STRUCTURES],
+      .map((name) => sym(name, "export", ["structures", PLAYER_SIEGE, SOV_PHYSICAL, FC_STRUCTURES, CIVIL_STRUCTURES],
         "state numbers from the vendor", { valueType: "object" })),
     sym("STRUCTURE_FAMILY", "export", [PLAYER_SIEGE], "player siege family names", { valueType: "object" }),
+    sym("STRUCTURE_SERVICE_STATE", "export", [CIVIL_STRUCTURES], "civil structure service states",
+      { valueType: "object" }),
   ]),
   mod("services/structure/structureAssetSafetyState", [
     sym("isAssetSafetyDisabledForStructure", "export", [PLAYER_SIEGE], "player siege asset safety gate"),
@@ -529,13 +579,14 @@ const GAME_MODULES = Object.freeze([
     sym("getCharacterControlSnapshot", "export", [PLAYER_SIEGE], "player siege owner activity"),
   ]),
   mod("services/structure/structureDeploymentPlacement", [
-    sym("validateDeploymentPlacement", "export", ["structures", FC_STRUCTURES],
+    sym("validateDeploymentPlacement", "export", ["structures", FC_STRUCTURES, CIVIL_STRUCTURES],
       "position without conflict"),
   ]),
   mod("services/chat/sessionRegistry", [sym("getSessions", "export", ["presence", NPC_VOICES_SITE, SHIP_AI_TOOLS,
     SHIP_AI_DB, JOB_BOARD, IN_GAME_MAP_WINDOW, FACTION_INCURSION_HUD], "presence source; "
     + "site line; ship sensors; game data tools; "
-    + "OnLneBoardOpen; OnLneMapProbe; faction incursion HUD")]),
+    + "OnLneBoardOpen; OnLneMapProbe; faction incursion HUD"),
+  sym("findSessionByCharacterID", "export", ["lneI18n"], "language of a notice or mail recipient")]),
   mod("services/market/marketTopology", [sym("getJumpCount", "export", [], "jump count (vendor fact)")]),
   mod("../bootstrap", [
     sym("bootWorld", "export", ["core"], "world boot", { firstLoad: true }),
@@ -550,8 +601,8 @@ const GAME_MODULES = Object.freeze([
       { firstLoad: true, wrap: true }),
   ]),
   mod("space/npc/capitals/capitalNpcCatalog", [
-    sym("getCapitalNpcGeneratedRows", "export", [CAPITAL_LIVE, FACTION_PROFILES],
-      "LNE capital profiles; LNE faction profiles",
+    sym("getCapitalNpcGeneratedRows", "export", [CAPITAL_LIVE, FACTION_PROFILES, REAL_FITS],
+      "LNE capital profiles; LNE faction profiles; LNE real fit profiles",
       { firstLoad: true, wrap: true }),
   ]),
   mod("space/npc/capitals/capitalNpcAuthority", [
@@ -570,6 +621,11 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("space/npc/npcEquipment", [
     sym("getNpcAssistanceModules", "export", [CAPITAL_FAX], "FAX repair guard"),
+    ...["getNpcWeaponModules", "getNpcLoadedChargeForModule"]
+      .map((name) => sym(name, "export", [REAL_FITS], "real fit NPC dps check at spawn")),
+  ]),
+  mod("space/runtime/weaponSnapshot", [
+    sym("buildWeaponSnapshotForEntity", "export", [REAL_FITS], "real fit NPC dps check at spawn"),
   ]),
   mod("services/fighter/fighterDogma", [
     sym("resolveFighterAbilitySnapshot", "export", [CAPITAL_FIGHTERS], "ability snapshot"),
@@ -585,13 +641,20 @@ const GAME_MODULES = Object.freeze([
   mod("space/combat/damage", [
     sym("hasDamageableHealth", "export", [CAPITAL_FIGHTERS], "target gate"),
     ...["getEntityMaxHealthLayers", "getEntityCurrentHealthLayers"]
-      .map((name) => sym(name, "export", [SHIP_AI_TOOLS], "ship sensors")),
+      .map((name) => sym(name, "export", [SHIP_AI_TOOLS, SENTRY_FIRE], "ship sensors; sentry fire probe")),
   ]),
   mod("space/runtime/entityCapacitor", [
     sym("getEntityCapacitorRatio", "export", [SHIP_AI_TOOLS], "ship sensors"),
   ]),
-  mod("services/skills/skillState", ["isCharacterSkillMapCached", "getCachedCharacterSkillMap"]
-    .map((name) => sym(name, "export", [SHIP_AI_TOOLS], "skills summary"))),
+  mod("services/skills/skillState", [
+    ...["isCharacterSkillMapCached", "getCachedCharacterSkillMap"]
+      .map((name) => sym(name, "export", [SHIP_AI_TOOLS], "skills summary")),
+    ...["buildSkillRecord", "getSkillTypeByID"]
+      .map((name) => sym(name, "export", [REAL_FITS], "all-V skill records of a real fit NPC")),
+    sym("MAX_SKILL_LEVEL", "property", [REAL_FITS], "skill level of a real fit NPC pilot"),
+    sym("getCharacterSkillMap", "export", [TRADE_CONTRACT_SKILLS], "contract skill levels of an issuer (read only)"),
+    sym("grantCharacterSkillLevels", "export", [TRADE_CONTRACT_SKILLS], "contract skills of an issuer to 5"),
+  ]),
   mod("space/destiny/authority/sceneRangeDecision", [
     sym("getSceneSurfaceDistance", "export", [CAPITAL_FIGHTERS, CAPITAL_FAX], "range; FAX repair"),
   ]),
@@ -616,31 +679,34 @@ const GAME_MODULES = Object.freeze([
       { firstLoad: true, wrap: true }),
   ]),
   mod("space/npc/beltRatRuntime", [
-    sym("maybeSpawnForSessionArrival", "export", ["empireBelts", MINING_ENCOUNTERS],
-      "First-load wrap; wave", { firstLoad: true, wrap: true }),
-    sym("resolveSecurityProfile", "export", ["empireBelts", SITE_NAVY, MINING_ENCOUNTERS, AMBIENT_RATS],
+    sym("maybeSpawnForSessionArrival", "export", ["empireBelts", MINING_ENCOUNTERS, REAL_FITS],
+      "First-load wrap; wave; real fit belt rats wrap", { firstLoad: true, wrap: true }),
+    sym("resolveSecurityProfile", "export", ["empireBelts", SITE_NAVY, MINING_ENCOUNTERS, AMBIENT_RATS, REAL_FITS],
       "Band", { firstLoad: true }),
     sym("findNearestBeltForEntity", "export", [MINING_ENCOUNTERS], "belt of the miner"),
     sym("OPERATOR_KIND", "property", [MINING_ENCOUNTERS], "belt rat group marker"),
-    sym("buildBeltRatSpawnPlan", "export", [AMBIENT_RATS, MINING_ENCOUNTERS, OFFICER_SPAWNS, BOUNTY],
-      "group plan; anomaly wave plan; officer spawns plan"
-      + " bounty commander plan"),
+    sym("buildBeltRatSpawnPlan", "export", [AMBIENT_RATS, MINING_ENCOUNTERS, OFFICER_SPAWNS, BOUNTY,
+      SITE_REINFORCEMENTS], "group plan; anomaly wave plan; officer spawns plan"
+      + " bounty commander plan; site reinforcement group plan"),
   ]),
   mod("space/npc/npcData", [
-    sym("buildNpcDefinition", "export", ["empireBelts", AMBIENT_RATS],
-      "Navy definition; navy group"),
-    sym("getNpcLootTable", "export", [SALVAGE, BOUNTY], "loot table; bounty officer loot table"),
+    sym("buildNpcDefinition", "export", ["empireBelts", AMBIENT_RATS, REAL_FITS],
+      "Navy definition; navy group; real fit native rat definition"),
+    sym("getNpcLootTable", "export", [SALVAGE, BOUNTY, REAL_FITS],
+      "loot table; bounty officer loot table; real fit profile loot check"),
+    sym("getNpcBehaviorProfile", "export", [REAL_FITS], "real fit profile behaviour check"),
     sym("getNpcProfile", "export", [NEMESIS_EWAR], "nemesis EWAR profile hull type"),
   ]),
   mod("space/npc/npcPresentation", [
-    sym("buildNpcEntityIdentity", "export", ["empireBelts"], "pirate bounty reader"),
+    sym("buildNpcEntityIdentity", "export", ["empireBelts", REAL_FITS], "pirate bounty reader"),
   ]),
   mod("space/npc/nativeNpcService", [
     sym("spawnNativeDefinitionsInContext", "export", ["empireBelts", SITE_NAVY, AMBIENT_RATS, MINING_ENCOUNTERS,
-      OFFICER_SPAWNS, BOUNTY], "Default spawner; site wave wrap;"
-      + " anomaly wave; officer spawns; bounty commander"),
-    sym("spawnNativeNpcEntityInSystem", "export", [MATERIALIZATION, HEAVY_EVENTS, HIGHSEC_TRAFFIC, BOUNTY],
-      "live ship spawn; heavy events phase spawn; highsec traffic hauler spawn; bounty boss / escort spawn"),
+      OFFICER_SPAWNS, BOUNTY, SITE_REINFORCEMENTS, REAL_FITS], "Default spawner; site wave wrap;"
+      + " anomaly wave; officer spawns; bounty commander; site reinforcement group; real fit native rat spawn"),
+    sym("spawnNativeNpcEntityInSystem", "export", [MATERIALIZATION, HEAVY_EVENTS, HIGHSEC_TRAFFIC, BOUNTY,
+      HS_GANK_LIVE], "live ship spawn; heavy events phase spawn; highsec traffic hauler spawn; bounty boss / escort"
+        + " spawn; live gankers spawn"),
   ]),
   mod("space/npc/pirateHullProfiles", [
     sym("resolveFactionHullProfileID", "export", [MATERIALIZATION, HEAVY_EVENTS, BOUNTY],
@@ -655,16 +721,18 @@ const GAME_MODULES = Object.freeze([
   mod("gameStore/storeRoot", [sym("resolveStoreRoot", "export", [], "sdeBuild of the seed")]),
   mod("services/character/factionKillStandingRuntime", [
     sym("recordNpcFactionStandingLoss", "export", ["liberation", "standings", "playerActivity", "frontJobs",
-      SHIP_AI_KILLS, BOUNTY, CORP_MEMORY], "NPC kill standing loss hook", { firstLoad: true, wrap: true }),
+      SHIP_AI_KILLS, BOUNTY, CORP_MEMORY, SITE_REINFORCEMENTS], "NPC kill standing loss hook",
+      { firstLoad: true, wrap: true }),
     sym("resolveVictimFactionID", "export", ["liberation", "standings", PLAYER_HUNT, POP_STANDING_AGGRO,
       NPC_HOSTILITY], "hunt NPC aggressor faction; ship-ai hostile-callout grid NPC faction (optional read);"
-      + " population standing aggro attacker faction; npcHostility candidate faction", { firstLoad: true }),
+      + " population standing aggro attacker faction; npcHostility candidate faction; real fit native rat faction"
+      + " (optional read)", { firstLoad: true }),
   ]),
   mod("space/npc/npcRegistry", [
     sym("listControllersBySystem", "export", [SHIP_AI_CALLOUT, CORP_GRUDGE_AGGRO],
       "ship-ai hostile-callout grid NPCs; corporation grudge aggro scene NPCs"),
-    sym("getControllerByEntityID", "export", [SHIP_AI_DSCAN, SENTRY_DEFEND],
-      "ship-ai d-scan NPC / player; sentry defend-owner NPC aggressors"),
+    sym("getControllerByEntityID", "export", [SHIP_AI_DSCAN, SENTRY_DEFEND, HS_CONCORD],
+      "ship-ai d-scan NPC / player; sentry defend-owner NPC aggressors; armed LNE civilian test"),
   ]),
   mod("services/character/portraitImageStore", [
     sym("storeCharacterPortrait", "export", [SHIP_AI_PORTRAIT, BOUNTY_PORTRAITS],
@@ -703,12 +771,25 @@ const GAME_MODULES = Object.freeze([
     sym("getCharacterState", "export", [SHIP_AI_TRIGGERS], "ship-ai crimewatch flags"),
   ]),
   mod("services/security/crimewatchState", [
-    sym("getConcordResponseDelayMsForSystem", "export", [FAME_CONCORD], "fame CONCORD response time"),
+    sym("getConcordResponseDelayMsForSystem", "export", [FAME_CONCORD, HS_GANK, HS_GANK_LIVE],
+      "fame CONCORD response time; live gank CONCORD time"),
     sym("hasActiveLimitedEngagement", "export", [SENTRY_DEFEND], "sentry LE of owner and pilot"),
+    sym("evaluateOffensiveAggression", "export", [HS_CONCORD], "red safety to attack an LNE civilian",
+      { wrap: true }),
+    sym("recordHighSecCriminalAggression", "export", [HS_CONCORD], "LNE civilian aggression becomes criminal",
+      { wrap: true }),
+    sym("triggerHighSecCriminalOffense", "export", [HS_CONCORD], "criminal flag and vendor CONCORD"),
+    sym("isHighSecuritySystem", "export", [HS_CONCORD], "high security test of the vendor"),
+    sym("getSafetyLevel", "export", [HS_CONCORD], "safety of the attacker"),
+    sym("SAFETY_LEVEL_NONE", "export", [HS_CONCORD], "red safety level", { valueType: "number" }),
+    sym("GROUPS_SKIP_CRIMINAL_FLAGS", "export", [HS_CONCORD], "module groups without a criminal flag",
+      { valueType: "object" }),
+    sym("getCharacterSecurityStatus", "export", [HS_CONCORD], "security status before the civilian penalty"),
+    sym("setCharacterSecurityStatus", "export", [HS_CONCORD], "civilian security status penalty"),
   ]),
   mod("space/entityConstants", [
-    sym("ENTITY_TYPE", "export", [FAME_CONCORD], "fame ENTITY_TYPE.CONCORD of the CONCORD spawn",
-      { valueType: "object" }),
+    sym("ENTITY_TYPE", "export", [FAME_CONCORD, HS_GANK_LIVE],
+      "ENTITY_TYPE.CONCORD of the CONCORD spawn (fame hunters, live gankers)", { valueType: "object" }),
   ]),
   mod("services/sovereignty/sovState", [
     sym("getSystemSovClaim", "export", ["invasions", "sovReconcile", "sovCampaignSpread"],
@@ -732,7 +813,6 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("services/sovereignty/sovModernState", [
     sym("getHubUpgrades", "export", ["sitePolicyHubs"], "freeze wrap", { wrap: true }),
-    sym("getHubUpgradesPendingPersistence", "export", ["sitePolicyHubs"], "freeze read"),
     sym("listRaidSkyhooks", "export", ["playerValue", HARVEST_RAID_SKYHOOK], "K2 skyhook count; raid skyhook index"),
     sym("getRaidSkyhook", "export", [HARVEST_RAID_SKYHOOK], "raid skyhook read (a clone)"),
     sym("mutateSkyhookRaid", "export", [HARVEST_RAID_SKYHOOK], "raid skyhook theft + idempotency mark, one mutation"),
@@ -873,9 +953,10 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("services/corporation/corporationState", [
     sym("getCorporationRecord", "export", ["trade", "virtualCorps", PLAYER_SIEGE, SENTRIES, PLAYER_SOV_NAMES,
-      FREE_CORPS_RECYCLE, KILLBOARD_NAMES, HIGHSEC_TRAFFIC_OWNER],
+      FREE_CORPS_RECYCLE, KILLBOARD_NAMES, HIGHSEC_TRAFFIC_OWNER, CORP_MEMORY_NAMES],
       "issuer; get corporation record; player siege CEO; sentry panel owner name (optional); "
-      + "corporation names (mail, panel player-sov); target / description; traffic ship owner corporation"),
+      + "corporation names (mail, panel player-sov); target / description; traffic ship owner corporation; "
+      + "grudge mail corporation name"),
     sym("isNpcCorporationID", "export", [PLAYER_SIEGE, SENTRIES, CORP_MEMORY],
       "player siege NPC owner filter; sentry player corporation; corporation grudge NPC corp range"),
     sym("getOwnerLookupRecord", "export", [SHIP_AI_DB],
@@ -888,27 +969,31 @@ const GAME_MODULES = Object.freeze([
     sym("setCharacterAffiliation", "export", ["virtualCorps", FREE_CORPS_RECYCLE],
       "set character affiliation; move of a character"),
     sym("setCorporationAlliance", "export", ["virtualCorps"], "set corporation alliance"),
+    sym("ensureCorporationsInitialized", "export", [POP_ORG_NAMES], "corporation names and tickers (name index)"),
+    sym("ensureAlliancesInitialized", "export", [POP_ORG_NAMES], "alliance names and short names (name index)"),
   ]),
   mod("services/inventory/itemStore", [
     sym("listContainerItems", "export", ["trade", SENTRY_FACTION, FREE_CORPS_CONTRACTS, FREE_CORPS_COURIERS,
-      SHIP_AI_DB, HARVEST_RAID, TRADE_MARKET_SELL], "hangar; sentry charges of flag 27; "
-      + "CEO hangar; cargo / fitting; harvest raid Moon Material Bay; moon/PI sell escrow"),
+      SHIP_AI_DB, HARVEST_RAID, TRADE_MARKET_SELL, CIVIL_STRUCTURES, BOUNTY_REVENGE_SMB], "hangar; sentry charges of "
+      + "flag 27; CEO hangar; cargo / fitting; harvest raid Moon Material Bay; moon/PI sell escrow; civil structure "
+      + "items; ship maintenance bay of the hunted player"),
     sym("consumeInventoryItemQuantityIdempotent", "export", [HARVEST_RAID], "harvest raid take of a Metenox stack"),
     sym("updateInventoryItem", "export", [SENTRY_FACTION, SENTRIES],
       "sentry faction sentry anchored + online; sentry off-scene attrition damage"),
     sym("ITEM_FLAGS", "export", ["trade", SALVAGE, FREE_CORPS_CONTRACTS, FREE_CORPS_COURIERS, SHIP_AI_DB, TRIG_BRIDGE,
-      TRADE_MARKET_SELL], "flags; HANGAR of wreck items; cargo / drone bay / fleet "
-      + "hangar; moon/PI sell escrow HANGAR",
+      TRADE_MARKET_SELL, BOUNTY_REVENGE_SMB], "flags; HANGAR of wreck items; cargo / drone bay / fleet "
+      + "hangar; moon/PI sell escrow HANGAR; ship maintenance bay of the hunted player",
       { valueType: "object" }),
     sym("getItemMetadata", "export", [SALVAGE], "wreck item group/category/volume"),
     sym("listOwnedItems", "export", [SHIP_AI_DB], "assets / find_item"),
     sym("grantItemToOwnerLocationIdempotent", "export", ["tradeSell", SENTRY_FACTION, FREE_CORPS_CONTRACTS,
-      FREE_CORPS_COURIERS, SEASON_REWARDS], "contract volume WTS grant; sentry faction sentry + ammo; "
-      + "season reward item"),
+      FREE_CORPS_COURIERS, SEASON_REWARDS, CIVIL_STRUCTURES],
+    "contract volume WTS grant; sentry faction sentry + ammo; season reward item; civil structure rigs"),
     sym("getIdempotentGrantReceipt", "export", ["tradeSell", SENTRY_FACTION, FREE_CORPS_CONTRACTS, FREE_CORPS_COURIERS,
-      HARVEST_RAID, SEASON_REWARDS], "contract volume WTS grant receipt; sentry ammo top-up receipt; harvest "
-      + "raid take receipt; season reward item receipt"),
+      HARVEST_RAID, SEASON_REWARDS, CIVIL_STRUCTURES], "contract volume WTS grant receipt; sentry ammo top-up "
+      + "receipt; harvest raid take receipt; season reward item receipt; civil structure rig receipt"),
     sym("pruneIdempotentGrantReceipts", "export", [SENTRY_FACTION], "sentry receipt prune"),
+    sym("retireIdempotentGrantReceipts", "export", [CIVIL_STRUCTURES], "civil structure rig receipt retire"),
     sym("findItemById", "export", [LOYALTY_DOCK, SENTRIES, SENTRY_FACTION, PLAYER_SOV_GATE, CAPSULE_SWEEP,
       SHIP_AI_TOOLS, SHIP_AI_DB, TRIG_BRIDGE, HARVEST_RAID, TRADE_MARKET_SELL],
     "dock gate ship item; sentry sentry item; sentry faction sentry item; "
@@ -917,7 +1002,8 @@ const GAME_MODULES = Object.freeze([
     sym("listStarbaseItems", "export", [SENTRIES, GRID_ANCHORS], "sentry sentry items; grid POS towers"),
     sym("isCapsuleTypeID", "export", [LOYALTY_DOCK, CAPSULE_SWEEP],
       "dock gate capsule exemption; capsule sweep board out of a capsule"),
-    sym("removeInventoryItem", "export", [CAPSULE_SWEEP], "capsule sweep capsule item removal"),
+    sym("removeInventoryItem", "export", [CAPSULE_SWEEP, CIVIL_STRUCTURES],
+      "capsule sweep capsule item removal; civil structure own rig removal"),
   ]),
   mod("services/inventory/itemCustody", [
     sym("transfer", "export", ["trade", FREE_CORPS_CONTRACTS, FREE_CORPS_COURIERS, TRIG_BRIDGE],
@@ -1028,6 +1114,40 @@ const GAME_MODULES = Object.freeze([
   mod("services/baseService", [
     sym("callMethod", "classPrototypeMethod", [JOB_BOARD, IN_GAME_MAP_WINDOW],
       "lneBoardSvc base class; lneMapSvc base class"),
+  ]),
+  mod("services/planet/planetOrbitalState", [
+    sym("listDefaultCustomsOfficesForSystem", "export", [CUSTOMS_OVERLAY],
+      "customs office owner in scene, map, command"),
+    sym("resolveOrbitalOrDefaultByID", "export", [CUSTOMS_OVERLAY, CUSTOMS_CONTEST],
+      "customs office owner in inventory and PI transfer; contested office record"),
+    sym("getTaxRate", "export", [CUSTOMS_OVERLAY], "customs office tax and access"),
+    sym("DEFAULT_CUSTOMS_OFFICE_OWNER_ID", "export", [CUSTOMS_OVERLAY, CUSTOMS_PRESENTATION],
+      "default office predicate", { valueType: "number" }),
+    sym("DEFAULT_CUSTOMS_OFFICE_ITEM_ID_OFFSET", "export", [CUSTOMS_OVERLAY, CUSTOMS_PRESENTATION, CUSTOMS_CONTEST],
+      "default office predicate", { valueType: "number" }),
+    sym("GROUP_PLANETARY_CUSTOMS_OFFICES", "export", [CUSTOMS_OVERLAY, CUSTOMS_PRESENTATION, CUSTOMS_CONTEST],
+      "default office predicate", { valueType: "number" }),
+    sym("getOrbitalByID", "export", [CUSTOMS_CONTEST, CUSTOMS_SKYHOOK_GUARD],
+      "contested office record; live office before a skyhook deploy"),
+    sym("normalizeOrbitalConditionState", "export", [CUSTOMS_CONTEST], "office condition before a hit"),
+    sym("applyRuntimeOrbitalDamage", "export", [CUSTOMS_CONTEST], "office reinforcement wrap", { wrap: true }),
+    sym("markOrbitalDestroyed", "export", [CUSTOMS_CONTEST], "office loss wrap", { wrap: true }),
+    sym("findNearestPlanetID", "export", [CUSTOMS_SKYHOOK_GUARD], "planet of a skyhook deploy"),
+    sym("buildDefaultCustomsOfficeItemID", "export", [CUSTOMS_SKYHOOK_GUARD], "default office of a skyhook planet"),
+    sym("listOrbitalsForPlanet", "export", [CUSTOMS_SKYHOOK_GUARD], "other orbitals of a skyhook planet"),
+    sym("isOrbitalRecordDestroyed", "export", [CUSTOMS_SKYHOOK_GUARD], "live orbitals of a skyhook planet"),
+  ]),
+  mod("services/planet/skyhookOfficeReplacement", [
+    sym("deploy", "export", [CUSTOMS_SKYHOOK_GUARD], "skyhook deploy guard wrap", { wrap: true }),
+  ]),
+  mod("services/planet/planetaryCustomsSettlementState", [
+    sym("settlePlanetaryCustomsSettlement", "export", [CUSTOMS_TAX_INCOME], "PI transfer tax wrap", { wrap: true }),
+    sym("handleDurablePlanetaryCustomsSettlement", "export", [CUSTOMS_TAX_INCOME], "durable PI transfer tax wrap",
+      { wrap: true }),
+    sym("getPendingPlanetaryCustomsSettlement", "export", [CUSTOMS_TAX_INCOME], "PI transfer before settlement"),
+  ]),
+  mod("services/_shared/sessionIdentity", [
+    sym("resolveSessionCharacterID", "export", [CUSTOMS_OVERLAY], "character of the customs tax session"),
   ]),
   ]);
 

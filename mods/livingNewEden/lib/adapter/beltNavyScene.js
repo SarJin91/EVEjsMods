@@ -88,7 +88,8 @@ function shipOf(entity, entityId, controller) {
   if (position === null) return null;
   return { entityId, position, manualTargetId: manualTargetOf(controller),
     aggressorEntityId: toPositiveInt(controller && controller.lastAggressorID),
-    aggressedAtMs: toTimeMs(controller && controller.lastAggressedAtMs) };
+    aggressedAtMs: toTimeMs(controller && controller.lastAggressedAtMs),
+    ownerId: toPositiveInt(entity.ownerID) || toPositiveInt(entity.corporationID) };
 }
 
 function createBeltNavyScene({ requireGame, attackLock }) {

@@ -16,6 +16,31 @@ function paidOf(template, free) {
   return template.filter((e) => !set.has(e.hullGroup));
 }
 
+function noteOf(hulls, candidates, availableOf, inProduction) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return "NO_HULLS_NO_STATION";
+  const missing = [];
+  const scattered = [];
+  for (const h of hulls) {
+    const group = h.itemKey.slice("group:".length);
+    let best = 0;
+    let sum = 0;
+    for (const c of candidates || []) {
+      const n = availableOf(c.stationId, group);
+      if (n > best) best = n;
+      sum += n;
+    }
+    if (best >= h.count) continue;
+    if (sum >= h.count) scattered.push(group);
+    else missing.push(group);
+  }
+  if (missing.length > 0) {
+    const building = missing.find((g) => (inProduction && inProduction[g]) > 0);
+    return building !== undefined ? `NO_HULLS_IN_PRODUCTION:${building}` : `NO_HULLS:${missing[0]}`;
+  }
+  if (scattered.length > 0) return `NO_HULLS_SCATTERED:${scattered[0]}`;
+  return "NO_HULLS_SCATTERED";
+}
+
 function createHullLedger(snapshot, params) {
   const P = params && params.production;
   const pr = snapshot && snapshot.production;
@@ -72,31 +97,7 @@ function createHullLedger(snapshot, params) {
     const hulls = paidHulls(template);
     const picked = pick(template, candidates);
     if (picked) return { picked, note: null };
-
-    const missingGroups = [];
-    for (const h of hulls) {
-      const group = h.itemKey.slice("group:".length);
-      let availableAnywhere = false;
-      for (const c of candidates || []) {
-        if (available(c.stationId, group) >= h.count) {
-          availableAnywhere = true;
-          break;
-        }
-      }
-      if (!availableAnywhere) missingGroups.push(group);
-    }
-
-    if (missingGroups.length === 0) {
-      return { picked: null, note: "NO_HULLS:unknown" };
-    }
-
-    for (const g of missingGroups) {
-      if ((inProduction && inProduction[g]) > 0) {
-        return { picked: null, note: `NO_HULLS_IN_PRODUCTION:${g}` };
-      }
-    }
-
-    return { picked: null, note: `NO_HULLS:${missingGroups[0]}` };
+    return { picked: null, note: noteOf(hulls, candidates, available, inProduction) };
   }
 
   function fork() {
@@ -132,31 +133,7 @@ function createHullLedger(snapshot, params) {
       const hulls = paidHulls(template);
       const picked = forkedPick(template, candidates);
       if (picked) return { picked, note: null };
-
-      const missingGroups = [];
-      for (const h of hulls) {
-        const group = h.itemKey.slice("group:".length);
-        let availableAnywhere = false;
-        for (const c of candidates || []) {
-          if (forkedAvailable(c.stationId, group) >= h.count) {
-            availableAnywhere = true;
-            break;
-          }
-        }
-        if (!availableAnywhere) missingGroups.push(group);
-      }
-
-      if (missingGroups.length === 0) {
-        return { picked: null, note: "NO_HULLS:unknown" };
-      }
-
-      for (const g of missingGroups) {
-        if ((inProduction && inProduction[g]) > 0) {
-          return { picked: null, note: `NO_HULLS_IN_PRODUCTION:${g}` };
-        }
-      }
-
-      return { picked: null, note: `NO_HULLS:${missingGroups[0]}` };
+      return { picked: null, note: noteOf(hulls, candidates, forkedAvailable, inProduction) };
     }
 
     return Object.freeze({
@@ -173,4 +150,4 @@ function createHullLedger(snapshot, params) {
   return Object.freeze({ policy, needs, pick, pickWithNote, take, available, fork });
 }
 
-module.exports = { createHullLedger, hullsOf, paidOf };
+module.exports = { createHullLedger, hullsOf, paidOf, noteOf };

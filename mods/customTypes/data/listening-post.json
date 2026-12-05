@@ -11,7 +11,37 @@
         "iconID": 24666,
         "published": true,
         "marketGroupID": null,
-        "description": "Passive listening structure built from a Scanner Array. Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low-security and null-security space only). No control tower and no fuel. It has no weapon. While someone of the owner corporation is online, faction fleets may attack it. Destructible."
+        "description": "Passive listening structure built from a Scanner Array. Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low-security and null-security space only). No control tower and no fuel. It has no weapon. While someone of the owner corporation is online, faction fleets may attack it. Destructible.",
+        "translations": {
+          "de": {
+            "name": "Horchposten",
+            "description": "Passive Abhörstruktur, gebaut aus einem Scanner Array. Setzen Sie sie aus Ihrem Frachtraum aus und verankern Sie sie dann 5-30 km von einem Stargate, einer NPC-Station oder einer Upwell-Struktur Ihrer Corporation entfernt (nur im Low- und Nullsec). Kein Kontrollturm und kein Treibstoff. Sie hat keine Waffe. Solange ein Mitglied der Eigentümer-Corporation online ist, können Fraktionsflotten sie angreifen. Zerstörbar."
+          },
+          "es": {
+            "name": "Puesto de escucha",
+            "description": "Estructura de escucha pasiva construida a partir de un Scanner Array. Lánzala desde tu bodega y fíjala («Anchor») a 5-30 km de una puerta estelar, una estación NPC o una estructura Upwell de tu corporación (solo en espacio de baja seguridad y de seguridad nula). No necesita torre de control ni combustible. No tiene armas. Mientras haya alguien de la corporación propietaria conectado, las flotas de facción pueden atacarla. Destructible."
+          },
+          "fr": {
+            "name": "Poste d'écoute",
+            "description": "Structure d'écoute passive, construite à partir d'un Scanner Array. Lancez-la depuis votre soute, puis ancrez-la à 5-30 km d'une porte stellaire, d'une station PNJ ou d'une structure Upwell de votre corporation (uniquement en espace de basse sécurité et de sécurité nulle). Aucune tour de contrôle et aucun carburant. Elle n'a aucune arme. Tant qu'un membre de la corporation propriétaire est connecté, des flottes de faction peuvent l'attaquer. Destructible."
+          },
+          "ja": {
+            "name": "リスニングポスト",
+            "description": "Scanner Arrayを改造したパッシブ聴音ストラクチャー。カーゴから発射し、スターゲート、NPCステーション、または自コーポレーションのUpwellストラクチャーから5-30 kmの位置にアンカーする（ローセクおよびヌルセク宙域のみ）。コントロールタワーも燃料も不要。武器は搭載していない。所有コーポレーションのメンバーがオンラインの間、勢力の艦隊に攻撃される可能性がある。破壊可能。"
+          },
+          "ko": {
+            "name": "감청 기지",
+            "description": "Scanner Array로 제작한 수동형 감청 구조물입니다. 화물칸에서 사출한 후 스타게이트, NPC 정거장 또는 소속 코퍼레이션의 Upwell 구조물에서 5-30 km 거리에 Anchor하십시오(로우시큐리티 및 널시큐리티 우주에서만 가능). 컨트롤 타워와 연료가 필요 없습니다. 무기가 없습니다. 소유 코퍼레이션의 구성원이 접속해 있는 동안 세력 함대가 이 구조물을 공격할 수 있습니다. 파괴될 수 있습니다."
+          },
+          "ru": {
+            "name": "Пост прослушивания",
+            "description": "Пассивная структура прослушивания, созданная на основе Scanner Array. Выпустите её из грузового отсека и закрепите («Anchor») на расстоянии 5–30 км от звёздных врат, станции NPC или структуры Upwell вашей корпорации (только в системах с низким уровнем безопасности и в нулевых секторах). Контрольная башня и топливо не нужны. Вооружения нет. Пока в игре есть кто-либо из корпорации-владельца, фракционные флоты могут атаковать её. Может быть уничтожена."
+          },
+          "zh": {
+            "name": "监听站",
+            "description": "由 Scanner Array 改造而成的被动监听建筑。从货柜舱中发射，然后在距离星门、NPC 空间站或你军团的 Upwell 建筑 5-30 km 处锚定（仅限低安和 00 区空间）。无需控制塔，无需燃料。没有武器。当所属军团有成员在线时，势力舰队可能会对其发动攻击。可被摧毁。"
+          }
+        }
       },
       "dogma": {
         "attributes": {
@@ -30,7 +60,37 @@
         "iconID": 2185,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Listening Post, a passive listening structure built from a Scanner Array: 12000 Tritanium, 4000 Pyerite, 1500 Mexallon and 500 Isogen, Industry V. See the item description."
+        "description": "Blueprint of the Listening Post, a passive listening structure built from a Scanner Array: 12000 Tritanium, 4000 Pyerite, 1500 Mexallon and 500 Isogen, Industry V. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Horchposten",
+            "description": "Blaupause des Horchpostens, einer passiven Abhörstruktur, gebaut aus einem Scanner Array: 12000 Tritanium, 4000 Pyerite, 1500 Mexallon und 500 Isogen, Industrie V. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Puesto de escucha",
+            "description": "Plano del Puesto de escucha, una estructura de escucha pasiva construida a partir de un Scanner Array: 12000 Tritanium, 4000 Pyerite, 1500 Mexallon y 500 Isogen, Industry V. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Poste d'écoute",
+            "description": "Plan de construction du Poste d'écoute, une structure d'écoute passive construite à partir d'un Scanner Array : 12000 Tritanium, 4000 Pyerite, 1500 Mexallon et 500 Isogen, Industrie V. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "リスニングポスト ブループリント",
+            "description": "リスニングポストのブループリント。Scanner Arrayを改造したパッシブ聴音ストラクチャー：Tritanium 12000、Pyerite 4000、Mexallon 1500、Isogen 500、Industry V。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "감청 기지 블루프린트",
+            "description": "감청 기지의 블루프린트입니다. Scanner Array로 제작한 수동형 감청 구조물입니다: Tritanium 12000, Pyerite 4000, Mexallon 1500, Isogen 500, Industry V. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Пост прослушивания",
+            "description": "Чертёж поста прослушивания — пассивной структуры прослушивания на основе Scanner Array: 12000 Tritanium, 4000 Pyerite, 1500 Mexallon и 500 Isogen, Industry V. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "监听站蓝图",
+            "description": "监听站的蓝图，这是一种由 Scanner Array 改造而成的被动监听建筑：12000 三钛合金、4000 类晶体胶矿、1500 类银超金属和 500 同位聚合体，需要工业学 V。详见物品描述。"
+          }
+        }
       }
     }
   ],

@@ -15,7 +15,24 @@ const ORPHAN_STATES = Object.freeze(["STAGED", "PLANNED"]);
 const PERMILLE = 1000;
 const REQUIRED = "required";
 
-const scoreOf = (richness, jumps, penalty) => Math.floor((richness * PERMILLE) / (PERMILLE + jumps * penalty));
+const SEC_BANDS = Object.freeze(["highsec", "lowsec", "nullsec"]);
+
+const scoreOf = (richness, jumps, penalty, band) => Math.floor((Math.floor((richness * PERMILLE)
+  / (PERMILLE + jumps * penalty)) * band) / PERMILLE);
+
+function bandPermilleOf(P, secClass) {
+  if (!SEC_BANDS.includes(secClass)) return PERMILLE;
+  const table = P.secBandPermille;
+  const v = table && typeof table === "object" ? table[secClass] : undefined;
+  return Number.isSafeInteger(v) && v >= 0 ? v : PERMILLE;
+}
+
+function refineryFleetsPermilleOf(m, P) {
+  const n = Number.isSafeInteger(m.civilRefineries) && m.civilRefineries > 0 ? m.civilRefineries : 0;
+  const c = Number.isSafeInteger(P.civilRefineryFleetsPermille) && P.civilRefineryFleetsPermille > 0
+    ? P.civilRefineryFleetsPermille : 0;
+  return n * c;
+}
 
 function planMining(snapshot, supply, params, ledger) {
   const m = snapshot.mining;
@@ -71,8 +88,11 @@ function planMining(snapshot, supply, params, ledger) {
     }
     return site.projected === true;
   })
-    .map((s) => ({ systemId: s.systemId, richness: s.richnessPermille,
-      score: scoreOf(s.richnessPermille, fromStations.get(s.systemId), P.distancePenaltyPermille) }))
+    .map((s) => {
+      const band = bandPermilleOf(P, s.secClass);
+      return { systemId: s.systemId, richness: s.richnessPermille, band,
+        score: scoreOf(s.richnessPermille, fromStations.get(s.systemId), P.distancePenaltyPermille, band) };
+    })
     .sort((a, b) => b.score - a.score || a.systemId - b.systemId)
     .slice(0, P.maxCandidateSystems);
   const dropNotes = [...(viaExtra && droppedHostile > 0 ? ["MINING_HOSTILE_INTEL"] : []),
@@ -90,7 +110,8 @@ function planMining(snapshot, supply, params, ledger) {
 
   const stationCount = Array.isArray(snapshot.stations) ? snapshot.stations.length : stations.length;
   const perStation = Number.isSafeInteger(P.fleetsPerStationPermille)
-    ? Math.ceil((stationCount * P.fleetsPerStationPermille) / PERMILLE) : Number.MAX_SAFE_INTEGER;
+    ? Math.ceil((stationCount * P.fleetsPerStationPermille + refineryFleetsPermilleOf(m, P)) / PERMILLE)
+    : Number.MAX_SAFE_INTEGER;
   const desired = Math.min(P.maxFleetsPerFaction, perStation,
     Math.ceil((candidates.length * P.targetFleetsPerSystemPermille) / PERMILLE));
   let live = miners.length;
@@ -206,7 +227,7 @@ function planMining(snapshot, supply, params, ledger) {
     let pick = null;
     for (const c of candidates) {
       if (!dist.has(c.systemId) || (used.get(c.systemId) || 0) >= P.maxFleetsPerSystem) continue;
-      const score = scoreOf(c.richness, dist.get(c.systemId), P.distancePenaltyPermille);
+      const score = scoreOf(c.richness, dist.get(c.systemId), P.distancePenaltyPermille, c.band);
       if (pick === null || score > pick.score || (score === pick.score && c.systemId < pick.systemId)) {
         pick = { systemId: c.systemId, score };
       }

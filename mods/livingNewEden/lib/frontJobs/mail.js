@@ -2,6 +2,7 @@
 
 const { MAX_LINE } = require("../notices/schema");
 const { formatBoardMailLine, formatDoneLine } = require("./format");
+const { builtinI18n, textsOfLang } = require("../i18n/index");
 
 const KIND_BOARD = "FRONT_JOBS_BOARD";
 const KIND_DONE = "FRONT_JOB_DONE";
@@ -30,8 +31,13 @@ function onlineCharacters(presence, max) {
 
 function createJobMail(deps) {
   const { settings, bump, log } = deps;
+  const i18n = deps.i18n && typeof deps.i18n.forCharacter === "function" ? deps.i18n : builtinI18n();
 
   function enqueue(tx, items, now, counter) {
+    if (typeof deps.isTextless === "function" && deps.isTextless()) {
+      bump("noticeRefused");
+      return;
+    }
     let notices = null;
     try {
       notices = deps.getNotices();
@@ -65,16 +71,25 @@ function createJobMail(deps) {
       return;
     }
     if (online.characterIds.length === 0) return;
-    const line = formatBoardMailLine(board, { maxLine: MAX_LINE, resetHourUtc: settings.resetHourUtc });
+    const lines = new Map();
+    const lineFor = (characterId) => {
+      const lang = i18n.forCharacter(characterId);
+      if (!lines.has(lang)) {
+        lines.set(lang, formatBoardMailLine(board, { maxLine: MAX_LINE, resetHourUtc: settings.resetHourUtc,
+          tx: textsOfLang(i18n, lang) }));
+      }
+      return lines.get(lang);
+    };
     const eventKey = boardKeyOf(board.day, board.createdAt);
     enqueue(tx, online.characterIds.map((characterId) => ({ eventKey, characterId, kind: KIND_BOARD,
-      systemId: NO_SYSTEM, line, eventAt: board.createdAt })), board.createdAt, "boardMails");
+      systemId: NO_SYSTEM, line: lineFor(characterId), eventAt: board.createdAt })), board.createdAt, "boardMails");
   }
 
   function doneInTx(tx, job, done) {
     if (settings.doneMailEnabled !== true) return;
+    const doneTx = textsOfLang(i18n, i18n.forCharacter(done.characterId));
     enqueue(tx, [{ eventKey: done.payoutKey, characterId: done.characterId, kind: KIND_DONE, systemId: job.systemId,
-      line: formatDoneLine(job, { maxLine: MAX_LINE }), eventAt: done.atMs }], done.atMs, "doneMails");
+      line: formatDoneLine(job, { maxLine: MAX_LINE, tx: doneTx }), eventAt: done.atMs }], done.atMs, "doneMails");
   }
 
   return Object.freeze({ boardInTx, doneInTx });

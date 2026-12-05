@@ -11,7 +11,7 @@ const COUNTER_NAMES = Object.freeze(["passes", "deferrals", "repushes", "repushF
   "populationShortfall", "populationNoPool", "populationRegistry", "populationLegacy", "populationNoKey",
   "populationIdle", "outlawsLeft", "nudges"]);
 const GAUGE_NAMES = Object.freeze(["systems", "pilots", "xmppSockets", "xmppShown", "residents", "population"]);
-const WORK_CLASS = "MAINTENANCE";
+const WORK_CLASS = "LIVE";
 const STATE = Object.freeze({ STARTING: "starting", RUNNING: "running", STOPPED: "stopped" });
 
 module.exports = { PRESENT_STATES, COUNTER_NAMES, GAUGE_NAMES, WORK_CLASS, STATE };

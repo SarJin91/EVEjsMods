@@ -1,13 +1,14 @@
 "use strict";
 
 const { createLiveRateLimiter } = require("../frontChat/rateLimit");
-const { resolveObserverUrl, formatMapReply, formatMapRefusal, formatProbeReply, formatProbeRefusal,
-  WINDOW_OPENED_REPLY } = require("./format");
+const { resolveObserverUrl, formatMapReply, formatMapRefusal, formatProbeReply, formatProbeRefusal } = require("./format");
+const { textsFor, textsOfLang } = require("../i18n/index");
 
 const COMMAND_RE = /^!\s*(map|mapa)(?:\s[\s\S]*)?$/i;
 const PROBE_RE = /^!\s*(?:map|mapa)\s+probe(?:\s+(\S+))?\s*$/i;
 const LINK_RE = /^!\s*(?:map|mapa)\s+link\s*$/i;
-const FAIL_REPLY = "LNE map unavailable (HANDLER_FAILED)";
+const FAIL_KEY = "chat.map.failed";
+const FAIL_REPLY = textsOfLang(null, "en").t(FAIL_KEY);
 const MAX_DETAIL = 120;
 
 function matchMapCommand(text) {
@@ -53,20 +54,21 @@ function createMapChat(deps) {
   const probe = typeof deps.probe === "function" ? deps.probe : null;
   const open = typeof deps.open === "function" ? deps.open : null;
 
-  function handle(rec, line) {
+  function handle(rec, line, ctx) {
+    const tx = textsFor(deps.i18n || null, ctx);
     try {
       if (!isRunning()) {
         bump("refused");
-        return formatMapRefusal("UNAVAILABLE", { detail: "STOPPED" });
+        return formatMapRefusal("UNAVAILABLE", { detail: "STOPPED", tx });
       }
       if (!rec || !Number.isSafeInteger(rec.characterId) || rec.characterId <= 0) {
         bump("refused");
-        return formatMapRefusal("UNAVAILABLE", { detail: "NO_CHARACTER" });
+        return formatMapRefusal("UNAVAILABLE", { detail: "NO_CHARACTER", tx });
       }
       const taken = limiter.take(rec.characterId, clock.now());
       if (!taken.ok) {
         bump("rateLimited");
-        return formatMapRefusal("RATE_LIMITED", { waitMs: taken.waitMs });
+        return formatMapRefusal("RATE_LIMITED", { waitMs: taken.waitMs, tx });
       }
       if ((probe || open) && typeof line === "string") {
         const args = parseMapArgs(line, { defaultNodes: settings.probeDefaultNodes, maxNodes: settings.probeMaxNodes });
@@ -74,36 +76,36 @@ function createMapChat(deps) {
           const opened = open(rec.characterId);
           if (opened && opened.ok === true) {
             bump("replies");
-            return WINDOW_OPENED_REPLY;
+            return tx.t("chat.map.windowOpened");
           }
         }
         if (probe && args.cmd === "probe") {
           const r = probe(rec.characterId, { mode: args.mode, n: args.n });
           if (r && r.ok === true) {
             bump("replies");
-            return formatProbeReply(args);
+            return formatProbeReply(args, { tx });
           }
           bump("refused");
-          return formatProbeRefusal((r && r.reason) || "NO_RESULT");
+          return formatProbeRefusal((r && r.reason) || "NO_RESULT", { tx });
         }
       }
       const url = resolveObserverUrl(settings, deps.observerSettings);
       if (!url.ok) {
         bump("refused");
-        return formatMapRefusal(url.reason);
+        return formatMapRefusal(url.reason, { tx });
       }
       const systemId = Number.isSafeInteger(rec.systemId) && rec.systemId > 0 ? rec.systemId : null;
-      const text = formatMapReply({ url: url.url, systemId, systemName: systemNameOf(systemId), lineBreak });
+      const text = formatMapReply({ url: url.url, systemId, systemName: systemNameOf(systemId), lineBreak, tx });
       bump("replies");
       return text;
     } catch (err) {
       bump("errors");
       log(`chat reply failed - ${String((err && err.message) || err).slice(0, MAX_DETAIL)}`);
-      return FAIL_REPLY;
+      return tx.t(FAIL_KEY);
     }
   }
 
-  return Object.freeze({ handle });
+  return Object.freeze({ handle, failReply: (ctx) => textsFor(deps.i18n || null, ctx).t(FAIL_KEY) });
 }
 
 module.exports = { COMMAND_RE, FAIL_REPLY, matchMapCommand, parseMapArgs, createMapChat };

@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const { ACTIVITY_KEYS, BLUEPRINT_CATEGORY_ID } = require("./pack");
+const { CORPORATION_CONTRACTING, CORP_LIMIT_BY_LEVEL } = require("./shop/issuers");
 
 const INDUSTRY = "server/src/services/industry";
 
@@ -108,8 +109,69 @@ const SHOP_REQUIREMENTS = Object.freeze([
       Object.freeze({ header: "function sessionHasCorpContractManagerRole(session) {", token: AUTHORITY_REQUIRE }),
       Object.freeze({ header: "function canAccessCorporationContractItem(session, ownerID, locationID, flagID, takeRequired = false) {",
         token: AUTHORITY_REQUIRE }),
-      Object.freeze({ header: "function getAuctionCreationTerms(info, session) {", token: "ConTooManyContractsMax" }),
     ]),
+  }),
+  Object.freeze({
+    key: "contractLimit",
+    file: `${CONTRACTS}/contractRuntimeState.js`,
+    summary: "outstanding-contract limit shape changed",
+    required: Object.freeze([
+      `const NUM_CONTRACTS_BY_SKILL_CORP = Object.freeze([${CORP_LIMIT_BY_LEVEL.join(", ")}]);`,
+      "function assertOutstandingContractLimit(info, session) {",
+      `  const limit = info.forCorp ? NUM_CONTRACTS_BY_SKILL_CORP[level(${CORPORATION_CONTRACTING})]`,
+      "    record.issuerID === getSessionCharacterID(session) &&",
+      "getCharacterSkillMap(getSessionCharacterID(session), { skipBootstrap: true })",
+      "  assertOutstandingContractLimit(info, session);",
+    ]),
+  }),
+  Object.freeze({
+    key: "skillState",
+    file: "server/src/services/skills/skillState.js",
+    required: Object.freeze([
+      "function grantCharacterSkillLevels(charId, skillLevels = []) {",
+      "function getCharacterSkillMap(charId, options = {}) {",
+      "  grantCharacterSkillLevels,\n",
+      "  getCharacterSkillMap,\n",
+    ]),
+  }),
+  Object.freeze({
+    key: "characterState",
+    file: "server/src/services/character/characterState.js",
+    required: Object.freeze([
+      "function writeCharacterRecord(charId, record, options) {",
+      "function peekCharacterRecord(charId) {",
+      "  peekCharacterRecord,\n",
+      "  writeCharacterRecord,\n",
+    ]),
+  }),
+  Object.freeze({
+    key: "identityAllocator",
+    file: "server/src/services/_shared/identityAllocator.js",
+    required: Object.freeze(["function reserveCharacterID() {", "  reserveCharacterID,\n"]),
+  }),
+  Object.freeze({
+    key: "characterNameRuntime",
+    file: "server/src/services/character/characterNameRuntime.js",
+    required: Object.freeze([
+      "function getValidRandomName(raceID) {",
+      "function validateCharacterName(name) {",
+      "  VALIDATION_CODE,\n",
+      "  getValidRandomName,\n",
+      "  validateCharacterName,\n",
+    ]),
+  }),
+  Object.freeze({
+    key: "configServiceOwners",
+    file: "server/src/services/config/configService.js",
+    required: Object.freeze([
+      "  Handle_GetMultiOwnersEx(args, session) {",
+      "const charData = normalizedId > 0 ? characters[String(normalizedId)] : null;",
+    ]),
+  }),
+  Object.freeze({
+    key: "gameStoreIssuers",
+    file: "server/src/gameStore/index.js",
+    required: Object.freeze(["function read(table, pth) {", "function flushTablesSync(tables = []) {", "  flushTablesSync,\n"]),
   }),
   Object.freeze({
     key: "contractSettlementState",
@@ -265,7 +327,7 @@ function inspectSourceShape(runtimeRoot, definition) {
     key: definition.key,
     filename,
     ok: problems.length === 0,
-    reason: problems.length > 0 ? problems.join("; ") : null,
+    reason: problems.length > 0 ? `${definition.summary ? `${definition.summary} - ` : ""}${problems.join("; ")}` : null,
   };
 }
 

@@ -14,7 +14,13 @@ function hourPermilleAt(curve, atMs) {
   return nonNegativeInt(curve[new Date(time).getUTCHours()]);
 }
 
-function computeCivilianTarget(sys, atMs, seed, S) {
+function rhythmPermille(hourOf, systemId, atMs) {
+  if (typeof hourOf !== "function") return null;
+  const p = hourOf(systemId, atMs);
+  return Number.isSafeInteger(p) ? Math.min(PERMILLE, Math.max(0, p)) : null;
+}
+
+function computeCivilianTarget(sys, atMs, seed, S, hourOf) {
   if (!sys || !S || !S.bands.includes(sys.secClass)) return { wanted: 0, reason: TARGET_REASON.BAND_OFF };
   if (sys.normalLocal === false) return { wanted: 0, reason: TARGET_REASON.NOT_NORMAL_LOCAL };
   const stationCount = nonNegativeInt(sys.stationCount);
@@ -36,7 +42,8 @@ function computeCivilianTarget(sys, atMs, seed, S) {
   }
   const raw = anchor + S.basePilots + Math.min(stationCount * S.perStationPilots, S.maxStationBonus);
   const time = Number.isFinite(atMs) ? atMs : 0;
-  const curve = hourPermilleAt(S.hourCurvePermille, time);
+  const fromRhythm = rhythmPermille(hourOf, sys.systemId, time);
+  const curve = fromRhythm !== null ? fromRhythm : hourPermilleAt(S.hourCurvePermille, time);
   const bucket = Math.floor(time / S.bucketMs);
   const rng = createRng(deriveSeed(seed >>> 0, "hs-civ", sys.systemId, bucket));
   const jitter = S.jitterPermille > 0 ? rng.nextInt(-S.jitterPermille, S.jitterPermille) : 0;
@@ -68,4 +75,4 @@ function buildHubDistance(graph, hubIds, maxHubJumps) {
   return dist;
 }
 
-module.exports = { computeCivilianTarget, buildHubDistance, hourPermilleAt };
+module.exports = { computeCivilianTarget, buildHubDistance, hourPermilleAt, rhythmPermille };

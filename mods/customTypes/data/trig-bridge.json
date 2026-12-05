@@ -11,7 +11,37 @@
         "iconID": 21982,
         "published": true,
         "marketGroupID": null,
-        "description": "Conduit core built from Triglavian technology recovered in Abyssal Deadspace. Deposit it into your alliance's Ansiblex with Cargo Deposit: the Living New Eden mod uses up the core and makes that Ansiblex a Triglavian long-range bridge. It is not fuel."
+        "description": "Conduit core built from Triglavian technology recovered in Abyssal Deadspace. Deposit it into your alliance's Ansiblex with Cargo Deposit: the Living New Eden mod uses up the core and makes that Ansiblex a Triglavian long-range bridge. It is not fuel.",
+        "translations": {
+          "de": {
+            "name": "Triglavian-Leitungskern",
+            "description": "Leitungskern, gebaut aus Triglavian-Technologie, die im Abyssal Deadspace geborgen wurde. Legen Sie ihn mit Cargo Deposit im Ansiblex Ihrer Allianz ab: Der Mod Living New Eden verbraucht den Kern und macht diesen Ansiblex zu einer Triglavian-Langstreckenbrücke. Er ist kein Treibstoff."
+          },
+          "es": {
+            "name": "Núcleo de conducto Triglavian",
+            "description": "Núcleo de conducto construido con tecnología Triglavian recuperada en el Abyssal Deadspace. Deposítalo en el Ansiblex de tu alianza con «Cargo Deposit»: el mod Living New Eden consume el núcleo y convierte ese Ansiblex en un puente Triglavian de largo alcance. No es combustible."
+          },
+          "fr": {
+            "name": "Noyau de conduit triglavian",
+            "description": "Noyau de conduit construit à partir de technologie triglavian récupérée dans l'Abyssal Deadspace. Déposez-le dans l'Ansiblex de votre alliance avec Cargo Deposit : le mod Living New Eden consomme le noyau et fait de cet Ansiblex un pont triglavian à longue portée. Ce n'est pas du carburant."
+          },
+          "ja": {
+            "name": "トリグラビアン・コンジット・コア",
+            "description": "Abyssal Deadspaceで回収されたトリグラビアンの技術から作られたコンジットコア。Cargo Depositで自アライアンスのAnsiblexに預け入れる。Living New Edenモッドがコアを消費し、そのAnsiblexをトリグラビアンの長距離ブリッジに変える。燃料ではない。"
+          },
+          "ko": {
+            "name": "Triglavian 도관 코어",
+            "description": "Abyssal Deadspace에서 회수한 Triglavian 기술로 제작한 도관 코어입니다. Cargo Deposit으로 소속 얼라이언스의 Ansiblex에 넣으십시오. Living New Eden 모드가 코어를 소모하여 해당 Ansiblex를 Triglavian 장거리 브릿지로 만듭니다. 연료가 아닙니다."
+          },
+          "ru": {
+            "name": "Ядро канала Triglavian",
+            "description": "Ядро канала, созданное на основе технологий Triglavian, найденных в Abyssal Deadspace. Поместите его в Ansiblex вашего альянса командой «Cargo Deposit»: мод Living New Eden расходует ядро и превращает этот Ansiblex в дальний мост Triglavian. Это не топливо."
+          },
+          "zh": {
+            "name": "三神裔导管核心",
+            "description": "利用在 Abyssal Deadspace 中回收的三神裔科技制造的导管核心。使用“Cargo Deposit”将其存入你联盟的 Ansiblex：Living New Eden 模组会消耗该核心，并将这座 Ansiblex 变为三神裔远程跳桥。它不是燃料。"
+          }
+        }
       }
     },
     {
@@ -23,7 +53,37 @@
         "iconID": 21982,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Triglavian Conduit Core: 200 Zero-Point Condensate, 400 Crystalline Isogen-10 and 50 Triglavian Survey Database (Abyssal Deadspace loot), 3 days, the skill of the Ansiblex Jump Bridge Blueprint at level I. Maximum 2 runs per copy. See the item description."
+        "description": "Blueprint of the Triglavian Conduit Core: 200 Zero-Point Condensate, 400 Crystalline Isogen-10 and 50 Triglavian Survey Database (Abyssal Deadspace loot), 3 days, the skill of the Ansiblex Jump Bridge Blueprint at level I. Maximum 2 runs per copy. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Triglavian-Leitungskern",
+            "description": "Blaupause des Triglavian-Leitungskerns: 200 Zero-Point Condensate, 400 Crystalline Isogen-10 und 50 Triglavian Survey Database (Beute aus dem Abyssal Deadspace), 3 Tage, der Skill der Ansiblex Jump Bridge Blueprint auf Stufe I. Maximal 2 Durchläufe pro Kopie. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Núcleo de conducto Triglavian",
+            "description": "Plano del Núcleo de conducto Triglavian: 200 Zero-Point Condensate, 400 Crystalline Isogen-10 y 50 Triglavian Survey Database (botín del Abyssal Deadspace), 3 días, la habilidad del Ansiblex Jump Bridge Blueprint a nivel I. Máximo 2 ciclos por copia. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Noyau de conduit triglavian",
+            "description": "Plan de construction du Noyau de conduit triglavian : 200 Zero-Point Condensate, 400 Crystalline Isogen-10 et 50 Triglavian Survey Database (butin de l'Abyssal Deadspace), 3 jours, la compétence de l'Ansiblex Jump Bridge Blueprint au niveau I. 2 cycles maximum par copie. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "トリグラビアン・コンジット・コア ブループリント",
+            "description": "トリグラビアン・コンジット・コアのブループリント：Zero-Point Condensate 200、Crystalline Isogen-10 400、Triglavian Survey Database 50（Abyssal Deadspaceの戦利品）、3日、Ansiblex Jump Bridge Blueprintのスキル（レベルI）。コピー1つにつき最大2ラン。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "Triglavian 도관 코어 블루프린트",
+            "description": "Triglavian 도관 코어의 블루프린트입니다: Zero-Point Condensate 200, Crystalline Isogen-10 400, Triglavian Survey Database 50(Abyssal Deadspace 전리품), 3일, Ansiblex Jump Bridge Blueprint 스킬 레벨 I. 사본당 최대 2회 제작 가능합니다. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Ядро канала Triglavian",
+            "description": "Чертёж ядра канала Triglavian: 200 Zero-Point Condensate, 400 Crystalline Isogen-10 и 50 Triglavian Survey Database (добыча из Abyssal Deadspace), 3 дня, навык, нужный для Ansiblex Jump Bridge Blueprint, на уровне I. Не более 2 запусков на копию. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "三神裔导管核心蓝图",
+            "description": "三神裔导管核心的蓝图：200 Zero-Point Condensate、400 Crystalline Isogen-10 和 50 Triglavian Survey Database（Abyssal Deadspace 战利品），3 天，需要 Ansiblex Jump Bridge Blueprint 所需的技能达到 I 级。每份拷贝最多 2 流程。详见物品描述。"
+          }
+        }
       }
     }
   ],

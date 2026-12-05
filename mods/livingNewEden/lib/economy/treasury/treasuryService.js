@@ -48,7 +48,8 @@ function feeRunsOf(v) {
 
 function netOf(d) {
   return d.income + d.tradeIn - d.fleetUpkeep - d.productionFees - d.losses - d.tradeOut - (d.mercFees || 0)
-    + (d.mercRefunds || 0) - (d.admin || 0) - (d.warSpend || 0);
+    + (d.mercRefunds || 0) - (d.admin || 0) - (d.warSpend || 0) + (d.marketSales || 0) - (d.marketBuys || 0)
+    - (d.marketFees || 0);
 }
 
 function createTreasuryService(deps) {
@@ -189,7 +190,9 @@ function createTreasuryService(deps) {
     if (!g.ok) return g;
     if (g.treasury) return { ok: true, seeded: false, treasury: g.treasury };
     const k = typeof kind === "string" && kind !== "" ? kind : "neutral";
-    const sd = repository.seedInTx(db, { factionId, kind: k, initialIsk: initialIskOf(k), at }, S.seedKey(factionId));
+    const spec = { factionId, kind: k, initialIsk: initialIskOf(k), at };
+    if (k === "alliance") spec.openingIsk = 0;
+    const sd = repository.seedInTx(db, spec, S.seedKey(factionId));
     if (!sd.ok) return sd;
     const again = repository.getInDb(db, factionId);
     if (!again.ok) return again;
@@ -331,6 +334,56 @@ function createTreasuryService(deps) {
     return { ok: true, duplicate: r.duplicate === true };
   }
 
+  function creditIncomeInTx(db, spec, key) {
+    if (!(state === RUN && T.enabled === true)) return { ok: false, reason: "TREASURY_OFF" };
+    if (!spec || !isId(spec.factionId) || !isIsk(spec.isk) || spec.isk < 1 || !isTime(spec.at)
+      || typeof key !== "string" || key === "") {
+      return { ok: false, reason: "TREASURY_INVALID_INPUT", detail: "spec" };
+    }
+    const r = repository.settleInTx(db, { factionId: spec.factionId, day: S.dayOf(spec.at), at: spec.at,
+      credits: { income: spec.isk }, debits: {}, stats: {} }, key);
+    if (!r || r.ok !== true) return r || { ok: false, reason: "TREASURY_SETTLE_FAILED" };
+    return { ok: true, duplicate: r.duplicate === true };
+  }
+
+  function creditMarketSalesInTx(db, spec, key) {
+    if (!(state === RUN && T.enabled === true)) return { ok: false, reason: "TREASURY_OFF" };
+    if (!spec || !isId(spec.factionId) || !isIsk(spec.isk) || spec.isk < 1 || !isTime(spec.at)
+      || typeof key !== "string" || key === "") {
+      return { ok: false, reason: "TREASURY_INVALID_INPUT", detail: "spec" };
+    }
+    const r = repository.settleInTx(db, { factionId: spec.factionId, day: S.dayOf(spec.at), at: spec.at,
+      credits: { marketSales: spec.isk }, debits: {}, stats: {} }, key);
+    if (!r || r.ok !== true) return r || { ok: false, reason: "TREASURY_SETTLE_FAILED" };
+    return { ok: true, duplicate: r.duplicate === true, balanceIsk: r.treasury.balanceIsk };
+  }
+
+  function settleMarketInTx(db, spec, key) {
+    if (!(state === RUN && T.enabled === true)) return { ok: false, reason: "TREASURY_OFF" };
+    if (!spec || !isId(spec.factionId) || !isIsk(spec.salesIsk) || !isIsk(spec.buysIsk)
+      || spec.salesIsk + spec.buysIsk < 1 || !isTime(spec.at) || typeof key !== "string" || key === "") {
+      return { ok: false, reason: "TREASURY_INVALID_INPUT", detail: "spec" };
+    }
+    const r = repository.settleInTx(db, { factionId: spec.factionId, day: S.dayOf(spec.at), at: spec.at,
+      credits: spec.salesIsk > 0 ? { marketSales: spec.salesIsk } : {},
+      debits: spec.buysIsk > 0 ? { marketBuys: spec.buysIsk } : {}, stats: {} }, key);
+    if (!r || r.ok !== true) return r || { ok: false, reason: "TREASURY_SETTLE_FAILED" };
+    return { ok: true, duplicate: r.duplicate === true, balanceIsk: r.treasury.balanceIsk };
+  }
+
+  function readMarketAccountInDb(db, factionId, at) {
+    if (!(state === RUN && T.enabled === true)) return { ok: true, mode: "off" };
+    if (!isId(factionId) || !isTime(at)) return { ok: false, reason: "TREASURY_INVALID_INPUT", detail: "factionId/at" };
+    const g = repository.getInDb(db, factionId);
+    if (!g.ok) return g;
+    if (g.treasury === null) return { ok: true, mode: "ready", seeded: false, balanceIsk: 0, boughtTodayIsk: 0 };
+    const d = repository.daysInDb(db, factionId, { limit: 1 });
+    if (!d.ok) return d;
+    const today = d.days.length > 0 && d.days[0].day === S.dayOf(at) ? d.days[0] : null;
+    return { ok: true, mode: "ready", seeded: true, balanceIsk: g.treasury.balanceIsk,
+      boughtTodayIsk: today ? today.marketBuys || 0 : 0 };
+  }
+
   const mercOn = () => state === RUN && T.enabled === true;
 
   function readMercAccountInDb(db, factionId) {
@@ -364,6 +417,45 @@ function createTreasuryService(deps) {
     return { ok: true, duplicate: r.duplicate === true, balanceIsk: r.treasury.balanceIsk };
   }
 
+  function chargeTradeOutInTx(db, spec, key) {
+    if (!mercOn()) return { ok: false, reason: "TREASURY_OFF" };
+    if (!spec || !isId(spec.factionId) || !isIsk(spec.isk) || spec.isk < 1 || !isTime(spec.at)
+      || typeof key !== "string" || key === "") {
+      return { ok: false, reason: "TREASURY_INVALID_INPUT", detail: "spec" };
+    }
+    const g = repository.getInDb(db, spec.factionId);
+    if (!g.ok) return g;
+    const row = g.treasury;
+    if (!row) return { ok: false, reason: "NO_TREASURY", detail: String(spec.factionId) };
+    if (row.mode === S.MODE_AUSTERITY) return { ok: false, reason: "TREASURY_AUSTERITY" };
+    if (row.balanceIsk < spec.isk) {
+      return { ok: false, reason: "TREASURY_INSUFFICIENT", detail: `${row.balanceIsk}/${spec.isk}` };
+    }
+    const r = repository.settleInTx(db, { factionId: spec.factionId, day: S.dayOf(spec.at), at: spec.at,
+      credits: {}, debits: { tradeOut: spec.isk }, stats: {} }, key);
+    if (!r || r.ok !== true) return r || { ok: false, reason: "TREASURY_SETTLE_FAILED" };
+    return { ok: true, duplicate: r.duplicate === true, balanceIsk: r.treasury.balanceIsk };
+  }
+
+  function chargeMarketFeeInTx(db, spec, key) {
+    if (!(state === RUN && T.enabled === true)) return { ok: false, reason: "TREASURY_OFF" };
+    if (!spec || !isId(spec.factionId) || !isIsk(spec.isk) || spec.isk < 1 || !isTime(spec.at)
+      || typeof key !== "string" || key === "") {
+      return { ok: false, reason: "TREASURY_INVALID_INPUT", detail: "spec" };
+    }
+    const g = repository.getInDb(db, spec.factionId);
+    if (!g.ok) return g;
+    const row = g.treasury;
+    if (!row) return { ok: false, reason: "NO_TREASURY", detail: String(spec.factionId) };
+    const r = repository.settleInTx(db, { factionId: spec.factionId, day: S.dayOf(spec.at), at: spec.at,
+      credits: {}, debits: { marketFees: spec.isk }, stats: {} }, key);
+    if (r && r.ok === true) return { ok: true, duplicate: r.duplicate === true, balanceIsk: r.treasury.balanceIsk };
+    if (r && r.reason === "TREASURY_INVALID_INPUT" && String(r.detail || "").startsWith("marketFees")) {
+      return { ok: false, reason: "TREASURY_INSUFFICIENT", detail: `${row.balanceIsk}/${spec.isk}` };
+    }
+    return r || { ok: false, reason: "TREASURY_SETTLE_FAILED" };
+  }
+
   function chargeWarSpendInTx(db, spec, key) {
     if (!mercOn()) return { ok: false, reason: "TREASURY_OFF" };
     if (!spec || !isId(spec.factionId) || !isIsk(spec.isk) || spec.isk < 1 || !isTime(spec.at)
@@ -384,6 +476,30 @@ function createTreasuryService(deps) {
     return { ok: true, duplicate: r.duplicate === true, balanceIsk: r.treasury.balanceIsk };
   }
 
+  function seedAllianceInTx(db, factionId, at) {
+    if (state !== RUN) return { ok: false, reason: "TREASURY_OFF" };
+    if (!isId(factionId) || !isTime(at)) return { ok: false, reason: "TREASURY_INVALID_INPUT", detail: "spec" };
+    return seedIfMissingInTx(db, factionId, "alliance", at);
+  }
+
+  function forfeitAllInTx(db, spec, key) {
+    if (state !== RUN) return { ok: false, reason: "TREASURY_OFF" };
+    if (!spec || !isId(spec.factionId) || !isTime(spec.at) || typeof key !== "string" || key === ""
+      || (spec.keepIsk !== undefined && !isIsk(spec.keepIsk))) {
+      return { ok: false, reason: "TREASURY_INVALID_INPUT", detail: "spec" };
+    }
+    const g = repository.getInDb(db, spec.factionId);
+    if (!g.ok) return g;
+    const balance = g.treasury ? g.treasury.balanceIsk : 0;
+    const debit = Math.max(0, balance - (spec.keepIsk || 0));
+    if (debit <= 0) return { ok: true, balanceIsk: balance, forfeitIsk: 0 };
+    const r = repository.settleInTx(db, { factionId: spec.factionId, day: S.dayOf(spec.at), at: spec.at,
+      credits: {}, debits: { lossFit: debit }, stats: {} }, key);
+    if (!r || r.ok !== true) return r || { ok: false, reason: "TREASURY_SETTLE_FAILED" };
+    if (r.duplicate === true) return { ok: true, duplicate: true, balanceIsk: balance, forfeitIsk: 0 };
+    return { ok: true, balanceIsk: balance, forfeitIsk: balance - r.treasury.balanceIsk };
+  }
+
   const lossConsequence = createTreasuryLossConsequence({ repository, hullValues, fitValuePermille: T.fitValuePermille,
     seedIfMissingInTx, isRunning: () => state === RUN && T.enabled === true, count,
     getRegistry: () => {
@@ -396,10 +512,18 @@ function createTreasuryService(deps) {
     lossConsequence,
     fundsTrade: () => state === RUN && T.enabled === true,
     creditTradeProceedsInTx,
+    creditIncomeInTx,
+    creditMarketSalesInTx,
+    settleMarketInTx,
+    readMarketAccountInDb,
     readMercAccountInDb,
     readUnpaidDaysInDb,
     chargeMercInTx,
     chargeWarSpendInTx,
+    chargeTradeOutInTx,
+    chargeMarketFeeInTx,
+    seedAllianceInTx,
+    forfeitAllInTx,
     readForReview,
     settleIntentInTx,
     listForPanel,

@@ -1,6 +1,7 @@
 "use strict";
 
 const { boardWindowOf } = require("./rules");
+const { textsOfLang } = require("../i18n/index");
 
 const ELLIPSIS = "...";
 const MICRO = 1e6;
@@ -8,6 +9,7 @@ const DATE_CHARS = 10;
 const STANDING_DECIMALS = 3;
 const JOBS_COMMAND = "!jobs";
 const MS_PER_SECOND = 1000;
+const EN = textsOfLang(null, "en");
 
 function groupDigits(n) {
   const s = String(Math.max(0, Math.trunc(Number(n) || 0)));
@@ -50,11 +52,14 @@ function cutJoined(lines, maxChars, lineBreak) {
   return out.join(lineBreak);
 }
 
+const txOf = (opts) => (opts && opts.tx && typeof opts.tx.t === "function" ? opts.tx : EN);
+
 function formatBoardReply(board, opts) {
+  const tx = txOf(opts);
   const lineBreak = String(opts.lineBreak);
   const jobs = board && Array.isArray(board.jobs) ? board.jobs : [];
-  if (jobs.length === 0) return cutJoined(["LNE jobs: no front jobs today"], opts.maxChars, lineBreak);
-  const lines = [`LNE front jobs ${dateOfDay(board.day, opts.resetHourUtc)} (UTC)`];
+  if (jobs.length === 0) return cutJoined([tx.t("chat.jobs.none")], opts.maxChars, lineBreak);
+  const lines = [tx.t("chat.jobs.head", { date: dateOfDay(board.day, opts.resetHourUtc) })];
   for (const j of jobs) {
     const progress = Math.min(Number(j.myProgress) || 0, j.targetCount);
     lines.push(`#${j.slot} ${j.description} - ${rewardText(j)} - ${progress}/${j.targetCount} - ${stateOf(j)}`);
@@ -63,29 +68,31 @@ function formatBoardReply(board, opts) {
 }
 
 function formatJobsRefusal(reason, opts = {}) {
+  const tx = txOf(opts);
   switch (reason) {
     case "RATE_LIMITED":
-      return `LNE jobs: wait ${Math.max(1, Math.ceil((Number(opts.waitMs) || 0) / MS_PER_SECOND))} s before the next `
-        + JOBS_COMMAND;
+      return tx.t("chat.jobs.rateLimited", { seconds: Math.max(1, Math.ceil((Number(opts.waitMs) || 0) / MS_PER_SECOND)),
+        command: JOBS_COMMAND });
     case "BUSY":
-      return "LNE jobs: server busy, try again later";
+      return tx.t("chat.jobs.busy");
     default:
-      return `LNE jobs unavailable (${String(opts.detail || reason)})`;
+      return tx.t("chat.jobs.unavailable", { reason: String(opts.detail || reason) });
   }
 }
 
 function formatBoardMailLine(board, opts) {
   const jobs = board && Array.isArray(board.jobs) ? board.jobs : [];
   const items = jobs.map((j) => `#${j.slot} ${j.description} (${rewardText(j)})`);
-  const text = `New front job board ${dateOfDay(board.day, opts.resetHourUtc)}, type ${JOBS_COMMAND} in local `
-    + `for your progress: ${items.join("; ")}`;
+  const text = txOf(opts).t("notice.jobsBoard", { date: dateOfDay(board.day, opts.resetHourUtc), command: JOBS_COMMAND,
+    items: items.join("; ") });
   return text.length <= opts.maxLine ? text : `${text.slice(0, opts.maxLine - ELLIPSIS.length)}${ELLIPSIS}`;
 }
 
 function formatDoneLine(job, opts) {
+  const tx = txOf(opts);
   const std = Number(job.standingMicro) > 0
-    ? `, standing +${(job.standingMicro / MICRO).toFixed(STANDING_DECIMALS)}` : "";
-  const text = `Front job done: ${job.description}. Reward ${rewardText(job)}${std} (paid shortly).`;
+    ? tx.t("notice.jobDoneStanding", { value: (job.standingMicro / MICRO).toFixed(STANDING_DECIMALS) }) : "";
+  const text = tx.t("notice.jobDone", { description: job.description, reward: rewardText(job), standing: std });
   return text.length <= opts.maxLine ? text : `${text.slice(0, opts.maxLine - ELLIPSIS.length)}${ELLIPSIS}`;
 }
 

@@ -6,9 +6,9 @@ const { readFactionNames } = require("../world/sovProjection");
 const { readFrontSnapshot } = require("./snapshot");
 const { formatFrontReply, formatRefusal } = require("./format");
 const { createLiveRateLimiter } = require("./rateLimit");
+const { textsFor } = require("../i18n/index");
 
 const COMMAND_RE = /^!\s*front(?:\s[\s\S]*)?$/i;
-const FAIL_REPLY = "LNE: front unavailable (HANDLER_FAILED)";
 const MS_DECIMALS = 10;
 const COUNTER_NAMES = Object.freeze(["replies", "rateLimited", "deferrals", "errors"]);
 const STATE = Object.freeze({ STARTING: "starting", RUNNING: "running", STOPPED: "stopped" });
@@ -99,18 +99,19 @@ function startFrontChat(deps) {
     }
   }
 
-  function handle(rec) {
+  function handle(rec, _text, chatCtx) {
+    const tx = textsFor(ctx.i18n || null, chatCtx);
     try {
-      if (state !== STATE.RUNNING) return formatRefusal("UNAVAILABLE", { detail: "STOPPED" });
-      if (!rec || !Number.isSafeInteger(rec.systemId) || rec.systemId <= 0) return formatRefusal("NO_SYSTEM");
+      if (state !== STATE.RUNNING) return formatRefusal("UNAVAILABLE", { detail: "STOPPED", tx });
+      if (!rec || !Number.isSafeInteger(rec.systemId) || rec.systemId <= 0) return formatRefusal("NO_SYSTEM", { tx });
       const taken = limiter.take(rec.characterId, clock.now());
       if (!taken.ok) {
         bump("rateLimited");
-        return formatRefusal("RATE_LIMITED", { waitMs: taken.waitMs });
+        return formatRefusal("RATE_LIMITED", { waitMs: taken.waitMs, tx });
       }
       if (!governorAdmits()) {
         bump("deferrals");
-        return formatRefusal("BUSY");
+        return formatRefusal("BUSY", { tx });
       }
       const t0 = nowMs();
       const snap = readSnapshot({ card: cardView(), store: persistenceStore(ctx), ctx, graph: graphOf(),
@@ -118,25 +119,26 @@ function startFrontChat(deps) {
       if (!snap.ok) {
         if (snap.reason === "GOVERNOR_HOLD") {
           bump("deferrals");
-          return formatRefusal("BUSY");
+          return formatRefusal("BUSY", { tx });
         }
         bump("errors");
         if (snap.detail) log(`snapshot ${snap.reason} - ${snap.detail}`);
-        return formatRefusal("UNAVAILABLE", { detail: snap.reason });
+        return formatRefusal("UNAVAILABLE", { detail: snap.reason, tx });
       }
       const lines = formatFrontReply(snap.snapshot, { maxLines: settings.maxLines,
-        maxReplyChars: live().maxReplyChars, lineBreak });
+        maxReplyChars: live().maxReplyChars, lineBreak, tx });
       bump("replies");
       metric("observe", "frontChat.replyMs", Math.round((nowMs() - t0) * MS_DECIMALS) / MS_DECIMALS);
       return lines.join(lineBreak);
     } catch (err) {
       bump("errors");
       log(`reply failed - ${messageOf(err)}`);
-      return formatRefusal("UNAVAILABLE", { detail: "HANDLER_FAILED" });
+      return formatRefusal("UNAVAILABLE", { detail: "HANDLER_FAILED", tx });
     }
   }
 
-  const installed = adapter.installChatCommand({ match: matchFrontCommand, handle, failReply: FAIL_REPLY });
+  const installed = adapter.installChatCommand({ match: matchFrontCommand, handle,
+    failReply: (chatCtx) => textsFor(ctx.i18n || null, chatCtx).t("chat.front.failed") });
   if (!installed || !installed.ok) {
     return { ok: false, reason: "FRONT_CHAT_SEAM_UNAVAILABLE",
       detail: installed ? `${installed.reason}${installed.detail ? `:${installed.detail}` : ""}` : "no_result" };

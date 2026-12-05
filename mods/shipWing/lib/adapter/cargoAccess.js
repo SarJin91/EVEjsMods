@@ -29,6 +29,22 @@ function refuse(reason, detail) {
   return detail === undefined ? { ok: false, reason } : { ok: false, reason, detail };
 }
 
+function shareRows(wants, maxRows) {
+  const rows = wants.map(() => 0);
+  let room = maxRows;
+  let open = true;
+  while (room > 0 && open) {
+    open = false;
+    for (let at = 0; at < wants.length && room > 0; at += 1) {
+      if (rows[at] >= wants[at]) continue;
+      rows[at] += 1;
+      room -= 1;
+      open = true;
+    }
+  }
+  return rows;
+}
+
 function createCargoAccess(input) {
   const deps = input.deps;
   const config = input.config || {};
@@ -217,40 +233,47 @@ function createCargoAccess(input) {
     } catch (_err) {
       bay = [];
     }
-    let room = Math.max(1, toInt(config.cargoListMaxRows, 1));
-    let truncated = 0;
-    const ships = [];
     const places = [[host, true], ...bay.map((s) => [s, false])];
     const first = toInt(firstShipItemId, 0);
     const ordered = first > 0 ? [...places].sort((a, b) => Number(toInt(b[0].itemID, 0) === first)
       - Number(toInt(a[0].itemID, 0) === first)) : places;
-    for (const [item, isHost] of ordered) {
+    const read = ordered.map(([item, isHost]) => {
       const shipItemId = toInt(item.itemID, 0);
       const holds = [];
-      let shipTruncated = 0;
       for (const hold of holdsFor(owner, item, isHost)) {
         const list = contents(shipItemId, hold.flag);
         const mine = list.filter((i) => toInt(i.ownerID, 0) === owner)
           .sort((a, b) => toInt(a.itemID, 0) - toInt(b.itemID, 0));
         if (!(hold.capacity > 0) && mine.length === 0) continue;
-        const items = [];
-        for (const i of mine) {
-          if (room <= 0) {
-            truncated += 1;
-            shipTruncated += 1;
-            continue;
-          }
-          room -= 1;
-          const qty = unitsOf(i);
-          items.push({ itemId: toInt(i.itemID, 0), typeId: toInt(i.typeID, 0), name: nameOf(i), qty,
-            m3: round6(unitVolumeOf(i) * qty) });
-        }
-        holds.push({ flag: hold.flag, kind: hold.kind, capacityM3: round6(hold.capacity), usedM3: usedOf(list),
-          items });
+        holds.push({ hold, list, mine });
       }
-      ships.push({ shipItemId, typeId: toInt(item.typeID, 0), name: nameOf(item), host: isHost, holds,
-        truncated: shipTruncated });
-    }
+      return { item, isHost, shipItemId, holds, stacks: holds.reduce((sum, h) => sum + h.mine.length, 0) };
+    });
+    const maxRows = Math.max(1, toInt(config.cargoListMaxRows, 1));
+    const lead = first > 0 && read.length > 0 && read[0].shipItemId === first ? Math.min(read[0].stacks, maxRows) : -1;
+    const rows = lead < 0 ? shareRows(read.map((r) => r.stacks), maxRows)
+      : [lead, ...shareRows(read.slice(1).map((r) => r.stacks), maxRows - lead)];
+    let truncated = 0;
+    const ships = read.map((r, at) => {
+      let left = rows[at];
+      let shipTruncated = 0;
+      const holds = r.holds.map(({ hold, list, mine }) => {
+        const shown = mine.slice(0, Math.max(0, left));
+        left -= shown.length;
+        const more = mine.length - shown.length;
+        shipTruncated += more;
+        const items = shown.map((i) => {
+          const qty = unitsOf(i);
+          return { itemId: toInt(i.itemID, 0), typeId: toInt(i.typeID, 0), name: nameOf(i), qty,
+            m3: round6(unitVolumeOf(i) * qty) };
+        });
+        return { flag: hold.flag, kind: hold.kind, capacityM3: round6(hold.capacity), usedM3: usedOf(list),
+          stacks: mine.length, truncated: more, items };
+      });
+      truncated += shipTruncated;
+      return { shipItemId: r.shipItemId, typeId: toInt(r.item.typeID, 0), name: nameOf(r.item), host: r.isHost,
+        holds, truncated: shipTruncated };
+    });
     if (ordered !== places) {
       const at = new Map(places.map(([item], i) => [toInt(item.itemID, 0), i]));
       ships.sort((a, b) => at.get(a.shipItemId) - at.get(b.shipItemId));

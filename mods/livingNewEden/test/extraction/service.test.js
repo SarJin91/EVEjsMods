@@ -197,15 +197,15 @@ module.exports = ({ test, skip }) => {
     });
   });
 
-  test("EP3 claim x claimedYieldPermille, a system out of maxDeliveryJumps -> lostNoStation", () => {
+  test("EP3 claim x claimedYieldPermille, a system 7 jumps away (delivery 5, transfer 10) -> lostNoStation", () => {
     withStore(driver, ({ store }) => {
       const h = rig(store, { stations: { "st-a": [F1, 1001] },
         controlled: { [F1]: [{ systemId: 1001, occupierFactionId: null }, { systemId: 1002, occupierFactionId: F2 },
-          { systemId: 1010, occupierFactionId: null }] } });
-      const svc = h.make(makeConfig());
+          { systemId: 1008, occupierFactionId: null }] } });
+      const svc = h.make(makeConfig({ maxDeliveryJumps: 5, maxTransferJumps: 10 }));
       const v = h.pulse(svc, T0 + 1000);
       assert.deepStrictEqual(h.stock("st-a"), sumStock([expectedYield(1001), expectedYield(1002, 500)]));
-      const far = expectedYield(1010).reduce((n, r) => n + r[2], 0);
+      const far = expectedYield(1008).reduce((n, r) => n + r[2], 0);
       assert.ok(far > 0);
       assert.strictEqual(v.tally.lostNoStation, far);
       assert.strictEqual(v.tally.claimedSystems, 1);

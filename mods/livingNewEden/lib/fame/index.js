@@ -39,7 +39,7 @@ function startFame(deps) {
       telemetry: deps.telemetry || null, logger, readStanding: deps.readStanding,
       readFactionNames: deps.readFactionNames, getPresence: deps.getPresence, getRegistry: deps.getRegistry,
       getGovernor: deps.getGovernor, getNotices: deps.getNotices, getMarketStatus: deps.getMarketStatus,
-      getBounty: deps.getBounty, getGraph: deps.getGraph });
+      getBounty: deps.getBounty, getGraph: deps.getGraph, getCorpMemory: deps.getCorpMemory });
     const poller = createPoller({
       runPass: () => service.reviewNow(clock.now()),
       intervalMs: P.reviewEveryMs,

@@ -13,6 +13,9 @@ const GROUP_SPREAD_METERS = 2000;
 const FORMATION_SPACING_METERS = 2000;
 const MAX_DETAIL = 120;
 const FRIENDLY_TARGETS_KEY = "allowFriendlyNpcTargets";
+const MAX_FORMATION_OFFSET_METERS = 12000;
+const PILOT_NAME_MIN = 3;
+const PILOT_NAME_MAX = 37;
 
 const PATHS = Object.freeze({
   belt: "space/npc/beltRatRuntime",
@@ -70,6 +73,68 @@ function unitVector(random) {
 function kindSet(kinds) {
   const list = Array.isArray(kinds) ? kinds : String(kinds || "").split(",");
   return new Set(list.map((k) => String(k).trim().toLowerCase()).filter(Boolean));
+}
+
+function pilotNameOf(raw) {
+  if (typeof raw !== "string") return null;
+  const name = raw.trim();
+  return name.length >= PILOT_NAME_MIN && name.length <= PILOT_NAME_MAX && !/[<>]/.test(name) ? name : null;
+}
+
+function safePick(pick, query) {
+  try {
+    return pick(query);
+  } catch (_err) {
+    return null;
+  }
+}
+
+function withFitPilots(defs, buildNpcDefinition, input) {
+  const pilots = defs.definitions.map(() => null);
+  if (typeof input.fitPick !== "function" || defs.planned.length !== defs.definitions.length) {
+    return { definitions: defs.definitions, pilots };
+  }
+  const definitions = [...defs.definitions];
+  defs.planned.forEach((vendorDefinition, index) => {
+    const hullGroup = classifyHull(vendorDefinition);
+    if (!hullGroup) return;
+    const got = safePick(input.fitPick, { factionId: input.factionId, hullGroup, index });
+    if (!got || typeof got.profileId !== "string" || got.profileId === "") return;
+    const definition = safePick(buildNpcDefinition, got.profileId);
+    const built = Boolean(definition) && typeof definition === "object";
+    if (typeof got.note === "function") safePick(got.note, built ? "selected" : "rejected");
+    if (!built) return;
+    definitions[index] = definition;
+    pilots[index] = { slimName: pilotNameOf(got.slimName), ownerId: toPositiveInt(got.ownerId) };
+  });
+  return { definitions, pilots };
+}
+
+function spawnEach(spawn, context, selection, pilots, options) {
+  const definitions = selection.data.definitions;
+  const spawned = [];
+  let errorMsg = null;
+  let partialFailure = null;
+  for (let i = 0; i < definitions.length; i += 1) {
+    const pilot = pilots[i];
+    const res = spawn(context, { ...selection, data: { ...selection.data, definitions: [definitions[i]] } }, {
+      ...options,
+      spawnDistanceMeters: options.spawnDistanceMeters
+        + Math.min(MAX_FORMATION_OFFSET_METERS, i * options.formationSpacingMeters),
+      ...(pilot !== null && pilot.slimName !== null ? { slimNameOverride: pilot.slimName } : {}),
+      ...(pilot !== null && pilot.ownerId > 0 ? { ownerIDOverride: pilot.ownerId } : {}),
+    });
+    const one = res && res.success === true && res.data && Array.isArray(res.data.spawned) ? res.data.spawned[0] : null;
+    if (!one) {
+      errorMsg = (res && res.errorMsg) || "NO_RESULT";
+      partialFailure = { failedAt: i + 1, errorMsg };
+      break;
+    }
+    spawned.push(one);
+  }
+  return spawned.length > 0
+    ? { success: true, data: { requestedAmount: definitions.length, spawned, partialFailure } }
+    : { success: false, errorMsg };
 }
 
 function createAmbientRatSeam(deps) {
@@ -207,16 +272,20 @@ function createAmbientRatSeam(deps) {
         direction: anchor.direction };
       const context = { systemID: systemId, scene: sc.scene, anchorEntity, preferredTargetID: 0, anchorKind,
         anchorLabel: anchorName };
+      const fits = withFitPilots(defs, tools.buildNpcDefinition, { ...input, factionId });
       const selection = { success: true, data: { selectionKind: OPERATOR_KIND, selectionID, selectionName: selectionID,
-        definitions: defs.definitions } };
-      const gate = admit(systemId, defs.definitions.length, "ambientRats");
+        definitions: fits.definitions } };
+      const gate = admit(systemId, fits.definitions.length, "ambientRats");
       if (!gate || gate.ok !== true) return gate;
-      const res = tools.spawnNativeDefinitionsInContext(context, selection, {
+      const options = {
         entityType: "npc", transient: true, operatorKind: OPERATOR_KIND, selectionID, preferredTargetID: 0,
         behaviorOverrides: { ...NAVY_PASSIVE_BEHAVIOR }, spawnDistanceMeters: GROUP_RADIUS_METERS,
         spreadMeters: GROUP_SPREAD_METERS, formationSpacingMeters: FORMATION_SPACING_METERS, anchorKind,
         anchorID: anchorId, anchorName, spawnSiteID: groupKey, deferGroupBehaviorTick: true,
-      });
+      };
+      const res = fits.pilots.some((p) => p !== null && (p.slimName !== null || p.ownerId > 0))
+        ? spawnEach(tools.spawnNativeDefinitionsInContext, context, selection, fits.pilots, options)
+        : tools.spawnNativeDefinitionsInContext(context, selection, options);
       const spawned = res && res.success === true && res.data && Array.isArray(res.data.spawned) ? res.data.spawned : [];
       const entityIds = [];
       const hulls = [];
@@ -346,4 +415,4 @@ function readConcordGateNpcAggroFrom(requireGame) {
 }
 
 module.exports = { PATHS, OPERATOR_KIND, SELECTION_PREFIX, NAVY_TEMPLATE_FACTION_KEY, CONCORD_GATE_AGGRO_KEY,
-  isAmbientVictim, createAmbientRatSeam, checkAmbientRatSeamsFrom, readConcordGateNpcAggroFrom };
+  isAmbientVictim, createAmbientRatSeam, checkAmbientRatSeamsFrom, readConcordGateNpcAggroFrom, pilotNameOf, spawnEach };

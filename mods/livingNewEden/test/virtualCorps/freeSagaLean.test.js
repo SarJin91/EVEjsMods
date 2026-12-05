@@ -484,7 +484,8 @@ module.exports = ({ test, skip }) => {
       ensure);
     const state = read("services/corporation/corporationState.js");
     const affil = bodyOf(state, "setCharacterAffiliation");
-    assert.ok(affil.includes("stagedCareer") && affil.includes("flushTableSync(CHARACTERS_TABLE)"));
+    assert.ok(!affil.includes("flushTableSync") && !affil.includes("stagedCareer"),
+      "the affiliation write is saved by the store group, the saga flush stays the only save");
     assert.ok(affil.includes("markCorporationMembersIndexDirty()"));
     const custom = bodyOf(state, "createCustomCorporation");
     assert.ok(custom && custom.includes("setCharacterAffiliation("), "createCustomCorporation affiliates the CEO");

@@ -12,12 +12,12 @@ const { pickVoiceLine } = require("./lines");
 const { glyphLine, alphabetOf } = require("./glyphs");
 const { ALPHABETS, EXTENDED_ALPHABETS } = require("./data/glyphs");
 const { GLYPH_VOICES, SPEAKERS, COLORS } = require("./data/voices");
+const { textsFor } = require("../i18n/index");
 
 const MAX_DETAIL = 120;
 const COMMAND_RE = /^!\s*npcvoices(?:\s[\s\S]*)?$/i;
 const COMMAND_NAME = "npcvoices";
-const FAIL_REPLY = "LNE: !npcvoices unavailable (HANDLER_FAILED)";
-const SAMPLE_HEADER = "NPC voices sample (glyphs, static lines, extended signs):";
+const FAIL_KEY = "chat.npcvoices.failed";
 const SAMPLE_AI_VOICES = Object.freeze(["GURISTAS", "AMARR", "TRIGLAVIAN"]);
 const SAMPLE_CONTEXT = "SITE_ARRIVAL";
 const SAMPLE_SEED = 11361;
@@ -355,10 +355,10 @@ function createNpcVoicesService(deps, config) {
     talk.poller.start();
   }
 
-  function sampleReply(V, rec) {
+  function sampleReply(V, rec, tx) {
     const S = siteSettingsOf(config);
     const colored = S.ok ? S.settings.colorSpeakers : false;
-    const lines = [SAMPLE_HEADER];
+    const lines = [tx.t("chat.npcvoices.header")];
     for (const voice of GLYPH_VOICES) {
       const text = glyphLine(createRng(deriveSeed(SAMPLE_SEED, "fv-sample-glyph", voice)),
         alphabetOf(voice, V.glyphs.extended), V.glyphs);
@@ -373,7 +373,7 @@ function createNpcVoicesService(deps, config) {
     }
     const extra = GLYPH_VOICES.map((voice) => EXTENDED_ALPHABETS[voice].filter((ch) => !ALPHABETS[voice].includes(ch))
       .slice(0, SAMPLE_EXTENDED_SIGNS).join("")).join(" ");
-    lines.push(`Extended signs (npcVoices.glyphs.extended): ${extra}`);
+    lines.push(tx.t("chat.npcvoices.extended", { signs: extra }));
     const fc = config.frontChat || {};
     const lineBreak = fc.lineBreak === "\\n" ? "\n" : String(fc.lineBreak ?? "\n");
     return lines.join(lineBreak);
@@ -388,7 +388,11 @@ function createNpcVoicesService(deps, config) {
     let installed = null;
     try {
       installed = adapter.installChatCommand({ name: COMMAND_NAME, match: (text) => COMMAND_RE.test(String(text)),
-        handle: (rec) => (state === STATE.RUNNING ? sampleReply(V, rec) : FAIL_REPLY), failReply: FAIL_REPLY });
+        handle: (rec, _text, ctx) => {
+          const tx = textsFor(deps.i18n || null, ctx);
+          return state === STATE.RUNNING ? sampleReply(V, rec, tx) : tx.t(FAIL_KEY);
+        },
+        failReply: (ctx) => textsFor(deps.i18n || null, ctx).t(FAIL_KEY) });
     } catch (err) {
       installed = { ok: false, reason: "THREW", detail: codeOf(err) };
     }

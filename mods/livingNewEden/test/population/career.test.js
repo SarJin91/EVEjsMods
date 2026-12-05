@@ -24,7 +24,6 @@ const SEED = 77;
 const T0 = 1700000000000;
 const N = 300;
 const MIN = 60000;
-const HOUR = 60 * MIN;
 const BASE = { enabled: true, size: N, seedRowsPerSlice: 100, flushRowsPerSlice: 400, maxEventsPerPass: 5000,
   maxPassMs: 50, maxRoutesPerPass: 100000 };
 const LIFE = { enabled: true, awayPerDayPermille: 0, quitOnReturnPermille: 0 };
@@ -130,7 +129,7 @@ module.exports = ({ test, skip }) => {
         });
       }
       assert.strictEqual(runs[0].length, N);
-      assert.strictEqual(Object.keys(runs[0][0]).length, 19, Object.keys(runs[0][0]).join(","));
+      assert.strictEqual(Object.keys(runs[0][0]).length, 20, Object.keys(runs[0][0]).join(","));
       assert.ok(runs[0].some((r) => r.seq > 2), "the pilots moved");
       for (const r of runs[0]) assert.deepStrictEqual([r.career, r.xp, r.wealth], [0, 0, 0], `pilot ${r.pilot_id}`);
       assert.deepStrictEqual(runs[1], runs[0], "careerEnabled false = absent");

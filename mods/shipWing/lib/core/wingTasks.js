@@ -5,9 +5,11 @@ const { REFUSAL, TASK_DROP_REASON } = require("./reasons");
 const VERB_TASK = Object.freeze({ mine: "MINE", hold: "HOLD", attack: "ATTACK", salvage: "SALVAGE" });
 const TASK_ENGINE = Object.freeze({ MINE: "mine", ATTACK: "attack", SALVAGE: "salvage" });
 const TASK_VERBS = Object.freeze(Object.keys(VERB_TASK));
+const TASK_VERB = Object.freeze(Object.fromEntries(Object.entries(VERB_TASK).map(([verb, task]) => [task, verb])));
+const RESUME_SOURCE = "warpLanding";
 
 const COUNTER_NAMES = Object.freeze([
-  "task.error",
+  "task.error", "wingWarp.resume.ok", "wingWarp.resume.refused",
   ...TASK_VERBS.map((verb) => `task.order.ok.${verb}`),
   ...REFUSAL.map((reason) => `task.order.refused.${reason}`),
   ...TASK_DROP_REASON.map((reason) => `task.drop.${reason}`),
@@ -129,7 +131,12 @@ function createWingTasks(deps = {}) {
       rt = create("FOLLOW");
       tasks.set(id, rt);
     }
-    guarded(engine, "accept", [rt, { targetId, source: opts.source || null, mode: opts.mode || null }], undefined);
+    if (rt.paused === true) {
+      rt.paused = false;
+      rt.pausedOrder = null;
+    }
+    guarded(engine, "accept", [rt, { targetId, source: opts.source || null, mode: opts.mode || null,
+      auto: opts.auto === true }], undefined);
     if (rt.task === task && rt.targetId === targetId) {
       bump(`task.order.ok.${verb}`);
       return { ok: true, task };
@@ -151,7 +158,7 @@ function createWingTasks(deps = {}) {
 
   function step(record, _runtime, ctx) {
     const rt = record ? tasks.get(record.shipItemId) : undefined;
-    if (!rt || rt.suspended === true) return { controlsMovement: false };
+    if (!rt || rt.suspended === true || rt.paused === true) return { controlsMovement: false };
     const engine = engineOf(rt.task);
     const stepCtx = { ...ctx, record };
     const out = engine ? guarded(engine, "step", [rt, stepCtx], null) : null;
@@ -172,6 +179,47 @@ function createWingTasks(deps = {}) {
     rt.suspended = true;
     guarded(engineOf(rt.task), "stop", [rt, reason, ctx || {}], undefined);
     for (const sidecar of sidecars) guarded(sidecar, "suspend", [rt, reason, ctx || {}], undefined);
+  }
+
+  function pause(shipItemId, reason, ctx = {}) {
+    const rt = tasks.get(shipItemId);
+    if (!rt || rt.paused === true) return { ok: true, paused: false, verb: null };
+    const verb = TASK_VERB[rt.task] || null;
+    const extra = ctx || {};
+    const engine = engineOf(rt.task);
+    const kept = guarded(engine, "resumeOpts", [rt], null);
+    rt.pausedOrder = { verb, mode: kept && typeof kept.mode === "string" ? kept.mode : rt.mode,
+      auto: Boolean(kept && kept.auto === true) };
+    guarded(engine, "stop", [rt, reason, extra], undefined);
+    if (TASK_ENGINE[rt.task] !== undefined) {
+      rt.task = "FOLLOW";
+      rt.targetId = null;
+      rt.sub = null;
+    }
+    for (const sidecar of sidecars) {
+      guarded(sidecar, typeof sidecar.pause === "function" ? "pause" : "suspend", [rt, reason, extra], undefined);
+    }
+    rt.paused = true;
+    return { ok: true, paused: true, verb };
+  }
+
+  function resume(record, runtime, ctx = {}) {
+    const rt = record ? tasks.get(record.shipItemId) : undefined;
+    if (!rt || rt.paused !== true) return { ok: true, verb: null };
+    const kept = rt.pausedOrder;
+    rt.paused = false;
+    rt.pausedOrder = null;
+    const verb = kept && typeof kept.verb === "string" ? kept.verb : null;
+    if (verb === null) return { ok: true, verb: null };
+    const extra = ctx || {};
+    const out = order(record, runtime, verb, { source: RESUME_SOURCE, mode: kept.mode || null, auto: kept.auto === true,
+      twin: extra.twin || null, adapter: extra.adapter || null, scene: extra.scene || null, record });
+    if (out && out.ok === true) {
+      bump("wingWarp.resume.ok");
+      return { ok: true, verb };
+    }
+    bump("wingWarp.resume.refused");
+    return { ok: false, verb, reason: out && out.reason ? out.reason : "TASK_UNAVAILABLE" };
   }
 
   function beforeEnd(record, runtime, reason) {
@@ -274,27 +322,16 @@ function createWingTasks(deps = {}) {
     return rt ? rt.mirrorEngage === true : null;
   }
 
-  function warpBlocker(shipItemId) {
-    const rt = tasks.get(shipItemId);
-    if (!rt) return null;
-    if (rt.task !== "FOLLOW" && rt.task !== "HOLD") return "TASK";
-    for (const sidecar of sidecars) {
-      if (typeof sidecar.warpBlocker !== "function") continue;
-      const code = guarded(sidecar, "warpBlocker", [rt], "TASK");
-      if (code !== null && code !== undefined) return String(code);
-    }
-    return null;
-  }
-
   return {
     supports,
     start,
     setMirrorEngage,
     mirrorEngageOf,
-    warpBlocker,
     order,
     step,
     suspend,
+    pause,
+    resume,
     beforeEnd,
     drop,
     dropAll,

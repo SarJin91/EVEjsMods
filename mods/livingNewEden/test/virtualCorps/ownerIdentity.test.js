@@ -10,6 +10,8 @@ const { findServerSrcOnDisk, GAMESTORE_SEARCH_MAX_DEPTH } = require("../../lib/a
 const { planIdentities } = require("../../lib/virtualCorps/identityPlan");
 const strategyData = require("../../lib/strategy/data/virtualCorps");
 const virtualCorps = require("../../lib/virtualCorps");
+const { createSlotBindings } = require("../../lib/strategy/dynamicEntries");
+const { decideProjection } = require("../../lib/adapter/sovProjection");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const FACTION = 500019;
@@ -373,9 +375,72 @@ module.exports = ({ test, skip }) => {
       fake.adapter.peekCharacterRecord = peek;
       assert.deepStrictEqual(started.ensureOwnerIdentity(freeSpec(4, "Free Four", "FRFO", { ceoCharacterId: 0 })),
         { ok: false, reason: "INVALID_SPEC", detail: "ceoCharacterId" });
+      assert.deepStrictEqual(started.ensureOwnerIdentity(freeSpec(6, "Free Six", "FRSI", { members: 1,
+        ceoCharacterId: 4343 })), { ok: true, queued: true, ceoAdopted: false, missingCharacterIds: [4343] });
     } finally {
       virtualCorps.stopVirtualCorps();
       store.close("CEO4");
+    }
+    return undefined;
+  });
+
+  test("VC-slot alliance slot identity comes from the slot overlay; a linked population alliance is virtual; "
+    + "decideProjection gains with the identity and skips without it", async () => {
+    const driver = loadDriver();
+    if (!driver || !driver.ok) return skip("VC-slot", "no sqlite driver");
+    const opened = openStore({ filePath: ":memory:", openDatabase: () => new driver.Database(":memory:"),
+      exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5,
+      randomSeed: () => 1, migrations: MIGRATIONS });
+    assert.ok(opened.ok, JSON.stringify(opened));
+    const store = opened.store;
+    const SLOT = 590002;
+    const EVE_ALLY = 99000777;
+    const EVE_CORP = 98000777;
+    const POP_ALLY = 99000888;
+    try {
+      const ins = store.transaction("vcslot.seed", (db) => db.prepare("INSERT INTO world_virtual_identities ("
+        + "identity_key, founding_op, kind, owner_kind, owner_id, evejs_id, state, name, ticker, created_at, "
+        + "updated_at, version) VALUES ('p:7:alliance', 'op-p7', 'alliance', 'population', 7, ?, 'linked', "
+        + "'Old Alliance', 'OLDA', 1, 1, 1)").run(POP_ALLY).changes);
+      assert.ok(ins.ok && ins.value === 1, JSON.stringify(ins));
+      const allianceSlots = createSlotBindings();
+      const fake = fakeAdapter();
+      const exists = fake.adapter.virtualIdentityExists;
+      fake.adapter.virtualIdentityExists = (kind, id, op) => (kind === "alliance" && id === POP_ALLY
+        ? { ok: true, found: true } : exists(kind, id, op));
+      const started = virtualCorps.startVirtualCorps({
+        config: { modules: { virtualCorps: { enabled: true } },
+          virtualCorps: { corpsPerFaction: 2, membersPerCorp: 3, maxCharacters: 64, seedOpsPerSlice: 4 } },
+        adapter: fake.adapter, persistence: { ok: true, store }, logger: { log() {} }, fail: () => ({ ok: false }),
+        clock: { now: () => 1000000 }, telemetry: null,
+        strategy: { registry: { isActive: () => false }, allianceSlots } });
+      assert.strictEqual(started.ok, true, JSON.stringify(started));
+      await started.whenReady();
+      virtualCorps.rebuildMaps();
+      assert.deepStrictEqual(virtualCorps.getFactionIdentity(SLOT),
+        { ok: true, allianceId: 0, corporationIds: [], characterIds: [] });
+      assert.ok(allianceSlots.replace(new Map([[SLOT, { allianceId: 7, gen: 1, homeSystemId: 30000142,
+        regionId: 10000002, corporationId: EVE_CORP, evejsAllianceId: EVE_ALLY, name: "Red Alliance" }]])).ok);
+      const identity = virtualCorps.getFactionIdentity(SLOT);
+      assert.deepStrictEqual(identity, { ok: true, allianceId: EVE_ALLY, corporationIds: [EVE_CORP],
+        characterIds: [] });
+      assert.strictEqual(virtualCorps.isVirtualAlliance(POP_ALLY), true);
+      assert.strictEqual(virtualCorps.isVirtualAlliance(EVE_ALLY + 1), false);
+
+      const modState = { controllerFactionId: SLOT, occupationState: "STABLE", phaseSeq: 1, capturedAt: 1 };
+      const evejsState = { isClaimable: true, currentClaim: null };
+      const gain = decideProjection(30000142, modState, { allianceId: identity.allianceId,
+        executorCorpId: identity.corporationIds[0] }, evejsState, new Set());
+      assert.deepStrictEqual([gain.action, gain.allianceId, gain.executorCorpId], ["GAIN", EVE_ALLY, EVE_CORP]);
+      assert.strictEqual(decideProjection(30000142, modState, null, evejsState, new Set()).reason,
+        "NO_VIRTUAL_IDENTITY");
+      const loss = decideProjection(30000142, { ...modState, controllerFactionId: null }, null,
+        { isClaimable: true, currentClaim: { allianceID: POP_ALLY, corporationID: EVE_CORP,
+          isVirtualAlliance: virtualCorps.isVirtualAlliance(POP_ALLY) } }, new Set());
+      assert.strictEqual(loss.action, "LOSS");
+    } finally {
+      virtualCorps.stopVirtualCorps();
+      store.close("VC-slot");
     }
     return undefined;
   });

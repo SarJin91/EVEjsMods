@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const path = require("node:path");
 
 const { createAggroService } = require("../../../lib/world/beltNavy/aggroService");
-const { startBeltNavy } = require("../../../lib/world/beltNavy");
+const { startBeltNavy, grudgeSettingsOf } = require("../../../lib/world/beltNavy");
 const { resolveConfig } = require("../../../config");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..", "..");
@@ -309,5 +309,107 @@ module.exports = ({ test }) => {
     off.world.standing.set(7, -5);
     off.register(1);
     assert.deepStrictEqual([calls, off.world.orders], [[], [{ entityId: 1, targetId: 700 }]], "not ready = today");
+  });
+
+  const NAVY_CORP = 1000180;
+  const GRUDGE = Object.freeze({ minTier: "HOSTILE", highsecEnabled: true });
+  const corpMemoryOf = (owners) => {
+    const asked = [];
+    return { asked, grudgesOf: (characterId, opts) => {
+      asked.push([characterId, opts.minTier, opts.limit]);
+      return (owners.get(characterId) || []).map((ownerId) => ({ ownerId, tier: "HOSTILE" }));
+    } };
+  };
+
+  test("BNG8 grudge: a pilot with a grudge to the navy corp is attacked at once and kept, his shot costs no "
+    + "standing, another owner is no target, a ship without owner counts as the faction, one read per pilot", () => {
+    const cm = corpMemoryOf(new Map([[7, [NAVY_CORP]]]));
+    const h = harness({ grudge: GRUDGE, getCorpMemory: () => cm });
+    const ship = h.addShip(1, { ownerId: NAVY_CORP });
+    h.world.players = [pilot(7)];
+    h.world.standing.set(7, 5);
+    h.register(1);
+    assert.deepStrictEqual(h.world.orders, [{ entityId: 1, targetId: 700 }]);
+    assert.deepStrictEqual(cm.asked, [[7, "HOSTILE", 64]]);
+    ship.manualTargetId = 700;
+    h.world.now += 5000;
+    h.fire();
+    assert.deepStrictEqual(h.world.orders, [{ entityId: 1, targetId: 700 }], "no resume on the next pass");
+    assert.strictEqual(cm.asked.length, 2, "one read per pilot and pass");
+    ship.aggressorEntityId = 700;
+    ship.aggressedAtMs = 900;
+    h.fire();
+    assert.deepStrictEqual(h.world.penalties, []);
+    assert.strictEqual(h.world.counts["world.beltNavy.grudgeSpared"], 1);
+    assert.strictEqual(h.world.counts["world.beltNavy.attacks"], 1);
+    assert.ok(h.world.counts["world.beltNavy.grudgeHostile"] >= 2);
+    assert.strictEqual(cm.asked.length, 3);
+
+    const other = harness({ grudge: GRUDGE, getCorpMemory: () => corpMemoryOf(new Map([[7, [NAVY_CORP + 1]]])) });
+    other.addShip(1, { ownerId: NAVY_CORP });
+    other.world.players = [pilot(7)];
+    other.register(1);
+    assert.deepStrictEqual(other.world.orders, [], "a grudge to another corporation");
+
+    const ownerless = harness({ grudge: GRUDGE, getCorpMemory: () => corpMemoryOf(new Map([[7, [CALDARI]]])) });
+    ownerless.addShip(1, { ownerId: 0 });
+    ownerless.world.players = [pilot(7)];
+    ownerless.register(1);
+    assert.deepStrictEqual(ownerless.world.orders, [{ entityId: 1, targetId: 700 }], "no owner = the group faction");
+  });
+
+  test("BNG9 grudge paths as today: no settings, no facade, no grudge or no deps give the same orders, penalties "
+    + "and counts; a throwing read is counted and logged once; highsec off; grudgeSettingsOf", () => {
+    const scenario = (over) => {
+      const h = harness(over);
+      const ship = h.addShip(1, { ownerId: NAVY_CORP });
+      h.world.players = [pilot(7), pilot(8, 2000)];
+      h.world.standing.set(8, -2);
+      h.register(1);
+      ship.aggressorEntityId = 700;
+      ship.aggressedAtMs = 900;
+      h.world.now += 5000;
+      h.fire();
+      return [h.world.orders, h.world.penalties, h.world.counts];
+    };
+    const today = scenario({});
+    assert.deepStrictEqual(today[1].length, 1, "the friendly shot is charged");
+    const cm = corpMemoryOf(new Map([[7, [NAVY_CORP]]]));
+    for (const over of [{ grudge: null, getCorpMemory: () => cm }, { grudge: GRUDGE, getCorpMemory: () => null },
+      { grudge: GRUDGE, getCorpMemory: () => ({ grudgesOf: () => [] }) }]) {
+      assert.deepStrictEqual(scenario(over), today);
+    }
+
+    const lines = [];
+    const broken = harness({ grudge: GRUDGE, logger: { log: (l) => lines.push(l) },
+      getCorpMemory: () => ({ grudgesOf: () => { throw new Error("db closed"); } }) });
+    broken.addShip(1, { ownerId: NAVY_CORP });
+    broken.world.players = [pilot(7)];
+    broken.register(1);
+    broken.fire();
+    assert.deepStrictEqual(broken.world.orders, []);
+    assert.strictEqual(broken.world.counts["world.beltNavy.failed"], 2);
+    assert.strictEqual(lines.length, 1);
+
+    const secClass = { value: "highsec" };
+    const graph = { getSystem: (id) => ({ id, secClass: secClass.value }) };
+    const run = () => {
+      const h = harness({ grudge: { minTier: "HOSTILE", highsecEnabled: false }, getGraph: () => graph,
+        getCorpMemory: () => corpMemoryOf(new Map([[7, [NAVY_CORP]]])) });
+      h.addShip(1, { ownerId: NAVY_CORP });
+      h.world.players = [pilot(7)];
+      h.register(1);
+      return h.world.orders;
+    };
+    assert.deepStrictEqual(run(), [], "highsec with aggroHighsecEnabled off");
+    secClass.value = "lowsec";
+    assert.deepStrictEqual(run(), [{ entityId: 1, targetId: 700 }]);
+
+    const settingsOf = (env) => grudgeSettingsOf(resolveConfig({ modDir: MOD_DIR, env }).config);
+    assert.strictEqual(settingsOf({}), null);
+    assert.strictEqual(settingsOf({ EVEJS_LNE_CORP_MEMORY_ENABLED: "1", EVEJS_LNE_CORP_MEMORY_AGGRO_ENABLED: "0" }),
+      null);
+    assert.deepStrictEqual(settingsOf({ EVEJS_LNE_CORP_MEMORY_ENABLED: "1" }),
+      { minTier: "HOSTILE", highsecEnabled: true });
   });
 };

@@ -1,7 +1,9 @@
 "use strict";
 
 const { flushTableThen } = require("./gameStoreFlush");
-const { tagOfRow, fcTagOfRow, timeOrNull } = require("./structures");
+const { tagOfRow, fcTagOfRow, civilTagOfRow, timeOrNull } = require("./structures");
+
+const isLneTagged = (row) => tagOfRow(row) !== null || fcTagOfRow(row) !== null || civilTagOfRow(row) !== null;
 
 const PATHS = Object.freeze({
   state: "services/structure/structureState",
@@ -140,7 +142,7 @@ function buildCandidateIndexFrom(vendor, opts) {
     for (const row of Array.isArray(rows) ? rows : []) {
       if (!row || typeof row !== "object" || timeOrNull(row.destroyedAt) !== null) continue;
       if (!isId(row.structureID) || !isId(row.solarSystemID) || !isId(row.ownerCorpID)) continue;
-      if (!families.has(String(row.structureFamily || "")) || tagOfRow(row) !== null || fcTagOfRow(row) !== null) {
+      if (!families.has(String(row.structureFamily || "")) || isLneTagged(row)) {
         continue;
       }
       if (vendor.corp.isNpcCorporationID(row.ownerCorpID) === true) continue;
@@ -187,7 +189,7 @@ function viewOf(vendor, row) {
     damageLimit: Object.freeze({ shield: nonNegative(limits.shield), armor: nonNegative(limits.armor),
       hull: nonNegative(limits.structure) }),
     assetSafety: assetSafetyOf(vendor, row),
-    tagged: tagOfRow(row) !== null || fcTagOfRow(row) !== null,
+    tagged: isLneTagged(row),
   });
 }
 
@@ -213,7 +215,7 @@ function applySiegeHitFrom(vendor, structureId, layer) {
     const row = readRow(vendor, structureId);
     if (row === null) return refuse(REASONS.NOT_FOUND);
     if (timeOrNull(row.destroyedAt) !== null) return refuse(REASONS.DESTROYED);
-    if (tagOfRow(row) !== null || fcTagOfRow(row) !== null) return refuse(REASONS.TAGGED);
+    if (isLneTagged(row)) return refuse(REASONS.TAGGED);
     if (Number(row.state) !== vendor.constants.STRUCTURE_STATE[LAYER_STATE[layer]]) {
       return { ok: false, reason: REASONS.STATE_MISMATCH, state: stateNameOf(vendor, Number(row.state)) };
     }

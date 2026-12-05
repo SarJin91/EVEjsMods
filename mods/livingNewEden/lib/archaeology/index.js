@@ -147,7 +147,7 @@ function startArchaeology(deps) {
     let command = "off";
     let uninstall = null;
     if (P.commandEnabled === true) {
-      const chat = createRelicChat({ readChainOf: (id) => service.readChainOf(id), settings: P,
+      const chat = createRelicChat({ readChainOf: (id) => service.readChainOf(id), settings: P, i18n: deps.i18n || null,
         chat: config.frontChat || null, getGraph: deps.getGraph, isRunning: () => !service.isStopped(),
         bump: (name) => service.bump(name), log: (line) => logger.log(`archaeology: ${line}`) });
       const inst = installRelicCommand(adapter, chat);

@@ -3,6 +3,7 @@
 const { isModuleEnabled } = require("../../config");
 const { createExposureRepository, END_ROWS } = require("./exposureRepository");
 const { recoverStale } = require("./recovery");
+const { fleetLedgerRowsPerChange } = require("../lossReplacement/rowBudget");
 
 const FLEET_EXPOSURE_METHODS = Object.freeze(["claimInTx", "markDestroyedInTx", "endInTx", "listOpenInTx", "getInTx",
   "isEnabled", "isKindEnabled", "getStatus", "stop"]);
@@ -80,9 +81,10 @@ function startFleetExposure(deps) {
     const repo = createExposureRepository({ journal: persistence.journal, fleetRepository, getTravel,
       ...(typeof deps.releaseContact === "function" ? { releaseContact: deps.releaseContact } : {}),
       ...(crewsOn ? { getCrews: deps.getCrews, crewMaxRows: config.crews.maxSettleRows } : {}) });
+    const endRows = END_ROWS + crewRows + fleetLedgerRowsPerChange(config);
     const maxRows = store.limits && Number.isSafeInteger(store.limits.maxRowsPerTransaction)
-      ? store.limits.maxRowsPerTransaction : END_ROWS + crewRows;
-    const pageLimit = Math.max(1, Math.floor(maxRows / (END_ROWS + crewRows)));
+      ? store.limits.maxRowsPerTransaction : endRows;
+    const pageLimit = Math.max(1, Math.floor(maxRows / endRows));
     const bootAt = clock.now();
     let stopped = false;
     const stats = { recovered: 0, recoverFailed: 0, lastError: null };

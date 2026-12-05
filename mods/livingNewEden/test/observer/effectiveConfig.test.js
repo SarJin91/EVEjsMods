@@ -18,7 +18,7 @@ const { DEFAULT_COMPOSE, buildReport, main } = require("../../tools/effectiveCon
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const fakeHttp = { createServer: () => ({ on() {}, listen() {}, unref() {}, close() {}, address: () => null }) };
-const UNMAPPED_SERVICES = Object.freeze(["beltNavy", "blockade", "corpMemoryAggro", "fortress", "governor",
+const UNMAPPED_SERVICES = Object.freeze(["allianceFactions", "beltNavy", "blockade", "civilProjection", "corpMemoryAggro", "corpMemoryReactions", "fortress", "governor",
   "gridDefense", "loyalty", "playerSovSiege"]);
 
 function resolved(env) {

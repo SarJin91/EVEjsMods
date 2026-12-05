@@ -64,7 +64,7 @@ function runWrite(args, vendor, out, err) {
   if (written && written.success === false) {
     return { code: EXIT.FAILED, message: `WRITE_FAILED: ${written.errorMsg || written.code || "unknown error"}` };
   }
-  const flushed = accountStore.flushAccounts();
+  const flushed = gameStore.flushTablesSync([ACCOUNTS_TABLE]);
   if (!flushed || flushed.success !== true) {
     return { code: EXIT.FAILED, message: `FLUSH_FAILED: ${(flushed && (flushed.errorMsg || flushed.code)) || "unknown error"}` };
   }

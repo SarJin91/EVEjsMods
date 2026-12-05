@@ -5,12 +5,15 @@ const path = require("node:path");
 const { isModuleEnabled } = require("../../config");
 const { createPoller } = require("../presence/poller");
 const killObservation = require("../adapter/killObservation");
+const scanObservation = require("../adapter/scanObservation");
 const { LEVELS } = require("./data/levels");
 const { createBountyService, COUNTER_NAMES } = require("./service");
 const { loadPool } = require("./portraits");
+const { isAllianceSlot } = require("../util/allianceSlots");
+const { LAYER_ID, MIN_REFRESH_MS, layerSettingsOf, buildBountyLayer } = require("./observerLayer");
 
 const BOUNTY_METHODS = Object.freeze(["getStatus", "stop", "runPassNow", "residentsFor", "listBoardRows",
-  "postFameBounty", "listMapSightings", "listWantedTab", "gangFactionOf"]);
+  "postFameBounty", "listMapSightings", "listWantedTab", "gangFactionOf", "leadsFor"]);
 const FAME_DISABLED = Object.freeze({ outcome: "disabled" });
 const MAX_FACTION_IDS_TEXT = 200;
 
@@ -30,6 +33,13 @@ function parseFactionIds(text) {
   return out.length > 0 ? out : null;
 }
 
+function dropAllianceSlots(ids) {
+  const kept = [];
+  const dropped = [];
+  for (const id of Array.isArray(ids) ? ids : []) (isAllianceSlot(id) ? dropped : kept).push(id);
+  return { kept, dropped };
+}
+
 function portraitDirOf(dir, dataDir) {
   const text = typeof dir === "string" ? dir.trim() : "";
   if (text === "" || path.isAbsolute(text)) return text;
@@ -43,7 +53,28 @@ function createUnavailableBounty(reason, detail) {
   const refusal = Object.freeze({ ok: false, reason: why === "BOUNTY_DISABLED" ? "BOUNTY_DISABLED" : "NOT_READY" });
   return Object.freeze({ getStatus: () => status, stop() {}, runPassNow: () => refusal, residentsFor: () => refusal,
     listBoardRows: () => refusal, postFameBounty: () => FAME_DISABLED, listMapSightings: () => refusal,
-    listWantedTab: () => refusal, gangFactionOf: () => refusal });
+    listWantedTab: () => refusal, gangFactionOf: () => refusal, leadsFor: () => refusal });
+}
+
+function registerObserverLayer({ deps, config, P, service, clock, logger }) {
+  const views = deps.views;
+  const observer = config.observer || {};
+  const L = layerSettingsOf(P);
+  if (!L.enabled || observer.galaxyEnabled !== true || !views || typeof views.registerView !== "function") return null;
+  const inGameMap = config.inGameMap || {};
+  try {
+    const r = views.registerView(LAYER_ID, buildBountyLayer({ clock, getGovernor: deps.getGovernor,
+      listSightings: (q) => service.listMapSightings(q),
+      leadCounts: (now) => service.leadCountsBySystem(now),
+      regionNameOf: (regionId) => service.regionNameOf(regionId),
+      settings: { areaMax: inGameMap.windowBountyAreaMaxSystems, maxSystems: L.maxSystems,
+        refreshMs: Math.max(MIN_REFRESH_MS, P.passMs) } }));
+    if (r && r.ok === true && typeof r.unregister === "function") return r;
+    logger.log(`bounty: view ${LAYER_ID} not registered - ${(r && r.reason) || "no result"}`);
+  } catch (err) {
+    logger.log(`bounty: view ${LAYER_ID} not registered - ${messageOf(err)}`);
+  }
+  return null;
 }
 
 function startBounty(deps) {
@@ -56,15 +87,21 @@ function startBounty(deps) {
       return { ok: false, reason: "dependency_disabled:persistence" };
     }
     if (!clock || typeof clock.now !== "function") return { ok: false, reason: "BOUNTY_START_FAILED", detail: "clock" };
-    const factionIds = parseFactionIds(P.factionIds);
-    if (!factionIds) return { ok: false, reason: "BOUNTY_START_FAILED", detail: "factionIds" };
+    const parsed = parseFactionIds(P.factionIds);
+    if (!parsed) return { ok: false, reason: "BOUNTY_START_FAILED", detail: "factionIds" };
+    const slotFilter = dropAllianceSlots(parsed);
+    const logger = deps.logger && typeof deps.logger.log === "function" ? deps.logger : { log() {} };
+    if (slotFilter.dropped.length > 0) {
+      logger.log(`bounty: alliance faction slots ignored in factionIds (${slotFilter.dropped.join(",")})`);
+    }
+    if (slotFilter.kept.length === 0) return { ok: false, reason: "BOUNTY_START_FAILED", detail: "factionIds" };
+    const factionIds = slotFilter.kept;
     if (typeof deps.homeStationOf !== "function" || typeof deps.bloodlinesOf !== "function") {
       return { ok: false, reason: "BOUNTY_START_FAILED", detail: "homeStationOf/bloodlinesOf" };
     }
     const worldSeed = Number.isSafeInteger(persistence.worldSeed) ? persistence.worldSeed
       : (typeof persistence.store.getWorldSeed === "function" ? persistence.store.getWorldSeed() : undefined);
     if (!Number.isSafeInteger(worldSeed)) return { ok: false, reason: "BOUNTY_START_FAILED", detail: "worldSeed" };
-    const logger = deps.logger && typeof deps.logger.log === "function" ? deps.logger : { log() {} };
     const liveWanted = P.liveEnabled === true;
     const liveState = !liveWanted ? null : killObservation.killWrapMounted() === true ? "on" : "no_wrap";
     const settings = liveState === "no_wrap" ? Object.freeze({ ...P, liveEnabled: false }) : P;
@@ -97,6 +134,7 @@ function startBounty(deps) {
       getHuntScene: deps.getHuntScene, getHuntParams: deps.getHuntParams,
       createNemesisStep: typeof deps.createNemesisStep === "function" ? deps.createNemesisStep : null,
       nemesisSettings: config.nemesis || null,
+      fameSettings: config.fame || null,
       typesKnown: typeof deps.typesKnown === "function" ? deps.typesKnown : null,
       ewarProfilesOf: typeof deps.ewarProfilesOf === "function" ? deps.ewarProfilesOf : null,
       getNotices: typeof deps.getNotices === "function" ? deps.getNotices : null,
@@ -106,6 +144,7 @@ function startBounty(deps) {
       getConcord: typeof deps.getConcord === "function" ? deps.getConcord : null,
       getNpcHostility: typeof deps.getNpcHostility === "function" ? deps.getNpcHostility : null,
       getAffiliation: typeof deps.getAffiliation === "function" ? deps.getAffiliation : null,
+      defer: typeof deps.defer === "function" ? deps.defer : (fn) => setImmediate(fn),
       journal: persistence.journal || null });
     const booted = service.boot(clock.now());
     if (!booted.ok) {
@@ -146,9 +185,10 @@ function startBounty(deps) {
       return { ok: false, reason: "BOUNTY_START_FAILED", detail: `payout poller ${payStarted.reason}` };
     }
     const st = service.getStatus();
+    const leadState = P.leadEnabled !== true ? "off" : scanObservation.isScanWrapMounted() === true ? "on" : "no_wrap";
     logger.log(`bounty: running gangs=${P.maxGangs} slots=${st.slots} maxActive=${P.maxActive}`
       + ` factions=${factionIds.join(",")}`
-      + ` active=${st.active} recovered=${st.counters.recovered}`
+      + ` active=${st.active} recovered=${st.counters.recovered} lead=${leadState}`
       + (liveState === "on" ? ` live=on maxLive=${P.maxLive}` : liveState === "no_wrap" ? " live=no_wrap" : "")
       + (P.payoutEnabled === true ? ` payouts=on pending=${st.payouts ? st.payouts.pending : 0}` : ""));
     if (liveState === "no_wrap") {
@@ -157,6 +197,15 @@ function startBounty(deps) {
     const killListener = liveState === "on"
       ? Object.freeze({ onNpcKill: (obs) => service.onNpcKill(obs, clock.now()) }) : null;
     if (killListener) killObservation.setBounty(killListener);
+    const leadListener = P.leadEnabled === true ? Object.freeze({ onProbeScan: (scan) => {
+      try {
+        return service.onProbeScan(scan);
+      } catch (err) {
+        return { ok: false, reason: "LEAD_FAILED", detail: messageOf(err) };
+      }
+    } }) : null;
+    if (leadListener) scanObservation.setBountyLeadScan(leadListener);
+    const layer = registerObserverLayer({ deps, config, P, service, clock, logger });
     const facade = {
       getStatus: () => (liveState ? Object.freeze({ ...service.getStatus(), liveState }) : service.getStatus()),
       runPassNow: () => service.runPass(clock.now()),
@@ -183,6 +232,13 @@ function startBounty(deps) {
           return { ok: false, reason: "TAB_FAILED" };
         }
       },
+      leadsFor: (q) => {
+        try {
+          return service.leadsFor(q);
+        } catch (_err) {
+          return { ok: false, reason: "LEADS_FAILED" };
+        }
+      },
       postFameBounty: (spec) => {
         try {
           return service.postFameBounty(spec);
@@ -193,8 +249,18 @@ function startBounty(deps) {
       stop() {
         if (service.isStopped()) return;
         if (killListener && killObservation.getBounty() === killListener) killObservation.setBounty(null);
+        if (leadListener && scanObservation.getBountyLeadScan() === leadListener) {
+          scanObservation.setBountyLeadScan(null);
+        }
         poller.stop();
         if (payPoller) payPoller.stop();
+        if (layer) {
+          try {
+            layer.unregister();
+          } catch (err) {
+            logger.log(`bounty: view ${LAYER_ID} unregister failed - ${messageOf(err)}`);
+          }
+        }
         service.stop();
       },
     };
@@ -204,5 +270,6 @@ function startBounty(deps) {
   }
 }
 
-module.exports = { startBounty, createUnavailableBounty, parseFactionIds, portraitDirOf, BOUNTY_METHODS,
+module.exports = { startBounty, createUnavailableBounty, parseFactionIds, dropAllianceSlots, portraitDirOf,
+  BOUNTY_METHODS,
   COUNTER_NAMES };

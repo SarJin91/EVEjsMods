@@ -46,6 +46,7 @@ const { pickWhHome } = require("./whCorps");
 const { createRegistryWrites } = require("./registryWrites");
 
 const WAR_SCAN_LIMIT = 200;
+const RHYTHM_CORP = "CORP";
 const WAR_PLAN_COUNTERS = Object.freeze({ LIMIT: "warLimit", NO_TARGET: "warNoTarget", AT_WAR: "warAtWar" });
 const WAR_END_COUNTERS = Object.freeze({ TIMEOUT: "warsTimedOut", SURRENDER: "warsSurrendered",
   SIDE_CLOSED: "warsSideClosed" });
@@ -54,6 +55,7 @@ const MAX_DETAIL = 160;
 const DEFAULT_LAST_MAX_AGE_MS = 21600000;
 const MS_DECIMALS = 10;
 const MAX_MAP_LINES = 50;
+const { BASE_PERMILLE: BASE_PRICE_PERMILLE } = require("../economy/prices/model");
 const REQUIRED_FUNCTIONS = Object.freeze(["getGraph", "getVirtualCorps", "getGovernor", "listStations",
   "bloodlinesOf", "reservedNames"]);
 const NOTE_COUNTERS = Object.freeze({ STALE: "foundingStale", VC_UNAVAILABLE: "vcUnavailable",
@@ -71,6 +73,22 @@ function safe(fn, fallback) {
   } catch (_err) {
     return fallback;
   }
+}
+
+function contractPriceIndex(c, getPrices, getGraph, onFallback) {
+  const prices = safe(() => getPrices(), null);
+  const st = prices && typeof prices.getStatus === "function" ? safe(() => prices.getStatus(), null) : null;
+  if (!st || st.state !== "on" || typeof prices.indexOf !== "function") {
+    safe(() => onFallback(), null);
+    return BASE_PRICE_PERMILLE;
+  }
+  const g = safe(() => getGraph(), null);
+  const v = g && typeof g.getSystem === "function" ? safe(() => g.getSystem(c.system_id), null) : null;
+  if (!v || !Number.isSafeInteger(v.regionId) || v.regionId <= 0) return BASE_PRICE_PERMILLE;
+  const commodity = c.goods === "MINERAL" ? `min:${c.type_id}` : c.goods === "ORE" ? `ore:${v.secClass}` : null;
+  if (commodity === null) return BASE_PRICE_PERMILLE;
+  const idx = safe(() => prices.indexOf(v.regionId, commodity), BASE_PRICE_PERMILLE);
+  return Number.isSafeInteger(idx) && idx > 0 ? idx : BASE_PRICE_PERMILLE;
 }
 
 function createUnavailableFreeCorps(reason) {
@@ -236,6 +254,19 @@ function startFreeCorps(deps) {
       else telemetry[kind](name, value);
     } catch (_err) {
     }
+  }
+
+  const rhythmOn = P.rhythmEnabled === true && typeof deps.getRhythm === "function";
+  function rhythmPermilleAt(at) {
+    if (!rhythmOn) return null;
+    const r = safe(() => deps.getRhythm(), null);
+    if (!r || r.available !== true || typeof r.entityPermille !== "function") return null;
+    return (corpId) => {
+      const p = safe(() => r.entityPermille(RHYTHM_CORP, corpId, at), null);
+      if (!Number.isSafeInteger(p)) return null;
+      metric("count", "freeCorps.rhythmScaledRolls", 1);
+      return p;
+    };
   }
 
   const counters = Object.fromEntries(S.COUNTER_NAMES.map((name) => [name, 0]));
@@ -495,6 +526,7 @@ function startFreeCorps(deps) {
     const whGraphWait = wh && wh.mode !== WH_MODE.OFFLINE && !graph ? WH_GRAPH_WAIT : null;
     const tallies = {};
     const tally = (name) => { tallies[name] = (tallies[name] || 0) + 1; };
+    const rhythmPermille = rhythmPermilleAt(now);
     const ensures = [];
     let wrote = false;
     let truncated = false;
@@ -1002,7 +1034,7 @@ function startFreeCorps(deps) {
       if (!cands.ok) throw new Error(`war candidates: ${cands.reason}`);
       const corp = { ...row, ...c };
       const pd = warsRules.planDeclaration({ corp, regionOf, candidates: cands.rows,
-        belligerents: new Set(warIdx.byCorp.keys()), openWars: warIdx.open, hunting: H !== null, now,
+        belligerents: new Set(warIdx.byCorp.keys()), openWars: warIdx.open, hunting: H !== null, now, rhythmPermille,
         seed: deriveSeed(row.seed, "fcwar", c.venture_seq, now), S: P });
       if (!pd.ok) {
         if (WAR_PLAN_COUNTERS[pd.reason]) tally(WAR_PLAN_COUNTERS[pd.reason]);
@@ -1075,6 +1107,7 @@ function startFreeCorps(deps) {
           get memberRoom() { return memberRoom(); },
           reachOf: (home) => reachOf(graph, home), beltsOf, stationsOf, isObserved, wh, pvp: pvpEnv,
           recycle: recycleEnv, structureHold, whCorpsOn: WC !== null, whCorp: whCorpOf, haul, raid, whGraphWait,
+          rhythmPermille,
           ...(WCT && ct ? { whContract: (venture, whRow) => whContractOffer(row, identity, venture, whRow) } : {}) };
         const r = ventures.stepCorpVenture(row, open.venture, env, P);
         if (r.skirmish) applySkirmish(row, open.venture, r.skirmish);
@@ -1675,6 +1708,10 @@ function startFreeCorps(deps) {
     bump, metric, log, setTimer: deps.setTimer, onWrite: () => { writeVersion += 1; }, S: KM,
     retention: { ventureRetentionMs: R.ventureRetentionMs, pruneBatch: R.pruneBatch } }) : null;
 
+  const PFC = config.prices && config.prices.freeCorps;
+  const contractPriceIndexOf = PFC && PFC.enabled === true && typeof deps.getPrices === "function"
+    ? (c) => contractPriceIndex(c, deps.getPrices, graphOf, () => metric("count", "prices.fallback", 1)) : null;
+
   let ctPump = null;
   function contractPumpOf(mode) {
     const SC = C || P.contracts;
@@ -1683,6 +1720,7 @@ function startFreeCorps(deps) {
       seams: () => (typeof deps.freeCorpsContractSeams === "function" ? deps.freeCorpsContractSeams()
         : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
       goods: contractGoodsOf, getGovernor: deps.getGovernor, workClass: S.WORK_CLASS,
+      ...(contractPriceIndexOf !== null ? { priceIndexOf: contractPriceIndexOf } : {}),
       isRunning: () => state === S.SERVICE_STATE.RUNNING, bump, metric, log, setTimer: deps.setTimer,
       onWrite: () => { writeVersion += 1; },
       addListener: typeof deps.addContractAcceptedListener === "function" ? deps.addContractAcceptedListener : null,
@@ -2161,4 +2199,4 @@ function startFreeCorps(deps) {
   return { ok: true, freeCorps: facade };
 }
 
-module.exports = { startFreeCorps, createUnavailableFreeCorps };
+module.exports = { startFreeCorps, createUnavailableFreeCorps, contractPriceIndex };

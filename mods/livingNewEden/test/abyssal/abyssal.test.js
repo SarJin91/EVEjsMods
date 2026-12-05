@@ -342,7 +342,6 @@ module.exports = ({ test, skip }) => {
     const tracking = read("services/dungeon/dungeonTrackingRuntime.js");
     assert.match(tracking, /\nfunction recordAbyssalRunCompletion\(pocketState\) \{\n {2}if \(!pocketState \|\| pocketState\.runOutcome !== "exited"\) \{/);
     assert.match(tracking, /\n {2}recordAbyssalRunCompletion,\n/);
-    assert.match(tracking, /\n {2}recordCareerAbyssalRun,\n/);
     assert.strictEqual((tracking.match(/recordAbyssalRunCompletion\(/g) || []).length, 1, "the definer never calls it");
     const g6 = read("abyssal/runtime/abyssalManagerRuntimeGroup6.js");
     assert.match(g6, /const dungeonTrackingRuntime = require\("\.\.\/\.\.\/services\/dungeon\/dungeonTrackingRuntime"\);\n\s*scope\.dungeonTrackingRuntime = dungeonTrackingRuntime;/);

@@ -1,0 +1,6 @@
+{
+  "notify.drill.generic": "このドリルは現在発射できません：サーバーが惑星の資源を確認できません。ドリルはカーゴホールドに残ります。",
+  "notify.drill.p0TooPoor": "{item} は {planet} で発射できません：この惑星の {p0} の鉱床は採掘するには乏しすぎます。ドリルはカーゴホールドに残ります。",
+  "notify.drill.p0NotOnPlanet": "{item} は {planet} で発射できません：この惑星には {p0} がありません。{p0} は {classes} タイプの惑星にあります。ドリルはカーゴホールドに残ります。",
+  "notify.drill.precheckUnavailable": "{item} は現在発射できません：サーバーが惑星の資源を確認できません。ドリルはカーゴホールドに残ります。"
+}

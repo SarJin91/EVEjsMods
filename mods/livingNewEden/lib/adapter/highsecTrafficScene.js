@@ -9,6 +9,7 @@ const miningSites = require("./miningSites");
 const fleetEscort = require("./fleetEscort");
 const { queueRotation } = require("./ballUpdates");
 const trafficOwner = require("./trafficOwner");
+const cargoFill = require("./cargoFill");
 
 const MAX_DETAIL = 120;
 const UNDOCK_SELECTION = "first";
@@ -52,6 +53,13 @@ const MINING_SITE_METHODS = Object.freeze(["readMiningSites", "readSiteRocks"]);
 const ESCORT_METHODS = Object.freeze(["readFleetThreats", "orderEscortAttack", "releaseEscort"]);
 const OWNER_METHODS = Object.freeze(["readTrafficOwner"]);
 const OWNER_PATHS = trafficOwner.OWNER_PATHS;
+const CARGO_METHODS = Object.freeze(["fillCargo"]);
+const WRECK_ORE_METHODS = Object.freeze(["clearCargo"]);
+const CARGO_PATHS = cargoFill.CARGO_PATHS;
+const GANK_METHODS = Object.freeze(["spawnGankers", "orderGankAttack", "warpGankers"]);
+const GANKER_OWNER_MODES = Object.freeze(["npcOwner", "corp"]);
+const GANKER_SPAWN_SOURCE = "highsecTraffic";
+const MAX_GANKERS = 20;
 const MAX_BELT_ROCKS = 512;
 const PATROL_MARKER = "lnePatrol";
 const ORBIT_OPTIONS = Object.freeze({ queueHistorySafeContract: true, suppressFreshAcquireReplay: true });
@@ -1044,16 +1052,159 @@ function createHighsecTrafficScene(deps) {
 
   const releaseEscort = (systemId, releases) => fleetEscort.releaseEscort(systemId, releases, escortSceneOf);
 
+  const cargoModuleOf = (key) => {
+    if (typeof requireGame !== "function") return null;
+    try {
+      const read = requireGame(CARGO_PATHS[key]);
+      const mod = read && read.ok === true && read.exports ? read.exports : null;
+      return mod && cargoFill.CARGO_FUNCTIONS[key].every((name) => typeof mod[name] === "function") ? mod : null;
+    } catch (_err) {
+      return null;
+    }
+  };
+
+  const fillCargo = (systemId, entityId, spec) => {
+    if (!isPositiveInt(systemId)) return { ok: false, reason: "INVALID_INPUT" };
+    try {
+      const store = cargoModuleOf("store");
+      const types = cargoModuleOf("types");
+      if (!store || !types) return { ok: false, reason: "SEAM_UNAVAILABLE" };
+      const sc = sceneOf(systemId);
+      if (!sc.ok) return sc;
+      const sceneEntity = (id) => {
+        const e = sc.scene.getEntityByID(id);
+        return e && typeof e === "object" ? e : null;
+      };
+      return cargoFill.fillCargoFrom({ store, types, sceneEntity }, entityId, spec);
+    } catch (err) {
+      return { ok: false, reason: "WRITE_FAILED", detail: messageOf(err) };
+    }
+  };
+
+  const clearModuleOf = () => {
+    if (typeof requireGame !== "function") return null;
+    try {
+      const read = requireGame(CARGO_PATHS.store);
+      const mod = read && read.ok === true && read.exports ? read.exports : null;
+      return mod && cargoFill.CLEAR_FUNCTIONS.store.every((name) => typeof mod[name] === "function") ? mod : null;
+    } catch (_err) {
+      return null;
+    }
+  };
+
+  const clearCargo = (systemId, entityId, typeId) => {
+    if (!isPositiveInt(systemId)) return { ok: false, reason: "INVALID_INPUT" };
+    try {
+      const store = clearModuleOf();
+      if (!store) return { ok: false, reason: "SEAM_UNAVAILABLE" };
+      const sc = sceneOf(systemId);
+      if (!sc.ok) return sc;
+      const sceneEntity = (id) => {
+        const e = sc.scene.getEntityByID(id);
+        return e && typeof e === "object" ? e : null;
+      };
+      return cargoFill.clearCargoFrom({ store, sceneEntity }, entityId, typeId);
+    } catch (err) {
+      return { ok: false, reason: "WRITE_FAILED", detail: messageOf(err) };
+    }
+  };
+
+  const despawnAll = (spawn, systemId, ids) => {
+    if (ids.length === 0) return [];
+    try {
+      const r = spawn.despawn(systemId, ids);
+      return r && r.ok === true ? [] : ids.slice();
+    } catch (_err) {
+      return ids.slice();
+    }
+  };
+
+  const ganked = (spawn, systemId, ids, reason, detail) => ({ ok: false, reason,
+    ...(detail ? { detail: String(detail).slice(0, MAX_DETAIL) } : {}), leftover: despawnAll(spawn, systemId, ids) });
+
+  const spawnGankers = (systemId, spec) => {
+    const profileId = spec && typeof spec.profileId === "string" ? spec.profileId.trim() : "";
+    const count = spec ? spec.count : 0;
+    const anchorId = spec ? spec.anchorEntityId : 0;
+    const distance = spec ? spec.distanceMeters : NaN;
+    const identity = spec && spec.identity && typeof spec.identity === "object" ? spec.identity : null;
+    if (!isPositiveInt(systemId) || profileId === "" || !isPositiveInt(count) || count > MAX_GANKERS
+      || !isPositiveInt(anchorId) || typeof distance !== "number" || !Number.isFinite(distance) || distance < 0
+      || identity === null || !isPositiveInt(identity.corporationId)
+      || !GANKER_OWNER_MODES.includes(identity.ownerMode)
+      || typeof identity.securityStatus !== "number" || !Number.isFinite(identity.securityStatus)) {
+      return { ok: false, reason: "INVALID_INPUT", leftover: [] };
+    }
+    const spawn = facade(getNpcSpawn, ["spawnShip", "retagIdentity", "publish", "despawn"]);
+    if (!spawn) return { ok: false, reason: "SEAM_UNAVAILABLE", leftover: [] };
+    const ids = [];
+    try {
+      const owned = identity.ownerMode === "corp" && ownerOutcomeOf(identity.corporationId).applied === true;
+      for (let i = 0; i < count; i += 1) {
+        const shot = spawn.spawnShip(systemId, { profileId, source: GANKER_SPAWN_SOURCE,
+          anchorDescriptor: { kind: "entity", itemID: anchorId }, spawnDistanceMeters: distance,
+          ...(owned ? { ownerId: identity.corporationId } : {}) });
+        if (!shot || shot.ok !== true || !isPositiveInt(shot.entityId)) {
+          return ganked(spawn, systemId, ids, String((shot && shot.reason) || "SPAWN_FAILED"),
+            shot && shot.detail);
+        }
+        ids.push(shot.entityId);
+      }
+      for (const id of ids) {
+        const r = spawn.retagIdentity(systemId, id, { corporationId: identity.corporationId,
+          ownerId: owned ? identity.corporationId : null, securityStatus: identity.securityStatus });
+        if (!r || r.ok !== true) return ganked(spawn, systemId, ids, "GANKER_IDENTITY", r && r.reason);
+      }
+      const pub = spawn.publish(systemId, ids);
+      if (!pub || pub.ok !== true || pub.published !== ids.length) {
+        return ganked(spawn, systemId, ids, "PUBLISH_PARTIAL", pub && pub.reason);
+      }
+      return { ok: true, entityIds: ids.slice() };
+    } catch (err) {
+      return ganked(spawn, systemId, ids, "SPAWN_FAILED", messageOf(err));
+    }
+  };
+
+  const orderGankAttack = (systemId, attackerIds, targetIds) => {
+    if (!isPositiveInt(systemId) || !isIdList(attackerIds) || attackerIds.length === 0 || !isIdList(targetIds)
+      || targetIds.length === 0) {
+      return { ok: false, reason: "INVALID_INPUT" };
+    }
+    try {
+      const hunt = facade(getHuntScene, ["attackTargets"]);
+      if (!hunt) return { ok: false, reason: "SEAM_UNAVAILABLE" };
+      const r = hunt.attackTargets(systemId, attackerIds, targetIds);
+      return r && typeof r === "object" ? r : { ok: false, reason: "ATTACK_FAILED" };
+    } catch (err) {
+      return { ok: false, reason: "ATTACK_FAILED", detail: messageOf(err) };
+    }
+  };
+
+  const warpGankers = (systemId, ids, point) => {
+    const target = pointOf(point);
+    if (!isPositiveInt(systemId) || !isIdList(ids) || ids.length === 0 || target === null) {
+      return { ok: false, reason: "INVALID_INPUT" };
+    }
+    try {
+      const hunt = facade(getHuntScene, ["warpShips"]);
+      if (!hunt) return { ok: false, reason: "SEAM_UNAVAILABLE" };
+      const r = hunt.warpShips(systemId, ids, target);
+      return r && typeof r === "object" ? r : { ok: false, reason: "WARP_FAILED" };
+    } catch (err) {
+      return { ok: false, reason: "WARP_FAILED", detail: messageOf(err) };
+    }
+  };
+
   return Object.freeze({ readNodes, readPlayers, spawnCivilian, warpTo, readShips, despawn, listTrafficIds,
     dockPointOf, readThreats, armPilotTarget, disarmPilotTarget, armPilotRatTarget, releaseEngagedRats,
     presentGateJumpOut, presentMiningBeams, presentGateDeparture, presentPatrolOrbit, releasePatrolMotion,
     readExplorerSites, readBeltRocks, readMiningSites, readSiteRocks, readFleetThreats, orderEscortAttack,
-    releaseEscort, readTrafficOwner });
+    releaseEscort, readTrafficOwner, fillCargo, spawnGankers, orderGankAttack, warpGankers, clearCargo });
 }
 
 module.exports = { PATHS, FUNCTIONS, UNDOCK_PATHS, UNDOCK_FUNCTIONS, SEAM_METHODS, AGGRO_PATHS, AGGRO_FUNCTIONS,
   AGGRO_METHODS, RAT_AGGRO_METHODS, FX_METHODS, PATROL_METHODS, EXPLORER_METHODS, FLEET_METHODS, MINING_SITE_METHODS,
-  ESCORT_METHODS, OWNER_METHODS, OWNER_PATHS,
+  ESCORT_METHODS, OWNER_METHODS, OWNER_PATHS, CARGO_METHODS, CARGO_PATHS, GANK_METHODS, WRECK_ORE_METHODS,
   isTrafficVictim,
   createHighsecTrafficScene,
   checkHighsecTrafficSceneFrom };

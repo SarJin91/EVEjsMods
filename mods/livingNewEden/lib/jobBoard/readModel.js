@@ -4,6 +4,7 @@ const { rewardText: jobRewardText } = require("../frontJobs/format");
 const { rewardText: warRewardText } = require("../warContracts/format");
 const { asciiText, toInt, LEN } = require("./wire");
 const { UNKNOWN } = require("../names/fallback");
+const { printableText } = require("../util/text");
 
 const MS_PER_SECOND = 1000;
 const WAR_TITLE_PREFIX = "Living New Eden: war contract ";
@@ -54,10 +55,10 @@ function jobRow(job, ctx) {
     pin: PIN.NONE,
     ref: asciiText(String(job.jobId).startsWith("fj:") ? job.jobId : `fj:${job.jobId}`, LEN.ref),
     kind: asciiText(job.kind, LEN.kind),
-    title: asciiText(job.description || `${job.kind} job`, LEN.title),
-    sys, sysName: asciiText(call(ctx.names.system, sys) || UNKNOWN.system, LEN.sysName),
+    title: printableText(job.description || `${job.kind} job`, LEN.title),
+    sys, sysName: printableText(call(ctx.names.system, sys) || UNKNOWN.system, LEN.sysName),
     jumps: jumpsOrMinus(ctx.jumpsOf, sys),
-    reward: asciiText(jobRewardText(job), LEN.reward),
+    reward: printableText(jobRewardText(job), LEN.reward),
     progress: asciiText(`${toInt(job.completions)}/${toInt(job.maxCompletions)} done`, LEN.progress),
     mine: asciiText(mine, LEN.mine),
     endsIn: secondsLeft(Number(job.expiresAt), ctx.now),
@@ -79,10 +80,10 @@ function warRow(row, ctx) {
     sortId: String(row.offerId),
     ref: asciiText(`wc:${row.offerId}`, LEN.ref),
     contractId: Math.max(0, toInt(row.contractId)),
-    title: asciiText(title, LEN.title),
-    sys, sysName: asciiText(call(ctx.names.system, sys) || UNKNOWN.system, LEN.sysName),
+    title: printableText(title, LEN.title),
+    sys, sysName: printableText(call(ctx.names.system, sys) || UNKNOWN.system, LEN.sysName),
     jumps: jumpsOrMinus(ctx.jumpsOf, sys),
-    reward: asciiText(warRewardText(row), LEN.reward),
+    reward: printableText(warRewardText(row), LEN.reward),
     endsIn: row.offerExpiresAt === null || row.offerExpiresAt === undefined ? 0
       : secondsLeft(Number(row.offerExpiresAt), ctx.now),
   };
@@ -97,10 +98,10 @@ function rewardRow(r, ctx, war) {
     sortAt: at, sortId: asciiText(ref, LEN.ref),
     ref: asciiText(ref, LEN.ref),
     kind: war ? REWARD_KIND.WAR : REWARD_KIND.FRONT,
-    title: asciiText(war ? warTitle(r, ctx) : (r.description || `${r.kind} job`), LEN.title),
-    sys, sysName: asciiText(call(ctx.names.system, sys) || UNKNOWN.system, LEN.sysName),
+    title: printableText(war ? warTitle(r, ctx) : (r.description || `${r.kind} job`), LEN.title),
+    sys, sysName: printableText(call(ctx.names.system, sys) || UNKNOWN.system, LEN.sysName),
     jumps: jumpsOrMinus(ctx.jumpsOf, sys),
-    reward: asciiText(war ? warRewardText(r) : jobRewardText(r), LEN.reward),
+    reward: printableText(war ? warRewardText(r) : jobRewardText(r), LEN.reward),
     progress: "done",
     mine: "",
     endsIn: 0,
@@ -119,12 +120,12 @@ function nearRow(r, ctx, systemIds, reveal) {
     ref: asciiText(r.ref, LEN.nearRef),
     src: asciiText(r.source, LEN.src),
     kind: asciiText(masked ? SIGNATURE_MASK.kind : r.kind, LEN.nearKind),
-    title: asciiText(masked ? SIGNATURE_MASK.title : r.title, LEN.title),
-    sys, sysName: asciiText(call(ctx.names.system, sys) || UNKNOWN.system, LEN.sysName),
+    title: printableText(masked ? SIGNATURE_MASK.title : r.title, LEN.title),
+    sys, sysName: printableText(call(ctx.names.system, sys) || UNKNOWN.system, LEN.sysName),
     jumps: jumpsOrMinus(ctx.jumpsOf, sys),
     level: masked ? "" : asciiText(r.level || "", LEN.level),
     scan: r.scan === true,
-    reward: masked ? "" : asciiText(r.rewardText || "", LEN.reward),
+    reward: masked ? "" : printableText(r.rewardText || "", LEN.reward),
     endsIn: Number.isSafeInteger(r.endsAt) ? secondsLeft(r.endsAt, ctx.now) : 0,
     state: asciiText(r.state, LEN.state),
   };
@@ -264,7 +265,7 @@ function buildSnapshot(input) {
   return {
     now,
     sys: viewerSys,
-    sysName: viewerSys > 0 ? asciiText(call(names.system, viewerSys) || UNKNOWN.system, LEN.sysName) : "",
+    sysName: viewerSys > 0 ? printableText(call(names.system, viewerSys) || UNKNOWN.system, LEN.sysName) : "",
     jobs: restJobs.slice(0, maxJobs).map(strip),
     wars: allWars.slice(0, maxWars).map(strip),
     mine: mine === null ? null : mine.map(strip),

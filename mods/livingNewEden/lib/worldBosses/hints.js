@@ -16,7 +16,7 @@ function hintLinesOf(openRows, regionName, kinds) {
     if (lines.length >= MAX_LINES) break;
     if (!row || typeof row.kind !== "string") continue;
     const entry = kinds && typeof kinds.get === "function" ? kinds.get(row.kind) : null;
-    const label = clean(entry && entry.label);
+    const label = clean(entry && (entry.labelEn !== undefined ? entry.labelEn : entry.label));
     let region = "";
     try {
       region = clean(typeof regionName === "function" ? regionName(row.regionId) : null);

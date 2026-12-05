@@ -4,9 +4,11 @@ const fs = require("node:fs");
 const Module = require("node:module");
 const path = require("node:path");
 const { isMainThread } = require("node:worker_threads");
+const { createLeaseGuard } = require("./lib/leaseGuard");
 const { createMirrorSkip } = require("./lib/mirrorSkip");
+const { createWriteTiming } = require("./lib/writeTiming");
 
-const MOD_VERSION = "1.2.1";
+const MOD_VERSION = "1.3.3";
 const MOD_DIR = __dirname;
 const RUNTIME_ROOT = path.resolve(MOD_DIR, "../..");
 const LOG_PREFIX = "[sharedStorePerfFix]";
@@ -17,12 +19,17 @@ const ROLE_ENV = "EVEJS_GAMESTORE_OWNER_ROLE";
 const WRAPPED = Symbol.for("evejs.sharedStorePerfFix.wrapped");
 // The scheduler and wallet owners run no game loop, so a longer lock wait cannot stall the simulation.
 const OFF_LOOP_OWNER_ROLES = Object.freeze(["scheduler", "wallet"]);
+const VENDOR_BUSY_TIMEOUT_MS = 5000;
+const VENDOR_DEFAULT_LEASE_MS = 30000;
+const VENDOR_MIN_RENEW_MS = 1000;
+const LEASE_ENV = "EVEJS_PERSISTENCE_OWNER_LEASE_MS";
 
 const TARGET = "server/src/gameStore/sqliteStore.js";
 const MIRROR_TARGET = "server/src/services/structure/structureState.js";
 const VENDOR_FILES = Object.freeze({
   structureSchema: "server/src/gameStore/shared-schema/structureSchema.js",
   version: "server/src/gameStore/shared-schema/version.js",
+  leasePolicy: "server/src/gameStore/persistenceLeasePolicy.js",
   packageJson: "server/package.json",
 });
 
@@ -105,10 +112,25 @@ function describe(result, vendorVersion) {
   return parts.join(" ");
 }
 
-function lockWaitMs(config, role) {
-  const base = config.busyTimeoutMs > 0 ? config.busyTimeoutMs : 0;
-  const owner = OFF_LOOP_OWNER_ROLES.includes(role) && config.ownerBusyTimeoutMs > 0 ? config.ownerBusyTimeoutMs : 0;
-  return Math.max(base, owner);
+function lockWaitMs(config, role, context) {
+  const leaseMs = context.leaseMs;
+  const base = Math.max(
+    config.busyTimeoutMs > 0 ? config.busyTimeoutMs : 0,
+    OFF_LOOP_OWNER_ROLES.includes(role) && config.ownerBusyTimeoutMs > 0 ? config.ownerBusyTimeoutMs : 0,
+  );
+  const renewMs = Math.max(VENDOR_MIN_RENEW_MS, Math.floor(leaseMs / 3));
+  const clampMs = leaseMs - renewMs - config.leaseMarginMs;
+  let wait = Math.min(base, clampMs);
+  if (!context.mainThread) wait = Math.min(wait, config.workerBusyTimeoutMs);
+  if (wait > VENDOR_BUSY_TIMEOUT_MS) return { waitMs: wait, clampMs, reason: "raised" };
+  return { waitMs: 0, clampMs, reason: "vendor" };
+}
+
+function loadLeaseMs(runtimeRoot, environment = process.env) {
+  const policy = require(vendorPath(runtimeRoot, VENDOR_FILES.leasePolicy));
+  const leaseMs = policy.configuredLeaseMs(environment[LEASE_ENV]);
+  if (!Number.isSafeInteger(leaseMs) || leaseMs <= 0) throw new Error(`configuredLeaseMs returned ${String(leaseMs)}`);
+  return leaseMs;
 }
 
 function createRuntime({
@@ -121,20 +143,70 @@ function createRuntime({
   applyPin = null,
   roleFn = () => String(process.env[ROLE_ENV] || "").trim(),
   mainThread = isMainThread,
+  leaseMsFn = null,
+  leaseGuard = null,
+  writeTiming = null,
 } = {}) {
-  const stats = { inits: 0, errors: 0, lockWaitMs: 0 };
+  const stats = { inits: 0, errors: 0, lockWaitMs: 0, lockWait: { waitMs: 0, workerWaitMs: 0, leaseMs: 0, clampMs: 0 } };
   for (const name of Object.values(COUNTERS)) stats[name] = 0;
-  const state = { inert: false, wrapped: false, facts: vendorFacts, logged: new Set(), settled: new WeakMap(), cache: {} };
+  const state = {
+    inert: false,
+    wrapped: false,
+    facts: vendorFacts,
+    logged: new Set(),
+    settled: new WeakMap(),
+    cache: {},
+    leaseMs: null,
+    lockWaitLine: null,
+  };
   const pin = applyPin || require("./lib/plannerPin").applyPlannerPin;
+  const guard = leaseGuard || createLeaseGuard({ config, warnFn, logErrorFn, mainThread, version: MOD_VERSION });
+  const timing = writeTiming || createWriteTiming({
+    config,
+    logFn: warnFn,
+    logErrorFn,
+    thread: mainThread ? "main" : "worker",
+    roleFn,
+    version: MOD_VERSION,
+  });
+
+  function currentLeaseMs() {
+    if (state.leaseMs !== null) return state.leaseMs;
+    try {
+      state.leaseMs = leaseMsFn ? leaseMsFn() : loadLeaseMs(runtimeRoot);
+      if (!Number.isSafeInteger(state.leaseMs) || state.leaseMs <= 0) throw new Error(`lease ${String(state.leaseMs)}`);
+    } catch (error) {
+      state.leaseMs = VENDOR_DEFAULT_LEASE_MS;
+      logErrorFn(`DRIFT persistenceLeasePolicy.configuredLeaseMs (${String(error && error.message)}) - `
+        + `lock wait bound uses the ${VENDOR_DEFAULT_LEASE_MS}ms default lease`);
+    }
+    return state.leaseMs;
+  }
 
   function applyLockWait(db, role) {
-    const waitMs = lockWaitMs(config, role);
-    if (waitMs <= 0) return;
-    db.pragma(`busy_timeout = ${waitMs}`);
-    if (stats.lockWaitMs !== waitMs && mainThread && waitMs !== config.busyTimeoutMs) {
-      logFn(`v${MOD_VERSION} lock wait ${waitMs}ms for the ${role} owner connections`);
+    const leaseMs = currentLeaseMs();
+    const own = lockWaitMs(config, role, { mainThread, leaseMs });
+    if (own.waitMs > 0) db.pragma(`busy_timeout = ${own.waitMs}`);
+    const worker = lockWaitMs(config, role, { mainThread: false, leaseMs });
+    stats.lockWaitMs = own.waitMs;
+    stats.lockWait = { waitMs: own.waitMs, workerWaitMs: worker.waitMs, leaseMs, clampMs: own.clampMs };
+    if (!mainThread) return;
+    const effective = (result) => result.waitMs || VENDOR_BUSY_TIMEOUT_MS;
+    const line = `v${MOD_VERSION} lock wait ${effective(own)}ms for the ${role || "-"} owner connections `
+      + `(worker ${effective(worker)}ms, lease ${leaseMs}ms)`;
+    if ((own.reason === "raised" || worker.reason === "raised") && state.lockWaitLine !== line) {
+      state.lockWaitLine = line;
+      logFn(line);
     }
-    stats.lockWaitMs = waitMs;
+    const base = Math.max(config.busyTimeoutMs, OFF_LOOP_OWNER_ROLES.includes(role) ? config.ownerBusyTimeoutMs : 0);
+    if (base > VENDOR_BUSY_TIMEOUT_MS && base > own.clampMs && !state.logged.has("LOCK_WAIT_CAPPED")) {
+      state.logged.add("LOCK_WAIT_CAPPED");
+      const capMs = Math.max(0, own.clampMs);
+      logFn(own.waitMs > 0
+        ? `v${MOD_VERSION} lock wait ${base}ms capped to ${own.waitMs}ms by the ${leaseMs}ms owner lease`
+        : `v${MOD_VERSION} lock wait ${base}ms capped to ${capMs}ms by the ${leaseMs}ms owner lease; `
+          + `the server default ${VENDOR_BUSY_TIMEOUT_MS}ms stays`);
+    }
   }
 
   function drift(detail) {
@@ -208,7 +280,7 @@ function createRuntime({
       return { ok: true };
     }
     const wrapped = function init() {
-      const db = previous.apply(this, arguments);
+      const db = timing.time("init", arguments, () => previous.apply(this, arguments));
       try {
         afterInit(db, arguments[1]);
       } catch (error) {
@@ -220,10 +292,17 @@ function createRuntime({
     Object.defineProperty(wrapped, WRAPPED, { value: true });
     exports.init = wrapped;
     state.wrapped = true;
+    try {
+      timing.wrapExports(exports);
+      if (mainThread) guard.wrapExports(exports);
+    } catch (error) {
+      stats.errors += 1;
+      logErrorFn("write timing or lease guard wrap failed - those writes stay as vanilla", error);
+    }
     return { ok: true };
   }
 
-  return { state, stats, afterInit, wrapInit };
+  return { state, stats, afterInit, wrapInit, leaseGuard: guard, writeTiming: timing };
 }
 
 function createRequestMemo() {
@@ -317,9 +396,17 @@ function install(options = {}) {
     config,
     stats: () => ({
       ...runtime.stats,
+      lockWait: { ...runtime.stats.lockWait },
+      lease: { ...runtime.leaseGuard.stats },
+      writes: { ...runtime.writeTiming.stats },
       inert: runtime.state.inert,
       wrapped: runtime.state.wrapped,
-      mirror: mirror ? { ...mirror.stats, inert: mirror.state.inert, wrapped: mirror.state.wrapped } : null,
+      mirror: mirror ? {
+        ...mirror.stats,
+        passReasons: { ...mirror.stats.passReasons },
+        inert: mirror.state.inert,
+        wrapped: mirror.state.wrapped,
+      } : null,
     }),
   });
   globalThis[Symbol.for(API_SYMBOL)] = api;
@@ -356,5 +443,6 @@ module.exports = {
   WRAPPED,
   install,
   installResult,
-  _testing: Object.freeze({ canonicalize, createRuntime, describe, installModuleHook, loadVendorFacts, lockWaitMs }),
+  VENDOR_BUSY_TIMEOUT_MS,
+  _testing: Object.freeze({ canonicalize, createRuntime, describe, installModuleHook, loadLeaseMs, loadVendorFacts, lockWaitMs }),
 };

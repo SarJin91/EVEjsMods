@@ -1,0 +1,45 @@
+{"_key": 4, "dataType": 9, "defaultValue": 0.0, "highIsGood": true, "name": "mass", "stackable": false}
+{"_key": 9, "dataType": 4, "defaultValue": 0.0, "highIsGood": true, "name": "hp", "stackable": true}
+{"_key": 38, "dataType": 9, "defaultValue": 0.0, "highIsGood": true, "name": "capacity", "stackable": true}
+{"_key": 51, "dataType": 4, "defaultValue": 0.0, "highIsGood": false, "name": "speed", "stackable": false}
+{"_key": 64, "dataType": 5, "defaultValue": 1.0, "highIsGood": true, "name": "damageMultiplier", "stackable": false}
+{"_key": 109, "dataType": 5, "defaultValue": 1.0, "highIsGood": false, "maxAttributeID": 2770, "name": "kineticDamageResonance", "stackable": false}
+{"_key": 110, "dataType": 5, "defaultValue": 1.0, "highIsGood": false, "maxAttributeID": 2769, "name": "thermalDamageResonance", "stackable": false}
+{"_key": 111, "dataType": 5, "defaultValue": 1.0, "highIsGood": false, "maxAttributeID": 2771, "name": "explosiveDamageResonance", "stackable": false}
+{"_key": 113, "dataType": 5, "defaultValue": 1.0, "highIsGood": false, "maxAttributeID": 2768, "name": "emDamageResonance", "stackable": false}
+{"_key": 114, "dataType": 8, "defaultValue": 0.0, "highIsGood": true, "name": "emDamage", "stackable": true}
+{"_key": 116, "dataType": 8, "defaultValue": 0.0, "highIsGood": true, "name": "explosiveDamage", "stackable": true}
+{"_key": 117, "dataType": 8, "defaultValue": 0.0, "highIsGood": true, "name": "kineticDamage", "stackable": true}
+{"_key": 118, "dataType": 8, "defaultValue": 0.0, "highIsGood": true, "name": "thermalDamage", "stackable": true}
+{"_key": 128, "dataType": 4, "defaultValue": 0.0, "highIsGood": true, "name": "chargeSize", "stackable": true}
+{"_key": 161, "dataType": 9, "defaultValue": 0.0, "highIsGood": true, "name": "volume", "stackable": true}
+{"_key": 162, "dataType": 9, "defaultValue": 0.0, "highIsGood": true, "name": "radius", "stackable": true}
+{"_key": 182, "dataType": 11, "defaultValue": 0.0, "highIsGood": true, "name": "requiredSkill1", "stackable": true}
+{"_key": 212, "dataType": 5, "defaultValue": 1.0, "highIsGood": true, "name": "missileDamageMultiplier", "stackable": false}
+{"_key": 263, "dataType": 5, "defaultValue": 0.0, "highIsGood": true, "name": "shieldCapacity", "stackable": true}
+{"_key": 265, "dataType": 4, "defaultValue": 0.0, "highIsGood": true, "name": "armorHP", "stackable": true}
+{"_key": 267, "dataType": 5, "defaultValue": 1.0, "highIsGood": false, "maxAttributeID": 1527, "name": "armorEmDamageResonance", "stackable": false}
+{"_key": 268, "dataType": 5, "defaultValue": 1.0, "highIsGood": false, "maxAttributeID": 1527, "name": "armorExplosiveDamageResonance", "stackable": false}
+{"_key": 269, "dataType": 5, "defaultValue": 1.0, "highIsGood": false, "maxAttributeID": 1527, "name": "armorKineticDamageResonance", "stackable": false}
+{"_key": 270, "dataType": 5, "defaultValue": 1.0, "highIsGood": false, "maxAttributeID": 1527, "name": "armorThermalDamageResonance", "stackable": false}
+{"_key": 271, "dataType": 5, "defaultValue": 1.0, "highIsGood": false, "maxAttributeID": 1528, "name": "shieldEmDamageResonance", "stackable": false}
+{"_key": 272, "dataType": 5, "defaultValue": 1.0, "highIsGood": false, "maxAttributeID": 1528, "name": "shieldExplosiveDamageResonance", "stackable": false}
+{"_key": 273, "dataType": 5, "defaultValue": 1.0, "highIsGood": false, "maxAttributeID": 1528, "name": "shieldKineticDamageResonance", "stackable": false}
+{"_key": 274, "dataType": 5, "defaultValue": 1.0, "highIsGood": false, "maxAttributeID": 1528, "name": "shieldThermalDamageResonance", "stackable": false}
+{"_key": 280, "dataType": 4, "defaultValue": 0.0, "highIsGood": true, "name": "skillLevel", "stackable": true}
+{"_key": 292, "dataType": 4, "defaultValue": 0.0, "highIsGood": true, "name": "damageMultiplierBonus", "stackable": true}
+{"_key": 293, "dataType": 4, "defaultValue": 0.0, "highIsGood": true, "name": "rofBonus", "stackable": true}
+{"_key": 441, "dataType": 4, "defaultValue": 0.0, "highIsGood": true, "name": "turretSpeeBonus", "stackable": true}
+{"_key": 604, "dataType": 12, "defaultValue": 0.0, "highIsGood": true, "name": "chargeGroup1", "stackable": true}
+{"_key": 1527, "dataType": 5, "defaultValue": 1.0, "highIsGood": true, "name": "armorMaxDamageResonance", "stackable": true}
+{"_key": 1528, "dataType": 5, "defaultValue": 1.0, "highIsGood": true, "name": "shieldMaxDamageResonance", "stackable": true}
+{"_key": 2768, "dataType": 5, "defaultValue": 1.0, "highIsGood": true, "name": "emDamageResonanceMax", "stackable": true}
+{"_key": 2769, "dataType": 5, "defaultValue": 1.0, "highIsGood": true, "name": "thermalDamageResonanceMax", "stackable": true}
+{"_key": 2770, "dataType": 5, "defaultValue": 1.0, "highIsGood": true, "name": "kineticDamageResonanceMax", "stackable": true}
+{"_key": 2771, "dataType": 5, "defaultValue": 1.0, "highIsGood": true, "name": "explosiveDamageResonanceMax", "stackable": true}
+{"_key": 90010, "dataType": 4, "defaultValue": 0.0, "highIsGood": true, "name": "fixtureShipBonusTurretRof", "stackable": true}
+{"_key": 90011, "dataType": 4, "defaultValue": 0.0, "highIsGood": true, "name": "fixtureMiningBonus", "stackable": true}
+{"_key": 90012, "dataType": 4, "defaultValue": 0.0, "highIsGood": true, "name": "fixtureMiningYield", "stackable": true}
+{"_key": 90013, "dataType": 4, "defaultValue": 1.0, "highIsGood": true, "name": "fixtureMissileDamageModuleBonus", "stackable": true}
+{"_key": 90020, "dataType": 4, "defaultValue": 0.0, "highIsGood": true, "name": "fixtureWarheadBonus", "stackable": true}
+{"_key": 90021, "dataType": 4, "defaultValue": 0.0, "highIsGood": true, "name": "fixtureLightMissileBonus", "stackable": true}

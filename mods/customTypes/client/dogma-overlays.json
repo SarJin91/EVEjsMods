@@ -2,7 +2,7 @@
   "schema": 1,
   "smbForEveryShip": {
     "enabled": true,
-    "ratioPermille": 750,
+    "volumeRatio": 0.75,
     "excludedGroupIds": [29],
     "maxCapacityM3": 0
   }

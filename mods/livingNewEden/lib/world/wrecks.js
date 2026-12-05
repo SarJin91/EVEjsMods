@@ -17,6 +17,22 @@ const SETTING_KEYS = Object.freeze(["fieldTtlMs", "decayFloor", "maxFieldsPerSys
 const NO_EFFECT_REASONS = Object.freeze(["WRONG_STATE", "NOT_FOUND"]);
 const GANK_EVENT = "HIGHSEC_GANK_FIELD";
 const gankKey = (systemId, bucket) => `hsgank:${systemId}:${bucket}`;
+const isPositiveInt = (v) => Number.isSafeInteger(v) && v > 0;
+const isTime = (v) => Number.isSafeInteger(v) && v >= 0;
+
+function gankJournalSpecOf(p, fieldId) {
+  return { key: p.key, aggregate: { type: WRECK_AGGREGATE, id: fieldId }, eventType: GANK_EVENT,
+    payload: p.payload };
+}
+
+function gankFieldIdOf(p) {
+  if (!isPositiveInt(p.systemId) || !isTime(p.bucket) || typeof p.fieldIdPrefix !== "string"
+    || p.fieldIdPrefix === "") {
+    return null;
+  }
+  const fieldId = `${p.fieldIdPrefix}${p.systemId}:${p.bucket}`;
+  return fieldId.length <= MAX_FIELD_ID_LENGTH ? fieldId : null;
+}
 
 function messageOf(err) {
   return String((err && err.message) || err);
@@ -33,7 +49,9 @@ function createUnavailableWrecks(reason, detail) {
   const status = Object.freeze({ state: STATE_UNAVAILABLE, reason: String(reason),
     ...(detail ? { detail: String(detail) } : {}) });
   return Object.freeze({ consequence: null, repository: null, effectivePool, getStatus: () => status,
-    placeGankField: () => ({ ok: false, reason: "WRECKS_UNAVAILABLE" }), stop() {} });
+    placeGankField: () => ({ ok: false, reason: "WRECKS_UNAVAILABLE" }),
+    placeGankFieldWith: () => ({ ok: false, reason: "WRECKS_UNAVAILABLE" }),
+    claimGankKeyWith: () => ({ ok: false, reason: "WRECKS_UNAVAILABLE" }), stop() {} });
 }
 
 function startWrecks(deps) {
@@ -178,11 +196,102 @@ function startWrecks(deps) {
       }
     }
 
+    function blockedBy(tx, fieldId) {
+      if (fieldId === undefined || fieldId === null) return null;
+      const found = repository.get(tx, fieldId);
+      if (!found.ok) return { ok: false, reason: found.reason || "WRECKS_FAILED", stage: "block" };
+      return found.field ? { ok: false, reason: "BUCKET_TAKEN" } : null;
+    }
+
+    function placeGankFieldWith(p, effectInTx) {
+      if (state !== STATE_READY) return { ok: false, reason: "WRECKS_STOPPED" };
+      if (typeof effectInTx !== "function") return { ok: false, reason: "WRECK_INPUT_INVALID", detail: "effectInTx" };
+      if (!p || typeof p.key !== "string" || p.key === "") {
+        return { ok: false, reason: "WRECK_INPUT_INVALID", detail: "key" };
+      }
+      if (!p.payload || typeof p.payload !== "object") {
+        return { ok: false, reason: "WRECK_INPUT_INVALID", detail: "payload" };
+      }
+      try {
+        const built = buildGankWreckField(p, settings);
+        if (!built.ok) return built;
+        const field = built.field;
+        const key = p.key;
+        const r = store.transaction("wrecks.placeGankFieldWith", (tx) => persistence.journal.applyOnce(tx,
+          gankJournalSpecOf(p, field.fieldId),
+        (tx2) => {
+          const blocked = blockedBy(tx2, p.blockFieldId);
+          if (blocked) return blocked;
+          const placed = placeFieldInTx(tx2, field, key, { repository, scheduler, settings, onCount,
+            settled: { systemId: p.systemId, at: p.at }, ck: key });
+          if (!placed.ok) return placed;
+          const effect = effectInTx(tx2, { fieldId: field.fieldId });
+          if (!effect || effect.ok !== true) {
+            return { ...(effect && typeof effect === "object" ? effect : {}), ok: false,
+              reason: (effect && effect.reason) || "EFFECT_FAILED", stage: "effect" };
+          }
+          return { ok: true, effect };
+        }));
+        if (!r.ok) return { ok: false, reason: r.reason || "TX_FAILED", stage: "tx" };
+        const v = r.value;
+        if (!v || v.ok !== true) {
+          const refusal = v && v.reason === "APPLY_REFUSED" && v.refusal ? v.refusal : v;
+          return { ok: false, reason: (refusal && refusal.reason) || "WRECKS_FAILED",
+            ...(refusal && refusal.stage ? { stage: String(refusal.stage) } : {}) };
+        }
+        if (v.duplicate) return { ok: true, duplicate: true, fieldId: field.fieldId };
+        bump("created");
+        return { ok: true, duplicate: false, fieldId: field.fieldId, shipsLost: field.shipsLost,
+          expiresAt: field.expiresAt, value: v.value ? v.value.effect : undefined };
+      } catch (err) {
+        return { ok: false, reason: "WRECKS_FAILED", detail: messageOf(err) };
+      }
+    }
+
+    function claimGankKeyWith(p, effectInTx) {
+      if (state !== STATE_READY) return { ok: false, reason: "WRECKS_STOPPED" };
+      if (typeof effectInTx !== "function") return { ok: false, reason: "WRECK_INPUT_INVALID", detail: "effectInTx" };
+      if (!p || typeof p.key !== "string" || p.key === "") {
+        return { ok: false, reason: "WRECK_INPUT_INVALID", detail: "key" };
+      }
+      if (!p.payload || typeof p.payload !== "object") {
+        return { ok: false, reason: "WRECK_INPUT_INVALID", detail: "payload" };
+      }
+      const fieldId = gankFieldIdOf(p);
+      if (fieldId === null) return { ok: false, reason: "WRECK_INPUT_INVALID", detail: "fieldId" };
+      try {
+        const r = store.transaction("wrecks.claimGankKeyWith", (tx) => persistence.journal.applyOnce(tx,
+          gankJournalSpecOf(p, fieldId),
+        (tx2) => {
+          const blocked = blockedBy(tx2, p.blockFieldId);
+          if (blocked) return blocked;
+          const effect = effectInTx(tx2);
+          if (!effect || effect.ok !== true) {
+            return { ok: false, reason: (effect && effect.reason) || "EFFECT_FAILED", stage: "effect" };
+          }
+          return { ok: true, effect };
+        }));
+        if (!r.ok) return { ok: false, reason: r.reason || "TX_FAILED", stage: "tx" };
+        const v = r.value;
+        if (!v || v.ok !== true) {
+          const refusal = v && v.reason === "APPLY_REFUSED" && v.refusal ? v.refusal : v;
+          return { ok: false, reason: (refusal && refusal.reason) || "WRECKS_FAILED",
+            ...(refusal && refusal.stage ? { stage: String(refusal.stage) } : {}) };
+        }
+        if (v.duplicate) return { ok: true, duplicate: true };
+        return { ok: true, duplicate: false, value: v.value ? v.value.effect : undefined };
+      } catch (err) {
+        return { ok: false, reason: "WRECKS_FAILED", detail: messageOf(err) };
+      }
+    }
+
     const facade = {
       consequence,
       repository,
       effectivePool,
       placeGankField,
+      placeGankFieldWith,
+      claimGankKeyWith,
       countActive: () => {
         const r = store.transaction("wrecks.countActive", (tx) => repository.countActive(tx));
         return r.ok ? r.value : { ok: false, reason: r.reason || "TX_FAILED" };

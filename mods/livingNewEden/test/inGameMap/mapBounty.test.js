@@ -219,7 +219,7 @@ module.exports = ({ test, skip }) => {
           const tab = svc.listWantedTab({ now: T0, distances: null, topRows: 20 });
           assert.strictEqual(tab.ok, true, JSON.stringify(tab));
           assert.strictEqual(tab.top.length, 8, "more than boardTopRows, and boardEnabled is not checked");
-          assert.deepStrictEqual(tab.top[0], { nick: "Nick 108", level: 1, rewardIsk: 24000000, smuggler: false,
+          assert.deepStrictEqual(tab.top[0], { wantedId: "bnt:8:1", nick: "Nick 108", level: 1, rewardIsk: 24000000, smuggler: false,
             characterId: 108, seen: { kind: "system", name: "Sys-5" }, ageS: 1800, jumps: null, systemId: 5,
             seenAt: T0 - 30 * MIN, regionId: 10000001 });
           assert.strictEqual(svc.listWantedTab({ now: T0, distances: null, topRows: 2 }).top.length, 2,

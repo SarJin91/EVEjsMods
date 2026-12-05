@@ -179,7 +179,30 @@ function npcsOf(vendor, scene, max) {
   return { npcs: out, truncated };
 }
 
-function sentryViewOf(vendor, scene, itemId) {
+function targetHpOf(damage, entity) {
+  if (!isObj(damage) || !isObj(entity)) return null;
+  try {
+    const max = damage.getEntityMaxHealthLayers(entity);
+    const cur = damage.getEntityCurrentHealthLayers(entity, max);
+    if (!isObj(cur)) return null;
+    const sum = Number(cur.shield) + Number(cur.armor) + Number(cur.structure);
+    return Number.isFinite(sum) ? Math.max(0, sum) : null;
+  } catch (_err) {
+    return null;
+  }
+}
+
+function fireOf(vendor, scene, effect) {
+  const startedAt = Number(effect.startedAtMs);
+  const duration = Number(effect.durationMs);
+  const targetId = Math.trunc(num(effect.targetID));
+  const target = isId(targetId) ? scene.getEntityByID(targetId) : null;
+  return { cycleAtMs: Number.isFinite(startedAt) ? startedAt : null,
+    cycleMs: Number.isFinite(duration) && duration > 0 ? duration : null,
+    targetHp: isObj(target) ? targetHpOf(vendor.damage, target) : null };
+}
+
+function sentryViewOf(vendor, scene, itemId, probeFire = false) {
   const item = vendor.itemStore.findItemById(itemId);
   if (!isObj(item)) {
     return { itemId, typeId: null, position: null, maxRangeM: 0, targetId: null, active: false, alive: false,
@@ -195,11 +218,13 @@ function sentryViewOf(vendor, scene, itemId) {
   const targetId = isId(effectTarget) ? effectTarget : (isId(pending) ? pending : null);
   const position = inScene ? pointOf(entity.position) : null;
   const condition = isObj(item.conditionState) ? item.conditionState : {};
-  return { itemId, typeId: Math.trunc(num(item.typeID)) || null, position,
+  const view = { itemId, typeId: Math.trunc(num(item.typeID)) || null, position,
     maxRangeM: Math.max(0, num(attrs[ATTR.range])), targetId, active: isObj(effect),
     alive: inScene && position !== null && !isDead(entity) && vendor.defense.hasUnavailableHealth(item) !== true,
     incapacitated: condition.incapacitated === true || num(condition.armorDamage, 0) >= 1,
     inScene, gone: false };
+  if (probeFire === true && isObj(effect)) view.fire = fireOf(vendor, scene, effect);
+  return view;
 }
 
 function readSentrySceneFrom(vendor, systemId, sentryItemIds, lneEntityIds, opts) {
@@ -208,13 +233,20 @@ function readSentrySceneFrom(vendor, systemId, sentryItemIds, lneEntityIds, opts
   const check = checkCombatFrom(vendor);
   if (!check.ok) return check;
   const scanMax = isObj(opts) && isId(opts.defendScanMax) ? opts.defendScanMax : 0;
+  const fireMax = isObj(opts) && isId(opts.fireProbeMax) ? opts.fireProbeMax : 0;
+  const withProbe = (out, probed) => (fireMax > 0 ? { ...out, fireProbed: probed } : out);
   try {
     const empty = { ok: true, loaded: false, sentries: [], players: [], positions: new Map(), npcs: [],
       npcScanTruncated: false };
     const got = loadedScene(vendor, systemId, SCENE_READ);
-    if (!got.ok) return got.reason === SCENE_NOT_LOADED ? empty : got;
+    if (!got.ok) return got.reason === SCENE_NOT_LOADED ? withProbe(empty, 0) : got;
     const scene = got.scene;
-    const sentries = sentryItemIds.map((id) => sentryViewOf(vendor, scene, id));
+    let probed = 0;
+    const sentries = sentryItemIds.map((id) => {
+      const view = sentryViewOf(vendor, scene, id, probed < fireMax);
+      if (isObj(view.fire)) probed += 1;
+      return view;
+    });
     const positions = new Map();
     for (const id of lneEntityIds) {
       const e = scene.getEntityByID(id);
@@ -223,8 +255,8 @@ function readSentrySceneFrom(vendor, systemId, sentryItemIds, lneEntityIds, opts
     }
     const scan = scanMax > 0 ? npcsOf(vendor, scene, scanMax) : { npcs: [], truncated: false };
     const lockScope = isObj(opts) && opts.defendPlayers === true ? new Set(sentryItemIds) : null;
-    return { ok: true, loaded: true, sentries, players: playersOf(scene, lockScope), positions, npcs: scan.npcs,
-      npcScanTruncated: scan.truncated };
+    return withProbe({ ok: true, loaded: true, sentries, players: playersOf(scene, lockScope), positions,
+      npcs: scan.npcs, npcScanTruncated: scan.truncated }, probed);
   } catch (err) {
     return refuse("SEAM_ERROR", detailOf(err));
   }

@@ -1,0 +1,221 @@
+{
+  "defaultSuffix": "Standaard: {value}.",
+  "groups": {
+    "General": "Algemeen",
+    "Modules": "Modules",
+    "Danger": "Gevaarlijk",
+    "Limits": "Limieten",
+    "Load governor": "Belastingregelaar",
+    "Observer": "Observer"
+  },
+  "fields": {
+    "debug": {
+      "label": "Debug-logregels",
+      "description": "Schrijft extra [debug]-regels in het consolevenster. Verandert niets in het spel."
+    },
+    "modules.graph.enabled": {
+      "label": "Module: universumgraaf",
+      "description": "Bouwt de kaart van systemen, gates en regio's waarop de mod plant. Uit zet deze module in slaap."
+    },
+    "modules.world.enabled": {
+      "label": "Module: wereldstatus",
+      "description": "Houdt gebied, invloed en bezetting van facties bij in de eigen database van de mod. Uit zet deze module in slaap."
+    },
+    "modules.fleets.enabled": {
+      "label": "Module: virtuele vloten",
+      "description": "Verplaatst vloten van NPC-facties over de kaart als records, zonder schepen te spawnen. Uit zet deze module in slaap."
+    },
+    "modules.scheduler.enabled": {
+      "label": "Module: planner",
+      "description": "Voert het openstaande werk van de mod uit in kleine rondes met budget, ongeveer elke seconde, buiten de servertick. Uit zet deze module in slaap."
+    },
+    "modules.strategy.enabled": {
+      "label": "Module: strategische AI",
+      "description": "Laat facties doelen, fronten en vlootorders kiezen. Uit zet deze module in slaap."
+    },
+    "modules.battle.enabled": {
+      "label": "Module: gevechtsafhandeling",
+      "description": "Handelt gevechten tussen virtuele vloten af, ver van spelers. Uit zet deze module in slaap."
+    },
+    "modules.events.enabled": {
+      "label": "Module: gebeurtenissenregisseur",
+      "description": "Zet de wereldstatus van de mod om in gebeurtenissen in het spel bij spelers. Maakt objecten in de spelwereld die de speler kan zien. Standaard uit."
+    },
+    "modules.sites.enabled": {
+      "label": "Module: site-generatie",
+      "description": "Spawnt gevechtssites in de ruimte op basis van factieactiviteit. Maakt objecten in de spelwereld die de speler kan zien. Standaard uit."
+    },
+    "modules.materialization.enabled": {
+      "label": "Module: live vloten",
+      "description": "Zet virtuele vloten bij een speler om in echte NPC-schepen in de ruimte. Maakt objecten in de spelwereld die de speler kan zien. Standaard uit."
+    },
+    "modules.persistence.enabled": {
+      "label": "Module: opslag",
+      "description": "Slaat de status van de mod op in zijn eigen database in de datamap. Uit zet deze module in slaap."
+    },
+    "modules.telemetry.enabled": {
+      "label": "Module: telemetrie",
+      "description": "Meet het werk van de mod per tick en schrijft zijn metrieken weg. Uit zet deze module in slaap."
+    },
+    "modules.presence.enabled": {
+      "label": "Module: spelersaanwezigheid",
+      "description": "Houdt bij in welke systemen ingelogde spelers zijn, alleen lezen. Uit zet deze module in slaap."
+    },
+    "modules.virtualCorps.enabled": {
+      "label": "Module: virtuele identiteiten",
+      "description": "Maakt echte EveJS-alliances, -corporations en -personages (offline, accountId 0) per geschikte factie. Maakt objecten in de spelwereld die de speler kan zien. Standaard uit."
+    },
+    "modules.sovProjection.enabled": {
+      "label": "Module: soevereiniteitsprojectie",
+      "description": "Zet controllerwijzigingen van de mod door naar de eigen soevereiniteit van EveJS (Sov Hubs, claims). Maakt objecten in de spelwereld die de speler kan zien. Standaard uit."
+    },
+    "modules.structures.enabled": {
+      "label": "Module: Upwell-structuren",
+      "description": "Zet Upwell-stations van facties om in echte EveJS-structuren. Maakt objecten in de spelwereld die de speler kan zien. Standaard uit."
+    },
+    "limits.maxVirtualFleets": {
+      "label": "Max. virtuele vloten",
+      "description": "Maximaal aantal vloten van NPC-facties dat de mod tegelijk op de kaart houdt."
+    },
+    "limits.maxDueEventsPerPass": {
+      "label": "Max. openstaande gebeurtenissen per ronde",
+      "description": "Maximaal aantal openstaande gebeurtenissen dat de planner in één ronde afhandelt."
+    },
+    "limits.maxSchedulerWorkMs": {
+      "label": "Plannerwerk per ronde (ms)",
+      "description": "Maximaal aantal milliseconden servertijd dat de planner van de mod in één ronde gebruikt."
+    },
+    "limits.maxBattleResolutionsPerPass": {
+      "label": "Max. gevechtsafhandelingen per ronde",
+      "description": "Maximaal aantal gevechten tussen virtuele vloten dat in één ronde wordt afgehandeld."
+    },
+    "limits.maxLiveMaterializationsPerSystem": {
+      "label": "Max. live NPC-schepen per systeem",
+      "description": "Maximaal aantal echte NPC-schepen dat de mod in één zonnestelsel in de ruimte zet."
+    },
+    "limits.maxLiveMaterializationsGlobal": {
+      "label": "Max. live NPC-schepen in totaal",
+      "description": "Maximaal aantal echte NPC-schepen dat de mod in het hele universum in de ruimte zet."
+    },
+    "limits.maxNewSitesPerSystemPerWindow": {
+      "label": "Max. nieuwe sites per systeem",
+      "description": "Maximaal aantal nieuwe gevechtssites dat de mod per tijdvenster in één zonnestelsel spawnt."
+    },
+    "limits.maxActiveFrontsPerFaction": {
+      "label": "Max. actieve fronten per factie",
+      "description": "Maximaal aantal oorlogsfronten waarop één NPC-factie tegelijk vecht."
+    },
+    "limits.maxCatchUpEventsPerPass": {
+      "label": "Max. inhaalgebeurtenissen per ronde",
+      "description": "Maximaal aantal gemiste gebeurtenissen dat de mod per ronde naspeelt nadat de server uit stond."
+    },
+    "limits.maxSovWritesPerWindow": {
+      "label": "Max. sov-schrijfacties per venster",
+      "description": "Maximaal aantal flushes van de soevereiniteitstabel per tijdvenster."
+    },
+    "limits.sovWriteWindowMs": {
+      "label": "Sov-schrijfvenster (ms)",
+      "description": "Tijdvenster in milliseconden voor het schrijfbudget van soevereiniteit."
+    },
+    "persistence.busyTimeoutMs": {
+      "label": "Wachten op bezette database (ms)",
+      "description": "Hoe lang een schrijfactie naar de database wacht op een korte vergrendeling van een andere verbinding. Een tweede serverproces op hetzelfde bestand wordt direct geweigerd."
+    },
+    "persistence.maxRowsPerTransaction": {
+      "label": "Max. rijen per databaseschrijfactie",
+      "description": "Maximaal aantal rijen dat de mod in één transactie in zijn database wijzigt."
+    },
+    "persistence.maxWriteMsPerPass": {
+      "label": "Database-schrijftijd per ronde (ms)",
+      "description": "Maximaal aantal milliseconden dat de mod in één plannerronde aan het schrijven van zijn database besteedt."
+    },
+    "wormholes.enabled": {
+      "label": "Wormhole-routes",
+      "description": "Leest de open wormhole-paren van EveJS (alleen lezen) zodat de mod er routes door kan plannen. Uit: geen polling, routes alleen via gates."
+    },
+    "standings.enabled": {
+      "label": "Standings voor piratenbestrijding",
+      "description": "Piraten-NPC's doden in een piratensysteem of betwist systeem geeft een kleine standing-bonus bij het rijk dat tegen hen vecht (schrijft de standings van je personage)."
+    },
+    "telemetry.intervalSeconds": {
+      "label": "Telemetrie-interval (s)",
+      "description": "Hoe vaak de mod zijn metrieken-snapshot opnieuw opbouwt en telemetry/latest.json schrijft."
+    },
+    "governor.warningP95Ms": {
+      "label": "Tick-p95-waarschuwing (ms)",
+      "description": "p95 van het tickinterval waarbij de mod zijn strategiewerk uitstelt (alleen met regelaarsignaal p95)."
+    },
+    "governor.overloadP95Ms": {
+      "label": "Tick-p95-overbelasting (ms)",
+      "description": "p95 van het tickinterval waarbij de mod alleen afhandelingen en live werk uitvoert (alleen met regelaarsignaal p95)."
+    },
+    "governor.emergencyMs": {
+      "label": "Tick-noodgeval (ms)",
+      "description": "Eén tick die zo lang duurt, pauzeert even al het achtergrondwerk van de mod."
+    },
+    "governor.recoverySeconds": {
+      "label": "Herstelvenster (s)",
+      "description": "Hoe lang de tick gezond moet blijven voordat de mod weer op volle kracht werkt."
+    },
+    "governor.minModeHoldSeconds": {
+      "label": "Minimale tijd in modus (s)",
+      "description": "Minimale tijd voordat de regelaar uit zijn huidige belastingmodus kan terugschakelen."
+    },
+    "governor.latenessWarningPercent": {
+      "label": "Tick-vertraging waarschuwing (%)",
+      "description": "Aandeel te late ticktijd dat de regelaar in CONSTRAINED zet."
+    },
+    "governor.latenessOverloadPercent": {
+      "label": "Tick-vertraging overbelasting (%)",
+      "description": "Aandeel te late ticktijd dat de regelaar in OVERLOADED zet."
+    },
+    "governor.latenessRecoveryPercent": {
+      "label": "Tick-vertraging herstel (%)",
+      "description": "Het aandeel te late ticks moet onder deze waarde zakken voordat CONSTRAINED terug kan naar NORMAL."
+    },
+    "governor.latenessOverloadExitPercent": {
+      "label": "Tick-vertraging einde overbelasting (%)",
+      "description": "Het aandeel te late ticks moet onder deze waarde zakken voordat OVERLOADED kan terugschakelen."
+    },
+    "observer.enabled": {
+      "label": "Observer-webpagina",
+      "description": "Biedt in je browser een alleen-lezen pagina over de status van de mod op http://127.0.0.1:26410/. Verandert niets in het spel."
+    },
+    "observer.port": {
+      "label": "Observer-poort",
+      "description": "TCP-poort van de observerpagina. In Docker stel je in plaats daarvan EVEJS_LNE_OBSERVER_PORT in compose in."
+    },
+    "observer.refreshSeconds": {
+      "label": "Pagina vernieuwen (s)",
+      "description": "Hoe vaak de observerpagina in de browser haar gegevens opnieuw laadt."
+    },
+    "observer.journalLimit": {
+      "label": "Getoonde journaalregels",
+      "description": "Hoeveel van de nieuwste journaalregels de observerpagina toont."
+    },
+    "observer.galaxyEnabled": {
+      "label": "Melkwegkaart",
+      "description": "Toont een kaart van de melkweg (systemen, gates, gebiedscontrole) op de observerpagina. Verandert niets in het spel."
+    },
+    "observer.galaxyMaxLabels": {
+      "label": "Labels melkwegkaart",
+      "description": "Maximaal aantal systeemnamen dat de melkwegkaart tegelijk tekent bij inzoomen."
+    },
+    "observer.galaxyPlayersEnabled": {
+      "label": "Spelers op de melkwegkaart",
+      "description": "Markeert op de observerkaart systemen met ingelogde spelers en de namen van hun personages. Verandert niets in het spel."
+    },
+    "observer.galaxyPlayersMaxNames": {
+      "label": "Spelersnamen per systeem",
+      "description": "Maximaal aantal personagenamen dat de melkwegkaart per systeem toont; 0 toont alleen aantallen."
+    },
+    "observer.sovProjectionEnabled": {
+      "label": "Laag soevereiniteitsprojectie",
+      "description": "Toont op de melkwegkaart systemen met geprojecteerde soevereiniteit van virtuele alliances. Verandert niets in het spel."
+    },
+    "abyssal.enabled": {
+      "label": "Register Abyssal-runs",
+      "description": "Legt de Abyssal Deadspace-runs van spelers vast (alleen lezen: het spel verandert niet) en toont ze op het observerpaneel abyssal-runs. Vereist aanwezigheid. Uit: geen hook, geen lezen, geen rijen."
+    }
+  }
+}

@@ -12,6 +12,7 @@ const { evaluateSupplyAndFronts } = require("../../lib/strategy/ai/supply");
 const { countCaptureCandidates } = require("../../lib/strategy/ai/targeting");
 const { planConstruction } = require("../../lib/strategy/ai/construction");
 const { planLogistics } = require("../../lib/strategy/ai/logistics");
+const { planMining } = require("../../lib/strategy/ai/mining");
 const RECIPES = require("../../lib/economy/data/hullRecipes");
 const VOLUMES = require("../../lib/economy/data/cargoVolumes");
 
@@ -168,6 +169,51 @@ module.exports = ({ test }) => {
     assert.strictEqual(run({ openTotal: 0, liveTotal: 0, sinceLastBuildMs: null }, two).intents.length, 2);
     const cut = run({ openTotal: 2, liveTotal: 0, sinceLastBuildMs: null }, { ...two, maxOpenBuildsTotal: 3 });
     assert.deepStrictEqual(cut, { intents: PLAN_3, notes: ["CONSTRUCTION_PLAN"] });
+  });
+
+  test("CB3 planConstruction: factionCapped -> CONSTRUCTION_FACTION_CAP and no BUILD_PLAN; false plans as before",
+    () => {
+      const run = (sc) => {
+        const s = snap(SANSHA, { sc });
+        return planConstruction(s, supplyOf(s), withC(SUB1));
+      };
+      assert.deepStrictEqual(run({ openTotal: 0, liveTotal: 0, sinceLastBuildMs: null, factionCapped: true }),
+        { intents: [], notes: ["CONSTRUCTION_FACTION_CAP"] });
+      const free = run({ openTotal: 0, liveTotal: 0, sinceLastBuildMs: null, factionCapped: false });
+      assert.ok(free.intents.length > 0 && free.intents.every((i) => i.type === "BUILD_PLAN"), JSON.stringify(free));
+    });
+
+  test("CB4 alliance slot on alliance-territorial-v2: mining passes the doctrine gate, construction gives "
+    + "CONSTRUCTION_FACTION_CAP when capped and BUILD_PLAN with the kit in stock; v1 stays out of both", () => {
+    const SLOT = 590001;
+    const withDoctrine = (doctrineId, sc) => {
+      const s = snap(SLOT, { sc });
+      const d = registry.getDoctrine(doctrineId);
+      s.faction.doctrineId = doctrineId;
+      s.doctrine = { ...s.doctrine, doctrineId, buildsStations: d.buildsStations, canOccupy: d.canOccupy,
+        expandsBeyondTheatre: d.expandsBeyondTheatre, operationTypes: [...d.operationTypes],
+        templates: JSON.parse(JSON.stringify(d.templates)) };
+      s.mining = { mode: "ready", sites: [] };
+      return s;
+    };
+    assert.strictEqual(registry.getFaction(SLOT).doctrineId, "alliance-territorial-v2");
+    const mineParams = { ...withC(SUB1), mining: { maxTripJumps: 4, maxCandidateSystems: 4 } };
+    const v2 = withDoctrine("alliance-territorial-v2", { openTotal: 0, liveTotal: 0, sinceLastBuildMs: null });
+    const mined = planMining(v2, supplyOf(v2), mineParams, null);
+    assert.ok(!mined.notes.includes("MINING_NOT_IN_DOCTRINE"), JSON.stringify(mined.notes));
+    assert.deepStrictEqual(mined.notes, ["MINING_NO_CANDIDATE"]);
+    const v1 = withDoctrine("alliance-territorial-v1", { openTotal: 0, liveTotal: 0, sinceLastBuildMs: null });
+    assert.deepStrictEqual(planMining(v1, supplyOf(v1), mineParams, null).notes, ["MINING_NOT_IN_DOCTRINE"]);
+    assert.deepStrictEqual(planConstruction(v1, supplyOf(v1), withC(SUB1)), { intents: [], notes: [] });
+
+    const capped = withDoctrine("alliance-territorial-v2", { openTotal: 0, liveTotal: 0, sinceLastBuildMs: null,
+      factionCapped: true });
+    assert.deepStrictEqual(planConstruction(capped, supplyOf(capped), withC(SUB1)),
+      { intents: [], notes: ["CONSTRUCTION_FACTION_CAP"] });
+    const built = planConstruction(v2, supplyOf(v2), withC(SUB1));
+    assert.ok(built.intents.length > 0 && built.intents.every((i) => i.type === "BUILD_PLAN" && i.kitId === "k"),
+      JSON.stringify(built));
+    assert.ok(!built.notes.some((n) => /NOT_IN_DOCTRINE$/.test(n)), JSON.stringify(built.notes));
   });
 
   const OUT = { ...SUB1, outpostsEnabled: true, outpostKinds: "empire", outpostEveryMs: 96 * HOUR, outpostMaxOpen: 1,

@@ -1,14 +1,13 @@
 "use strict";
 
-const { characterIdOf } = require("./vendor");
+const { characterIdOf, languageOf } = require("./vendor");
+const { texts } = require("../texts");
 const { createGuardErrorReporter } = require("./guards");
 
 const BOARD_HOOKED = Symbol.for("shipWing.boardHook");
 const HANDLER = "Handle_Board";
 const SCOOP_HOOKED = Symbol.for("shipWing.scoopHook");
 const SCOOP_HANDLER = "Handle_ScoopToSMA";
-const SCOOP_REFUSED_TEXT = "That wing copy cannot return now.";
-const SCOOP_RETURNING_TEXT = "That wing copy is already returning.";
 const STOW_TOO_FAR = "TARGET_TOO_FAR";
 const DIGITS = /^[0-9]{1,20}$/;
 const VENDOR_LAUNCH_OFFSET_METERS = 275;
@@ -32,57 +31,53 @@ const COUNTER_NAMES = Object.freeze([
 ]);
 const CARGO_STOP = Object.freeze({ NO_ROOM: "board.back.cargo.noRoom", UNMOVABLE: "board.back.cargo.unmovable",
   TOO_MANY: "board.back.cargo.tooMany", MOVE_FAILED: "board.back.cargo.failed" });
-const CARGO_EMPTY_IT = "Empty it and use Scoop to Ship Maintenance Bay.";
 
 function m3Text(value) {
   const n = Math.round((Number(value) || 0) * 10) / 10;
   return String(n);
 }
 
-function cargoText(kind, result, config) {
-  const name = (result && typeof result.name === "string" && result.name !== "") ? result.name : "The ship";
+function cargoText(kind, result, config, lang = "en") {
+  const t = texts().t;
+  const name = (result && typeof result.name === "string" && result.name !== "") ? result.name
+    : t(lang, "notify.board.cargo.theShip");
   switch (kind) {
-    case "NO_ROOM": return `${name} has cargo that does not fit in this ship's ore hold and fleet hangar `
-      + `(needs ${m3Text(result.neededM3)} m3, free ${m3Text(result.freeM3)} m3). ${CARGO_EMPTY_IT}`;
-    case "UNMOVABLE": return `${name} has cargo that cannot be moved automatically. ${CARGO_EMPTY_IT}`;
-    case "TOO_MANY": return `${name} has too many cargo stacks to move automatically `
-      + `(max ${Number(config && config.boardBackCargoMaxStacks) || 0}). ${CARGO_EMPTY_IT}`;
-    case "MOVE_FAILED": return `Part of the cargo of ${name} could not be moved. ${CARGO_EMPTY_IT}`;
-    case "STORED": return `Moved ${m3Text(result.movedM3)} m3 of cargo from ${name} into this ship and stored `
-      + `${name} in the maintenance bay.`;
-    default: return `Moved ${m3Text(result.movedM3)} m3 of cargo from ${name} into this ship; ${name} stays in `
-      + "space - use Scoop to Ship Maintenance Bay.";
+    case "NO_ROOM": return t(lang, "notify.board.cargo.NO_ROOM",
+      { name, needed: m3Text(result.neededM3), free: m3Text(result.freeM3) });
+    case "UNMOVABLE": return t(lang, "notify.board.cargo.UNMOVABLE", { name });
+    case "TOO_MANY": return t(lang, "notify.board.cargo.TOO_MANY",
+      { name, max: Number(config && config.boardBackCargoMaxStacks) || 0 });
+    case "MOVE_FAILED": return t(lang, "notify.board.cargo.MOVE_FAILED", { name });
+    case "STORED": return t(lang, "notify.board.cargo.STORED", { name, m3: m3Text(result.movedM3) });
+    default: return t(lang, "notify.board.cargo.STAYS", { name, m3: m3Text(result.movedM3) });
   }
 }
 const SCOPE_PROBE_TWIN = Object.freeze({ position: Object.freeze({ x: 0, y: 0, z: 0 }),
   direction: Object.freeze({ x: 1, y: 0, z: 0 }) });
 const SERVER_BOARD_FAILURE = Object.freeze(["LAUNCH_FAILED", "BOARD_FAILED", "BOARD_ERROR"]);
 
-const LAUNCH_FAILED_TEXT = "The copy's ship could not be launched - it is back in the maintenance bay.";
-const BOARD_FAILED_TEXT = "The copy's ship is in space next to you, but boarding it failed - board it from space.";
-const NOT_AVAILABLE_TEXT = "That wing copy is not available to board.";
-const FROM_HOST_TEXT = "Board the copy from the ship that launched it.";
+const REFUSAL_KEYS = Object.freeze(["NOT_OWNER", "TWIN_DYING", "TOO_FAR", "OWNER_WARPING", "MISSING_SKILLS",
+  "NOT_IN_SMB", "COOLDOWN", "HOST_TOO_FAR", "HOST_GONE", "ABYSSAL", "SHIP_DEATH_PENDING", "CONCORD_PURSUIT",
+  "FACTION_POLICE_PURSUIT", "SCOPE_INVALID"]);
+const FROM_HOST_REASONS = Object.freeze(["HOST_CHANGED", "NOT_IN_SPACE", "SCENE_NOT_LOADED"]);
 
-function refusalText(reason, config) {
-  switch (reason) {
-    case "NOT_OWNER": return "That wing copy belongs to another pilot.";
-    case "TWIN_DYING": return "That wing copy is being destroyed.";
-    case "TOO_FAR": return "You are too far away from the wing copy to board it "
-      + `(max ${(config && config.boardRangeMeters) || 0} m).`;
-    case "HOST_CHANGED": case "NOT_IN_SPACE": case "SCENE_NOT_LOADED": return FROM_HOST_TEXT;
-    case "OWNER_WARPING": return "You cannot board a wing copy while warping or docking.";
-    case "MISSING_SKILLS": return "You do not have the skills to fly that ship.";
-    case "NOT_IN_SMB": return "That ship is no longer in the maintenance bay.";
-    case "COOLDOWN": return "Wait a moment before boarding again.";
-    case "HOST_TOO_FAR": return `Move within ${(config && config.boardHostRangeMeters) || 0} m `
-      + "of the ship that launched the copy.";
-    case "HOST_GONE": return "The ship that launched the copy is gone.";
-    case "ABYSSAL": return "You cannot eject, board, launch, or store ships inside Abyssal Deadspace.";
-    case "SHIP_DEATH_PENDING": return "The ship is being destroyed.";
-    case "CONCORD_PURSUIT": return "You cannot board another ship while CONCORD is pursuing you.";
-    case "FACTION_POLICE_PURSUIT": return "You cannot board another ship while faction police are pursuing you.";
-    case "SCOPE_INVALID": return "The copy's ship cannot be launched here - move away from this site and try again.";
-    default: return NOT_AVAILABLE_TEXT;
+function text(lang, key, params) {
+  return texts().t(lang || "en", key, params);
+}
+
+function refusalText(reason, config, lang = "en") {
+  if (FROM_HOST_REASONS.includes(reason)) return text(lang, "notify.board.refusal.fromHost");
+  if (!REFUSAL_KEYS.includes(reason)) return text(lang, "notify.board.refusal.default");
+  const max = reason === "TOO_FAR" ? (config && config.boardRangeMeters) || 0
+    : (config && config.boardHostRangeMeters) || 0;
+  return text(lang, `notify.board.refusal.${reason}`, { max });
+}
+
+function langOf(session) {
+  try {
+    return texts().langOf(languageOf(session));
+  } catch (_err) {
+    return "en";
   }
 }
 
@@ -348,7 +343,7 @@ function boardSteps(deps) {
     const reason = isObj(u) ? u.reason : undefined;
     if (Object.prototype.hasOwnProperty.call(CARGO_STOP, reason)) {
       bump(CARGO_STOP[reason]);
-      notify(session, cargoText(reason, u, config));
+      notify(session, cargoText(reason, u, config, langOf(session)));
       const detail = u.detail ? `:${String(u.detail).slice(0, 100)}` : "";
       logThrottled(`backCargo:${reason}`, `board back on ${entry.hostShipId}: ship ${entry.shipItemId} has cargo the `
         + `bay refuses (${reason}${detail}) - not stowed, it stays in space`);
@@ -378,14 +373,14 @@ function boardSteps(deps) {
       if (stowed && stowed.ok === true) {
         bump("board.back.stowed");
         sweepGhosts(pre, session, [entry.shipItemId]);
-        if (unloaded) notify(session, cargoText("STORED", unloaded, config));
+        if (unloaded) notify(session, cargoText("STORED", unloaded, config, langOf(session)));
         return;
       }
       const reason = (stowed && stowed.reason) || "unknown";
       bump(reason === STOW_TOO_FAR ? "board.back.tooFar" : "board.back.failed");
       logThrottled(`back:${reason}`, `board back on ${entry.hostShipId}: ship ${entry.shipItemId} not stowed `
         + `(${reason}) - it stays in space for the native Scoop`);
-      if (unloaded) notify(session, cargoText("STAYS", unloaded, config));
+      if (unloaded) notify(session, cargoText("STAYS", unloaded, config, langOf(session)));
     } catch (err) {
       bump("board.back.failed");
       onError(err);
@@ -399,10 +394,10 @@ function wrapBoardHandler(original, deps) {
   const { adapter, config } = deps;
   const { log, onError, bump, decide, launch, ghostPre, sweepGhosts, releasedIds, noteBoarded, backPlan, stowBack } =
     boardSteps(deps);
-  function refuseWith(reason) {
-    const text = refusalText(reason, config);
-    deps.refuse(text);
-    throw new Error(text);
+  function refuseWith(reason, session) {
+    const refusal = refusalText(reason, config, langOf(session));
+    deps.refuse(refusal);
+    throw new Error(refusal);
   }
 
   function shipWingBoard(args, session, kwargs) {
@@ -422,14 +417,15 @@ function wrapBoardHandler(original, deps) {
       stowBack(back, backPre, session);
       return backResult;
     }
-    if (plan.refused) return refuseWith(plan.refused);
+    if (plan.refused) return refuseWith(plan.refused, session);
 
     const { released, charId, pre } = plan;
     const launched = launch(session, released);
     if (!launched.ok) {
       if (launched.threw === true) throw launched.err;
-      deps.refuse(LAUNCH_FAILED_TEXT);
-      throw new Error(LAUNCH_FAILED_TEXT);
+      const failed = text(langOf(session), "notify.board.launchFailed");
+      deps.refuse(failed);
+      throw new Error(failed);
     }
 
     const rest = Array.isArray(args) ? args.slice(1) : [];
@@ -471,11 +467,14 @@ function wrapBoardHandler(original, deps) {
 function createServerBoard(deps) {
   const { adapter, config } = deps;
   const { log, onError, bump, release, launch, sweepGhosts, releasedIds, noteBoarded } = boardSteps(deps);
-  const fail = (reason, text) => ({ ok: false, reason, text: text || refusalText(reason, config) });
   return function serverBoard(charId, twinEntityId, sessionIn = null) {
     bump("board.server");
     let plan;
-    let session;
+    let session = sessionIn;
+    const fail = (reason, key) => {
+      const lang = langOf(session);
+      return { ok: false, reason, text: key ? text(lang, key) : refusalText(reason, config, lang) };
+    };
     try {
       const id = toId(twinEntityId);
       if (id === null || !deps.wing.boardOwnerOf(id)) return fail("NOT_DEPLOYED");
@@ -485,11 +484,11 @@ function createServerBoard(deps) {
     } catch (err) {
       bump("board.error");
       onError(err);
-      return fail("BOARD_ERROR", NOT_AVAILABLE_TEXT);
+      return fail("BOARD_ERROR", "notify.board.refusal.default");
     }
     if (plan.refused) return fail(plan.refused);
     const { released } = plan;
-    if (!launch(session, released).ok) return fail("LAUNCH_FAILED", LAUNCH_FAILED_TEXT);
+    if (!launch(session, released).ok) return fail("LAUNCH_FAILED", "notify.board.launchFailed");
     let boarded;
     try {
       boarded = adapter.boardFromServer(session, released.shipItemId);
@@ -501,7 +500,7 @@ function createServerBoard(deps) {
       bump("board.vendorFailed");
       log.log(`server board of wing ${released.shipItemId}: vendor board refused `
         + `(${(boarded && boarded.reason) || "unknown"}) - the ship stays empty in space`);
-      return fail("BOARD_FAILED", BOARD_FAILED_TEXT);
+      return fail("BOARD_FAILED", "notify.board.boardFailed");
     }
     bump("board.ok");
     noteBoarded(charId, released);
@@ -544,8 +543,9 @@ function wrapScoopHandler(original, deps) {
     }
     if (plan.owner && plan.owner.state === "RETURNING") {
       bump("scoop.alreadyReturning");
-      deps.refuse(SCOOP_RETURNING_TEXT);
-      throw new Error(SCOOP_RETURNING_TEXT);
+      const returning = text(langOf(session), "notify.board.scoopReturning");
+      deps.refuse(returning);
+      throw new Error(returning);
     }
     if (plan.owner) {
       let ordered;
@@ -563,8 +563,9 @@ function wrapScoopHandler(original, deps) {
       bump("scoop.refused");
       const reason = (ordered && ordered.reason) || "unknown";
       logThrottled(`scoop:${reason}`, `scoop of wing ${plan.owner.shipItemId}: return refused (${reason})`);
-      deps.refuse(SCOOP_REFUSED_TEXT);
-      throw new Error(SCOOP_REFUSED_TEXT);
+      const refused = text(langOf(session), "notify.board.scoopRefused");
+      deps.refuse(refused);
+      throw new Error(refused);
     }
     if (plan.ghostId !== null) clearGhost(session, plan.ghostId);
     return original.apply(this, arguments);

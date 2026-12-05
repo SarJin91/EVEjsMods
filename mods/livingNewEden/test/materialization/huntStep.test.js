@@ -2434,6 +2434,51 @@ module.exports = ({ test, skip }) => {
     assert.match(block("const hunt = "), /getOfficerSpawns: deps\.getOfficerSpawns,/);
     assert.doesNotMatch(block("const patrol = "), /getOfficerSpawns/);
   });
+
+  needsDriver("CMR5 grudge hunt: neutral standing to an empire + corpGrudgeHostile -> the hunt starts once, "
+    + "grudgeTargeted 1 and stays 1 on later ticks; no dep -> refusedStanding; unreadable standing + grudge -> no hunt", () => {
+    withStore(driver, (opened) => {
+      const asked = [];
+      const env = setup(opened, { deps: { corpGrudgeHostile: (characterId, fleet) => {
+        asked.push([characterId, fleet.factionId, typeof fleet.fleetId]);
+        return true;
+      } } });
+      env.newFleet("cmr5-grudge", EMPIRE);
+      env.w.player(102);
+      env.pass(1000);
+      assert.deepStrictEqual(env.rows().map((r) => [r.state, r.character_id, r.standing]), [["LIVE", 102, 0]]);
+      assert.deepStrictEqual([env.counters().grudgeTargeted, env.counters().refusedStanding], [1, 0]);
+      assert.deepStrictEqual(asked, [[102, EMPIRE, "string"]]);
+      env.w.player(102, { position: { ...env.w.npc.get([...env.w.npc.keys()][0]).position } });
+      env.pass(1000);
+      env.pass(1000);
+      assert.ok(asked.length > 1, `grudge asked ${asked.length} times`);
+      assert.strictEqual(env.counters().grudgeTargeted, 1);
+    });
+    withStore(driver, (opened) => {
+      const env = setup(opened);
+      env.newFleet("cmr5-none", EMPIRE);
+      env.w.player(102);
+      env.pass(1000);
+      assert.deepStrictEqual(env.rows(), []);
+      assert.deepStrictEqual([env.counters().grudgeTargeted, env.counters().refusedStanding], [0, 1]);
+    });
+    withStore(driver, (opened) => {
+      const env = setup(opened, { deps: { corpGrudgeHostile: () => true,
+        readStanding: () => ({ ok: false, reason: "SEAM_UNAVAILABLE" }) } });
+      env.newFleet("cmr5-unread", EMPIRE);
+      env.w.player(102);
+      env.pass(1000);
+      assert.deepStrictEqual([env.rows(), env.counters().grudgeTargeted], [[], 0]);
+    });
+  });
+
+  test("CMR5b: materialization/index.js hands deps.corpGrudgeHostile to the hunt deps", () => {
+    const src = fs.readFileSync(path.join(MOD_DIR, "lib", "materialization", "index.js"), "utf8");
+    const at = src.indexOf("const hunt = ");
+    assert.ok(at >= 0);
+    assert.match(src.slice(at, src.indexOf(": null;", at)), /corpGrudgeHostile: typeof deps\.corpGrudgeHostile/);
+  });
 };
 
 module.exports.harness = { loadDriver, withStore, setup, PIRATE, SYS, START_MS };

@@ -6,6 +6,7 @@ const path = require("node:path");
 
 const { HOSTILITY_V3, HOSTILITY_V4, createHostility } = require("../../../lib/battle/data/hostility");
 const { planContact } = require("../../../lib/battle/contacts");
+const { isAllianceSlot } = require("../../../lib/util/allianceSlots");
 const { REGISTRY_DATA_V1, createFactionRegistry } = require("../../../lib/strategy/registry");
 const { HULL_GROUPS, FLEET_ROLES, OPERATION_TYPES } = require("../../../lib/fleets/schema");
 const { findServerSrcOnDisk, GAMESTORE_SEARCH_MAX_DEPTH } = require("../../../lib/adapter/locator");
@@ -36,7 +37,7 @@ module.exports = ({ test }) => {
     const changed = [];
     for (const a of ids) {
       for (const b of ids) {
-        if (a === CAPS || b === CAPS) continue;
+        if (a === CAPS || b === CAPS || isAllianceSlot(a) || isAllianceSlot(b)) continue;
         const soe = a === 500016 || b === 500016;
         if (v3(a, b) !== v4(a, b) || (!soe && v4(a, b) !== byDefault(a, b))) changed.push([a, b]);
       }

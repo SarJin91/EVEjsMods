@@ -1102,9 +1102,25 @@ function toStatus(value) {
 }
 
 const PRIVATE_FEE_CONSTANT_RE = /^const PRIVATE_CONTRACT_BROKER_FEE = (\d+);$/m;
-const PRIVATE_FEE_RULE_RE = /const isPrivate = resolveAvailability\(info, session\) !== CONTRACT_AVAILABILITY\.PUBLIC;\s*const privateBrokerFee = isPrivate && info\.contractType !== CONTRACT_TYPE\.AUCTION\s*\? PRIVATE_CONTRACT_BROKER_FEE\s*: 0;/;
+const PRIVATE_FEE_RULE_RE = /const isPrivate = resolveAvailability\(info, session\) !== CONTRACT_AVAILABILITY\.PUBLIC;\s*(?:\/\/[^\n]*\n\s*)*const privateBrokerFee = info\.contractType === CONTRACT_TYPE\.AUCTION\s*\? 0\s*: isPrivate\s*\? PRIVATE_CONTRACT_BROKER_FEE\s*: getPublicContractBrokerFee\(info, session\);/;
+const PRIVATE_ONLY_FEE_RULE_RE = /const isPrivate = resolveAvailability\(info, session\) !== CONTRACT_AVAILABILITY\.PUBLIC;\s*const privateBrokerFee = isPrivate && info\.contractType !== CONTRACT_TYPE\.AUCTION\s*\? PRIVATE_CONTRACT_BROKER_FEE\s*: 0;/;
 const PRIVATE_FEE_AVAILABILITY_RE = /function resolveAvailability\(info, session\) \{\s*if \(!info\.isPrivate \|\| !info\.assignedToID\) \{\s*return CONTRACT_AVAILABILITY\.PUBLIC;/;
 const PRIVATE_FEE_FUNDS_RE = /ensureWalletFunds\(\s*issuerWalletRef,\s*info\.reward \+ privateBrokerFee,/;
+const PUBLIC_FEE_FORMULA_LINES = Object.freeze([
+  "function getPublicContractBrokerFee(info, session) {",
+  "const level = getContractSkillLevels(session);",
+  "const brokerLevel = level(3446);",
+  "const base = Math.max(Number(info.price) || 0, Number(info.reward) || 0);",
+  "const extraDays = Math.trunc((Number(info.minutesExpire) || 0) / 1440) - 1;",
+  "const costMultiplier = info.contractType === CONTRACT_TYPE.COURIER ? 0.1 : 1;",
+  "const fee = (0.004 - brokerLevel * 0.0002) * costMultiplier;",
+  "const amount = Math.trunc(Math.min(Math.max(base * fee, 10000), 100000000 * (1 - brokerLevel * 0.05)));",
+  "return normalizeMoney(amount * (1 + extraDays * 0.05));",
+  "}",
+]);
+const PUBLIC_FEE_FORMULA_RE = new RegExp(PUBLIC_FEE_FORMULA_LINES
+  .map((line) => line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*"));
+const MONEY_NORMALIZE_RE = /function normalizeMoney\(value, fallback = 0\) \{\s*const numeric = Number\(value\);\s*if \(!Number\.isFinite\(numeric\)\) \{\s*return fallback;\s*\}\s*return Math\.round\(Math\.max\(0, numeric\) \* 100\) \/ 100;\s*\}/;
 
 function parsePrivateContractFee(sourceText) {
   const drift = (detail) => ({ ok: false, reason: "PRIVATE_FEE_DRIFT", detail });
@@ -1112,10 +1128,14 @@ function parsePrivateContractFee(sourceText) {
   const m = PRIVATE_FEE_CONSTANT_RE.exec(sourceText);
   const feeIsk = m ? Number(m[1]) : NaN;
   if (!Number.isSafeInteger(feeIsk) || feeIsk <= 0) return drift("constant");
-  if (!PRIVATE_FEE_RULE_RE.test(sourceText)) return drift("rule");
+  const publicFee = PRIVATE_FEE_RULE_RE.test(sourceText);
+  if (!publicFee && !PRIVATE_ONLY_FEE_RULE_RE.test(sourceText)) return drift("rule");
   if (!PRIVATE_FEE_AVAILABILITY_RE.test(sourceText)) return drift("availability");
   if (!PRIVATE_FEE_FUNDS_RE.test(sourceText)) return drift("funds");
-  return { ok: true, feeIsk };
+  if (publicFee && (!PUBLIC_FEE_FORMULA_RE.test(sourceText) || !MONEY_NORMALIZE_RE.test(sourceText))) {
+    return drift("publicFormula");
+  }
+  return { ok: true, feeIsk, publicFee };
 }
 
 module.exports = {
@@ -1123,6 +1143,8 @@ module.exports = {
   parsePrivateContractFee,
   PRIVATE_FEE_CONSTANT_RE,
   PRIVATE_FEE_RULE_RE,
+  PRIVATE_ONLY_FEE_RULE_RE,
+  PUBLIC_FEE_FORMULA_RE,
   PRIVATE_FEE_AVAILABILITY_RE,
   PRIVATE_FEE_FUNDS_RE,
   COMMAND_PREFIX,

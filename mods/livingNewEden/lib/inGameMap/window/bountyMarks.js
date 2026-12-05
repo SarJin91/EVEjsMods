@@ -1,6 +1,6 @@
 "use strict";
 
-const { BOUNTY_MARKS } = require("./marks");
+const { BOUNTY_MARKS, LEAD_MARK } = require("./marks");
 const { asciiName, LABEL_CHARS } = require("./wire");
 
 const MAX_REASON = 60;
@@ -73,24 +73,40 @@ function bountyCountsOf(rows, at) {
   return { counts, bz };
 }
 
+function leadCountsOf(rows, at) {
+  const counts = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || !Number.isSafeInteger(row.systemId) || row.systemId <= 0) continue;
+    let idx = -1;
+    if (at.scope === "galaxy" && Number.isSafeInteger(row.regionId)) idx = at.ids.indexOf(row.regionId);
+    if (idx < 0) idx = at.nodeOf(row.systemId);
+    if (!Number.isSafeInteger(idx) || idx < 0) continue;
+    const key = `${LEAD_MARK.kind}:${idx}`;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return counts;
+}
+
 const legendRow = (def) => [def.kind, asciiName(def.label, LABEL_CHARS), ...def.rgb];
+const byKindIdx = (p, q) => p[0] - q[0] || p[1] - q[1];
 
 function mergeBountyMarks(view, got, limits) {
   const all = [...got.counts].map(([key, count]) => {
     const [kind, idx] = key.split(":").map(Number);
     return [kind, idx, count];
-  }).sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  }).sort((p, q) => (q[0] === LEAD_MARK.kind) - (p[0] === LEAD_MARK.kind) || byKindIdx(p, q));
   const maxMarkers = Math.max(0, limits.maxMarkers);
   const reserve = Math.min(all.length, Math.max(0, limits.bountyMaxMarkers), maxMarkers);
   const bz = Number.isSafeInteger(got.bz) && got.bz > 0 ? got.bz : 0;
   if (reserve === 0 && bz === 0) return { state: view.state, truncMk: view.trunc.mk, added: [], bz: 0 };
   const baseMk = view.state.mk;
   const base = baseMk.slice(0, Math.max(0, maxMarkers - reserve));
-  const added = all.slice(0, reserve);
+  const added = all.slice(0, reserve).sort(byKindIdx);
   const kinds = new Set(base.map((m) => m[0]));
   const addedKinds = new Set(added.map((m) => m[0]));
   const mkl = view.state.mkl.filter((row) => kinds.has(row[0]))
-    .concat([BOUNTY_MARKS.system, BOUNTY_MARKS.area].filter((def) => addedKinds.has(def.kind)).map(legendRow));
+    .concat([BOUNTY_MARKS.system, BOUNTY_MARKS.area, LEAD_MARK].filter((def) => addedKinds.has(def.kind))
+      .map(legendRow));
   return {
     state: { ...view.state, mk: base.concat(added), mkl, ...(bz > 0 ? { bz } : {}) },
     truncMk: view.trunc.mk + (baseMk.length - base.length) + (all.length - reserve),
@@ -99,4 +115,4 @@ function mergeBountyMarks(view, got, limits) {
   };
 }
 
-module.exports = { createBountySightings, bountyCountsOf, mergeBountyMarks };
+module.exports = { createBountySightings, bountyCountsOf, leadCountsOf, mergeBountyMarks };

@@ -369,6 +369,7 @@ function createReactiveService(deps) {
         if (!entry) skip = "NOT_IN_REGISTRY";
         else if (!registry.isActive(f)) skip = "INACTIVE";
         else if (row.status === "ELIMINATED") skip = "ELIMINATED";
+        else if (row.status === "DORMANT") skip = "DORMANT";
         else {
           doctrine = registry.getDoctrine(row.doctrineId) || registry.getDoctrine(entry.doctrineId);
           if (!doctrine) skip = "NO_DOCTRINE";

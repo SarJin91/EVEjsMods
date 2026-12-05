@@ -269,7 +269,8 @@ module.exports = ({ test }) => {
         { ok: false, reason: "SCENE_NPC_BUDGET" });
       assert.deepStrictEqual(Object.keys(seam).sort(), [...seams.SEAM_METHODS, ...seams.AGGRO_METHODS,
         ...seams.RAT_AGGRO_METHODS, ...seams.FX_METHODS, ...seams.PATROL_METHODS, ...seams.EXPLORER_METHODS,
-        ...seams.FLEET_METHODS, ...seams.MINING_SITE_METHODS, ...seams.ESCORT_METHODS, ...seams.OWNER_METHODS].sort());
+        ...seams.FLEET_METHODS, ...seams.MINING_SITE_METHODS, ...seams.ESCORT_METHODS, ...seams.OWNER_METHODS,
+        ...seams.CARGO_METHODS, ...seams.GANK_METHODS, ...seams.WRECK_ORE_METHODS].sort());
       const src = fs.readFileSync(path.join(SERVER_SRC, "space", "runtime", "staticSceneEntity.js"), "utf8");
       assert.ok(src.includes("destinationSolarSystemID: stargate.destinationSolarSystemID"), "vendor fact");
 

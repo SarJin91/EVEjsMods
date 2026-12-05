@@ -2,9 +2,10 @@
 
 const { performance } = require("node:perf_hooks");
 const { classifyEntries, endedSiegeIds, playerSovAllianceIds, harvestRaidLossTypeIds, KIND,
-  AGGREGATE_TYPES, NATIVE_AGGREGATE, nativeBindTaleIds } = require("./sources");
+  AGGREGATE_TYPES, NATIVE_AGGREGATE, GANK_AGGREGATE, nativeBindTaleIds } = require("./sources");
 const { proximityRecipients } = require("./recipients");
 const { formatNoticeLine } = require("./format");
+const { builtinI18n, textsOfLang } = require("../i18n/index");
 const { readFactionNames } = require("../world/sovProjection");
 
 const MS_DECIMALS = 10;
@@ -64,6 +65,7 @@ function createTail(deps) {
   const nowMs = typeof deps.nowMs === "function" ? deps.nowMs : () => performance.now();
   const onCommitted = typeof deps.onCommitted === "function" ? deps.onCommitted : null;
   const hasWarListeners = typeof deps.hasWarListeners === "function" ? deps.hasWarListeners : () => false;
+  const i18n = deps.i18n && typeof deps.i18n.forCharacter === "function" ? deps.i18n : builtinI18n();
   const kinds = kindsOf(s);
   const heavy = deps.heavySettings || null;
   if (heavy && Number.isSafeInteger(heavy.announceMaxRecipients) && heavy.announceMaxRecipients > 0
@@ -81,7 +83,10 @@ function createTail(deps) {
     kinds.add(KIND.NATIVE_INCURSION_STARTED);
     kinds.add(KIND.NATIVE_INCURSION_ENDED);
   }
-  const aggregateTypes = Object.freeze(nativeOn ? [...AGGREGATE_TYPES, NATIVE_AGGREGATE] : [...AGGREGATE_TYPES]);
+  const gankOn = s.kindGank === true;
+  if (gankOn) kinds.add(KIND.GANK_VICTIM);
+  const aggregateTypes = Object.freeze([...AGGREGATE_TYPES, ...(nativeOn ? [NATIVE_AGGREGATE] : []),
+    ...(gankOn ? [GANK_AGGREGATE] : [])]);
   const listLimit = Number.isSafeInteger(deps.listLimit) && deps.listLimit > 0 ? deps.listLimit : DEFAULT_LIST_LIMIT;
 
   let cursor = null;
@@ -197,10 +202,18 @@ function createTail(deps) {
   function itemsOf(db, event, graph, cap) {
     const items = [];
     const place = placeOf(graph, event.systemId);
-    const line = (personal) => formatNoticeLine(event, { ...place, names, personal });
+    const lines = new Map();
+    const line = (personal, characterId) => {
+      const lang = i18n.forCharacter(characterId);
+      const key = `${personal ? 1 : 0}:${lang}`;
+      if (!lines.has(key)) {
+        lines.set(key, formatNoticeLine(event, { ...place, names, personal, tx: textsOfLang(i18n, lang) }));
+      }
+      return lines.get(key);
+    };
     const add = (characterId, personal) => items.push({ eventKey: event.eventKey, characterId, kind: event.kind,
-      systemId: event.systemId, line: line(personal), eventAt: event.at });
-    if (event.kind === KIND.PLAYER_IMPACT) {
+      systemId: event.systemId, line: line(personal, characterId), eventAt: event.at });
+    if (event.kind === KIND.PLAYER_IMPACT || event.kind === KIND.GANK_VICTIM) {
       add(event.characterId, true);
       return { ok: true, items };
     }
@@ -349,12 +362,13 @@ function createTail(deps) {
         if (!r || !r.ok) return r || { ok: false, reason: "ENQUEUE_NO_RESULT" };
       }
       for (const it of unitItems) {
+        if (it.kind === KIND.GANK_VICTIM) continue;
         if (!warRecipients.has(it.eventKey)) warRecipients.set(it.eventKey, new Set());
         warRecipients.get(it.eventKey).add(it.characterId);
       }
       queued += unitItems.length;
       done += unit.events.length;
-      warEvents.push(...unit.events);
+      warEvents.push(...unit.events.filter((ev) => ev.kind !== KIND.GANK_VICTIM));
     }
     let delta = classified.marks;
     let next = listed.scannedUpTo;
@@ -463,7 +477,8 @@ function createTail(deps) {
   }
 
   function lineOf(event) {
-    return formatNoticeLine(event, { ...placeOf(graphOf(), event.systemId), names });
+    return formatNoticeLine(event, { ...placeOf(graphOf(), event.systemId), names,
+      tx: textsOfLang(i18n, i18n.shared()) });
   }
 
   return Object.freeze({ bootstrap, runPass, flush, getStatus, lineOf });

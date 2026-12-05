@@ -100,7 +100,7 @@ module.exports = ({ test, bench }) => {
     const character = read("services", "character", "characterState.js");
     for (const field of ["session.characterName =", "session.stationid =", "session.structureid =",
       "session.solarsystemid2 ="]) assert.ok(character.includes(field), field);
-    assert.strictEqual(new Set(GAME_MODULES.map((e) => e.path)).size, 159);
+    assert.strictEqual(new Set(GAME_MODULES.map((e) => e.path)).size, 166);
     if (!full) return;
     const destructured = /\{[^}]*\b(attachSession|detachSession)\b[^}]*\}\s*=/;
     const offenders = [];

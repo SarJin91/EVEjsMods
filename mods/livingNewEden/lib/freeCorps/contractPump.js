@@ -5,6 +5,7 @@ const { createAbortSentinel } = require("../persistence/store");
 const { priceLot, contractTexts, entryOf, backoffMs } = require("./contracts");
 const { OUTBOX_KIND_CONTRACT_WTS, OUTBOX_KIND_CONTRACT_COURIER, CONTRACT_STATES, CONTRACT_TAG_PREFIX } = require("./schema");
 const { createCourierSteps } = require("./courierSteps");
+const { FEE_FUND_PERMANENT, sellFeeOf, createFeeLegs } = require("./contractFees");
 
 const CLAIM_CONFLICT = createAbortSentinel("freeCorps.contracts.claimConflict");
 const SETTLE_CONFLICT = createAbortSentinel("freeCorps.contracts.settleConflict");
@@ -44,6 +45,7 @@ function createContractPump(deps) {
   const R = deps.retention || { ventureRetentionMs: 0, pruneBatch: 0 };
   const nowMs = deps.nowMs;
   const bump = typeof deps.bump === "function" ? deps.bump : () => {};
+  const fees = createFeeLegs({ safeAsync, bump });
   const metric = typeof deps.metric === "function" ? deps.metric : () => {};
   const log = typeof deps.log === "function" ? deps.log : () => {};
   const onWrite = typeof deps.onWrite === "function" ? deps.onWrite : () => {};
@@ -182,7 +184,9 @@ function createContractPump(deps) {
       const goodsNow = safe(() => deps.goods(), null);
       const entry = goodsNow ? entryOf(goodsNow, c.goods, c.type_id) : null;
       const f = facts.get(c.type_id);
-      const priced = priceLot({ goods: c.goods, entry, lotIsk: c.lot_isk, portionSize: f ? f.portionSize : null, S });
+      const indexPermille = typeof deps.priceIndexOf === "function" ? safe(() => deps.priceIndexOf(c), null) : null;
+      const priced = priceLot({ goods: c.goods, entry, lotIsk: c.lot_isk, portionSize: f ? f.portionSize : null, S,
+        indexPermille });
       if (!priced.ok) {
         throwCas(outbox.failInTx(tx, { key: ob.key, expectedVersion: ob.version, now, error: priced.reason }),
           CLAIM_CONFLICT, "outbox fail");
@@ -210,14 +214,24 @@ function createContractPump(deps) {
     if (issue.c.kind === COURIER) return courier.issueCall(a, issue);
     const { ob, c, texts } = issue;
     const ceo = c.issuer_character_id;
+    const minutesExpire = Math.ceil(ttlOf() / MINUTE_MS);
+    const feeIsk = sellFeeOf(a, c, minutesExpire);
+    if (feeIsk === null) return { kind: "retry", error: "BROKER_FEE_UNKNOWN" };
     if (ob.attempts >= 2) {
       const f = safe(() => a.tradeFindContract({ ownerId: ceo, offerId: c.contract_key }), null);
       if (!f || f.ok !== true) return { kind: "retry", error: `FIND ${reasonOf(f)}` };
       if (f.found === "record" && Number.isSafeInteger(f.contractId) && f.contractId > 0) {
         bump("ctFound");
-        return { kind: "open", contractId: f.contractId };
+        return { kind: "open", contractId: f.contractId, feeIsk };
       }
       if (f.found === "pending") return { kind: "retry", error: "CREATE_PENDING" };
+    }
+    if (feeIsk > 0) {
+      const fund = await fees.fund(a, c, feeIsk);
+      if (!fund || fund.ok !== true) {
+        return { kind: fund && FEE_FUND_PERMANENT.includes(fund.reason) ? "fail" : "retry",
+          error: `FEE ${reasonOf(fund)}` };
+      }
     }
     const g = safe(() => a.tradeGrantStock({ ownerKind: "character", ownerId: ceo, npcStationId: c.station_id,
       typeId: c.type_id, quantity: c.quantity, packaged: c.goods === "HULL", key: grantKeyOf(c) }), null);
@@ -229,10 +243,10 @@ function createContractPump(deps) {
     const r = await safeAsync(() => a.tradeCreateSellContract({ offerId: c.contract_key, issuerKind: "character",
       corporationId: c.issuer_corporation_id, ceoId: ceo, ownerId: ceo, accountKey: CHARACTER_ACCOUNT_KEY,
       npcStationId: c.station_id, typeId: c.type_id, quantity: c.quantity, priceIsk: c.price_isk,
-      minutesExpire: Math.ceil(ttlOf() / MINUTE_MS), title: texts.title, description: texts.description,
+      minutesExpire, title: texts.title, description: texts.description,
       grantItemIds: g.itemIds }), null);
     if (r && r.ok === true && Number.isSafeInteger(r.contractId) && r.contractId > 0) {
-      return { kind: "open", contractId: r.contractId };
+      return { kind: "open", contractId: r.contractId, feeIsk };
     }
     const permanent = Boolean(r && r.permanent === true && r.ambiguous !== true);
     return { kind: permanent ? "fail" : "retry", error: `CREATE ${reasonOf(r)}` };
@@ -246,6 +260,7 @@ function createContractPump(deps) {
       throwCas(contracts.openInTx(tx, { contractKey: c.contract_key, expectedVersion: c.version,
         vendorContractId: outcome.contractId, now, expiresAt: now + ttlOf(), nextCheckAt: now + S.pollMs }),
       SETTLE_CONFLICT, "open");
+      outcome.feeChargedIsk = fees.chargeInTx(tx, { corps, must }, c, outcome.feeIsk, now);
       return "issued";
     }
     if (outcome.kind === "fail" || ob.attempts >= S.maxAttempts) {
@@ -350,16 +365,23 @@ function createContractPump(deps) {
     return write("freeCorps.contracts.check", rescheduleTx(c, now + backoffMs(attempts, S), attempts, now));
   }
 
-  function checkAbort(a, c, now) {
-    const f = safe(() => a.tradeFindContract({ ownerId: c.issuer_character_id, offerId: c.contract_key }), null);
+  async function checkAbort(a, c, now) {
+    const f = await safeAsync(() => a.tradeFindContract({ ownerId: c.issuer_character_id, offerId: c.contract_key }),
+      null);
     if (!f || f.ok !== true || f.found === "pending") {
       return write("freeCorps.contracts.check", rescheduleTx(c, now + S.pollMs, undefined, now));
     }
     if (f.found === "record" && Number.isSafeInteger(f.contractId) && f.contractId > 0) {
       bump("ctFound");
-      return write("freeCorps.contracts.check", (tx) => throwCas(contracts.openInTx(tx, { contractKey: c.contract_key,
-        expectedVersion: c.version, vendorContractId: f.contractId, now, expiresAt: now + ttlOf(), nextCheckAt: now }),
-      SETTLE_CONFLICT, "open"));
+      const feeIsk = sellFeeOf(a, c, Math.ceil(ttlOf() / MINUTE_MS)) || 0;
+      return write("freeCorps.contracts.check", (tx) => {
+        throwCas(contracts.openInTx(tx, { contractKey: c.contract_key, expectedVersion: c.version,
+          vendorContractId: f.contractId, now, expiresAt: now + ttlOf(), nextCheckAt: now }), SETTLE_CONFLICT, "open");
+        fees.chargeInTx(tx, { corps, must }, c, feeIsk, now);
+      });
+    }
+    if (!(await fees.unwind(a, c, sellFeeOf(a, c, Math.ceil(ttlOf() / MINUTE_MS))))) {
+      return write("freeCorps.contracts.check", rescheduleTx(c, now + S.pollMs, undefined, now));
     }
     const rc = safe(() => a.tradeGrantReceipt(grantKeyOf(c)), null);
     if (rc && rc.ok === true && rc.found === false) {
@@ -414,7 +436,7 @@ function createContractPump(deps) {
         } else if (c.state === CS.ISSUING || c.state === CS.RETURNING) {
           if (budget.returns <= 0) continue;
           budget.returns -= 1;
-          if (c.state === CS.ISSUING) courier.abort(a, c, now);
+          if (c.state === CS.ISSUING) await courier.abort(a, c, now);
           else await courier.ret(a, c, now);
         }
         continue;
@@ -426,7 +448,7 @@ function createContractPump(deps) {
       } else if (c.state === CS.ISSUING || c.state === CS.RETURNING) {
         if (budget.returns <= 0) continue;
         budget.returns -= 1;
-        if (c.state === CS.ISSUING) checkAbort(a, c, now);
+        if (c.state === CS.ISSUING) await checkAbort(a, c, now);
         else checkReturn(a, c, now);
       }
     }
@@ -519,7 +541,12 @@ function createContractPump(deps) {
       } else {
         onWrite();
         issued = s.value;
-        if (s.value === "issued") bump(v.issue.c.kind === COURIER ? "ctCourierIssued" : "ctIssued");
+        if (s.value === "issued") {
+          bump(v.issue.c.kind === COURIER ? "ctCourierIssued" : "ctIssued");
+          const charged = outcome.feeChargedIsk || 0;
+          if (charged > 0) bump("ctBrokerFeeIsk", charged);
+          if (charged < (outcome.feeIsk || 0)) bump("ctBrokerFeeShort");
+        }
         else if (s.value === "failed") bump("ctIssueFailed");
         else bump("ctIssueRetry");
       }
@@ -570,7 +597,7 @@ function createContractPump(deps) {
 
   const courier = createCourierSteps({ S, outbox, contracts, corps, bump, safe, safeAsync, must, throwCas, write,
     rescheduleTx, reasonOf, grantKeyOf, voidKeyOf, backoffMs, CLAIM_CONFLICT, SETTLE_CONFLICT, MODE,
-    courierMode: () => courierMode, facts: () => facts, goods: () => safe(() => deps.goods(), null), ttlOf });
+    courierMode: () => courierMode, facts: () => facts, goods: () => safe(() => deps.goods(), null), ttlOf, fees });
 
   poller = createPoller({ runPass: () => { runNow(); }, intervalMs: S.pumpMs, now: () => clock.now(),
     setTimer: deps.setTimer, onError: (err) => log(`contract pump timer - ${detailOf(err)}`) });

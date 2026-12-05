@@ -126,7 +126,7 @@ function startSiege(deps) {
       getGraph: () => (graph && typeof graph.getGraph === "function" ? graph.getGraph() : null),
       hostility: createHostility(),
       groups: expandStrengthGroups(STRENGTH_GROUPS, null, capitalPowerOverlayOf(config.strategy)), config,
-      coreIndex: deps.coreIndex,
+      coreIndex: deps.coreIndex, getRhythm: deps.getRhythm || null,
       telemetry: deps.telemetry || null, logger });
 
     const registrations = [];

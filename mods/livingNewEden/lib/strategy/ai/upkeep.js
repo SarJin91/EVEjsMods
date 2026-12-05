@@ -16,14 +16,25 @@ function ratesOf(u, P, E) {
   const factorSum = detachedList.reduce((n, x) => n + Math.max(PERMILLE, x.factorPermille || PERMILLE), 0);
   const income0 = P.incomePerSystem * plain + P.incomePerStation * stations + (E ? homeYieldOf(u, E).unitsPerPeriod : 0);
   const homeIncome = homeIncomeOf(u, P);
-  const income = income0 + (homeIncome === null ? 0 : homeIncome);
+  const civil = civilRatesOf(u, P);
+  const income = income0 + (homeIncome === null ? 0 : homeIncome) + civil.income;
   const cost = P.costPerSystem * plain + Math.ceil((P.costPerSystem * factorSum) / PERMILLE)
     + P.capturedCostPerSystem * captured.length
-    + Math.floor((Math.max(0, u.liveShips || 0) * P.costPerShipPermille) / PERMILLE);
+    + Math.floor((Math.max(0, u.liveShips || 0) * P.costPerShipPermille) / PERMILLE) + civil.cost;
   const tradeUnits = u.tradeReady === true
     ? Math.min(Math.floor((income * P.tradeIncomeSharePermille) / PERMILLE), Math.max(0, income - cost)) : 0;
   return { income, cost, reserveIncome: P.reservePerStation * stations, tradeUnits, detached,
     ...(homeIncome === null ? {} : { homeIncome }) };
+}
+
+const countOf = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
+
+function civilRatesOf(u, P) {
+  if (u.civilOnline === undefined && u.civilAnchoring === undefined) return { income: 0, cost: 0 };
+  const online = countOf(u.civilOnline);
+  const anchoring = countOf(u.civilAnchoring);
+  return { income: countOf(P.incomePerCivilStructure) * online,
+    cost: countOf(P.costPerCivilStructure) * online + countOf(P.costPerCivilAnchoring) * anchoring };
 }
 
 function homeIncomeOf(u, P) {

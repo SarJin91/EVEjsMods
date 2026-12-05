@@ -224,11 +224,16 @@ module.exports = ({ test, skip }) => {
     const cargo = textOf("services/structure/structureCargoDeliveryService.js");
     const handler = cargo.slice(cargo.indexOf("  Handle_DropOffItems(args, session) {"));
     const order = ["const access = validateCargoDepositAccess(session, shipID, structure);",
-      "!isAllowedFlexFuelType(item.typeID, structure.typeID)", "if (legs.length <= 0) {\n      return [];",
+      "!cargoDepositRules.isDepositableType(item.typeID, structure)", "if (legs.length <= 0) {\n      return [];",
       "return deliveryResult.movedItemIDs;"].map((s) => (s.startsWith("!") ? cargo.indexOf(s) : handler.indexOf(s)));
     assert.ok(order.every((i) => i >= 0), `handler facts ${order}`);
+    const rules = textOf("services/structure/structureCargoDepositRules.js");
+    assert.ok(rules.includes("  return isDockableStructure(structure) ||\n    isAllowedFlexFuelType(typeID, structure && structure.typeID);"),
+      "a FLEX structure takes only its flex fuel");
+    assert.ok(rules.includes("  return normalizedTypeID === TYPE_LIQUID_OZONE;\n}"), "ozone is the bridge flex fuel");
     assert.ok(!/async\s+Handle_DropOffItems/.test(cargo), "synchronous handler");
-    assert.ok(cargo.includes("const TYPE_LIQUID_OZONE = 16273;") && cargo.includes("const GROUP_FUEL_BLOCK = 1136;"));
+    assert.ok(rules.includes("const TYPE_LIQUID_OZONE = 16273;") && rules.includes("const GROUP_FUEL_BLOCK = 1136;"));
+    assert.deepStrictEqual([A.TYPE_LIQUID_OZONE, A.GROUP_FUEL_BLOCK], [16273, 1136]);
     assert.ok(/^module\.exports = StructureCargoDeliveryService;$/m.test(cargo));
     assert.ok(textOf("services/sovereignty/sovPlayerDeployment.js").includes("const CORP_ROLE_STATION_MANAGER = 2048n;"));
     assert.strictEqual(A.CORP_ROLE_STATION_MANAGER, 2048n);

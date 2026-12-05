@@ -7,7 +7,7 @@ database (a fleet far from players is a row, not a ship in space), and battles
 far from players are settled by the mod's own resolver. Some effects are
 visible in the game.
 
-Version 0.3.0, for EveJS 261126.2. Runs on Node 24 and newer.
+Version 0.4.0, for EveJS 261130.2. Runs on Node 24 and newer.
 
 ## What you see with the default settings
 
@@ -38,6 +38,10 @@ Network: by default the server reads Jita prices over HTTPS from
   bridge, archaeology, in-game map and job board, online backups, webhook
   alerts, and others) each have their own `...enabled` flag, all off. Every flag
   is listed with its description in `.env.example`.
+- Experimental: fresh bounty leads from a probe scan near a wanted target
+  (`EVEJS_LNE_BOUNTY_LEAD_ENABLED`) and the blurred wanted layer of the
+  observer galaxy map (`EVEJS_LNE_BOUNTY_OBSERVER_LAYER_ENABLED`). Both need
+  `EVEJS_LNE_BOUNTY_ENABLED=1`.
 - AI features: Local chatter lines (`EVEJS_LNE_CHATTER_AI_*`) and the ship AI
   companion (`EVEJS_LNE_SHIP_AI_*`) use an OpenAI-compatible chat completions
   API (default base URL `https://integrate.api.nvidia.com/v1`). They are off by
@@ -128,6 +132,11 @@ Run with the server stopped, from the EveJS folder:
 - `node mods/livingNewEden/tools/account/setGm.js on|off <account> [--dry-run]`
   removes or restores GM rights of an account; `setGm.js status [<account>]`
   shows them.
+- Real NPC fits data (offline, in this order after an SDE or strength catalogue
+  update): `tools/buildRealFitCatalog.js`, `tools/buildRealFitReference.js`,
+  then `tools/buildRealFitStrength.js`. Each takes `--check` (exit 0 = the
+  committed file is up to date). The battle strength overlay is used only with
+  `EVEJS_LNE_REAL_FITS_ENABLED=1` and `EVEJS_LNE_REAL_FITS_STRENGTH_ENABLED=1`.
 
 More documentation:
 

@@ -80,7 +80,7 @@ function missingVendorFunction(exports) {
 }
 
 function createMirrorSkip({ logErrorFn = () => {}, publish = true } = {}) {
-  const stats = { skipped: 0, written: 0, keptStartedAt: 0, errors: 0, drift: 0 };
+  const stats = { skipped: 0, written: 0, keptStartedAt: 0, errors: 0, drift: 0, passed: 0, passReasons: {} };
   const state = { wrapped: false, inert: false };
   if (publish) globalThis[Symbol.for(STATS_SYMBOL)] = stats;
 
@@ -113,6 +113,10 @@ function createMirrorSkip({ logErrorFn = () => {}, publish = true } = {}) {
       } catch (error) {
         stats.errors += 1;
         if (stats.errors === 1) logErrorFn(`mirror write check failed - write passes through (${String(error && error.message)})`);
+      }
+      if (plan && plan.action === "pass" && plan.reason !== "notMirror") {
+        stats.passed += 1;
+        stats.passReasons[plan.reason] = (stats.passReasons[plan.reason] || 0) + 1;
       }
       if (!plan || plan.action === "pass") return previous.apply(this, arguments);
       if (plan.action === "skip") {

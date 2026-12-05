@@ -4,7 +4,7 @@ const Module = require("node:module");
 const workerThreads = require("node:worker_threads");
 const defaultLogger = require("./lib/log");
 
-const MOD_VERSION = "0.3.0";
+const MOD_VERSION = "0.3.1";
 const MOD_DIR = __dirname;
 
 const INSTALL_FLAG = "__shipWingLoaderInstalled";
@@ -760,12 +760,33 @@ function serverBoardFor(ctx) {
   return ctx.boardHook && typeof ctx.boardHook.serverBoard === "function" ? ctx.boardHook.serverBoard : undefined;
 }
 
+function startTexts(ctx) {
+  try {
+    const { configureTexts } = require("./lib/texts");
+    const env = ctx.env || {};
+    const made = configureTexts({ language: ctx.config.language, globalLanguage: env.EVEJS_MODS_LANGUAGE });
+    if (!made.ok) {
+      ctx.logger.log(`texts: ${made.reason} (${made.detail}) - messages show their keys`);
+      return;
+    }
+    for (const problem of made.problems) ctx.logger.log(`texts: ${problem}`);
+    ctx.logger.log(`texts: language ${ctx.config.language}${env.EVEJS_MODS_LANGUAGE
+      ? ` (EVEJS_MODS_LANGUAGE=${env.EVEJS_MODS_LANGUAGE})` : ""}`);
+  } catch (err) {
+    ctx.logger.logError("texts: catalog load failed - built-in English messages", err);
+  }
+}
+
 function startChat(ctx, wing, characterIdOf) {
   const { createChatChannel } = require("./lib/channels/chat");
   const { installChatFromGame } = require("./lib/adapter/chatHook");
+  const { languageOf } = require("./lib/adapter/vendor");
+  const { texts } = require("./lib/texts");
   const channel = createChatChannel({ core: wing, trigger: ctx.config.chatTrigger, characterIdOf,
-    openWindow: openWindowFor(ctx), board: serverBoardFor(ctx), uiAuto: uiAutoFor(ctx) });
-  const chat = installChatFromGame(ctx.adapter, { match: channel.match, handle: channel.handle, logger: ctx.logger });
+    openWindow: openWindowFor(ctx), board: serverBoardFor(ctx), uiAuto: uiAutoFor(ctx),
+    languageOf: (session) => texts().langOf(languageOf(session)) });
+  const chat = installChatFromGame(ctx.adapter, { match: channel.match, handle: channel.handle,
+    failReply: channel.failReply, logger: ctx.logger });
   if (chat.ok) {
     ctx.chat = chat.hook;
     ctx.logger.log(`chat installed (${ctx.config.chatTrigger} launch|return|status in Local)`);
@@ -964,6 +985,7 @@ function defaultStartServices(world, ctx) {
     }
   }
   ctx.cargoAccess = cargo.access || null;
+  const wingRigs = createWingRigs(ctx);
   const wing = createWingService({
     adapter: live.ok ? live.adapter : null, store: ctx.store, config: ctx.config, log: ctx.logger,
     liveConfig: ctx.liveSettings || null,
@@ -985,6 +1007,7 @@ function defaultStartServices(world, ctx) {
     boardReady: () => Boolean(ctx.boardHook),
     cargo: cargo.access || undefined,
     perf: ctx.perf || undefined,
+    wingRigs: wingRigs.access || undefined,
   });
   ctx.wing = wing;
   try {
@@ -1123,7 +1146,26 @@ function defaultStartServices(world, ctx) {
     + `${ctx.config.miningRealCargoEnabled === true ? ` realCargo=${mine && ctx.realCargoReady === true ? "on" : "off"}`
       : ""}${ctx.config.cargoPanelEnabled === true ? ` cargo=${cargo.status}` : ""}`
     + `${ctx.config.ewarEnabled === true ? ` ewar=${activeModules.ewar}` : ""}`
-    + ` wingWarp=${wingWarpStatus(ctx, live, wing)}`);
+    + ` wingWarp=${wingWarpStatus(ctx, live, wing)}`
+    + `${ctx.config.wingRigBonusesEnabled === true ? ` rigs=${wingRigs.status}` : ""}`);
+}
+
+function createWingRigs(ctx) {
+  if (ctx.config.wingRigBonusesEnabled !== true) return { access: null, status: "off" };
+  try {
+    const { createRigAccessFromGame } = require("./lib/adapter/rigAccess");
+    const { parseTypeMap } = require("./lib/core/wingLimit");
+    const typeIds = Object.keys(parseTypeMap(ctx.config.wingRigBonuses) || {}).map(Number);
+    const made = createRigAccessFromGame(ctx.adapter, { typeIds });
+    if (!made.ok) {
+      ctx.logger.log(`wing rigs off - ${made.reason}; the wing limit stays maxWingPerPilot`);
+      return { access: null, status: made.reason };
+    }
+    return { access: made.access, status: "ok" };
+  } catch (err) {
+    startStepFailed(ctx, "wingRigs", "wing rigs failed - the wing limit stays maxWingPerPilot", err);
+    return { access: null, status: "error" };
+  }
 }
 
 function wingWarpStatus(ctx, live, wing) {
@@ -1223,6 +1265,7 @@ function onBooted(ctx, world) {
     return;
   }
   ctx.config = cfg.config;
+  startTexts(ctx);
   try {
     runProbe(ctx);
   } catch (err) {

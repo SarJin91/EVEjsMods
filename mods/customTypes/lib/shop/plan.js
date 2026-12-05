@@ -15,17 +15,27 @@ function titleOf(entry) {
 
 const pairKey = (stationID, typeID) => `${stationID}:${typeID}`;
 
-function planPass(input) {
+function layoutOf(input) {
   const stations = Array.isArray(input.stations) ? input.stations : [];
   const stationSet = new Set(stations);
   const catalog = Array.isArray(input.catalog) ? input.catalog : [];
-  const catalogByType = new Map(catalog.map((entry) => [entry.typeID, entry]));
-  const busy = input.busyStations instanceof Set ? input.busyStations : new Set();
   const stationsByType = new Map(catalog.map((entry) => [entry.typeID, Array.isArray(entry.stations)
     ? new Set(stations.filter((stationID) => entry.stations.includes(stationID))) : stationSet]));
   const perTypeOf = (entry) => (Number.isSafeInteger(entry.perType) ? entry.perType : input.perType);
+  const target = catalog.reduce((sum, entry) => sum + stationsByType.get(entry.typeID).size * perTypeOf(entry), 0);
+  return { stations, stationSet, catalog, stationsByType, perTypeOf, target };
+}
+
+function targetOf(input) {
+  return layoutOf(input).target;
+}
+
+function planPass(input) {
+  const { stations, stationSet, catalog, stationsByType, perTypeOf, target } = layoutOf(input);
+  const catalogByType = new Map(catalog.map((entry) => [entry.typeID, entry]));
+  const busy = input.busyStations instanceof Set ? input.busyStations : new Set();
   const stats = {
-    target: catalog.reduce((sum, entry) => sum + stationsByType.get(entry.typeID).size * perTypeOf(entry), 0),
+    target,
     live: 0,
     deficit: 0,
     unknownType: 0,
@@ -132,5 +142,6 @@ module.exports = {
   CAUSE_PRIORITY,
   MAX_TITLE_LENGTH,
   planPass,
+  targetOf,
   titleOf,
 };

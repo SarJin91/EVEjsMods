@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "shipWing",
   "displayName": "Ship Wing",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Launch copies of the fitted ships in your current ship's Ship Maintenance Bay (any hull) as a wing that follows you. Type !wing launch, !wing return or !wing status in Local. The real ship stays locked in the bay while its copy is out. Copies can also mine and fight NPCs (each feature has its own flag, off by default). A destroyed copy is settled: the real ship is removed and leaves a wreck and a killmail. TEST BUILD: do not turn it on for players yet (read the README). Off by default.",
   "kind": "loader",
   "supportedBackends": [
@@ -15,7 +15,7 @@
   "restart": "game_server",
   "compatibility": {
     "evejsVersions": [
-      "261126.2"
+      "261130.2"
     ]
   },
   "settings": {
@@ -31,9 +31,39 @@
     "fields": [
       {
         "id": "enabled",
-        "label": "Turn Ship Wing on (test build)",
-        "description": "WARNING: test build. Do not turn it on for players yet: when a copy is destroyed, the mod removes its real ship from the bay (wreck and killmail, read the README). Off = the mod installs nothing in the game. EVEJS_SHIPWING_ENABLED in the mod's .env file or in the environment overrides this setting. Default: off.",
-        "group": "Ship Wing",
+        "label": {
+          "en": "Turn Ship Wing on (test build)",
+          "pl": "Włącz Ship Wing (wersja testowa)",
+          "de": "Ship Wing einschalten (Testversion)",
+          "fr": "Activer Ship Wing (version de test)",
+          "ru": "Включить Ship Wing (тестовая сборка)",
+          "zh_CN": "启用 Ship Wing（测试版）",
+          "ja": "Ship Wing を有効にする（テスト版）",
+          "ko": "Ship Wing 켜기 (테스트 빌드)",
+          "nl": "Ship Wing inschakelen (testversie)"
+        },
+        "description": {
+          "en": "WARNING: test build. Do not turn it on for players yet: when a copy is destroyed, the mod removes its real ship from the bay (wreck and killmail, read the README). Off = the mod installs nothing in the game. EVEJS_SHIPWING_ENABLED in the mod's .env file or in the environment overrides this setting. Default: off.",
+          "pl": "UWAGA: wersja testowa. Nie włączaj jej jeszcze dla graczy: gdy kopia zostanie zniszczona, mod usuwa jej prawdziwy statek z hangaru (wrak i killmail, przeczytaj README). Wyłączone = mod niczego nie instaluje w grze. EVEJS_SHIPWING_ENABLED w pliku .env moda lub w środowisku zastępuje to ustawienie. Domyślnie: wyłączone.",
+          "de": "WARNUNG: Testversion. Noch nicht für Spieler einschalten: Wird eine Kopie zerstört, entfernt der Mod ihr echtes Schiff aus der Bucht (Wrack und Killmail, siehe README). Aus = der Mod installiert nichts im Spiel. EVEJS_SHIPWING_ENABLED in der .env-Datei des Mods oder in der Umgebung überschreibt diese Einstellung. Standard: aus.",
+          "fr": "ATTENTION : version de test. Ne l'activez pas encore pour les joueurs : quand une copie est détruite, le mod retire son vrai vaisseau de la baie (épave et killmail, lisez le README). Désactivé = le mod n'installe rien dans le jeu. EVEJS_SHIPWING_ENABLED dans le fichier .env du mod ou dans l'environnement remplace ce réglage. Par défaut : désactivé.",
+          "ru": "ВНИМАНИЕ: тестовая сборка. Пока не включайте её для игроков: когда копия уничтожена, мод удаляет её настоящий корабль из отсека (обломки и killmail, прочитайте README). Выкл. = мод ничего не устанавливает в игре. EVEJS_SHIPWING_ENABLED в файле .env мода или в окружении переопределяет эту настройку. По умолчанию: выкл.",
+          "zh_CN": "警告：测试版。请勿对玩家启用：副本被摧毁时，模组会从舰库中移除其真实舰船（残骸和击毁记录，请阅读 README）。关闭 = 模组不在游戏中安装任何内容。模组 .env 文件或环境中的 EVEJS_SHIPWING_ENABLED 会覆盖此设置。默认：关闭。",
+          "ja": "警告：テスト版です。まだプレイヤー向けには有効にしないでください。コピーが破壊されると、MOD はベイから本物の船を削除します（残骸と killmail、README を参照）。オフ = MOD はゲームに何もインストールしません。MOD の .env ファイルまたは環境変数の EVEJS_SHIPWING_ENABLED がこの設定を上書きします。既定値：オフ。",
+          "ko": "경고: 테스트 빌드입니다. 아직 플레이어에게는 켜지 마십시오. 복사본이 파괴되면 모드가 베이에서 실제 함선을 제거합니다 (잔해와 킬메일, README 참조). 꺼짐 = 모드가 게임에 아무것도 설치하지 않습니다. 모드의 .env 파일 또는 환경의 EVEJS_SHIPWING_ENABLED가 이 설정을 덮어씁니다. 기본값: 꺼짐.",
+          "nl": "WAARSCHUWING: testversie. Zet hem nog niet aan voor spelers: als een kopie wordt vernietigd, verwijdert de mod het echte schip uit de bay (wrak en killmail, lees de README). Uit = de mod installeert niets in het spel. EVEJS_SHIPWING_ENABLED in het .env-bestand van de mod of in de omgeving overschrijft deze instelling. Standaard: uit."
+        },
+        "group": {
+          "en": "Ship Wing",
+          "pl": "Ship Wing",
+          "de": "Ship Wing",
+          "fr": "Ship Wing",
+          "ru": "Ship Wing",
+          "zh_CN": "Ship Wing",
+          "ja": "Ship Wing",
+          "ko": "Ship Wing",
+          "nl": "Ship Wing"
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -44,9 +74,39 @@
       },
       {
         "id": "maxWingPerPilot",
-        "label": "Copies per pilot",
-        "description": "Most wing copies one pilot can have out at the same time. Default: 2.",
-        "group": "Ship Wing",
+        "label": {
+          "en": "Copies per pilot",
+          "pl": "Kopie na pilota",
+          "de": "Kopien pro Pilot",
+          "fr": "Copies par pilote",
+          "ru": "Копий на пилота",
+          "zh_CN": "每位飞行员的副本数",
+          "ja": "パイロットあたりのコピー数",
+          "ko": "파일럿당 복사본 수",
+          "nl": "Kopieën per piloot"
+        },
+        "description": {
+          "en": "Most wing copies one pilot can have out at the same time. Default: 2.",
+          "pl": "Największa liczba kopii skrzydła, które jeden pilot może mieć na zewnątrz w tym samym czasie. Domyślnie: 2.",
+          "de": "Höchstzahl an Wing-Kopien, die ein Pilot gleichzeitig draußen haben kann. Standard: 2.",
+          "fr": "Nombre maximal de copies d'escadre qu'un pilote peut avoir dehors en même temps. Par défaut : 2.",
+          "ru": "Наибольшее число копий звена, которое один пилот может выпустить одновременно. По умолчанию: 2.",
+          "zh_CN": "一名飞行员可同时放出的僚机副本最大数量。默认：2。",
+          "ja": "1 人のパイロットが同時に出せるウィングのコピーの最大数。既定値：2。",
+          "ko": "한 파일럿이 동시에 내보낼 수 있는 윙 복사본의 최대 수. 기본값: 2.",
+          "nl": "Maximaal aantal wing-kopieën dat één piloot tegelijk buiten kan hebben. Standaard: 2."
+        },
+        "group": {
+          "en": "Ship Wing",
+          "pl": "Ship Wing",
+          "de": "Ship Wing",
+          "fr": "Ship Wing",
+          "ru": "Ship Wing",
+          "zh_CN": "Ship Wing",
+          "ja": "Ship Wing",
+          "ko": "Ship Wing",
+          "nl": "Ship Wing"
+        },
         "type": "integer",
         "default": 2,
         "minimum": 1,
@@ -59,10 +119,173 @@
         ]
       },
       {
+        "id": "wingRigBonusesEnabled",
+        "label": {
+          "en": "Wing rigs raise the copy limit",
+          "pl": "Rigi skrzydła podnoszą limit kopii",
+          "de": "Wing-Rigs erhöhen das Kopienlimit",
+          "fr": "Les rigs d'escadre relèvent la limite de copies",
+          "ru": "Ригы звена повышают лимит копий",
+          "zh_CN": "僚机改装件提高副本上限",
+          "ja": "ウィングリグがコピー上限を引き上げる",
+          "ko": "윙 릭이 복사본 한도를 높임",
+          "nl": "Wing-rigs verhogen de kopielimiet"
+        },
+        "description": {
+          "en": "On = wing rigs fitted to the pilot's ship add copies: limit = copies per pilot + the bonuses of the fitted wing rigs, up to the limit with rigs. Off = the mod reads no rigs. The rig types come from mods/customTypes (hangar-fleet-rigs pack). Default: off.",
+          "pl": "Włączone = rigi skrzydła zamontowane na statku pilota dodają kopie: limit = kopie na pilota + bonusy zamontowanych rigów skrzydła, najwyżej do limitu z rigami. Wyłączone = mod nie czyta rigów. Typy rigów pochodzą z mods/customTypes (hangar-fleet-rigs pack). Domyślnie: wyłączone.",
+          "de": "An = am Schiff des Piloten montierte Wing-Rigs fügen Kopien hinzu: Limit = Kopien pro Pilot + die Boni der montierten Wing-Rigs, höchstens bis zum Limit mit Rigs. Aus = der Mod liest keine Rigs. Die Rig-Typen stammen aus mods/customTypes (hangar-fleet-rigs pack). Standard: aus.",
+          "fr": "Activé = les rigs d'escadre montés sur le vaisseau du pilote ajoutent des copies : limite = copies par pilote + les bonus des rigs d'escadre montés, jusqu'à la limite avec rigs. Désactivé = le mod ne lit aucun rig. Les types de rigs viennent de mods/customTypes (hangar-fleet-rigs pack). Par défaut : désactivé.",
+          "ru": "Вкл. = ригы звена, установленные на корабль пилота, добавляют копии: лимит = копий на пилота + бонусы установленных ригов звена, но не больше лимита с ригами. Выкл. = мод не читает ригы. Типы ригов берутся из mods/customTypes (hangar-fleet-rigs pack). По умолчанию: выкл.",
+          "zh_CN": "开启 = 装配在飞行员舰船上的僚机改装件会增加副本数：上限 = 每位飞行员的副本数 + 已装配僚机改装件的加成，最高不超过带改装件时的上限。关闭 = 模组不读取改装件。改装件类型来自 mods/customTypes (hangar-fleet-rigs pack)。默认：关闭。",
+          "ja": "オン = パイロットの船に装着したウィングリグがコピーを増やします。上限 = パイロットあたりのコピー数 + 装着したウィングリグのボーナス（リグ使用時の上限まで）。オフ = MOD はリグを読み取りません。リグの種類は mods/customTypes (hangar-fleet-rigs pack) から取得します。既定値：オフ。",
+          "ko": "켜짐 = 파일럿의 함선에 장착한 윙 릭이 복사본을 추가합니다: 한도 = 파일럿당 복사본 수 + 장착한 윙 릭의 보너스 (릭 사용 시 한도까지). 꺼짐 = 모드가 릭을 읽지 않습니다. 릭 종류는 mods/customTypes (hangar-fleet-rigs pack)에서 가져옵니다. 기본값: 꺼짐.",
+          "nl": "Aan = wing-rigs op het schip van de piloot voegen kopieën toe: limiet = kopieën per piloot + de bonussen van de gemonteerde wing-rigs, tot maximaal de limiet met rigs. Uit = de mod leest geen rigs. De rigtypen komen uit mods/customTypes (hangar-fleet-rigs pack). Standaard: uit."
+        },
+        "group": {
+          "en": "Ship Wing",
+          "pl": "Ship Wing",
+          "de": "Ship Wing",
+          "fr": "Ship Wing",
+          "ru": "Ship Wing",
+          "zh_CN": "Ship Wing",
+          "ja": "Ship Wing",
+          "ko": "Ship Wing",
+          "nl": "Ship Wing"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "wingRigBonusesEnabled"
+        ]
+      },
+      {
+        "id": "maxWingPerPilotWithRigs",
+        "label": {
+          "en": "Copies per pilot with wing rigs",
+          "pl": "Kopie na pilota z rigami skrzydła",
+          "de": "Kopien pro Pilot mit Wing-Rigs",
+          "fr": "Copies par pilote avec rigs d'escadre",
+          "ru": "Копий на пилота с ригами звена",
+          "zh_CN": "装配僚机改装件时每位飞行员的副本数",
+          "ja": "ウィングリグ使用時のパイロットあたりのコピー数",
+          "ko": "윙 릭 사용 시 파일럿당 복사본 수",
+          "nl": "Kopieën per piloot met wing-rigs"
+        },
+        "description": {
+          "en": "Upper limit of copies per pilot with wing rigs. A value not above copies per pilot makes the rigs add nothing. Default: 6.",
+          "pl": "Górny limit kopii na pilota z rigami skrzydła. Wartość nie większa niż kopie na pilota sprawia, że rigi nic nie dodają. Domyślnie: 6.",
+          "de": "Obergrenze der Kopien pro Pilot mit Wing-Rigs. Ein Wert, der nicht über den Kopien pro Pilot liegt, lässt die Rigs nichts hinzufügen. Standard: 6.",
+          "fr": "Limite supérieure de copies par pilote avec rigs d'escadre. Une valeur qui ne dépasse pas les copies par pilote fait que les rigs n'ajoutent rien. Par défaut : 6.",
+          "ru": "Верхний предел копий на пилота с ригами звена. Значение, не превышающее число копий на пилота, делает ригы бесполезными. По умолчанию: 6.",
+          "zh_CN": "装配僚机改装件时每位飞行员的副本数上限。若该值不高于每位飞行员的副本数，改装件将不起作用。默认：6。",
+          "ja": "ウィングリグ使用時のパイロットあたりのコピー数の上限。パイロットあたりのコピー数以下の値にすると、リグは何も追加しません。既定値：6。",
+          "ko": "윙 릭 사용 시 파일럿당 복사본 수의 상한. 파일럿당 복사본 수 이하의 값이면 릭은 아무것도 추가하지 않습니다. 기본값: 6.",
+          "nl": "Bovengrens van kopieën per piloot met wing-rigs. Een waarde die niet boven de kopieën per piloot ligt, laat de rigs niets toevoegen. Standaard: 6."
+        },
+        "group": {
+          "en": "Ship Wing",
+          "pl": "Ship Wing",
+          "de": "Ship Wing",
+          "fr": "Ship Wing",
+          "ru": "Ship Wing",
+          "zh_CN": "Ship Wing",
+          "ja": "Ship Wing",
+          "ko": "Ship Wing",
+          "nl": "Ship Wing"
+        },
+        "type": "integer",
+        "default": 6,
+        "minimum": 1,
+        "maximum": 10,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "maxWingPerPilotWithRigs"
+        ]
+      },
+      {
+        "id": "wingRigBonuses",
+        "label": {
+          "en": "Wing rig bonuses",
+          "pl": "Bonusy rigów skrzydła",
+          "de": "Wing-Rig-Boni",
+          "fr": "Bonus des rigs d'escadre",
+          "ru": "Бонусы ригов звена",
+          "zh_CN": "僚机改装件加成",
+          "ja": "ウィングリグのボーナス",
+          "ko": "윙 릭 보너스",
+          "nl": "Wing-rigbonussen"
+        },
+        "description": {
+          "en": "Comma-separated typeID:bonus pairs of the wing rigs. Default: T1 rigs 341662, 341664, 341666, 341668 give +1; T2 rigs 341663, 341665, 341667, 341669 give +2.",
+          "pl": "Pary typeID:bonus rigów skrzydła, oddzielone przecinkami. Domyślnie: rigi T1 341662, 341664, 341666, 341668 dają +1; rigi T2 341663, 341665, 341667, 341669 dają +2.",
+          "de": "Durch Komma getrennte typeID:Bonus-Paare der Wing-Rigs. Standard: T1-Rigs 341662, 341664, 341666, 341668 geben +1; T2-Rigs 341663, 341665, 341667, 341669 geben +2.",
+          "fr": "Paires typeID:bonus des rigs d'escadre, séparées par des virgules. Par défaut : les rigs T1 341662, 341664, 341666, 341668 donnent +1 ; les rigs T2 341663, 341665, 341667, 341669 donnent +2.",
+          "ru": "Пары typeID:бонус для ригов звена, разделённые запятыми. По умолчанию: риги T1 341662, 341664, 341666, 341668 дают +1; риги T2 341663, 341665, 341667, 341669 дают +2.",
+          "zh_CN": "僚机改装件的 typeID:加成 键值对，以逗号分隔。默认：T1 改装件 341662、341664、341666、341668 提供 +1；T2 改装件 341663、341665、341667、341669 提供 +2。",
+          "ja": "ウィングリグの typeID:ボーナス のペアをコンマ区切りで指定します。既定値：T1 リグ 341662、341664、341666、341668 は +1、T2 リグ 341663、341665、341667、341669 は +2。",
+          "ko": "윙 릭의 typeID:보너스 쌍을 쉼표로 구분하여 입력합니다. 기본값: T1 릭 341662, 341664, 341666, 341668은 +1, T2 릭 341663, 341665, 341667, 341669는 +2.",
+          "nl": "Kommagescheiden typeID:bonus-paren van de wing-rigs. Standaard: T1-rigs 341662, 341664, 341666, 341668 geven +1; T2-rigs 341663, 341665, 341667, 341669 geven +2."
+        },
+        "group": {
+          "en": "Ship Wing",
+          "pl": "Ship Wing",
+          "de": "Ship Wing",
+          "fr": "Ship Wing",
+          "ru": "Ship Wing",
+          "zh_CN": "Ship Wing",
+          "ja": "Ship Wing",
+          "ko": "Ship Wing",
+          "nl": "Ship Wing"
+        },
+        "type": "string",
+        "default": "341662:1,341663:2,341664:1,341665:2,341666:1,341667:2,341668:1,341669:2",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "wingRigBonuses"
+        ],
+        "advanced": true
+      },
+      {
         "id": "controlRangeMeters",
-        "label": "Control range (m)",
-        "description": "A copy that stays further than this from its pilot's ship (surface to surface, meters) goes back to the bay. Default: 20000.",
-        "group": "Ship Wing",
+        "label": {
+          "en": "Control range (m)",
+          "pl": "Zasięg kontroli (m)",
+          "de": "Kontrollreichweite (m)",
+          "fr": "Portée de contrôle (m)",
+          "ru": "Дальность управления (м)",
+          "zh_CN": "控制范围（米）",
+          "ja": "制御範囲（m）",
+          "ko": "제어 범위 (m)",
+          "nl": "Controlebereik (m)"
+        },
+        "description": {
+          "en": "A copy that stays further than this from its pilot's ship (surface to surface, meters) goes back to the bay. Default: 20000.",
+          "pl": "Kopia, która jest dalej od statku pilota niż ta wartość (od powierzchni do powierzchni, w metrach), wraca do hangaru. Domyślnie: 20000.",
+          "de": "Eine Kopie, die weiter als dieser Wert vom Schiff ihres Piloten entfernt bleibt (Oberfläche zu Oberfläche, in Metern), kehrt in die Bucht zurück. Standard: 20000.",
+          "fr": "Une copie qui reste plus loin que cette valeur du vaisseau de son pilote (de surface à surface, en mètres) retourne dans la baie. Par défaut : 20000.",
+          "ru": "Копия, которая остаётся дальше этого расстояния от корабля пилота (от поверхности до поверхности, в метрах), возвращается в отсек. По умолчанию: 20000.",
+          "zh_CN": "与飞行员舰船的距离（表面到表面，单位米）超过此值的副本会返回舰库。默认：20000。",
+          "ja": "パイロットの船からこの距離（表面から表面まで、メートル）を超えて離れたコピーはベイに戻ります。既定値：20000。",
+          "ko": "파일럿의 함선에서 이 거리(표면 간, 미터)보다 멀리 있는 복사본은 베이로 돌아갑니다. 기본값: 20000.",
+          "nl": "Een kopie die verder dan dit van het schip van haar piloot blijft (oppervlak tot oppervlak, in meters) gaat terug naar de bay. Standaard: 20000."
+        },
+        "group": {
+          "en": "Ship Wing",
+          "pl": "Ship Wing",
+          "de": "Ship Wing",
+          "fr": "Ship Wing",
+          "ru": "Ship Wing",
+          "zh_CN": "Ship Wing",
+          "ja": "Ship Wing",
+          "ko": "Ship Wing",
+          "nl": "Ship Wing"
+        },
         "type": "integer",
         "default": 20000,
         "minimum": 1000,
@@ -76,9 +299,39 @@
       },
       {
         "id": "cargoPanelEnabled",
-        "label": "Cargo panel",
-        "description": "The holds of your ship and of the ships in its Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] and the Cargo panel of the wing window. EVEJS_SHIPWING_CARGO_PANEL_ENABLED in the mod's .env file or in the environment overrides this setting. Default: off.",
-        "group": "Ship Wing",
+        "label": {
+          "en": "Cargo panel",
+          "pl": "Panel ładowni",
+          "de": "Frachtpanel",
+          "fr": "Panneau de soute",
+          "ru": "Панель трюма",
+          "zh_CN": "货舱面板",
+          "ja": "カーゴパネル",
+          "ko": "화물 패널",
+          "nl": "Ruimpaneel"
+        },
+        "description": {
+          "en": "The holds of your ship and of the ships in its Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] and the Cargo panel of the wing window. EVEJS_SHIPWING_CARGO_PANEL_ENABLED in the mod's .env file or in the environment overrides this setting. Default: off.",
+          "pl": "Ładownie twojego statku i statków w jego Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] oraz panel ładowni w oknie skrzydła. EVEJS_SHIPWING_CARGO_PANEL_ENABLED w pliku .env moda lub w środowisku zastępuje to ustawienie. Domyślnie: wyłączone.",
+          "de": "Die Laderäume deines Schiffs und der Schiffe in seiner Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] und das Frachtpanel des Wing-Fensters. EVEJS_SHIPWING_CARGO_PANEL_ENABLED in der .env-Datei des Mods oder in der Umgebung überschreibt diese Einstellung. Standard: aus.",
+          "fr": "Les soutes de votre vaisseau et des vaisseaux de sa Ship Maintenance Bay : !wing cargo [name], !wing move <from> to <to|host> [type] et le panneau de soute de la fenêtre d'escadre. EVEJS_SHIPWING_CARGO_PANEL_ENABLED dans le fichier .env du mod ou dans l'environnement remplace ce réglage. Par défaut : désactivé.",
+          "ru": "Трюмы вашего корабля и кораблей в его Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] и панель трюма в окне звена. EVEJS_SHIPWING_CARGO_PANEL_ENABLED в файле .env мода или в окружении переопределяет эту настройку. По умолчанию: выкл.",
+          "zh_CN": "您的舰船及其 Ship Maintenance Bay 中舰船的货舱：!wing cargo [name]、!wing move <from> to <to|host> [type]，以及僚机窗口的货舱面板。模组 .env 文件或环境中的 EVEJS_SHIPWING_CARGO_PANEL_ENABLED 会覆盖此设置。默认：关闭。",
+          "ja": "あなたの船と、その Ship Maintenance Bay 内の船のホールド：!wing cargo [name]、!wing move <from> to <to|host> [type]、およびウィングウィンドウのカーゴパネル。MOD の .env ファイルまたは環境変数の EVEJS_SHIPWING_CARGO_PANEL_ENABLED がこの設定を上書きします。既定値：オフ。",
+          "ko": "내 함선과 그 Ship Maintenance Bay 안 함선들의 화물칸: !wing cargo [name], !wing move <from> to <to|host> [type] 및 윙 창의 화물 패널. 모드의 .env 파일 또는 환경의 EVEJS_SHIPWING_CARGO_PANEL_ENABLED가 이 설정을 덮어씁니다. 기본값: 꺼짐.",
+          "nl": "De ruimen van je schip en van de schepen in de Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] en het ruimpaneel van het wingvenster. EVEJS_SHIPWING_CARGO_PANEL_ENABLED in het .env-bestand van de mod of in de omgeving overschrijft deze instelling. Standaard: uit."
+        },
+        "group": {
+          "en": "Ship Wing",
+          "pl": "Ship Wing",
+          "de": "Ship Wing",
+          "fr": "Ship Wing",
+          "ru": "Ship Wing",
+          "zh_CN": "Ship Wing",
+          "ja": "Ship Wing",
+          "ko": "Ship Wing",
+          "nl": "Ship Wing"
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
@@ -89,15 +342,230 @@
       },
       {
         "id": "cargoCollectAllEnabled",
-        "label": "Collect all bay cargo",
-        "description": "The Collect button of the Cargo panel and !wing move all to host [type]: the cargo of every ship in the bay goes to your ship. Needs the Cargo panel (cargoPanelEnabled). EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED in the mod's .env file or in the environment overrides this setting. Default: off.",
-        "group": "Ship Wing",
+        "label": {
+          "en": "Collect all bay cargo",
+          "pl": "Zbierz cały ładunek z hangaru",
+          "de": "Gesamte Buchtfracht einsammeln",
+          "fr": "Récupérer toute la cargaison de la baie",
+          "ru": "Собрать весь груз из отсека",
+          "zh_CN": "收集舰库全部货物",
+          "ja": "ベイの全カーゴを回収",
+          "ko": "베이의 모든 화물 수거",
+          "nl": "Alle baylading ophalen"
+        },
+        "description": {
+          "en": "The Collect button of the Cargo panel and !wing move all to host [type]: the cargo of every ship in the bay goes to your ship. Needs the Cargo panel (cargoPanelEnabled). EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED in the mod's .env file or in the environment overrides this setting. Default: off.",
+          "pl": "Przycisk Collect w panelu ładowni oraz !wing move all to host [type]: ładunek każdego statku w hangarze trafia do twojego statku. Wymaga panelu ładowni (cargoPanelEnabled). EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED w pliku .env moda lub w środowisku zastępuje to ustawienie. Domyślnie: wyłączone.",
+          "de": "Die Schaltfläche Collect des Frachtpanels und !wing move all to host [type]: Die Fracht jedes Schiffs in der Bucht geht an dein Schiff. Benötigt das Frachtpanel (cargoPanelEnabled). EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED in der .env-Datei des Mods oder in der Umgebung überschreibt diese Einstellung. Standard: aus.",
+          "fr": "Le bouton Collect du panneau de soute et !wing move all to host [type] : la cargaison de chaque vaisseau de la baie va dans votre vaisseau. Nécessite le panneau de soute (cargoPanelEnabled). EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED dans le fichier .env du mod ou dans l'environnement remplace ce réglage. Par défaut : désactivé.",
+          "ru": "Кнопка Collect панели трюма и !wing move all to host [type]: груз каждого корабля в отсеке переходит на ваш корабль. Требуется панель трюма (cargoPanelEnabled). EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED в файле .env мода или в окружении переопределяет эту настройку. По умолчанию: выкл.",
+          "zh_CN": "货舱面板的 Collect 按钮和 !wing move all to host [type]：舰库中每艘舰船的货物都会转到您的舰船。需要货舱面板（cargoPanelEnabled）。模组 .env 文件或环境中的 EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED 会覆盖此设置。默认：关闭。",
+          "ja": "カーゴパネルの Collect ボタンと !wing move all to host [type]：ベイ内のすべての船のカーゴがあなたの船に移ります。カーゴパネル（cargoPanelEnabled）が必要です。MOD の .env ファイルまたは環境変数の EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED がこの設定を上書きします。既定値：オフ。",
+          "ko": "화물 패널의 Collect 버튼과 !wing move all to host [type]: 베이에 있는 모든 함선의 화물이 내 함선으로 이동합니다. 화물 패널(cargoPanelEnabled)이 필요합니다. 모드의 .env 파일 또는 환경의 EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED가 이 설정을 덮어씁니다. 기본값: 꺼짐.",
+          "nl": "De Collect-knop van het ruimpaneel en !wing move all to host [type]: de lading van elk schip in de bay gaat naar je schip. Vereist het ruimpaneel (cargoPanelEnabled). EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED in het .env-bestand van de mod of in de omgeving overschrijft deze instelling. Standaard: uit."
+        },
+        "group": {
+          "en": "Ship Wing",
+          "pl": "Ship Wing",
+          "de": "Ship Wing",
+          "fr": "Ship Wing",
+          "ru": "Ship Wing",
+          "zh_CN": "Ship Wing",
+          "ja": "Ship Wing",
+          "ko": "Ship Wing",
+          "nl": "Ship Wing"
+        },
         "type": "boolean",
         "default": false,
         "restart": "game_server",
         "file": "settings",
         "key": [
           "cargoCollectAllEnabled"
+        ]
+      },
+      {
+        "id": "language",
+        "label": {
+          "en": "Message language",
+          "pl": "Język komunikatów",
+          "de": "Sprache der Meldungen",
+          "fr": "Langue des messages",
+          "ru": "Язык сообщений",
+          "zh_CN": "消息语言",
+          "ja": "メッセージの言語",
+          "ko": "메시지 언어",
+          "nl": "Taal van meldingen"
+        },
+        "description": {
+          "en": "Language of the Ship Wing chat replies, boarding messages and the wing window. auto = EVEJS_MODS_LANGUAGE if set, else the language of the player's game client, else English. Polish and Dutch only by this setting (the game client has no such language). Env: EVEJS_SHIPWING_LANGUAGE. Default: auto.",
+          "pl": "Język odpowiedzi czatu Ship Wing, komunikatów o wejściu na pokład i okna skrzydła. auto = EVEJS_MODS_LANGUAGE, jeśli ustawiony, w przeciwnym razie język klienta gry gracza, a w ostateczności angielski. Polski i niderlandzki tylko przez to ustawienie (klient gry nie ma takiego języka). Env: EVEJS_SHIPWING_LANGUAGE. Domyślnie: auto.",
+          "de": "Sprache der Chat-Antworten von Ship Wing, der Einstiegsmeldungen und des Wing-Fensters. auto = EVEJS_MODS_LANGUAGE, falls gesetzt, sonst die Sprache des Spielclients des Spielers, sonst Englisch. Polnisch und Niederländisch nur über diese Einstellung (der Spielclient hat diese Sprache nicht). Env: EVEJS_SHIPWING_LANGUAGE. Standard: auto.",
+          "fr": "Langue des réponses de chat de Ship Wing, des messages d'embarquement et de la fenêtre d'escadre. auto = EVEJS_MODS_LANGUAGE s'il est défini, sinon la langue du client de jeu du joueur, sinon l'anglais. Le polonais et le néerlandais uniquement via ce réglage (le client de jeu n'a pas cette langue). Env : EVEJS_SHIPWING_LANGUAGE. Par défaut : auto.",
+          "ru": "Язык ответов Ship Wing в чате, сообщений о посадке на борт и окна звена. auto = EVEJS_MODS_LANGUAGE, если задан, иначе язык игрового клиента игрока, иначе английский. Польский и нидерландский только через эту настройку (в игровом клиенте нет такого языка). Env: EVEJS_SHIPWING_LANGUAGE. По умолчанию: auto.",
+          "zh_CN": "Ship Wing 聊天回复、登舰消息和僚机窗口的语言。auto = 若已设置则使用 EVEJS_MODS_LANGUAGE，否则使用玩家游戏客户端的语言，否则使用英语。波兰语和荷兰语只能通过此设置选择（游戏客户端没有这些语言）。Env：EVEJS_SHIPWING_LANGUAGE。默认：auto。",
+          "ja": "Ship Wing のチャット返信、搭乗メッセージ、ウィングウィンドウの言語。auto = EVEJS_MODS_LANGUAGE が設定されていればそれ、なければプレイヤーのゲームクライアントの言語、それもなければ英語。ポーランド語とオランダ語はこの設定でのみ選べます（ゲームクライアントにはこれらの言語がありません）。Env: EVEJS_SHIPWING_LANGUAGE。既定値: auto。",
+          "ko": "Ship Wing 채팅 응답, 탑승 메시지, 윙 창의 언어. auto = EVEJS_MODS_LANGUAGE가 설정되어 있으면 그 값, 아니면 플레이어 게임 클라이언트의 언어, 그것도 아니면 영어. 폴란드어와 네덜란드어는 이 설정으로만 선택할 수 있습니다 (게임 클라이언트에는 해당 언어가 없습니다). Env: EVEJS_SHIPWING_LANGUAGE. 기본값: auto.",
+          "nl": "Taal van de chatantwoorden van Ship Wing, de boardingmeldingen en het wingvenster. auto = EVEJS_MODS_LANGUAGE indien ingesteld, anders de taal van de spelclient van de speler, anders Engels. Pools en Nederlands alleen via deze instelling (de spelclient heeft deze taal niet). Env: EVEJS_SHIPWING_LANGUAGE. Standaard: auto."
+        },
+        "group": {
+          "en": "Ship Wing",
+          "pl": "Ship Wing",
+          "de": "Ship Wing",
+          "fr": "Ship Wing",
+          "ru": "Ship Wing",
+          "zh_CN": "Ship Wing",
+          "ja": "Ship Wing",
+          "ko": "Ship Wing",
+          "nl": "Ship Wing"
+        },
+        "type": "choice",
+        "default": "auto",
+        "choices": [
+          {
+            "value": "auto",
+            "label": {
+              "en": "Automatic",
+              "pl": "Automatycznie",
+              "de": "Automatisch",
+              "fr": "Automatique",
+              "ru": "Автоматически",
+              "zh_CN": "自动",
+              "ja": "自動",
+              "ko": "자동",
+              "nl": "Automatisch"
+            }
+          },
+          {
+            "value": "en",
+            "label": {
+              "en": "English",
+              "pl": "English",
+              "de": "English",
+              "fr": "English",
+              "ru": "English",
+              "zh_CN": "English",
+              "ja": "English",
+              "ko": "English",
+              "nl": "English"
+            }
+          },
+          {
+            "value": "pl",
+            "label": {
+              "en": "Polski",
+              "pl": "Polski",
+              "de": "Polski",
+              "fr": "Polski",
+              "ru": "Polski",
+              "zh_CN": "Polski",
+              "ja": "Polski",
+              "ko": "Polski",
+              "nl": "Polski"
+            }
+          },
+          {
+            "value": "de",
+            "label": {
+              "en": "Deutsch",
+              "pl": "Deutsch",
+              "de": "Deutsch",
+              "fr": "Deutsch",
+              "ru": "Deutsch",
+              "zh_CN": "Deutsch",
+              "ja": "Deutsch",
+              "ko": "Deutsch",
+              "nl": "Deutsch"
+            }
+          },
+          {
+            "value": "fr",
+            "label": {
+              "en": "Français",
+              "pl": "Français",
+              "de": "Français",
+              "fr": "Français",
+              "ru": "Français",
+              "zh_CN": "Français",
+              "ja": "Français",
+              "ko": "Français",
+              "nl": "Français"
+            }
+          },
+          {
+            "value": "ru",
+            "label": {
+              "en": "Русский",
+              "pl": "Русский",
+              "de": "Русский",
+              "fr": "Русский",
+              "ru": "Русский",
+              "zh_CN": "Русский",
+              "ja": "Русский",
+              "ko": "Русский",
+              "nl": "Русский"
+            }
+          },
+          {
+            "value": "zh_CN",
+            "label": {
+              "en": "简体中文",
+              "pl": "简体中文",
+              "de": "简体中文",
+              "fr": "简体中文",
+              "ru": "简体中文",
+              "zh_CN": "简体中文",
+              "ja": "简体中文",
+              "ko": "简体中文",
+              "nl": "简体中文"
+            }
+          },
+          {
+            "value": "ja",
+            "label": {
+              "en": "日本語",
+              "pl": "日本語",
+              "de": "日本語",
+              "fr": "日本語",
+              "ru": "日本語",
+              "zh_CN": "日本語",
+              "ja": "日本語",
+              "ko": "日本語",
+              "nl": "日本語"
+            }
+          },
+          {
+            "value": "ko",
+            "label": {
+              "en": "한국어",
+              "pl": "한국어",
+              "de": "한국어",
+              "fr": "한국어",
+              "ru": "한국어",
+              "zh_CN": "한국어",
+              "ja": "한국어",
+              "ko": "한국어",
+              "nl": "한국어"
+            }
+          },
+          {
+            "value": "nl",
+            "label": {
+              "en": "Nederlands",
+              "pl": "Nederlands",
+              "de": "Nederlands",
+              "fr": "Nederlands",
+              "ru": "Nederlands",
+              "zh_CN": "Nederlands",
+              "ja": "Nederlands",
+              "ko": "Nederlands",
+              "nl": "Nederlands"
+            }
+          }
+        ],
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "language"
         ]
       }
     ]

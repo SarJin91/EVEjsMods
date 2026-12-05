@@ -150,7 +150,7 @@ module.exports = ({ test }) => {
       .includes(26));
     assert.ok(evaluateSupplyAndFronts(snap({ operations: [op("raid")] }), PARAMS).frontTargets.includes(26),
       "contrast: a raid op holds the front");
-    assert.strictEqual(DOCTRINES_VERSION, 25);
+    assert.strictEqual(DOCTRINES_VERSION, 27);
     const withRaid = DOCTRINES_V1.filter((d) => d.operationTypes.includes("raid"));
     assert.deepStrictEqual(withRaid.filter((d) => !d.operationTypes.includes("structure_assault")), []);
     assert.deepStrictEqual(DOCTRINES_V1.filter((d) => d.operationTypes.includes("structure_assault"))

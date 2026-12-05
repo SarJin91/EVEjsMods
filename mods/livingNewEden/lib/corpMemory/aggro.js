@@ -174,9 +174,28 @@ function createAggroLoop(deps) {
     const rest = list.filter((p) => !taken.has(p.characterId));
     const room = Math.min(S.maxPlayersPerPass - picked.length, rest.length);
     const start = rest.length > 0 ? playerCursor % rest.length : 0;
-    for (let k = 0; k < room; k += 1) picked.push(rest[(start + k) % rest.length]);
-    playerCursor = rest.length > 0 ? (start + room) % rest.length : 0;
-    return picked;
+    const window = [];
+    for (let k = 0; k < room; k += 1) window.push(rest[(start + k) % rest.length]);
+    return { picked: [...picked, ...window], window, total: rest.length };
+  }
+
+  function advanceCursor(total, served) {
+    playerCursor = total > 0 ? ((playerCursor % total) + served) % total : 0;
+  }
+
+  function systemOrder(picked, wanted) {
+    const order = [];
+    for (const p of picked) if (wanted.has(p.systemId) && !order.includes(p.systemId)) order.push(p.systemId);
+    return order;
+  }
+
+  function servedPrefix(window, wanted, ran) {
+    let served = 0;
+    for (const p of window) {
+      if (wanted.has(p.systemId) && !ran.has(p.systemId)) break;
+      served += 1;
+    }
+    return served;
   }
 
   function isHighsec(systemId) {
@@ -190,7 +209,14 @@ function createAggroLoop(deps) {
     const bySystem = new Map();
     for (const p of picked) {
       bump("playersSeen", null, 1);
-      const list = corpMemory.grudgesOf(p.characterId, { minTier: S.minTier, limit: S.maxOwnersPerPlayer });
+      let list = null;
+      try {
+        list = corpMemory.grudgesOf(p.characterId, { minTier: S.minTier, limit: S.maxOwnersPerPlayer });
+      } catch (err) {
+        bump("readFailed", null, 1);
+        refuse("grudges", messageOf(err));
+        continue;
+      }
       if (!Array.isArray(list) || list.length === 0) continue;
       if (S.highsecEnabled === false && isHighsec(p.systemId)) continue;
       const owners = new Map(list.map((g) => [g.ownerId, g.heat]));
@@ -270,16 +296,24 @@ function createAggroLoop(deps) {
     const now = clock.now();
     bump("passes", null, 1);
     const players = spacePlayers();
-    const picked = pickPlayers(players);
+    const { picked, window, total } = pickPlayers(players);
     const examined = new Set(picked.map((p) => p.characterId));
     const inSpace = new Set(players.map((p) => `${p.systemId}:${p.characterId}`));
     const grudgesBySystem = readGrudges(picked);
     const wanted = new Set(grudgesBySystem.keys());
+    const ran = new Set();
     let ordersLeft = S.maxOrdersPerPass;
-    for (const systemId of [...wanted].sort((a, b) => a - b)) {
+    for (const systemId of systemOrder(picked, wanted)) {
       if (ordersLeft <= 0) break;
-      ordersLeft -= runSystem(systemId, grudgesBySystem.get(systemId), ordersLeft, now);
+      ran.add(systemId);
+      try {
+        ordersLeft -= runSystem(systemId, grudgesBySystem.get(systemId), ordersLeft, now);
+      } catch (err) {
+        bump("readFailed", null, 1);
+        refuse("system", messageOf(err));
+      }
     }
+    advanceCursor(total, servedPrefix(window, wanted, ran));
     releaseLeft(wanted, examined, inSpace, ordersLeft);
     for (const [entityId, until] of yielded) if (until <= now) yielded.delete(entityId);
     for (const systemId of [...scanOffset.keys()]) if (!wanted.has(systemId)) scanOffset.delete(systemId);

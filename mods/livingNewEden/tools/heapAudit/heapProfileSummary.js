@@ -261,16 +261,9 @@ function verdictOf(segments) {
     afterBytes: after, deltaMb };
 }
 
-function ringSegments(latest, timeline) {
-  const heap = latest && latest.process && latest.process.heap;
-  const ring = heap && heap.afterMajor ? heap.afterMajor.ring : undefined;
-  if (!Array.isArray(ring)) return refusal("BAD_RING", "process.heap.afterMajor.ring is not an array");
+function segmentsOf(ring) {
   const segments = [];
-  for (let i = 0; i < ring.length; i += 1) {
-    const e = ring[i];
-    if (!Array.isArray(e) || !Number.isFinite(e[0]) || !Number.isFinite(e[1])) {
-      return refusal("BAD_RING", `ring entry ${i} is not [atMs, usedBytes, ...]`);
-    }
+  for (const e of ring) {
     const chars = e.length >= 4 && Number.isFinite(e[3]) && e[3] >= 0 ? e[3] : null;
     const cls = classOf(chars);
     let seg = segments[segments.length - 1];
@@ -282,11 +275,32 @@ function ringSegments(latest, timeline) {
     seg.used.push(e[1]);
     if (chars !== null && (seg.maxCharacters === null || chars > seg.maxCharacters)) seg.maxCharacters = chars;
   }
-  const out = segments.map((s) => ({
+  return segments.map((s) => ({
     cls: s.cls, n: s.used.length, startIso: isoOf(s.startMs), endIso: isoOf(s.endMs),
     minBytes: Math.min(...s.used), medianBytes: median(s.used), lastBytes: s.used[s.used.length - 1],
     maxBytes: Math.max(...s.used), maxCharacters: s.maxCharacters,
   }));
+}
+
+function windowOf(timeline, reads) {
+  const startMs = timeline && typeof timeline.startedAtIso === "string" ? Date.parse(timeline.startedAtIso) : NaN;
+  const times = reads.map((r) => r.atMs).filter((ms) => Number.isFinite(ms));
+  if (!Number.isFinite(startMs) || times.length === 0) return null;
+  const endMs = Math.max(...times);
+  return endMs >= startMs ? { startMs, endMs } : null;
+}
+
+function ringSegments(latest, timeline) {
+  const heap = latest && latest.process && latest.process.heap;
+  const ring = heap && heap.afterMajor ? heap.afterMajor.ring : undefined;
+  if (!Array.isArray(ring)) return refusal("BAD_RING", "process.heap.afterMajor.ring is not an array");
+  for (let i = 0; i < ring.length; i += 1) {
+    const e = ring[i];
+    if (!Array.isArray(e) || !Number.isFinite(e[0]) || !Number.isFinite(e[1])) {
+      return refusal("BAD_RING", `ring entry ${i} is not [atMs, usedBytes, ...]`);
+    }
+  }
+  const out = segmentsOf(ring);
   let reads = [];
   if (timeline !== null && timeline !== undefined) {
     if (typeof timeline !== "object" || !Array.isArray(timeline.reads)) {
@@ -300,7 +314,37 @@ function ringSegments(latest, timeline) {
       profileBytes: Number.isFinite(r.profileBytes) ? r.profileBytes : null,
     })).sort((x, y) => (x.atMs || 0) - (y.atMs || 0));
   }
-  return { ok: true, entries: ring.length, segments: out, reads, verdict: verdictOf(out) };
+  const warnings = [];
+  const w = timeline !== null && timeline !== undefined ? windowOf(timeline, reads) : null;
+  if (timeline !== null && timeline !== undefined && w === null) {
+    warnings.push("timeline has no startedAtIso or no read with atMs: verdict uses the whole ring");
+  }
+  let window = null;
+  let verdict;
+  if (w !== null) {
+    const inWindow = ring.filter((e) => e[0] >= w.startMs && e[0] <= w.endMs);
+    window = { startIso: isoOf(w.startMs), endIso: isoOf(w.endMs), entries: inWindow.length };
+    verdict = verdictOf(segmentsOf(inWindow));
+    const times = reads.map((r) => r.atMs).filter((ms) => Number.isFinite(ms) && ms < w.endMs);
+    const lastGapStartMs = times.length > 0 ? Math.max(w.startMs, ...times) : w.startMs;
+    const ringEndMs = ring.length > 0 ? Math.max(...ring.map((e) => e[0])) : null;
+    if (inWindow.length === 0) {
+      warnings.push("no ring entry in the timeline window: latest.json is from another boot or was copied "
+        + "before the run, the verdict is not valid");
+    } else if (ringEndMs !== null && ringEndMs <= lastGapStartMs) {
+      // The last read forces a major GC, so a ring entry after the previous read is expected.
+      warnings.push(`the ring ends at ${isoOf(ringEndMs)}, before the last read: latest.json was copied `
+        + "before the run ended, the after segment can be missing or incomplete");
+    }
+  } else {
+    verdict = verdictOf(out);
+    const playBlocks = out.filter((s) => s.cls === ">0").length;
+    if (playBlocks > 1) {
+      warnings.push(`${playBlocks} segments with characters > 0 in the ring: the verdict can mix sessions, `
+        + "use --timeline");
+    }
+  }
+  return { ok: true, entries: ring.length, segments: out, reads, window, verdict, warnings };
 }
 
 function mbText(bytes) {
@@ -350,10 +394,15 @@ function renderDiff(fileA, fileB, d) {
 }
 
 function renderRing(file, r) {
-  const lines = [`# afterMajor ring ${cell(file)}`, "", `- entries: ${r.entries}`, "",
-    "## segments (players online: 0 / >0 / null = no 4th field)", "",
+  const lines = [`# afterMajor ring ${cell(file)}`, "", `- entries: ${r.entries}`];
+  if (r.window) {
+    lines.push(`- window: ${r.window.startIso} .. ${r.window.endIso} (${r.window.entries} entries; the verdict `
+      + "uses only this window, the segment table shows the whole ring)");
+  } else lines.push("- window: whole ring (no --timeline window)");
+  for (const w of r.warnings) lines.push(`- warning: ${w}`);
+  lines.push("", "## segments (players online: 0 / >0 / null = no 4th field)", "",
     "| characters | n | start | end | min MB | median MB | last MB | max characters |",
-    "|---|---:|---|---|---:|---:|---:|---:|"];
+    "|---|---:|---|---|---:|---:|---:|---:|");
   for (const s of r.segments) {
     lines.push(`| ${s.cls} | ${s.n} | ${s.startIso} | ${s.endIso} | ${mbText(s.minBytes)} | ${mbText(s.medianBytes)} `
       + `| ${mbText(s.lastBytes)} | ${s.maxCharacters === null ? "-" : s.maxCharacters} |`);

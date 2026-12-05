@@ -13,10 +13,10 @@ const { applyContributionInTx } = require("./progress");
 const { settleClearInTx } = require("./kinds/clear");
 const { settleDeliverInTx } = require("./kinds/deliver");
 const { applyScanInTx } = require("./kinds/scan");
-const { boardDayOf } = require("./rules");
+const { boardDayOf, jobHelpOf } = require("./rules");
 const { KIND } = require("./schema");
 const { createJobMail } = require("./mail");
-const { COMMAND_NAME, FAIL_REPLY, matchJobsCommand, createJobsChat } = require("./chat");
+const { COMMAND_NAME, matchJobsCommand, createJobsChat } = require("./chat");
 
 const COUNTER_NAMES = Object.freeze(["passes", "deferrals", "boardsCreated", "boardEmpty", "jobsCreated",
   "jobsExpired", "contributions", "completions", "dailyCapped", "killsIgnored", "errors", "payoutsPaid",
@@ -25,7 +25,7 @@ const COUNTER_NAMES = Object.freeze(["passes", "deferrals", "boardsCreated", "bo
   "clearSettled", "clearLost", "deliverSettled", "deliverLost", "refChecks", "nudges",
   "scansObserved", "scansMatched", "scanErrors",
   "scanSeamMissing",
-  "escortCredited", "escortMiss", "escortErrors"]);
+  "escortCredited", "escortMiss", "escortErrors", "helpEmitted", "helpEmitFailed"]);
 const OBSERVE_NAMES = Object.freeze(["passMs", "payoutMs", "chatReplyMs"]);
 const FACADE_METHODS = Object.freeze(["getStatus", "stop", "onNpcKill", "runPass", "listBoard", "onEscortCrossing",
   "listDoneForBoard"]);
@@ -201,7 +201,8 @@ function startFrontJobs(deps) {
   const mail = createJobMail({ settings: Object.freeze({ boardMailEnabled: settings.boardMailEnabled === true,
     doneMailEnabled: settings.doneMailEnabled === true, maxBoardMailRecipients: settings.maxBoardMailRecipients,
     resetHourUtc: settings.resetHourUtc }), getNotices: () => ctx.notices || null,
-  getPresence: () => ctx.presence || null, bump: (name, n) => bump(name, n), log });
+  getPresence: () => ctx.presence || null, bump: (name, n) => bump(name, n), log, i18n: ctx.i18n || null,
+    isTextless: () => Boolean(ctx.i18nRefusal) });
   const boardDeps = Object.freeze({ repo, params, worldSeed: worldSeed >>> 0, lpCorpOf, notices: mail,
     sites: sitesReader, offers: offersReader, typeName, logistics: logisticsReader, isWarOffer,
     scanWrapMounted: () => scanObservation.isScanWrapMounted(),
@@ -218,13 +219,25 @@ function startFrontJobs(deps) {
   const progressDeps = Object.freeze({ repo, params, notices: mail });
   const refDeps = Object.freeze({ repo, params, notices: mail, sites: sitesReader, offers: offersReader });
 
+  const getHelpSink = typeof deps.getHelpSink === "function" ? deps.getHelpSink : () => null;
+  function emitJobHelp(row, now) {
+    try {
+      const sink = getHelpSink();
+      if (!sink || typeof sink.onHelp !== "function") return;
+      const r = sink.onHelp(jobHelpOf(row, now));
+      bump(r && r.ok === true ? "helpEmitted" : "helpEmitFailed");
+    } catch (_err) {
+      bump("helpEmitFailed");
+    }
+  }
+
   const pump = createPayoutPump({ store, repo, adapter: deps.adapter || null,
     params: Object.freeze({ payoutEnabled: settings.payoutEnabled === true, payoutMaxPerPass: settings.payoutMaxPerPass,
       payoutMaxAttempts: settings.payoutMaxAttempts, payoutRetryBaseMs: settings.payoutRetryBaseMs,
       payoutRetryMaxMs: settings.payoutRetryMaxMs, retentionMs: settings.retentionMs,
       payoutRetentionMs: settings.payoutRetentionMs, prunePerPass: settings.prunePerPass }),
     getGovernor: () => ctx.governor || null, count: (name, n) => bump(name, n), log,
-    isStopped: () => state !== STATE.RUNNING });
+    isStopped: () => state !== STATE.RUNNING, onPaid: emitJobHelp });
   let payoutInFlight = null;
 
   function kickPayout(at) {
@@ -609,7 +622,7 @@ function startFrontJobs(deps) {
   let chat = "off";
   const jobsChat = createJobsChat({ settings, frontChatSettings: config.frontChat || {}, listBoard: (tx, id) =>
     listBoard(tx, id), getGovernor: () => ctx.governor || null, clock, nowMs, isRunning: () => state === STATE.RUNNING,
-  bump: (name) => bump(name), observe, log });
+  bump: (name) => bump(name), observe, log, i18n: ctx.i18n || null });
 
   function installChat() {
     if (settings.chatEnabled !== true) return;
@@ -621,7 +634,7 @@ function startFrontJobs(deps) {
     let r;
     try {
       r = adapter.installChatCommand({ name: COMMAND_NAME, match: matchJobsCommand, handle: jobsChat.handle,
-        failReply: FAIL_REPLY });
+        failReply: jobsChat.failReply });
     } catch (err) {
       r = { ok: false, reason: "THREW", detail: messageOf(err) };
     }

@@ -8,6 +8,9 @@ const TIMELINE_MAX_DEFAULT = 64;
 const TIMELINE_TOP = 12;
 const TYPE_MAP_MAX = 4096;
 const LABEL_MAX = 60;
+const PROBE_MS = 5000;
+const LATE_MS = 1000;
+const OWNER_COMMANDS = new Set(["schedule", "cancel", "list"]);
 
 function parseGateTypes(raw) {
   const types = [];
@@ -58,6 +61,11 @@ function createSchedulerDueGate(o = {}) {
   const onBreadcrumb = typeof o.onBreadcrumb === "function" ? o.onBreadcrumb : null;
   const slowCallMs = intOf(o.slowCallMs, 0);
   const timelineMax = Math.max(1, intOf(o.timelineMax, TIMELINE_MAX_DEFAULT));
+  const probeMs = Math.max(1, intOf(o.probeMs, PROBE_MS));
+  const lateMs = Math.max(1, intOf(o.lateMs, LATE_MS));
+  const idleRaw = intOf(o.idleMs, 60000);
+  const idleMs = idleRaw > 0 ? Math.max(idleRaw, probeMs) : 0;
+  const maxHoldHardMs = Math.max(maxHoldMs, intOf(o.maxHoldHardMs, 600000));
   const typeByJobID = new Map();
   const timeline = new Map();
   let currentPhase = "boot";
@@ -73,6 +81,17 @@ function createSchedulerDueGate(o = {}) {
   let openedAt = null;
   let original = null;
   let holdTimer = null;
+  let holdArmedAt = null;
+  let holdDueAt = 0;
+  let hardTimer = null;
+  let probeTimer = null;
+  let probeArmedAt = 0;
+  let liveIdleMs = 0;
+  let ownerActivity = false;
+  let ownerPending = 0;
+  let ownerGen = 0;
+  let holdDeferred = false;
+  let deferredAt = null;
   let pumpTimer = null;
   let pumpStarted = false;
   let pumping = false;
@@ -138,12 +157,48 @@ function createSchedulerDueGate(o = {}) {
     startAt = now();
     timeline.clear();
     timelineCalls = 0;
+    ownerGen += 1;
+    ownerPending = 0;
+    ownerActivity = false;
+    liveIdleMs = 0;
+    if (hardTimer === null) {
+      holdDeferred = false;
+      deferredAt = null;
+    }
+    armProbe();
+  }
+
+  function stopProbe() {
+    if (probeTimer !== null) clearTimer(probeTimer);
+    probeTimer = null;
+  }
+
+  function armProbe() {
+    if (probeTimer !== null || idleMs === 0 || mode !== "holding" || !startPending) return;
+    probeArmedAt = now();
+    probeTimer = setTimer(probeTick, probeMs);
+  }
+
+  function probeTick() {
+    probeTimer = null;
+    if (mode !== "holding" || !startPending) return;
+    const t = now();
+    const late = t - (probeArmedAt + probeMs) >= lateMs;
+    if (late || ownerActivity || ownerPending > 0) liveIdleMs = 0;
+    else liveIdleMs += t - probeArmedAt;
+    ownerActivity = false;
+    if (holdDeferred && liveIdleMs >= idleMs) {
+      open("max_hold");
+      return;
+    }
+    armProbe();
   }
 
   function endOwners() {
     if (!startPending) return;
     setPhase("after_owners");
     startPending = false;
+    stopProbe();
     const sec = (ms) => (ms / 1000).toFixed(1);
     const top = [...timeline.entries()]
       .sort((a, b) => (b[1].lastMs - b[1].firstMs) - (a[1].lastMs - a[1].firstMs))
@@ -170,6 +225,19 @@ function createSchedulerDueGate(o = {}) {
       }
       entry.n += 1;
       entry.lastMs = t - startAt;
+      if (OWNER_COMMANDS.has(cmd)) {
+        ownerActivity = true;
+        if (promise && typeof promise.then === "function") {
+          ownerPending += 1;
+          const gen = ownerGen;
+          const done = () => {
+            if (gen !== ownerGen) return;
+            ownerPending = Math.max(0, ownerPending - 1);
+            ownerActivity = true;
+          };
+          promise.then(done, done);
+        }
+      }
     }
     if (!promise || typeof promise.then !== "function") return;
     const settled = () => {
@@ -186,10 +254,17 @@ function createSchedulerDueGate(o = {}) {
     promise.then(settled, settled);
   }
 
-  function stopTimers() {
+  function stopHoldTimers() {
     if (holdTimer !== null) clearTimer(holdTimer);
-    if (pumpTimer !== null) clearTimer(pumpTimer);
+    if (hardTimer !== null) clearTimer(hardTimer);
     holdTimer = null;
+    hardTimer = null;
+    stopProbe();
+  }
+
+  function stopTimers() {
+    stopHoldTimers();
+    if (pumpTimer !== null) clearTimer(pumpTimer);
     pumpTimer = null;
   }
 
@@ -215,11 +290,33 @@ function createSchedulerDueGate(o = {}) {
   }
 
   function armHoldTimer() {
-    if (holdTimer !== null || mode !== "holding") return;
-    holdTimer = setTimer(() => {
-      holdTimer = null;
+    if (holdTimer !== null || holdArmedAt !== null || mode !== "holding") return;
+    holdArmedAt = now();
+    holdDueAt = holdArmedAt + maxHoldMs;
+    holdTimer = setTimer(onHoldTimer, maxHoldMs);
+  }
+
+  function onHoldTimer() {
+    holdTimer = null;
+    if (mode !== "holding") return;
+    const t = now();
+    const lateBy = Math.max(0, t - holdDueAt);
+    if (lateBy >= lateMs) liveIdleMs = 0;
+    const live = lateBy >= lateMs || ownerActivity || ownerPending > 0 || liveIdleMs < idleMs;
+    if (idleMs === 0 || !startPending || !live) {
       open("max_hold");
-    }, maxHoldMs);
+      return;
+    }
+    holdDeferred = true;
+    deferredAt = t;
+    const hardInMs = Math.max(0, holdArmedAt + maxHoldHardMs - t);
+    hardTimer = setTimer(() => {
+      hardTimer = null;
+      open("max_hold_hard");
+    }, hardInMs);
+    safeLog(`scheduler due gate: max_hold deferred held=${held.size} startMs=${t - startAt} calls=${timelineCalls}` +
+      ` ownerPending=${ownerPending} liveIdleMs=${liveIdleMs} lateMs=${lateBy} hardInMs=${hardInMs}`);
+    armProbe();
   }
 
   function armPump(ms) {
@@ -387,12 +484,12 @@ function createSchedulerDueGate(o = {}) {
       return;
     }
     mode = "open";
-    if (holdTimer !== null) clearTimer(holdTimer);
-    holdTimer = null;
+    stopHoldTimers();
     openedAt = now();
     openedReason = String(reason || "unknown");
     openedAfterMs = firstCaptureAt === null ? 0 : openedAt - firstCaptureAt;
-    safeLog(`scheduler due gate: open (${openedReason}) held=${held.size} types=${[...types].join(",")}`);
+    const deferred = holdDeferred && deferredAt !== null ? ` deferredMs=${openedAt - deferredAt}` : "";
+    safeLog(`scheduler due gate: open (${openedReason}) held=${held.size} types=${[...types].join(",")}${deferred}`);
     armPump(releaseDelayMs);
   }
 
@@ -447,6 +544,7 @@ function createSchedulerDueGate(o = {}) {
       held: held.size, inFlight: inFlight.size, heldTotal: counters.heldTotal, replaced: counters.replaced,
       released: counters.released, staleDropped: counters.staleDropped, overflow: counters.overflow,
       inFlightExpired: counters.inFlightExpired, openedReason, openedAfterMs,
+      holdDeferred, deferredMs: holdDeferred && deferredAt !== null ? (openedAt === null ? now() : openedAt) - deferredAt : null,
     };
   }
 

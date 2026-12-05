@@ -389,8 +389,10 @@ function planLogistics(snapshot, supply, params, production, ledger, replenish) 
   const tribute = planTribute(snapshot, pr, production, plans, params);
   if (tribute.plan) plans.push(tribute.plan);
   const result = dispatchPlans(snapshot, supply, params, localLedger, plans, cost, prodByStation);
-  return tribute.notes.length > 0 ? { ...result, notes: [...tribute.notes, ...result.notes], localLedger }
+  const out = tribute.notes.length > 0 ? { ...result, notes: [...tribute.notes, ...result.notes], localLedger }
     : { ...result, localLedger };
+  if (params.hullRebalance) out.chosen = [...chosen].sort(byId);
+  return out;
 }
 
 function constructionPlans(snapshot, pr, production, earlier, V) {
@@ -637,4 +639,4 @@ function frontPlan(info, params, pr, M, desired, hullsAt, sourcesFor, best, open
   return items.length > 0 ? { purpose: HULLS_TO_FRONT, source, dest: F, items } : null;
 }
 
-module.exports = { planLogistics, hasJumpFreighter, jfReachOf };
+module.exports = { planLogistics, hasJumpFreighter, jfReachOf, fit, capacityOfFleet };

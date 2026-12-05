@@ -9,7 +9,7 @@ const { effectRowsOf } = require("./rules");
 const { LAYER_ID, buildListeningPostsLayer } = require("./view");
 const S = require("./schema");
 
-const FACADE_METHODS = Object.freeze(["getMode", "getStatus", "markersFor", "stop"]);
+const FACADE_METHODS = Object.freeze(["getMode", "getStatus", "markersFor", "watchedSystemsOf", "stop"]);
 const INT_KEYS = Object.freeze([["rangeJumps", 0, 1], ["maxChecksPerLeg", 1, 16], ["maxEnqueuesPerTransaction", 1, 8],
   ["maxSightingsPerPass", 1, 256], ["smallMaxShips", 1, 64], ["largeMinShips", 2, 2000],
   ["sightingRetentionMs", 3600000, 604800000], ["pruneBatch", 1, 500], ["watchRefreshMs", 5000, 600000],
@@ -64,7 +64,8 @@ function createUnavailableListeningPosts(reason, detail) {
   const status = Object.freeze({ state: "unavailable", mode: "off", reason: String(reason),
     ...(detail ? { detail: String(detail) } : {}), counters: Object.freeze({}), lastRefusal: null });
   return Object.freeze({ getMode: () => "off", getStatus: () => status,
-    markersFor: () => ({ ok: false, reason: "LISTENING_POST_OFF" }), stop() {} });
+    markersFor: () => ({ ok: false, reason: "LISTENING_POST_OFF" }),
+    watchedSystemsOf: () => ({ ok: false, reason: "LISTENING_POST_OFF" }), stop() {} });
 }
 
 function startListeningPosts(deps) {
@@ -151,6 +152,7 @@ function startListeningPosts(deps) {
       getMode: service.getMode,
       getStatus: () => Object.freeze({ ...service.getStatus(), listeners: service.isStopped() ? 0 : 1 }),
       markersFor: service.markersFor,
+      watchedSystemsOf: service.watchedSystemsOf,
       stop() {
         if (service.isStopped()) return;
         service.stop();

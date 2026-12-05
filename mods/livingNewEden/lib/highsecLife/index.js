@@ -6,8 +6,12 @@ const { STATE, COUNTER_NAMES, CIVILIAN_OWNER_KIND, CHATTER_METRICS, CHATTER_COUN
   RESIDENT_CHATTER_COUNTER_NAMES, freeChatterSettingsOf, miningFleetSettingsOf,
   miningFleetVoiceSettingsOf } = require("./schema");
 const { createTraffic } = require("./traffic/service");
+const { fleetActivityOf } = require("./traffic/fleetRhythm");
 const { civilianProfilesByRole, pilotHullProfilesOf } = require("./traffic/plan");
 const { createGank } = require("./gank/service");
+const { createGankFeed, createUnavailableGankFeed } = require("./gank/feed");
+const { victimHullLabelOf } = require("./gank/data");
+const { concordSettingsOf, createCivilianConcord } = require("./concord");
 const { buildHubDistance, computeCivilianTarget } = require("./density");
 const { buildCivilianSpecs } = require("./civilians");
 const { orderCivilians, releasedByChurn } = require("./churn");
@@ -29,6 +33,9 @@ const WORK_CLASS = "MAINTENANCE";
 const TOLD_TRIM_FACTOR = 2;
 const HOUR_MS = 3600000;
 const FC_RUMOUR_KEY_PREFIX = "fc:";
+const SEC_TENTHS = 10;
+const SEC_MILLI_PER_TENTH = 100;
+const GANK_LIVE_MODE = "LIVE";
 
 function messageOf(err) {
   return String((err && err.message) || err).slice(0, MAX_DETAIL);
@@ -50,6 +57,7 @@ function createUnavailableHighsecLife(reason) {
     trafficShipsIn: () => 0,
     trafficPresentedOf: () => ({ ok: false, reason: why }),
     onSituationRumour: () => false,
+    gankFeed: createUnavailableGankFeed(),
     getStatus: () => Object.freeze({ state: "unavailable", reason: why }),
     stop: () => {},
   });
@@ -98,6 +106,7 @@ function startHighsecLife(deps) {
   const C = chatterRes && chatterRes.ok ? chatterRes.settings : null;
   let chatterState = CHATTER_STATE.OFF;
   let chatterError = chatterRes && !chatterRes.ok ? `${chatterRes.reason}:${chatterRes.detail}` : null;
+  const gankDetailsOn = Boolean(H.chatter && H.chatter.gankDetailsEnabled === true);
   let rumourSource = "off:not_started";
   const chat = Object.fromEntries(CHATTER_COUNTER_NAMES.map((name) => [name, 0]));
   let graphRef = null;
@@ -142,6 +151,14 @@ function startHighsecLife(deps) {
   let gankError = gankRes && !gankRes.ok ? `${gankRes.reason}:${gankRes.detail}` : null;
   let gank = null;
   let gankPoller = null;
+  let gankLivePoller = null;
+  let gankHomeStations = [];
+  const gankLiveWanted = Boolean(GK && GK.v2Enabled === true && GK.liveEnabled === true);
+
+  const concordWanted = Boolean(H.concord && H.concord.enabled === true);
+  const concordRes = concordWanted ? concordSettingsOf(config) : null;
+  let concordError = concordRes && !concordRes.ok ? `${concordRes.reason}:${concordRes.detail}` : null;
+  let concord = null;
 
   function metric(kind, name, value) {
     if (!telemetry || typeof telemetry[kind] !== "function") return;
@@ -157,6 +174,22 @@ function startHighsecLife(deps) {
     } catch (_err) {
       return null;
     }
+  }
+
+  const rhythmOn = H.rhythmEnabled === true && typeof deps.getRhythm === "function";
+  let rhythmFallback = 0;
+  function rhythmHourOf() {
+    if (!rhythmOn) return null;
+    const r = soft(deps.getRhythm);
+    if (!r || r.available !== true || typeof r.activityPermille !== "function") return null;
+    return (systemId, at) => {
+      try {
+        return r.activityPermille(systemId, at);
+      } catch (_err) {
+        rhythmFallback += 1;
+        return null;
+      }
+    };
   }
 
   function onWarViews(views) {
@@ -254,7 +287,7 @@ function startHighsecLife(deps) {
     const pick = pickLine({ systemId, slot, seed: worldSeed, speakers: ids, lastSpeaker: entry.lastSpeaker,
       place: { systemName: place ? place.name : null, regionName: place ? place.regionName : null, isHub,
         hubJumps: sys ? sys.hubJumps : null },
-      rumours: heard, recentLineIds: entry.recentLineIds, C, ai });
+      rumours: heard, recentLineIds: entry.recentLineIds, C, ai, ...(gankDetailsOn ? { gankDetails: true } : {}) });
     entry.nextAt = now + chatterIntervalMs(ids.length, systemId, slot, worldSeed, C);
     if (!pick.ok) {
       chat.sendOther += 1;
@@ -649,13 +682,21 @@ function startHighsecLife(deps) {
     }
     if (r.settings.grudgeInvalid) log(`traffic mining fleet grudge off - INVALID_SETTINGS:${r.settings.grudgeInvalid}`);
     if (r.settings.yieldInvalid) log(`traffic mining fleet yield off - INVALID_SETTINGS:${r.settings.yieldInvalid}`);
+    if (r.settings.wreckOreInvalid) {
+      log(`traffic mining fleet wreck ore off - INVALID_SETTINGS:${r.settings.wreckOreInvalid}`);
+    }
     if (r.settings.anomalyInvalid) {
       log(`traffic mining fleet anomalies off - INVALID_SETTINGS:${r.settings.anomalyInvalid}`);
     }
     const hulls = Object.freeze(all.map((h) => Object.freeze({ key: h.key, profileId: civ.civilianProfileId(h.key),
       shipTypeId: h.shipTypeId, roles: h.roles, weight: h.weight })));
     return { miningFleet: Object.freeze({ settings: r.settings, hulls, ...fleetGrudgeOf(r.settings),
-      ...fleetYieldOf(r.settings, civ) }) };
+      ...fleetYieldOf(r.settings, civ), ...fleetRhythmOf(r.settings) }) };
+  }
+
+  function fleetRhythmOf(F) {
+    if (F.rhythm !== true || typeof deps.getRhythm !== "function") return {};
+    return { activityOf: fleetActivityOf(deps.getRhythm) };
   }
 
   function fleetGrudgeOf(F) {
@@ -668,12 +709,12 @@ function startHighsecLife(deps) {
   }
 
   function fleetYieldOf(F, civ) {
-    if (!F.yield) return {};
+    if (!F.yield && !F.wreckOre) return {};
     const rates = createMiningRates(config.mining);
     const groups = new Map(Object.entries(YIELD_HULL_GROUPS).map(([key, group]) => [civ.civilianProfileId(key), group]));
     return { yieldRateOf: (composition) => Number(fleetRatePermille(composition, rates).sum),
       yieldGroupOf: (profileId) => groups.get(profileId) || null,
-      ...(typeof deps.getMiningYieldSink === "function" ? { recordFleetYield: (rec) => {
+      ...(F.yield && typeof deps.getMiningYieldSink === "function" ? { recordFleetYield: (rec) => {
         const sink = deps.getMiningYieldSink();
         return sink && typeof sink.recordFleetYield === "function" ? sink.recordFleetYield(rec) : NO_YIELD_SINK;
       } } : {}) };
@@ -722,7 +763,7 @@ function startHighsecLife(deps) {
       describeSystem: (id) => systems.get(Number(id)) || null,
       wantedOf: (id, now) => {
         const sys = systems.get(Number(id));
-        if (sys) return computeCivilianTarget(sys, now, worldSeed, S).wanted;
+        if (sys) return computeCivilianTarget(sys, now, worldSeed, S, rhythmHourOf()).wanted;
         const sp = speakersOf(Number(id));
         return sp && sp.ok === true ? sp.civilians.length + sp.residents.length : 0;
       },
@@ -735,7 +776,9 @@ function startHighsecLife(deps) {
       ...(TR.civilianHullsEnabled === true ? { profilesByRole: civilianProfilesByRole(deps.civilianHulls) } : {}),
       ...populationLiveOf(), ...mf, ...fleetVoiceOf(mf), getGovernor: deps.getGovernor, telemetry, logger, nowMs,
       ...(typeof deps.getAffiliation === "function" ? { getAffiliation: deps.getAffiliation } : {}),
-      ...(typeof deps.getNpcHostility === "function" ? { getNpcHostility: deps.getNpcHostility } : {}) });
+      ...(typeof deps.getNpcHostility === "function" ? { getNpcHostility: deps.getNpcHostility } : {}),
+      ...(gankLiveWanted ? { maxGankHolds: GK.maxLiveGanksGlobal,
+        isGankShip: (id) => Boolean(gank && typeof gank.isGankShip === "function" && gank.isGankShip(id)) } : {}) });
     if (!made.ok) return refuse(`${made.reason}:${made.detail}`);
     traffic = made.traffic;
     trafficPoller = createPoller({ runPass: () => traffic.tick(), intervalMs: TR.pollMs, now: () => clock.now(),
@@ -770,14 +813,25 @@ function startHighsecLife(deps) {
       ...(trafficError ? { lastError: trafficError } : {}) });
   }
 
+  function gankRumourEvent(event) {
+    const base = { systemId: event.systemId, bucket: event.bucket, at: event.at, shipsLost: event.shipsLost };
+    if (!gankDetailsOn) return base;
+    return { ...base, gangName: event.gangName === undefined ? null : event.gangName,
+      hullName: victimHullLabelOf(event.victimTypeId) };
+  }
+
   function onGankRumour(event) {
     if (chatterState !== CHATTER_STATE.RUNNING) return false;
-    const r = toGankRumour(event, placeOfSystem);
+    const isEvent = Boolean(event && typeof event === "object");
+    if (isEvent && event.mode === GANK_LIVE_MODE && !gankDetailsOn) return false;
+    const r = toGankRumour(isEvent ? gankRumourEvent(event) : event, placeOfSystem);
     if (!r) {
       chat.rumoursRejected += 1;
       return false;
     }
-    return gankRing.add(r);
+    const added = gankRing.add(r);
+    if (added && r.gangName && r.hullName) metric("count", CHATTER_METRICS.rumourGankNamed, 1);
+    return added;
   }
 
   function onSituationRumour(event) {
@@ -795,6 +849,54 @@ function startHighsecLife(deps) {
     return deps.resolveEmpireFaction(graphRef, systemId);
   }
 
+  function systemSecMilliOf(systemId) {
+    const sys = graphRef && typeof graphRef.getSystem === "function" ? graphRef.getSystem(Number(systemId)) : null;
+    const sec = sys ? Number(sys.security) : NaN;
+    return Number.isFinite(sec) ? Math.round(sec * SEC_TENTHS) * SEC_MILLI_PER_TENTH : null;
+  }
+
+  function persistenceOf() {
+    return typeof deps.getPersistence === "function" ? deps.getPersistence() : null;
+  }
+
+  function trafficSeamOf() {
+    if (typeof deps.getTrafficScene !== "function") return null;
+    const got = deps.getTrafficScene();
+    return got && got.ok === true ? got.seam : null;
+  }
+
+  function gankLiveDeps() {
+    return {
+      getJournal: () => {
+        const p = persistenceOf();
+        return p && p.journal ? p.journal : null;
+      },
+      getTraffic: () => (trafficState === TRAFFIC_STATE.RUNNING ? traffic : null),
+      getTrafficScene: trafficSeamOf,
+      getVirtualCorps: typeof deps.getVirtualCorps === "function" ? deps.getVirtualCorps : () => null,
+      ...(typeof deps.spawnConcordAgainst === "function" ? { spawnConcordAgainst: deps.spawnConcordAgainst } : {}),
+      homeStations: () => gankHomeStations,
+      bloodlinesOf: deps.bloodlinesOf,
+      getSystem: (id) => (graphRef && typeof graphRef.getSystem === "function" ? graphRef.getSystem(Number(id)) : null),
+    };
+  }
+
+  function gankV2Deps() {
+    return {
+      getPopulation: () => (typeof deps.getPopulation === "function" ? deps.getPopulation() : null),
+      getPresence: deps.getPresence,
+      getStore: () => {
+        const p = persistenceOf();
+        return p && p.store ? p.store : null;
+      },
+      concordResponseDelayMs: deps.concordResponseDelayMs,
+      readItemTypeFacts: deps.readItemTypeFacts,
+      civilianHulls: deps.civilianHulls,
+      systemSecMilliOf,
+      ...(gankLiveWanted ? gankLiveDeps() : {}),
+    };
+  }
+
   function startGank() {
     if (!gankWanted) return undefined;
     const refuse = (why) => {
@@ -807,8 +909,10 @@ function startHighsecLife(deps) {
     }
     if (typeof deps.getWrecks !== "function") return refuse("MISSING_DEPS:getWrecks");
     const made = createGank({ settings: GK, worldSeed, hourCurvePermille: S.hourCurvePermille, clock,
+      ...(rhythmOn ? { getHourOf: rhythmHourOf } : {}),
       describeSystem: (id) => systems.get(Number(id)) || null, empireFactionOf, getWrecks: deps.getWrecks,
-      getGovernor: deps.getGovernor, onRumour: onGankRumour, telemetry, logger, nowMs });
+      getGovernor: deps.getGovernor, onRumour: onGankRumour, telemetry, logger, nowMs,
+      ...(GK.v2Enabled === true ? gankV2Deps() : {}) });
     if (!made.ok) return refuse(`${made.reason}:${made.detail}`);
     gank = made.gank;
     gankPoller = createPoller({ runPass: () => gank.runPass(clock.now()), intervalMs: GK.pollMs,
@@ -820,6 +924,16 @@ function startHighsecLife(deps) {
       stopGank();
       gankState = GANK_STATE.OFF;
       return refuse(`TIMER_FAILED:${armed.reason}`);
+    }
+    if (typeof gank.runLivePass === "function") {
+      gankLivePoller = createPoller({ runPass: () => gank.runLivePass(clock.now()), intervalMs: GK.livePollMs,
+        now: () => clock.now(), setTimer: deps.setTimer,
+        onError: (err) => log(`gank live timer failed - ${messageOf(err)}`), pacing: false });
+      const liveArmed = gankLivePoller.start();
+      if (liveArmed && liveArmed.ok === false) {
+        gankLivePoller = null;
+        log(`gank live off - TIMER_FAILED:${liveArmed.reason}`);
+      }
     }
     log(`gank running (poll ${GK.pollMs}ms, bucket ${GK.bucketMs}ms, ${GK.systemIds.length} systems)`);
     return undefined;
@@ -833,9 +947,50 @@ function startHighsecLife(deps) {
     } catch (_err) {
     }
     try {
+      if (gankLivePoller) gankLivePoller.stop();
+    } catch (_err) {
+    }
+    try {
       if (gank) gank.stop();
     } catch (_err) {
     }
+  }
+
+  function startConcord() {
+    if (!concordWanted) return;
+    if (!concordRes || !concordRes.ok) {
+      log(`concord off - ${concordError}`);
+      return;
+    }
+    const made = createCivilianConcord({ settings: concordRes.settings,
+      getCivilianCrimewatch: typeof deps.getCivilianCrimewatch === "function" ? deps.getCivilianCrimewatch : () => null,
+      telemetry, logger });
+    if (!made.ok) {
+      concordError = `${made.reason}:${made.detail}`;
+      log(`concord off - ${concordError}`);
+      return;
+    }
+    concord = made.concord;
+    concord.start();
+  }
+
+  function stopConcord() {
+    if (!concord) return;
+    try {
+      concord.stop();
+    } catch (_err) {
+    }
+  }
+
+  function concordStatus() {
+    if (concord) {
+      try {
+        return Object.freeze(concord.getStatus());
+      } catch (_err) {
+        return Object.freeze({ state: "off", lastError: "STATUS_FAILED" });
+      }
+    }
+    return Object.freeze({ state: "off", ...(concordError ? { lastError: concordError } : {}) });
   }
 
   function gankStatus() {
@@ -933,6 +1088,7 @@ function startHighsecLife(deps) {
       }
       graphRef = g.graph;
       const homeStations = buildSystems(g.graph);
+      gankHomeStations = homeStations;
       if (counters.stationsReadFailed > 0) {
         log(`stations read failed in ${counters.stationsReadFailed} systems - density falls back to BASE`);
       }
@@ -944,6 +1100,7 @@ function startHighsecLife(deps) {
       startChatter();
       startTraffic();
       startGank();
+      startConcord();
     } catch (err) {
       counters.bootFailed += 1;
       lastError = messageOf(err);
@@ -955,10 +1112,11 @@ function startHighsecLife(deps) {
     if (state !== STATE.RUNNING) return { ok: false, reason: "NOT_RUNNING" };
     const time = Number.isFinite(atMs) ? atMs : 0;
     const targets = new Map();
+    const hourOf = rhythmHourOf();
     for (const id of Array.isArray(systemIds) ? systemIds : []) {
       const sys = systems.get(Number(id));
       if (!sys) continue;
-      const wanted = computeCivilianTarget(sys, time, worldSeed, S).wanted;
+      const wanted = computeCivilianTarget(sys, time, worldSeed, S, hourOf).wanted;
       if (wanted > 0) targets.set(sys.systemId, wanted);
     }
     return { ok: true, bucket: Math.floor(time / S.bucketMs), targets };
@@ -1035,7 +1193,8 @@ function startHighsecLife(deps) {
     noteCivilians,
     noteResidents,
     getStatus: () => Object.freeze({ state, systems: systems.size, counters: Object.freeze({ ...counters }),
-      chatter: chatterStatus(), traffic: trafficStatus(), gank: gankStatus(), ...(lastError ? { lastError } : {}) }),
+      chatter: chatterStatus(), traffic: trafficStatus(), gank: gankStatus(), concord: concordStatus(),
+      ...(rhythmOn ? { rhythmFallback } : {}), ...(lastError ? { lastError } : {}) }),
     listCivilianRoster,
     civilianHomes,
     trafficShipsIn: (systemId) => (traffic && trafficState === TRAFFIC_STATE.RUNNING ? traffic.shipsIn(systemId) : 0),
@@ -1048,12 +1207,14 @@ function startHighsecLife(deps) {
         return false;
       }
     },
+    gankFeed: GK && GK.v2Enabled === true ? createGankFeed() : createUnavailableGankFeed(),
     stop: () => {
       stopped = true;
       state = STATE.STOPPED;
       stopChatter();
       stopTraffic();
       stopGank();
+      stopConcord();
       civSnapshot = new Map();
       civSnapshotAt = null;
     },

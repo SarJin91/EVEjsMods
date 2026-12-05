@@ -4,6 +4,8 @@ const { performance } = require("node:perf_hooks");
 const { newsSettingsOf, COUNTER_NAMES, OBSERVE_NAMES, NEWS_METHODS } = require("./schema");
 const { weightOf } = require("./data/kinds");
 const { factsOfWarViews } = require("./collect/warFacts");
+const { factsOfGankRows, factOfGankPeriod, cycleKeyOf } = require("./collect/gankFacts");
+const { factsOfPopulationEvents } = require("./collect/populationCorpsFacts");
 const { createNewsRepository } = require("./repository");
 const { createNewsTail } = require("./tail");
 const { createEditions } = require("./editions");
@@ -120,7 +122,8 @@ function startNews(deps) {
   const tail = createNewsTail({ store, journal, repo, settings: s, place, factionName, regionName, bump, observe, log,
     nowMs });
   function knownNames() {
-    const out = new Set(names.values());
+    const out = new Set();
+    for (const id of names.keys()) out.add(names.get(id));
     const graph = graphOf();
     if (graph && typeof graph.getSystemIds === "function" && typeof graph.getSystem === "function") {
       for (const id of graph.getSystemIds()) {
@@ -229,6 +232,96 @@ function startNews(deps) {
     return { ok: true, facts: r.value.facts, editions: r.value.editions, readers: readersPruned };
   }
 
+  function gankFeedOf() {
+    try {
+      const h = typeof deps.getHighsecLife === "function" ? deps.getHighsecLife() : ctx.highsecLife;
+      const f = h && h.gankFeed;
+      return f && typeof f.listEventsAfterInTx === "function" && typeof f.summarizeInTx === "function" ? f : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function closedPeriodEnds(now) {
+    const ends = [];
+    let end = boundaryAtOrBefore(now, s);
+    while (ends.length < s.gankPeriodsBack && end > 0) {
+      if (now >= end + s.gankSettleLagMs) ends.push(end);
+      end -= s.cycleMs;
+    }
+    return ends;
+  }
+
+  function gankStep(now) {
+    const feed = gankFeedOf();
+    if (!feed) {
+      bump("gankFeedUnavailable");
+      return { ok: true, deferred: true, reason: "FEED_UNAVAILABLE" };
+    }
+    const hullName = (typeId) => (typeof feed.hullName === "function" ? feed.hullName(typeId) : null);
+    const ends = closedPeriodEnds(now);
+    let truncated = 0;
+    const r = runTx(store, "news.ganks", (db) => {
+      const listed = feed.listEventsAfterInTx(db, { afterAt: Math.max(0, now - s.gankLookbackMs), afterKey: "",
+        limit: Math.max(1, rowsCap(s.maxGankRowsPerPass) - s.gankPeriodsBack) });
+      if (!listed || listed.ok !== true) return listed;
+      const facts = factsOfGankRows(listed.rows, { minIsk: s.gankFreighterMinIsk, place, hullName }).facts;
+      const have = repo.readFactsByKeysInTx(db, ends.map(cycleKeyOf));
+      if (!have.ok) return have;
+      let cycle = 0;
+      for (const end of ends) {
+        if (have.facts.has(cycleKeyOf(end))) continue;
+        const sum = feed.summarizeInTx(db, { fromAt: end - s.cycleMs, toAt: end, scanLimit: s.gankScanLimit });
+        if (!sum || sum.ok !== true) return sum;
+        if (sum.truncated) truncated += 1;
+        const fact = factOfGankPeriod(end, sum, { place });
+        if (fact) {
+          facts.push(fact);
+          cycle += 1;
+        }
+      }
+      const up = repo.upsertFactsInTx(db, facts, now);
+      return up.ok ? { ok: true, inserted: up.inserted, freighter: facts.length - cycle, cycle } : up;
+    });
+    if (!r.ok) {
+      if (r.reason === "NO_TABLE" || r.reason === "FEED_UNAVAILABLE") {
+        bump("gankFeedUnavailable");
+        return { ok: true, deferred: true, reason: r.reason };
+      }
+      return r;
+    }
+    if (truncated > 0) bump("gankScanTruncated", truncated);
+    if (r.value.inserted > 0) {
+      bump("factsInserted", r.value.inserted);
+      bump("gankFacts", r.value.inserted);
+    }
+    if (r.value.cycle > 0) bump("gankCycleFacts", r.value.cycle);
+    return { ok: true, inserted: r.value.inserted };
+  }
+
+  let popCorpsCursor = 0;
+  function populationCorpsStep(now) {
+    const feed = ctx.population;
+    const r = feed && typeof feed.corpsNewsAfter === "function"
+      ? feed.corpsNewsAfter(popCorpsCursor, rowsCap(s.maxPopulationCorpsEventsPerPass)) : null;
+    if (!r || r.ok !== true || !Array.isArray(r.events)) {
+      bump("populationCorpsFeedUnavailable");
+      return { ok: true, deferred: true, reason: String((r && r.reason) || "FEED_UNAVAILABLE") };
+    }
+    const got = factsOfPopulationEvents(r.events, { place, kinds: s.kinds });
+    if (got.facts.length > 0) {
+      const t = runTx(store, "news.populationCorps", (db) => repo.upsertFactsInTx(db, got.facts, now));
+      if (!t.ok) return t;
+      if (t.value.inserted > 0) {
+        bump("factsInserted", t.value.inserted);
+        bump("populationCorpsFacts", t.value.inserted);
+      }
+    }
+    if (Number.isSafeInteger(r.next)) popCorpsCursor = r.next;
+    if (Number.isSafeInteger(r.dropped)) bump("populationCorpsDropped", r.dropped);
+    return { ok: true, events: r.events.length, facts: got.facts.length, skipped: got.skipped };
+  }
+
   function runPass(now) {
     if (state !== STATE.RUNNING) return { ok: false, reason: "NEWS_UNAVAILABLE" };
     if (!governorAdmits()) {
@@ -239,7 +332,10 @@ function startNews(deps) {
     const out = { ok: true, deferred: false, tail: null, editions: null, mail: null, prune: null };
     try {
       if (namesAt === null || now - namesAt >= s.cycleMs) refreshNames();
-      const parts = [["tail", () => tail.runPass(now)], ["editions", () => editions.runStep(now)]];
+      const parts = [["tail", () => tail.runPass(now)]];
+      if (s.ganksEnabled) parts.push(["ganks", () => gankStep(now)]);
+      if (s.populationCorpsEnabled) parts.push(["populationCorps", () => populationCorpsStep(now)]);
+      parts.push(["editions", () => editions.runStep(now)]);
       if (dispatcher) parts.push(["mail", () => mailStep(now)]);
       parts.push(["prune", () => prune(now)]);
       for (const [part, fn] of parts) {
@@ -317,6 +413,7 @@ function startNews(deps) {
 
   if (s.commandEnabled && readers) {
     const chat = createNewsChat({ store, repo, settings: s, readers, clock, chat: config.frontChat || null,
+      i18n: ctx.i18n || null,
       isRunning: () => state === STATE.RUNNING, bump, log });
     const installed = installNewsCommand(adapter, chat);
     if (installed.ok) {

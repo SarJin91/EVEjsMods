@@ -33,7 +33,7 @@ module.exports = ({ test, skip }) => {
     return;
   }
   test("PRF1 reward wallet vendor facts: entry type 99, ISK fingerprint fields, receipt before balance, LP durable "
-    + "flush + ambiguous + fingerprint; pump methods on the real adapter facade", () => {
+    + "call = plain write + fingerprint; pump methods on the real adapter facade", () => {
     const wallet = readSource("services/account/walletState.js");
     assert.ok(/\n {2}CORPORATE_REWARD_PAYOUT: 99,/.test(wallet), "JOURNAL_ENTRY_TYPE.CORPORATE_REWARD_PAYOUT 99");
     assert.ok(/const MAX_WALLET_OPERATION_RECEIPTS = 512;/.test(wallet), "512 receipts per record");
@@ -52,8 +52,8 @@ module.exports = ({ test, skip }) => {
     const lp = readSource("services/corporation/lpWalletState.js");
     assert.ok(exported(lp, "adjustCharacterWalletLPBalanceDurable"), "durable LP export");
     const durable = bodyOf(lp, "adjustCharacterWalletLPBalanceDurable");
-    assert.ok(durable.includes("flushTableSync(LP_WALLETS_TABLE)") && durable.includes("ambiguous: true"),
-      "the durable call flushes lpWallets and answers ambiguous");
+    assert.ok(durable.includes("return adjustCharacterWalletLPBalance(characterID, issuerCorpID, delta, options);")
+      && !durable.includes("flushTableSync"), "the durable call is the plain write, the store group saves lpWallets");
     const lpFp = bodyOf(lp, "adjustCharacterWalletLPBalance");
     for (const field of ["kind: \"character\"", "ownerID:", "issuerCorpID:", "delta:"]) {
       assert.ok(lpFp.includes(field), `LP fingerprint ${field}`);

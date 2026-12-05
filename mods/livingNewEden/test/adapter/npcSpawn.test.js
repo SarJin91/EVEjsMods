@@ -8,6 +8,8 @@ const ns = require("../../lib/adapter/npcSpawn");
 const liveProfiles = require("../../lib/adapter/data/liveProfiles");
 const { NAVY_PROFILES_BY_FACTION_ID, HULL_CLASSES } = require("../../lib/adapter/empireNavyCatalog");
 const { CAPSULEER_LIVE_PROFILES } = require("../../lib/adapter/data/capsuleerLiveProfiles");
+const { ALLIANCE_LIVE_PROFILES, ALLIANCE_SLOT_FACTION_IDS } = require("../../lib/adapter/data/allianceLiveProfiles");
+const { ALLIANCE_SLOT_IDS } = require("../../lib/util/allianceSlots");
 const { INVADER_LIVE_PROFILES } = require("../../lib/adapter/data/invaderLiveProfiles");
 const { INDUSTRY_LIVE_PROFILES } = require("../../lib/adapter/data/industryLiveProfiles");
 const { GAME_MODULES } = require("../../lib/adapter/gameModules");
@@ -570,7 +572,8 @@ module.exports = ({ test }) => {
     assert.ok(consumersOf("space/runtime", "scenes").includes(MAT));
     assert.deepStrictEqual(consumersOf("space/runtime", "isSolarSystemSceneLoaded"),
       ["salvageAnomaly", MAT, "sentries", "sentryFaction", "ambientRats", "heavyEvents", "highsecTraffic",
-        "shipAiWing", "officerSpawns", "bounty", "trigBridge", "situations", "fameConcord", "corpGrudgeAggro"]);
+        "shipAiWing", "officerSpawns", "bounty", "trigBridge", "situations", "fameConcord", "corpGrudgeAggro",
+        "siteReinforcements", "highsecLife.gankLive"]);
     for (const [p, name] of [["space/runtime", "ensureScene"], ["space/runtime", "warpDynamicEntityToPoint"],
       ["space/npc/npcService", "spawnNpcGroupInSystem"],
       ["space/npc/npcService", "noteNpcIncomingAggression"],
@@ -579,8 +582,9 @@ module.exports = ({ test }) => {
     }
     assert.deepStrictEqual(consumersOf("space/npc/nativeNpcStore", "allocateEntityID"), ["capsuleFx"]);
     assert.deepStrictEqual(consumersOf("space/npc/nativeNpcStore", "getNativeEntity"),
-      ["highsecTraffic", "convoyCargo", "bounty"]);
-    assert.deepStrictEqual(consumersOf("space/npc/nativeNpcStore", "upsertNativeEntity"), ["highsecTraffic"]);
+      ["highsecTraffic", "convoyCargo", "bounty", "highsecTraffic.cargo", "highsecLife.gankLive", "realFits"]);
+    assert.deepStrictEqual(consumersOf("space/npc/nativeNpcStore", "upsertNativeEntity"),
+      ["highsecTraffic", "highsecLife.gankLive"]);
     for (const e of GAME_MODULES) {
       for (const s of e.symbols) {
         if (!s.consumers.includes(MAT) || e.path === "space/combat/killmailTracker") continue;
@@ -599,7 +603,7 @@ module.exports = ({ test }) => {
     const blind = createAdapter({ moduleApi: { _cache: {} } });
     const seam = blind.getNpcSpawn();
     assert.strictEqual(blind.getNpcSpawn(), seam);
-    assert.deepStrictEqual(Object.keys(seam), [...ns.SEAM_METHODS]);
+    assert.deepStrictEqual(Object.keys(seam), [...ns.SEAM_METHODS, ...ns.IDENTITY_METHODS]);
     assert.strictEqual(ns.SEAM_METHODS.length, 16, "orderAttack, listAlive: the entity read of gone; "
       + "fleet colors: + setRelation; grid: + pickGridAnchor; + seedCargo; "
       + "markConvoyShips, forgetConvoyShips: + admitScene");
@@ -686,6 +690,26 @@ module.exports = ({ test }) => {
     const invalid = { ok: false, reason: "INVALID_INPUT" };
     assert.deepStrictEqual(seen, [["owner", 98000001], ["absent", false], ["null", false], ["bad 0", invalid],
       ["bad -1", invalid], ["bad 1.5", invalid], ["bad \"98000001\"", invalid], ["vendor calls after bad", 0]]);
+  });
+
+  test("LM3b alliance slots resolve the capsuleer Mordu profiles through createAdapter; a slot ship ownerId "
+    + "reaches ownerIDOverride", () => {
+    assert.deepStrictEqual([...ALLIANCE_SLOT_FACTION_IDS], [...ALLIANCE_SLOT_IDS]);
+    const P = CAPSULEER_LIVE_PROFILES[500018];
+    for (const id of ALLIANCE_SLOT_IDS) assert.strictEqual(ALLIANCE_LIVE_PROFILES[id], P);
+    const seam = createAdapter({ moduleApi: { _cache: {} } }).getNpcSpawn();
+    const groups = ["frigate", "destroyer", "cruiser", "battlecruiser", "battleship"];
+    const resolved = seam.resolveProfiles(groups.map((g, i) => ({ memberKey: `k${i}`, factionId: 590003,
+      hullGroup: g })), { seedPrefix: "b" });
+    assert.deepStrictEqual(resolved, { ok: true, profiles: [P.frigate, P.destroyer, P.cruiser, P.battlecruiser,
+      P.battleship] });
+
+    const v = makeVendor();
+    const r = v.seam.spawnShip(SYSTEM, { profileId: P.cruiser, anchorDescriptor: { kind: "stargate",
+      itemID: 50000100 }, spawnDistanceMeters: 20000, ownerId: 98000777 });
+    assert.strictEqual(r.ok, true, JSON.stringify(r));
+    const spawns = v.calls.filter((c) => c[0] === "spawnNativeNpcEntityInSystem");
+    assert.strictEqual(spawns[spawns.length - 1][2].ownerIDOverride, 98000777);
   });
 
   test("GA4 grid pickGridAnchor: entity of the loaded scene -> {kind:\"entity\", itemID} "
@@ -822,5 +846,55 @@ module.exports = ({ test }) => {
     assert.match(functionBody(storeSrc, "allocateCargoID"), /return allocateID\(TABLE\.CARGO, "nextCargoID", options\);/);
     assert.ok(functionBody(readSource("space/npc/nativeNpcService.js"), "destroyNativeNpcController")
       .includes("nativeNpcStore.removeNativeEntityCascade(entityID)"), "destroyNativeNpcController ends in the cascade");
+  });
+
+  test("RFL1 resolveProfiles fitSelect: pirate member takes the selected lne_fit profile, null or throw keeps "
+    + "the vendor profile; spawnShip pilot -> slimNameOverride, chase overrides, ownerIDOverride", () => {
+    const v = makeVendor();
+    const asked = [];
+    const fitSelect = (q) => {
+      asked.push(q);
+      if (q.hullGroup === "battleship") throw new Error("boom");
+      return q.hullGroup === "frigate" ? `lne_fit_${q.factionId}_587-0123456789` : null;
+    };
+    const req = [{ memberKey: "k1", factionId: 500010, hullGroup: "frigate", typeId: 587 },
+      { memberKey: "k2", factionId: 500010, hullGroup: "cruiser" },
+      { memberKey: "k3", factionId: 500010, hullGroup: "battleship" },
+      { memberKey: "k4", factionId: 500001, hullGroup: "frigate" }];
+    const r = v.seam.resolveProfiles(req, { seedPrefix: "b1", fitSelect });
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(r.profiles[0], "lne_fit_500010_587-0123456789");
+    assert.ok(r.profiles[1].startsWith("guristas_cruiser_"), r.profiles[1]);
+    assert.ok(r.profiles[2].startsWith("guristas_battleship_"), r.profiles[2]);
+    assert.ok(!r.profiles[3].startsWith("lne_fit_"), "empire navy never asks fitSelect");
+    assert.deepStrictEqual(asked[0], { factionId: 500010, hullGroup: "frigate", typeId: 587, seedKey: "b1:k1" });
+    assert.strictEqual(asked.length, 3);
+    const plain = makeVendor().seam.resolveProfiles(req, { seedPrefix: "b1" });
+    assert.deepStrictEqual(plain.profiles.slice(1), r.profiles.slice(1), "without fitSelect the old path");
+    assert.deepStrictEqual(v.seam.resolveProfiles(req, { seedPrefix: "b1", fitSelect: "x" }),
+      { ok: false, reason: "INVALID_INPUT" });
+
+    const spec = { profileId: "lne_fit_500010_587-0123456789", anchorDescriptor: { kind: "stargate", itemID: 1 },
+      ownerId: 98000123, pilot: { slimName: "Kaori Ishukone", chaseTier: "small" } };
+    assert.strictEqual(v.seam.spawnShip(SYSTEM, spec).ok, true);
+    const opts = v.calls.filter((c) => c[0] === "spawnNativeNpcEntityInSystem").pop()[2];
+    assert.strictEqual(opts.slimNameOverride, "Kaori Ishukone");
+    assert.strictEqual(opts.ownerIDOverride, 98000123);
+    assert.deepStrictEqual(opts.behaviorOverrides, { ...liveProfiles.SPAWN_BEHAVIOR, useChasePropulsion: true,
+      syntheticChasePropulsionTier: "small" });
+    assert.strictEqual(v.seam.spawnShip(SYSTEM, { ...spec, behavior: "search",
+      pilot: { slimName: null, chaseTier: null } }).ok, true);
+    const search = v.calls.filter((c) => c[0] === "spawnNativeNpcEntityInSystem").pop()[2];
+    assert.deepStrictEqual(search.behaviorOverrides, { ...liveProfiles.HUNT_SEARCH_BEHAVIOR });
+    assert.ok(!("slimNameOverride" in search));
+    for (const bad of [{ slimName: "<b>x</b>" }, { chaseTier: "huge" }, "pilot"]) {
+      assert.deepStrictEqual(v.seam.spawnShip(SYSTEM, { ...spec, pilot: bad }), { ok: false, reason: "INVALID_INPUT" },
+        JSON.stringify(bad));
+    }
+    assert.deepStrictEqual(v.seam.spawnShip(SYSTEM, { ...spec, ownerId: undefined, purpose: "traffic" }),
+      { ok: false, reason: "INVALID_INPUT" }, "pilot only without purpose");
+    for (const mode of [liveProfiles.COMBAT_BEHAVIOR, liveProfiles.COMBAT_BEHAVIOR_MANUAL]) {
+      assert.strictEqual(mode.useChasePropulsion, true, "combat overrides keep the real propulsion module active");
+    }
   });
 };

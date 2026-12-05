@@ -12,6 +12,7 @@ const { createUnavailableCrews } = require("../../lib/crews");
 const seamModule = require("../../lib/adapter/localPilots");
 const { resolveConfig } = require("../../config");
 const { buildDefaultServiceDefs } = require("../../lib/runtime/services");
+const { ADMISSION } = require("../../lib/telemetry/loadGovernor");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const NULL_A = 30000142;
@@ -442,6 +443,27 @@ module.exports = ({ test }) => {
       pending()[0].fn();
       assert.deepStrictEqual(env.vendor.log.setRoster, [[NULL_A, [91000001, 91000002]]]);
       assert.deepStrictEqual(pending().map((t) => t.ms), [15000], "back to refreshMs");
+      env.lp.stop("test");
+    } finally {
+      seamModule._resetForTest();
+    }
+  });
+
+  test("LPG2: Local passes run in CONSTRAINED and OVERLOADED governor modes; SHED defers the pass", () => {
+    try {
+      const fleets = new Map([[NULL_A, [fleet(FACTION, null, 2)]]]);
+      const env = boot({ fleets });
+      const modeOf = { mode: "CONSTRAINED" };
+      env.governor.admits = (cls) => ADMISSION[modeOf.mode].includes(cls);
+      assert.deepStrictEqual(env.lp.runPassNow(), { ok: true });
+      assert.deepStrictEqual(env.vendor.log.setRoster, [[NULL_A, [91000001, 91000002]]]);
+      fleets.set(NULL_A, [fleet(FACTION, null, 1)]);
+      modeOf.mode = "OVERLOADED";
+      assert.deepStrictEqual(env.lp.runPassNow(), { ok: true });
+      assert.deepStrictEqual(env.vendor.log.setRoster.slice(1), [[NULL_A, [91000001]]], "a departure is seen");
+      modeOf.mode = "SHED";
+      assert.deepStrictEqual(env.lp.runPassNow(), { ok: false, reason: "DEFERRED" });
+      assert.strictEqual(env.lp.getStatus().deferrals, 1);
       env.lp.stop("test");
     } finally {
       seamModule._resetForTest();

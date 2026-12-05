@@ -13,8 +13,8 @@ const R3S_TRIALS = 20;
 const SIMILAR_MAX_GAP = 0.1;
 const FUZZ_ROLES = Object.freeze(["invasion", "garrison", "logistics", "scout", "patrol", "wormhole", "reserve"]);
 const R2_FAST = 100;
-const GOLDEN_FAST_HASH = "5e3f627298e474058ea448b7003ee7dcf3409aff93c61f2594461b71c0dd91bb";
-const GOLDEN_DETERMINISM_HASH = "20e513f76fbf700c092916ec3a1b579020d1b02b832f3f73d9853fc424ba74a1";
+const GOLDEN_FAST_HASH = "7effcc559d724706eb32a6131d6a5feb3532eb6b9fa009a9ae631fe89baf58b1";
+const GOLDEN_DETERMINISM_HASH = "f222a7461aa698473acba82678e0d0f0b40d70d113cbda845c8ad74c1824b9b3";
 
 let cached = null;
 function setup() {
@@ -33,13 +33,27 @@ function setup() {
   return cached;
 }
 
-function run(input) {
-  const { resolver, catalog, params } = setup();
-  return resolver.resolve(input, catalog, params);
+let overlayCached = null;
+function overlayCatalog() {
+  if (overlayCached) return overlayCached;
+  const { applyTypeOverlay, createStrengthCatalog, OVERLAY_FIELDS } = require("../../lib/battle/strength");
+  const merged = applyTypeOverlay(require("../../lib/battle/data/strengthCatalog"),
+    require("../../lib/battle/data/fitStrengthTypes"), { fields: [...OVERLAY_FIELDS] });
+  assert.strictEqual(merged.ok, true, JSON.stringify(merged));
+  const made = createStrengthCatalog(merged.data, { groupConfidence: 0.9, unknownTypeConfidence: 0.6 });
+  assert.strictEqual(made.ok, true, JSON.stringify(made));
+  assert.strictEqual(made.catalog.header.methodVersion, "strength-v2+fits-v1");
+  overlayCached = made.catalog;
+  return overlayCached;
 }
 
-function okResult(input) {
-  const r = run(input);
+function run(input, catalog) {
+  const { resolver, params } = setup();
+  return resolver.resolve(input, catalog || setup().catalog, params);
+}
+
+function okResult(input, catalog) {
+  const r = run(input, catalog);
   assert.strictEqual(r.ok, true, JSON.stringify(r));
   return r.result;
 }
@@ -101,12 +115,12 @@ module.exports = ({ test, bench }) => {
     assert.strictEqual(hash, golden, "R2 golden hash (update on a deliberate model change)");
   }
 
-  function runScenarios(TRIALS, SIMILAR_TRIALS, full) {
+  function runScenarios(TRIALS, SIMILAR_TRIALS, full, catalog) {
     const pct = (n) => Math.round((n / TRIALS) * 1000) / 10;
     const { SCENARIOS } = setup().scenarios;
     const trials = (build) => {
       const out = [];
-      for (let seed = 1; seed <= TRIALS; seed += 1) out.push(okResult(build(seed)));
+      for (let seed = 1; seed <= TRIALS; seed += 1) out.push(okResult(build(seed), catalog));
       return out;
     };
     const table = [];
@@ -162,7 +176,7 @@ module.exports = ({ test, bench }) => {
     let simB = 0;
     const sim = [];
     for (let seed = 1; seed <= SIMILAR_TRIALS; seed += 1) {
-      const outcome = okResult(SCENARIOS.similar(seed)).outcome;
+      const outcome = okResult(SCENARIOS.similar(seed), catalog).outcome;
       if (seed <= TRIALS) sim.push({ outcome });
       if (outcome === "A_WIN") simA += 1;
       else if (outcome === "B_WIN") simB += 1;
@@ -183,6 +197,15 @@ module.exports = ({ test, bench }) => {
     () => runScenarios(R3_TRIALS, R3_SIMILAR_TRIALS, true));
   test(`R3s resolver scenarios short (N=${R3S_TRIALS}): the same directions, no share thresholds`,
     () => runScenarios(R3S_TRIALS, R3S_TRIALS, false));
+  bench(`R3o full resolver scenarios on the fit strength overlay (N=${R3_TRIALS})`,
+    () => runScenarios(R3_TRIALS, R3_SIMILAR_TRIALS, true, overlayCatalog()));
+  test(`R3o resolver scenarios short on the fit strength overlay (N=${R3S_TRIALS}): the same directions`,
+    () => {
+      runScenarios(R3S_TRIALS, R3S_TRIALS, false, overlayCatalog());
+      const { SCENARIOS } = setup().scenarios;
+      assert.strictEqual(okResult(SCENARIOS.similar(1), overlayCatalog()).diagnostics.catalogMethod,
+        "strength-v2+fits-v1");
+    });
 
   test("R4 resolver refusals and stalemate: INPUT_INVALID, version, budget, BOTH_RETREAT without a win", () => {
     const { scenarios, catalog, params, resolver } = setup();

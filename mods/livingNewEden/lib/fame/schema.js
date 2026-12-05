@@ -20,7 +20,8 @@ const FAME_COUNTER_NAMES = Object.freeze(["passes", "deferredGovernor", "noRegis
   "cacheMiss", "errors", "dockDenied", "dockFailOpen", "marketModified", "marketFailOpen", "marketNoStation",
   "readBudgetShort",
   "bountyPosted", "bountyDuplicate", "bountyWaitOpen", "bountyWaitDelay", "bountyWaitSecClass", "bountyWaitNotInSpace",
-  "bountyNoGang", "bountyGangNotReady", "bountyFailed", "bountyNoticesQueued", "bountyNoticesFailed"]);
+  "bountyNoGang", "bountyGangNotReady", "bountyFailed", "bountyNoticesQueued", "bountyNoticesFailed", "bountyWaitCold"]);
+const BOUNTY_MIN_HEAT_TIERS = Object.freeze(["", "WARY", "HOSTILE", "VENDETTA"]);
 
 const fameWantedIdOf = (characterId, factionId, period) => `fame:${characterId}:${factionId}:${period}`;
 const bountyNoticeKeyOf = (characterId, factionId, period) => `fame:bnty:${characterId}:${factionId}:${period}`;
@@ -41,7 +42,8 @@ const SIGNED_INTEGER_KEYS = Object.freeze(["legendTaxPermille", "enemyTaxPermill
 const NUMBER_KEYS = Object.freeze(["legendMin", "enemyMax", "hysteresis", "bountyLevelStep",
   "bountyHighsecMinSecurity", "bountyHighsecMaxSecurity"]);
 const BOOLEAN_KEYS = Object.freeze(["enabled", "localEnabled", "noticesEnabled", "dockDenyEnabled", "marketTaxEnabled",
-  "marketBrokerEnabled", "bountyEnabled", "newsEnabled", "bountyHighsecEnabled", "bountyHighsecConcordSpawnEnabled"]);
+  "marketBrokerEnabled", "bountyEnabled", "newsEnabled", "bountyHighsecEnabled", "bountyHighsecConcordSpawnEnabled",
+  "bountyHullCapEnabled"]);
 
 const tierKeyOf = (characterId, factionId, tier, period) => `${TIER_KEY_PREFIX}${characterId}:${factionId}:${tier}:${period}`;
 
@@ -62,6 +64,10 @@ function fameSettingsOf(config) {
   for (const k of NUMBER_KEYS) {
     if (typeof F[k] !== "number" || !Number.isFinite(F[k])) return { ok: false, reason: "INVALID_SETTINGS", detail: k };
   }
+  if (!BOUNTY_MIN_HEAT_TIERS.includes(F.bountyMinHeatTier)) {
+    return { ok: false, reason: "INVALID_SETTINGS", detail: "bountyMinHeatTier" };
+  }
+  if (typeof F.bountyHullCaps !== "string") return { ok: false, reason: "INVALID_SETTINGS", detail: "bountyHullCaps" };
   if (!(F.legendMin > 0)) return { ok: false, reason: "INVALID_SETTINGS", detail: "legendMin" };
   if (!(F.enemyMax < 0)) return { ok: false, reason: "INVALID_SETTINGS", detail: "enemyMax" };
   if (F.hysteresis < 0) return { ok: false, reason: "INVALID_SETTINGS", detail: "hysteresis" };
@@ -77,4 +83,4 @@ function fameSettingsOf(config) {
 module.exports = { TIER, AGGREGATE, EVENT_TIER_CHANGED, NOTICE_KIND, RNG_STREAM_LOCAL, KEY_PREFIX, TIER_KEY_PREFIX,
   PAYLOAD_VERSION, LOCAL_CONTEXT_OF_TIER, FACTION_FALLBACK, MAIL_TEMPLATES, FAME_COUNTER_NAMES, DOCK_DENY_TEMPLATE,
   DOCK_FACTION_FALLBACK, tierKeyOf, isFameWantedId, fameSettingsOf, fameWantedIdOf, bountyNoticeKeyOf,
-  BOUNTY_MAIL_TEMPLATE };
+  BOUNTY_MAIL_TEMPLATE, BOUNTY_MIN_HEAT_TIERS };

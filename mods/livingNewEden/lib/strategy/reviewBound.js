@@ -3,6 +3,7 @@
 const { reviewRowBound, reactiveRowBound, blockadeRowsOf, withDepartureRows, advancedStartRows,
   fortressTxRowsOf, battleAnnounceTxRowsOf, transitTxRowsOf, listeningPostTxRowsOf } = require("./reviewRows");
 const { sentryFactionParamsOf } = require("./sentryParams");
+const { replenishLedgerRowsPerChange } = require("../lossReplacement/rowBudget");
 const { ROWS_PER_DISPATCH, ROWS_PER_LOAD, convoyStepRows, convoyDispatchRows } = require("../economy/schema");
 
 const BOUND_NAMES = Object.freeze(["review", "reactive", "convoyStep", "miningDispatch", "miningLoad"]);
@@ -36,6 +37,23 @@ function advancedStartRowsOfConfig(config) {
     || prc.advancedInputsPermille <= 0) return 0;
   const stations = (config && config.stations) || {};
   return advancedStartRows(maxAdvancedDeltasOf(), stations.maxDeltasPerChange);
+}
+
+function reviewLedgerRowsOf(config, st, lc, strategyOn) {
+  const perChange = replenishLedgerRowsPerChange(config);
+  if (perChange === 0) return 0;
+  const changes = (lc && lc.replenishEnabled === true ? lc.maxReplenishPerReview || 0 : 0)
+    + (strategyOn && st.mergeEnabled === true ? st.maxMergesPerReview || 0 : 0);
+  return perChange * changes;
+}
+
+function reviewLedgerRowsOfConfig(config) {
+  const c = config || {};
+  const st = withDepartureRows(c.strategy, c);
+  if (!st) return 0;
+  const strategyOn = Boolean(c.modules && c.modules.strategy && c.modules.strategy.enabled === true);
+  const lc = c.logistics || {};
+  return reviewLedgerRowsOf(c, st, lc.enabled === true && strategyOn ? lc : null, strategyOn);
 }
 
 function rowBoundsOfConfig(config) {
@@ -81,10 +99,12 @@ function rowBoundsOfConfig(config) {
   reviewDefense, tributeOn ? {} : null, treasuryOn ? { pruneBatch: ty.pruneBatch } : null,
   strategyOn && st.mergeEnabled === true ? { maxMergesPerReview: st.maxMergesPerReview } : null,
   sentryFactionParamsOf(c),
-  { swarmEnabled: strategyOn && section("hive").enabled === true && section("hive").swarmEnabled === true });
+  { swarmEnabled: strategyOn && section("hive").enabled === true && section("hive").swarmEnabled === true },
+  section("world").maxFactionsPerSystem);
   const T = fortressTxRowsOf(c) + battleAnnounceTxRowsOf(c) + transitTxRowsOf(c) + listeningPostTxRowsOf(c);
+  const ledgerRows = reviewLedgerRowsOf(c, st, logisticsOn ? lc : null, strategyOn);
   return {
-    review: review + T,
+    review: review + ledgerRows + T,
     reactive: strategyOn ? reactiveRowBound(st, relief, defense, 3 * st.reactivePruneBatch) + T : null,
     convoyStep: logisticsOn ? Math.max(convoyStepRows(lc.maxCargoItems), convoyDispatchRows(lc.maxCargoItems)
       + lc.pruneBatch) + K + T : null,
@@ -102,4 +122,5 @@ function rowBoundOverflow(bounds, limit) {
   return null;
 }
 
-module.exports = { rowBoundsOfConfig, rowBoundOverflow, BOUND_NAMES, advancedStartRowsOfConfig, maxAdvancedDeltasOf };
+module.exports = { rowBoundsOfConfig, rowBoundOverflow, BOUND_NAMES, advancedStartRowsOfConfig, maxAdvancedDeltasOf,
+  reviewLedgerRowsOfConfig };

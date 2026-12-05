@@ -221,7 +221,7 @@ module.exports = ({ test, skip }) => {
         }
         const row = { pilotId: 7, systemId: F.sid(3), prevId: 0, destId: 0, homeId: F.sid(3), shipTypeId: 648,
           archetype: 1, intent: 1, state: 5, seq: 4, sinceAt: T0, dueAt: T0 + HOUR, flags: 0, corpId: 0, groupId: 0,
-          gen: 3, career: 2, xp: 5, wealth: 7 };
+          gen: 3, career: 2, xp: 5, wealth: 7, isk: 0 };
         const w = store.transaction("test.write", (tx) => repo.upsertSliceInTx(tx, [row]));
         assert.ok(w.ok && w.value === 1, JSON.stringify(w));
         const l = store.transaction("test.load", (tx) => repo.loadAll(tx));

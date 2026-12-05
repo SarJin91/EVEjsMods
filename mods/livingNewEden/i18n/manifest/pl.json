@@ -1,0 +1,221 @@
+{
+  "defaultSuffix": "Domyślnie: {value}.",
+  "groups": {
+    "General": "Ogólne",
+    "Modules": "Moduły",
+    "Danger": "Niebezpieczne",
+    "Limits": "Limity",
+    "Load governor": "Regulator obciążenia",
+    "Observer": "Obserwator"
+  },
+  "fields": {
+    "debug": {
+      "label": "Linie dziennika debug",
+      "description": "Wypisuje dodatkowe linie [debug] w oknie konsoli. Nic nie zmienia w grze."
+    },
+    "modules.graph.enabled": {
+      "label": "Moduł: graf wszechświata",
+      "description": "Buduje mapę systemów, bram i regionów, na której mod planuje. Wyłączenie usypia ten moduł."
+    },
+    "modules.world.enabled": {
+      "label": "Moduł: stan świata",
+      "description": "Trzyma terytorium, wpływy i okupację frakcji we własnej bazie moda. Wyłączenie usypia ten moduł."
+    },
+    "modules.fleets.enabled": {
+      "label": "Moduł: floty wirtualne",
+      "description": "Przesuwa floty frakcji NPC po mapie jako rekordy, bez tworzenia okrętów. Wyłączenie usypia ten moduł."
+    },
+    "modules.scheduler.enabled": {
+      "label": "Moduł: harmonogram",
+      "description": "Wykonuje zaległą pracę moda w małych przebiegach z budżetem mniej więcej co sekundę, poza tickiem serwera. Wyłączenie usypia ten moduł."
+    },
+    "modules.strategy.enabled": {
+      "label": "Moduł: strategiczne AI",
+      "description": "Pozwala frakcjom wybierać cele, fronty i rozkazy dla flot. Wyłączenie usypia ten moduł."
+    },
+    "modules.battle.enabled": {
+      "label": "Moduł: rozstrzyganie bitew",
+      "description": "Rozlicza walki między flotami wirtualnymi z dala od graczy. Wyłączenie usypia ten moduł."
+    },
+    "modules.events.enabled": {
+      "label": "Moduł: reżyser zdarzeń",
+      "description": "Zamienia stan świata moda na zdarzenia w grze blisko graczy. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie wyłączony."
+    },
+    "modules.sites.enabled": {
+      "label": "Moduł: generowanie miejscówek",
+      "description": "Tworzy w kosmosie miejscówki bojowe na podstawie aktywności frakcji. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie wyłączony."
+    },
+    "modules.materialization.enabled": {
+      "label": "Moduł: floty na żywo",
+      "description": "Zamienia floty wirtualne blisko gracza w prawdziwe okręty NPC w kosmosie. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie wyłączony."
+    },
+    "modules.persistence.enabled": {
+      "label": "Moduł: trwałość",
+      "description": "Zapisuje stan moda w jego własnej bazie w folderze danych. Wyłączenie usypia ten moduł."
+    },
+    "modules.telemetry.enabled": {
+      "label": "Moduł: telemetria",
+      "description": "Mierzy pracę moda na tick i zapisuje jego metryki. Wyłączenie usypia ten moduł."
+    },
+    "modules.presence.enabled": {
+      "label": "Moduł: obecność graczy",
+      "description": "Śledzi, w których systemach są zalogowani gracze, tylko odczyt. Wyłączenie usypia ten moduł."
+    },
+    "modules.virtualCorps.enabled": {
+      "label": "Moduł: wirtualne tożsamości",
+      "description": "Tworzy prawdziwe sojusze, korporacje i postacie EveJS (offline, accountId 0) dla każdej kwalifikującej się frakcji. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie wyłączony."
+    },
+    "modules.sovProjection.enabled": {
+      "label": "Moduł: rzutowanie suwerenności",
+      "description": "Przenosi zmiany kontrolera z moda na natywną suwerenność EveJS (Sov Huby, roszczenia). Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie wyłączony."
+    },
+    "modules.structures.enabled": {
+      "label": "Moduł: struktury Upwell",
+      "description": "Przenosi stacje Upwell frakcji na prawdziwe struktury EveJS. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie wyłączony."
+    },
+    "limits.maxVirtualFleets": {
+      "label": "Maks. flot wirtualnych",
+      "description": "Najwięcej flot frakcji NPC, które mod trzyma naraz na mapie."
+    },
+    "limits.maxDueEventsPerPass": {
+      "label": "Maks. zaległych zdarzeń na przebieg",
+      "description": "Najwięcej zaległych zdarzeń, które harmonogram obsługuje w jednym przebiegu."
+    },
+    "limits.maxSchedulerWorkMs": {
+      "label": "Praca harmonogramu na przebieg (ms)",
+      "description": "Najwięcej milisekund czasu serwera, które harmonogram moda zużywa w jednym przebiegu."
+    },
+    "limits.maxBattleResolutionsPerPass": {
+      "label": "Maks. rozstrzygnięć bitew na przebieg",
+      "description": "Najwięcej walk między flotami wirtualnymi rozliczonych w jednym przebiegu."
+    },
+    "limits.maxLiveMaterializationsPerSystem": {
+      "label": "Maks. okrętów NPC na żywo w systemie",
+      "description": "Najwięcej prawdziwych okrętów NPC, które mod stawia w kosmosie w jednym systemie."
+    },
+    "limits.maxLiveMaterializationsGlobal": {
+      "label": "Maks. okrętów NPC na żywo łącznie",
+      "description": "Najwięcej prawdziwych okrętów NPC, które mod stawia w kosmosie w całym wszechświecie."
+    },
+    "limits.maxNewSitesPerSystemPerWindow": {
+      "label": "Maks. nowych miejscówek w systemie",
+      "description": "Najwięcej nowych miejscówek bojowych, które mod tworzy w jednym systemie w oknie czasu."
+    },
+    "limits.maxActiveFrontsPerFaction": {
+      "label": "Maks. aktywnych frontów frakcji",
+      "description": "Najwięcej frontów wojennych, na których jedna frakcja NPC walczy jednocześnie."
+    },
+    "limits.maxCatchUpEventsPerPass": {
+      "label": "Maks. nadrabianych zdarzeń na przebieg",
+      "description": "Najwięcej pominiętych zdarzeń, które mod odtwarza w przebiegu po wyłączeniu serwera."
+    },
+    "limits.maxSovWritesPerWindow": {
+      "label": "Maks. zapisów suwerenności w oknie",
+      "description": "Najwięcej zapisów tabeli suwerenności dozwolonych w oknie czasu."
+    },
+    "limits.sovWriteWindowMs": {
+      "label": "Okno zapisów suwerenności (ms)",
+      "description": "Okno czasu w milisekundach dla budżetu zapisów suwerenności."
+    },
+    "persistence.busyTimeoutMs": {
+      "label": "Czekanie na zajętą bazę (ms)",
+      "description": "Jak długo zapis do bazy czeka na krótką blokadę innego połączenia. Drugi proces serwera na tym samym pliku jest od razu odrzucany."
+    },
+    "persistence.maxRowsPerTransaction": {
+      "label": "Maks. wierszy na zapis do bazy",
+      "description": "Najwięcej wierszy, które mod zmienia w swojej bazie w jednej transakcji."
+    },
+    "persistence.maxWriteMsPerPass": {
+      "label": "Czas zapisu bazy na przebieg (ms)",
+      "description": "Najwięcej milisekund, które mod spędza na zapisie bazy w jednym przebiegu harmonogramu."
+    },
+    "wormholes.enabled": {
+      "label": "Trasy przez tunele",
+      "description": "Czyta otwarte pary tuneli czasoprzestrzennych EveJS (tylko odczyt), żeby mod mógł planować przez nie trasy. Wyłączone: bez odpytywania, trasy tylko przez bramy."
+    },
+    "standings.enabled": {
+      "label": "Reputacja za walkę z piratami",
+      "description": "Zabijanie piratów NPC w systemie pirackim lub spornym daje mały plus reputacji u imperium, które z nimi walczy (zapisuje reputację twojej postaci)."
+    },
+    "telemetry.intervalSeconds": {
+      "label": "Odstęp telemetrii (s)",
+      "description": "Jak często mod przebudowuje migawkę metryk i zapisuje telemetry/latest.json."
+    },
+    "governor.warningP95Ms": {
+      "label": "Ostrzeżenie p95 ticku (ms)",
+      "description": "p95 odstępu ticku, przy którym mod odkłada pracę strategii (tylko przy sygnale regulatora p95)."
+    },
+    "governor.overloadP95Ms": {
+      "label": "Przeciążenie p95 ticku (ms)",
+      "description": "p95 odstępu ticku, przy którym mod wykonuje tylko rozliczenia i pracę na żywo (tylko przy sygnale regulatora p95)."
+    },
+    "governor.emergencyMs": {
+      "label": "Awaria ticku (ms)",
+      "description": "Pojedynczy tick tak długi wstrzymuje na chwilę całą pracę moda w tle."
+    },
+    "governor.recoverySeconds": {
+      "label": "Okno powrotu (s)",
+      "description": "Jak długo tick musi być zdrowy, zanim mod znów pracuje pełną parą."
+    },
+    "governor.minModeHoldSeconds": {
+      "label": "Minimalny czas w trybie (s)",
+      "description": "Minimalny czas, zanim regulator może zejść z bieżącego trybu obciążenia."
+    },
+    "governor.latenessWarningPercent": {
+      "label": "Ostrzeżenie spóźnienia ticku (%)",
+      "description": "Udział spóźnionego czasu ticku, który przełącza regulator w CONSTRAINED."
+    },
+    "governor.latenessOverloadPercent": {
+      "label": "Przeciążenie spóźnienia ticku (%)",
+      "description": "Udział spóźnionego czasu ticku, który przełącza regulator w OVERLOADED."
+    },
+    "governor.latenessRecoveryPercent": {
+      "label": "Powrót ze spóźnienia ticku (%)",
+      "description": "Udział spóźnionego ticku musi spaść poniżej tej wartości, zanim CONSTRAINED wróci do NORMAL."
+    },
+    "governor.latenessOverloadExitPercent": {
+      "label": "Wyjście z przeciążenia spóźnienia (%)",
+      "description": "Udział spóźnionego ticku musi spaść poniżej tej wartości, zanim OVERLOADED zejdzie niżej."
+    },
+    "observer.enabled": {
+      "label": "Strona obserwatora",
+      "description": "Udostępnia w przeglądarce stronę tylko do odczytu o stanie moda pod http://127.0.0.1:26410/. Nic nie zmienia w grze."
+    },
+    "observer.port": {
+      "label": "Port obserwatora",
+      "description": "Port TCP strony obserwatora. W Dockerze ustaw zamiast tego EVEJS_LNE_OBSERVER_PORT w compose."
+    },
+    "observer.refreshSeconds": {
+      "label": "Odświeżanie strony (s)",
+      "description": "Jak często strona obserwatora w przeglądarce wczytuje dane od nowa."
+    },
+    "observer.journalLimit": {
+      "label": "Pokazane wpisy dziennika",
+      "description": "Ile najnowszych wpisów dziennika pokazuje strona obserwatora."
+    },
+    "observer.galaxyEnabled": {
+      "label": "Mapa galaktyki",
+      "description": "Pokazuje na stronie obserwatora mapę galaktyki (systemy, bramy, kontrola terytorium). Nic nie zmienia w grze."
+    },
+    "observer.galaxyMaxLabels": {
+      "label": "Etykiety mapy galaktyki",
+      "description": "Najwięcej nazw systemów, które mapa galaktyki rysuje naraz po przybliżeniu."
+    },
+    "observer.galaxyPlayersEnabled": {
+      "label": "Gracze na mapie galaktyki",
+      "description": "Oznacza na mapie obserwatora systemy z zalogowanymi graczami i imiona ich postaci. Nic nie zmienia w grze."
+    },
+    "observer.galaxyPlayersMaxNames": {
+      "label": "Imiona graczy na system",
+      "description": "Najwięcej imion postaci, które mapa galaktyki wypisuje na system; 0 pokazuje tylko liczby."
+    },
+    "observer.sovProjectionEnabled": {
+      "label": "Warstwa rzutowania suwerenności",
+      "description": "Pokazuje na mapie galaktyki systemy z rzutowaną suwerennością wirtualnych sojuszy. Nic nie zmienia w grze."
+    },
+    "abyssal.enabled": {
+      "label": "Rejestr wypraw do Otchłani",
+      "description": "Zapisuje wyprawy graczy do Abyssal Deadspace (tylko odczyt: gra się nie zmienia) i pokazuje je w panelu obserwatora abyssal-runs. Wymaga obecności. Wyłączone: bez hooka, odczytu i wierszy."
+    }
+  }
+}

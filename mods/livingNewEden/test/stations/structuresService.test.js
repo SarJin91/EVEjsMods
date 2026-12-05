@@ -116,7 +116,7 @@ function memoryService(ids, structures, bad = [], fakeOpts = {}, extra = {}) {
   const svc = createStructuresService({ seam, states: STATES, clock, worldSeed: WORLD, settings,
     mode: "project", store: { transaction: (_n, fn) => ({ ok: true, value: fn({}) }) },
     getStations: () => ({ getMode: () => "ready", repository }), setTimer: t.setTimer, getSiege: extra.getSiege,
-    telemetry: extra.telemetry });
+    telemetry: extra.telemetry, logger: extra.logger });
   assert.deepStrictEqual(svc.start(), { ok: true });
   const pass = () => {
     t.pass();
@@ -241,6 +241,34 @@ module.exports = ({ test, skip }) => {
       st.lastError], [1, 1, 1, "DESTROY:MARK_FAILED"]);
     s.pass();
     assert.deepStrictEqual([s.fake.calls.destroyTaggedStructure, s.svc.getStatus().counters.destroyMarkFailed], [1, 1]);
+    s.svc.stop();
+  });
+
+  test("NN7: REMOVE -> NOT_EMPTY with a rig strip detail -> rigStripFallback counted, lastError carries the "
+    + "detail, one log line per code, DESTROY as before; a plain NOT_EMPTY counts nothing", () => {
+    const lines = [];
+    const detail = { value: "RIG_STRIP_FOREIGN" };
+    const wrapSeam = (seam) => ({ ...seam, removeTaggedStructure: (...args) => {
+      const r = seam.removeTaggedStructure(...args);
+      return !r.ok && r.reason === "NOT_EMPTY" && detail.value !== null ? { ...r, detail: detail.value } : r;
+    } });
+    const s = memoryService(["s1", "s2", "s3"], {}, [], {}, { wrapSeam, logger: { log: (l) => lines.push(l) } });
+    s.pass();
+    const ids = ["s1", "s2", "s3"].map((id) => liveOf(s.fake, id)[0].structureId);
+    for (const id of ids) s.fake.options.notEmpty.add(id);
+    s.fake.foreignChange(ids[0], { typeId: 35833 });
+    s.fake.foreignChange(ids[1], { typeId: 35833 });
+    s.pass();
+    const st = s.svc.getStatus();
+    assert.deepStrictEqual([s.fake.calls.destroyTaggedStructure, st.counters.destroyed, st.counters.rigStripFallback,
+      st.lastError], [2, 2, 2, "REMOVE:RIG_STRIP_FOREIGN"]);
+    const logged = lines.filter((l) => l.includes("rig strip failed"));
+    assert.strictEqual(logged.length, 1, lines.join("\n"));
+    assert.ok(logged[0].includes("RIG_STRIP_FOREIGN"), logged[0]);
+    detail.value = null;
+    s.fake.foreignChange(ids[2], { typeId: 35833 });
+    s.pass();
+    assert.deepStrictEqual([s.fake.calls.destroyTaggedStructure, s.svc.getStatus().counters.rigStripFallback], [3, 2]);
     s.svc.stop();
   });
 

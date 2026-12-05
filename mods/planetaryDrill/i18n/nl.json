@@ -1,0 +1,6 @@
+{
+  "notify.drill.generic": "Deze boor kan nu niet worden gelanceerd: de server kan de grondstoffen van de planeet niet controleren. De boor blijft in je laadruim.",
+  "notify.drill.p0TooPoor": "{item} kan niet worden gelanceerd bij {planet}: de {p0}-afzettingen van deze planeet zijn te arm om te delven. De boor blijft in je laadruim.",
+  "notify.drill.p0NotOnPlanet": "{item} kan niet worden gelanceerd bij {planet}: deze planeet heeft geen {p0}. {p0} komt voor op planeten van het type {classes}. De boor blijft in je laadruim.",
+  "notify.drill.precheckUnavailable": "{item} kan nu niet worden gelanceerd: de server kan de grondstoffen van de planeet niet controleren. De boor blijft in je laadruim."
+}

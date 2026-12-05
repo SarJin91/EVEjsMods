@@ -119,7 +119,7 @@ function harness(store, opts) {
     now: clock.now });
   const facade = createSovProjectionFacade({ adapter, budget, journal, persistence: { ok: true, store, journal },
     telemetry, config, clock, logger, world, virtualCorps, pacer, nowMs: clock.now, getGovernor: () => null,
-    deferQueueDeps: { setTimer: timers.setTimer, maxSystems: 64, failureRetryMs: 60000,
+    deferQueueDeps: { setTimer: timers.setTimer, maxSystems: opts.maxSystems || 64, failureRetryMs: 60000,
       maxAttempts: opts.maxAttempts || 5, drainMaxPerPass: 16, sliceMs: 4, minSpacingMs: opts.minSpacingMs || 0 } });
   assert.ok(facade, "facade created");
 
@@ -331,6 +331,25 @@ module.exports = ({ test, skip }) => {
       const row = log.value.value.get(SS);
       assert.deepStrictEqual([row.last_controller, row.last_alliance, row.last_seq], [FACTION_B, ALLIANCE_B, 2]);
       assert.strictEqual(r.processed + r.skipped, 1, JSON.stringify(r));
+    });
+  });
+
+  needsDriver("DQ7 queueProject on the real facade: queued once per system, drained by the timer, refusals "
+    + "INVALID_SYSTEM, DEFER_FULL and STOPPED", async () => {
+    await withStore(driver, async (store) => {
+      const ids = [30000101, 30000102, 30000103];
+      const h = harness(store, { maxWrites: 8, maxSystems: 2, systems: ids });
+      assert.deepStrictEqual(h.facade.queueProject(ids[0], "ALLIANCE_IDENTITY"), { ok: true, queued: true });
+      assert.deepStrictEqual(h.facade.queueProject(ids[0], "ALLIANCE_IDENTITY"), { ok: true, queued: true });
+      assert.deepStrictEqual(h.facade.queueProject(ids[1]), { ok: true, queued: true });
+      assert.strictEqual(h.facade.getDeferStatus().depth, 2);
+      assert.deepStrictEqual(h.facade.queueProject(ids[2], "ALLIANCE_IDENTITY"), { ok: false, reason: "DEFER_FULL" });
+      assert.deepStrictEqual(h.facade.queueProject(0, "ALLIANCE_IDENTITY"), { ok: false, reason: "INVALID_SYSTEM" });
+      assert.strictEqual(h.vendorCalls.length, 0, "queueProject does not call the vendor");
+      for (let i = 0; i < 5 && h.facade.getDeferStatus().depth > 0; i += 1) await h.fireTimer();
+      assert.deepStrictEqual(h.vendorCalls.map((c) => c[0]).sort(), [ids[0], ids[1]]);
+      h.facade.dispose();
+      assert.deepStrictEqual(h.facade.queueProject(ids[2], "ALLIANCE_IDENTITY"), { ok: false, reason: "STOPPED" });
     });
   });
 

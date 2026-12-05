@@ -5,6 +5,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const Module = require("module");
+const { performance } = require("perf_hooks");
 
 const { createSchedulerQueue, VENDOR_DEFAULT_MAX_PENDING, VENDOR_DEFAULT_REQUEST_TIMEOUT_MS } = require("../lib/schedulerQueue");
 const { loadConfig, SCHEDULER_MAX_PENDING_CAP, SCHEDULER_REQUEST_TIMEOUT_CAP_MS } = require("../config");
@@ -46,7 +47,7 @@ function withHook(sq, tree, fn) {
 }
 
 function register(ctx) {
-  const { test, src, loader } = ctx;
+  const { test, src, loader, SERVER_SRC } = ctx;
   const { installSchedulerQueueHook, schedulerQueueTargetOf } = loader;
 
   test("Q1 config schedulerMaxPending: default 4096, env, 0, invalid value = default, > cap clamped with WARN", () => {
@@ -186,10 +187,82 @@ function register(ctx) {
       assert.strictEqual(opc.seen[0].options.requestTimeoutMs, 120000);
     });
     const ds = src("services/scheduler/durableScheduler.js");
-    assert.ok(ds.includes("requestTimeoutMs: options.requestTimeoutMs || 10_000,"));
+    assert.ok(ds.includes("const DEFAULT_REQUEST_PHASE_TIMEOUT_MS = 40_000;"));
+    assert.ok(ds.includes("const requestTimeoutMs = configuredRequestTimeoutMs ?? 2 * DEFAULT_REQUEST_PHASE_TIMEOUT_MS;"));
+    assert.ok(/\n {4}maxPending: options\.maxPending \|\| 256,\n {4}requestTimeoutMs,\n/.test(ds.replace(/\r\n/g, "\n")),
+      "the scheduler client gets 80000 ms, below the mod default 120000");
     const opcSrc = src("services/_shared/orderedProcessClient.js");
     assert.ok(opcSrc.includes("const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;"));
     assert.ok(opcSrc.includes("const elapsedMs = Date.now() - entry.submittedAtMs;"), "timeout counted from sending");
+
+    assert.ok(ds.includes("const requestStartTimeoutMs = configuredRequestTimeoutMs ?? DEFAULT_REQUEST_PHASE_TIMEOUT_MS;"),
+      "the command start deadline comes from the scheduler options, 40000 ms by default");
+    assert.ok(ds.includes("const startByMs = performance.timeOrigin + performance.now() + requestStartTimeoutMs;"));
+    assert.ok(ds.includes("return await client.call(command, payload, { startByMs });"));
+    assert.ok(/module\.exports = \{ createDurableScheduler \};/.test(ds));
+    const worker = src("services/scheduler/durableSchedulerProcess.worker.js");
+    assert.ok(worker.includes("if (performance.timeOrigin + performance.now() >= startByMs) {"));
+    assert.ok(worker.includes("assertCommandHasTime(command, metadata.startByMs);"));
+    for (const caller of ["services/scheduler/productionSchedulerRuntime.js", "services/bounty/npcBountySchedulerRuntime.js"]) {
+      assert.ok(/const \{ createDurableScheduler \} = require\(/.test(src(caller)), `${caller} destructures at require`);
+    }
+  });
+
+  test("Q6b command start deadline: a command waiting 60 s starts with the mod, expires without it; only upwards; DRIFT once", () => {
+    const real = require(path.join(SERVER_SRC, "services", "scheduler", "durableScheduler.js"));
+    const startDelay = (createDurableScheduler, options) => {
+      const seen = [];
+      const factory = (clientOptions) => ({
+        start: async () => ({}),
+        getStats: () => ({}),
+        shutdown: async () => ({}),
+        call: async (command, payload, meta) => {
+          const sentAt = performance.timeOrigin + performance.now();
+          seen.push({ startInMs: meta.startByMs - sentAt, clientTimeoutMs: clientOptions.requestTimeoutMs });
+          return {};
+        },
+      });
+      const scheduler = createDurableScheduler({ ...options, orderedProcessClientFactory: factory });
+      return scheduler.schedule({ jobID: "q6b", type: "q6b", dueAtMs: Date.now() + 1000 }).then(() => seen[0]);
+    };
+    const waitMs = 60000;
+    const lines = [];
+    const sq = createSchedulerQueue({ limit: 0, requestTimeoutMs: 120000, log: (l) => lines.push(l) });
+    const patched = { ...real };
+    assert.strictEqual(sq.patchSchedulerExports(patched), true);
+    assert.strictEqual(sq.patchSchedulerExports(patched), true, "second patch keeps the wrapper");
+    assert.strictEqual(patched.createDurableScheduler[Symbol.for("evejs.hotPathPerf.durableSchedulerWrapper")], real.createDurableScheduler);
+    assert.strictEqual(sq.adjustSchedulerOptions({ requestTimeoutMs: 300000 }).requestTimeoutMs, 300000, "does not lower");
+    const off = createSchedulerQueue({ limit: 4096, requestTimeoutMs: 0 });
+    const offExports = { ...real };
+    assert.strictEqual(off.patchSchedulerExports(offExports), false);
+    assert.strictEqual(offExports.createDurableScheduler, real.createDurableScheduler);
+
+    const driftLines = [];
+    const drift = createSchedulerQueue({ limit: 0, requestTimeoutMs: 120000, log: (l) => driftLines.push(l) });
+    assert.strictEqual(drift.patchSchedulerExports(Object.freeze({ ...real })), false);
+    assert.strictEqual(drift.patchSchedulerExports({}), false);
+    assert.strictEqual(driftLines.filter((l) => /^DRIFT: durableScheduler\.createDurableScheduler not wrapped/.test(l)).length, 1,
+      driftLines.join("|"));
+
+    return startDelay(real.createDurableScheduler, {})
+      .then((vendor) => {
+        assert.ok(vendor.startInMs <= 40000 && vendor.startInMs > 39000, JSON.stringify(vendor));
+        assert.ok(waitMs >= vendor.startInMs, "without the mod a 60 s wait expires before execution");
+        return startDelay(patched.createDurableScheduler, {});
+      })
+      .then((modded) => {
+        assert.ok(modded.startInMs <= 120000 && modded.startInMs > 119000, JSON.stringify(modded));
+        assert.ok(waitMs < modded.startInMs, "with the mod a 60 s wait still starts");
+        assert.strictEqual(modded.clientTimeoutMs, 120000);
+        assert.deepStrictEqual(lines,
+          ["scheduler deadlines: requestTimeoutMs vendor default -> 120000 (reply and command start, authority=scheduler)"]);
+        return startDelay(patched.createDurableScheduler, { requestTimeoutMs: 300000 });
+      })
+      .then((high) => {
+        assert.ok(high.startInMs > 299000, "a higher caller value stays");
+        assert.strictEqual(lines.length, 1);
+      });
   });
 }
 

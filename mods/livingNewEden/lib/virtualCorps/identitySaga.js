@@ -476,6 +476,61 @@ async function processAlliance(ctx, row, factionData, ctxState) {
   return { ok: true, deferred: true };
 }
 
+async function processOwnerAlliance(ctx, row, spec) {
+  const { adapter, logger } = ctx;
+  let allianceId = row.state === IDENTITY_STATES.CREATED ? row.evejs_id : null;
+  if (row.state === IDENTITY_STATES.PLANNED) {
+    const baseName = row.name || spec.name;
+    const baseTicker = row.ticker || spec.ticker;
+    for (let attempt = 0; attempt < MAX_NAME_VARIANTS && !allianceId; attempt += 1) {
+      const variant = attempt === 0 ? { name: baseName, ticker: baseTicker }
+        : generateNameVariant(baseName, baseTicker, attempt);
+      const createRes = await adapter.ensureAlliance(spec.executorCeoId, spec.executorCorporationId, {
+        name: variant.name, shortName: variant.ticker, description: spec.description,
+        foundingOperationID: row.founding_op });
+      if (createRes.ok) {
+        const extra = attempt > 0 ? { evejsId: createRes.allianceId, name: variant.name, ticker: variant.ticker }
+          : { evejsId: createRes.allianceId };
+        const upRes = await updateStateWithCAS(ctx, row.identity_key, row.version, IDENTITY_STATES.CREATED, extra);
+        if (!upRes.ok) return { ok: false, reason: upRes.reason };
+        row.version = upRes.row.version;
+        allianceId = createRes.allianceId;
+        break;
+      }
+      if (createRes.reason === "NAME_TAKEN" || createRes.reason === "SHORT_NAME_TAKEN") continue;
+      logger.log(`virtualCorps: ensureAlliance failed for ${row.identity_key}: ${createRes.reason}`);
+      const refuseRes = await refuse(ctx, row, createRes.reason);
+      if (!refuseRes.ok) return { ok: false, reason: refuseRes.reason };
+      return { ok: false, reason: createRes.reason, refused: true };
+    }
+    if (!allianceId) {
+      const refuseRes = await refuse(ctx, row, "NAME_TAKEN");
+      if (!refuseRes.ok) return { ok: false, reason: refuseRes.reason };
+      return { ok: false, reason: "NAME_TAKEN", refused: true };
+    }
+  }
+  if (!allianceId) return { ok: true, deferred: true };
+  const npcRes = await adapter.markAllianceNpc(allianceId);
+  if (!npcRes.ok) {
+    logger.log(`virtualCorps: markAllianceNpc failed for alliance ${allianceId}: ${npcRes.reason}`);
+    return { ok: false, reason: npcRes.reason, needsFlush: true };
+  }
+  const upRes = await updateStateWithCAS(ctx, row.identity_key, row.version, IDENTITY_STATES.LINKED,
+    { evejsId: allianceId });
+  if (!upRes.ok) return { ok: false, reason: upRes.reason, needsFlush: true };
+  return { ok: true, linked: true, needsFlush: true };
+}
+
+async function runOwnerAlliance(ctx, identityKey, spec) {
+  const got = ctx.repo.getByKey(identityKey);
+  if (!got.ok) return { ok: false, reason: got.reason };
+  if (isTerminal(got.row.state)) return { ok: true, deferred: true };
+  if (!isValidAt(atOfClock(ctx.clock))) return { ok: false, reason: REASON_INVALID_AT };
+  const res = await processOwnerAlliance(ctx, got.row, spec);
+  if (res.needsFlush) await ctx.adapter.virtualIdentityFlush();
+  return res;
+}
+
 async function processCharacter(ctx, row, factionData, ctxState) {
   const { adapter, repo, logger } = ctx;
   const parsed = parseIdentityKey(row.identity_key);
@@ -1014,6 +1069,7 @@ async function runSagaForOwner(ctx, ownerKind, factionId, factionData, seedOpsPe
 module.exports = {
   runSagaForFaction,
   runSagaForOwner,
+  runOwnerAlliance,
   adoptExisting,
   repairExisting,
   processStep,

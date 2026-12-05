@@ -10,20 +10,37 @@ const KEYS = Object.freeze({
   busyTimeoutMs: "EVEJS_SSPF_BUSY_TIMEOUT_MS",
   ownerBusyTimeoutMs: "EVEJS_SSPF_OWNER_BUSY_TIMEOUT_MS",
   mirrorSkip: "EVEJS_SSPF_MIRROR_SKIP",
+  leaseMarginMs: "EVEJS_SSPF_LEASE_MARGIN_MS",
+  workerBusyTimeoutMs: "EVEJS_SSPF_WORKER_BUSY_TIMEOUT_MS",
+  leaseGuard: "EVEJS_SSPF_LEASE_GUARD",
+  leaseSkipPermille: "EVEJS_SSPF_LEASE_SKIP_PERMILLE",
+  slowWriteLogMs: "EVEJS_SSPF_SLOW_WRITE_LOG_MS",
+  slowWriteLogPerMinute: "EVEJS_SSPF_SLOW_WRITE_LOG_PER_MINUTE",
 });
 
 const DEFAULTS = Object.freeze({
   enabled: true,
   pinRows: DEFAULT_PIN_ROWS,
-  busyTimeoutMs: 0,
+  busyTimeoutMs: 15000,
   ownerBusyTimeoutMs: 15000,
   mirrorSkip: true,
+  leaseMarginMs: 5000,
+  workerBusyTimeoutMs: 9000,
+  leaseGuard: true,
+  leaseSkipPermille: 0,
+  slowWriteLogMs: 2000,
+  slowWriteLogPerMinute: 60,
 });
 
 const INTEGER_RANGES = Object.freeze({
   pinRows: Object.freeze([MIN_PIN_ROWS, MAX_PIN_ROWS]),
   busyTimeoutMs: Object.freeze([0, 120000]),
   ownerBusyTimeoutMs: Object.freeze([0, 20000]),
+  leaseMarginMs: Object.freeze([1000, 60000]),
+  workerBusyTimeoutMs: Object.freeze([0, 9000]),
+  leaseSkipPermille: Object.freeze([0, 900]),
+  slowWriteLogMs: Object.freeze([0, 600000]),
+  slowWriteLogPerMinute: Object.freeze([1, 10000]),
 });
 
 function readEnvFile(file) {

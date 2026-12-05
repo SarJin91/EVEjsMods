@@ -5,9 +5,12 @@ const S = require("./schema");
 const R = require("./rules");
 const M = require("./market");
 const { planFameBounty } = require("./bounty");
+const { TIER_ORDER: HEAT_TIER_ORDER, TIER: HEAT_TIER } = require("../corpMemory/schema");
 
 const BOUNTY_WAIT_COUNTERS = Object.freeze({ DELAY: "bountyWaitDelay", NOT_IN_SPACE: "bountyWaitNotInSpace",
-  SEC_CLASS: "bountyWaitSecClass" });
+  SEC_CLASS: "bountyWaitSecClass", COLD: "bountyWaitCold" });
+const HEAT_LIST_MIN_TIER = HEAT_TIER.WARY;
+const HEAT_LIST_LIMIT = 64;
 const BOUNTY_OUTCOME_COUNTERS = Object.freeze({ duplicate: "bountyDuplicate", skippedOpen: "bountyWaitOpen",
   gangNotReady: "bountyGangNotReady" });
 
@@ -284,6 +287,20 @@ function createFameService(deps) {
     bump(r && r.ok === true && r.value && r.value.ok === true ? "bountyNoticesQueued" : "bountyNoticesFailed");
   }
 
+  function heatTierOf(characterId, factionId) {
+    const corpMemory = safeCall(deps.getCorpMemory);
+    if (!corpMemory || typeof corpMemory.grudgesOf !== "function") return null;
+    const rows = safeCall(() => corpMemory.grudgesOf(characterId, { minTier: HEAT_LIST_MIN_TIER,
+      limit: HEAT_LIST_LIMIT }));
+    if (!Array.isArray(rows)) return null;
+    let best = 0;
+    for (const r of rows) {
+      if (!r || r.factionId !== factionId) continue;
+      best = Math.max(best, HEAT_TIER_ORDER.indexOf(r.tier));
+    }
+    return HEAT_TIER_ORDER[best] || HEAT_TIER.NONE;
+  }
+
   function bountyStep(players, now) {
     if (P.bountyEnabled !== true || enemySince.size === 0) return;
     const bounty = safeCall(deps.getBounty);
@@ -299,8 +316,9 @@ function createFameService(deps) {
       const at = where.get(e.characterId);
       const located = at ? { systemId: at.systemId, state: at.state } : null;
       const sys = located && graph ? safeCall(() => graph.getSystem(located.systemId)) : null;
+      const heat = P.bountyMinHeatTier !== "" ? { heatTier: heatTierOf(e.characterId, e.factionId) } : {};
       const d = planFameBounty({ tier: S.TIER.PUBLIC_ENEMY, standing: e.standing, enemySince: e.since },
-        { now, located, secClass: sys && typeof sys.secClass === "string" ? sys.secClass : null }, P);
+        { now, located, secClass: sys && typeof sys.secClass === "string" ? sys.secClass : null, ...heat }, P);
       if (!d.post) {
         if (BOUNTY_WAIT_COUNTERS[d.wait]) bump(BOUNTY_WAIT_COUNTERS[d.wait]);
         continue;

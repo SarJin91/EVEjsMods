@@ -169,6 +169,8 @@ const SHOP_DEFAULTS = Object.freeze({
   firstPassSeconds: 30,
   maxActionsPerPass: 40,
   backoffMaxMinutes: 30,
+  maxIssuers: 64,
+  issuerCreatesPerStart: 64,
 });
 
 const MAX_ISK = 1e12;
@@ -185,6 +187,8 @@ const SHOP_INT_FIELDS = Object.freeze({
   firstPassSeconds: ["FIRST_PASS_SECONDS", 0, 3600],
   maxActionsPerPass: ["MAX_ACTIONS_PER_PASS", 1, 500],
   backoffMaxMinutes: ["BACKOFF_MAX_MINUTES", 1, 240],
+  maxIssuers: ["MAX_ISSUERS", 1, 200],
+  issuerCreatesPerStart: ["ISSUER_CREATES_PER_START", 0, 200],
 });
 
 const SHOP_PRICE_FIELDS = Object.freeze({

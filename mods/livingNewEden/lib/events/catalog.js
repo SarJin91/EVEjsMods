@@ -21,6 +21,13 @@ const {
 } = require("./data/eventCatalog");
 
 const { CLAIM_STATES, HELD_STATES } = require("../world/occupation/schema");
+const { sharedTemplate } = require("../i18n/content");
+
+const factionLabelOf = (faction, noun) => sharedTemplate("site.event.factionLabel")
+  .replace(/\{(faction|noun)\}/g, (_m, k) => (k === "faction" ? faction : noun));
+
+const withLabelFormat = (catalog) => Object.defineProperty(catalog, "factionLabelFormat",
+  { get: () => sharedTemplate("site.event.factionLabel"), enumerable: false });
 
 const EVENT_TYPE_PATTERN = /^[a-z][a-z0-9_]{2,31}$/;
 const TEMPLATE_ID_PATTERN = /^(client-dungeon:\d+|evejs-mod:moon-ore:r(4|8|16|32|64):v\d+)$/;
@@ -209,7 +216,7 @@ function validateCatalog(raw) {
           errors.push(`${prefix}.templatesByFaction has unknown factionId: ${factionId}`);
         }
         if (typeof labelNoun === "string" && FACTION_LABELS[factionId]) {
-          const label = `${FACTION_LABELS[factionId]} ${labelNoun}`;
+          const label = factionLabelOf(FACTION_LABELS[factionId], labelNoun);
           if (label.length > MAX_LABEL_LENGTH) {
             errors.push(`${prefix}.label "${label}" exceeds ${MAX_LABEL_LENGTH} characters`);
           }
@@ -268,12 +275,12 @@ function validateCatalog(raw) {
     Object.fromEntries(types.map((t) => [t.eventType, t]))
   );
 
-  const catalog = Object.freeze({
+  const catalog = Object.freeze(withLabelFormat({
     version: CATALOG_VERSION,
     types: Object.freeze(types),
     byType,
     factionLabels: FACTION_LABELS,
-  });
+  }));
 
   return { ok: true, catalog };
 }
@@ -310,12 +317,12 @@ function withoutTemplates(catalog, missingIds) {
     Object.fromEntries(newTypes.map((t) => [t.eventType, t]))
   );
 
-  const newCatalog = Object.freeze({
+  const newCatalog = Object.freeze(withLabelFormat({
     version: catalog.version,
     types: Object.freeze(newTypes),
     byType: newByType,
     factionLabels: catalog.factionLabels,
-  });
+  }));
 
   return { catalog: newCatalog, removed: Object.freeze(removed), emptyFactions: Object.freeze(emptyFactions) };
 }

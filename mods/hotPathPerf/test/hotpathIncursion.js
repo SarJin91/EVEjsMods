@@ -35,11 +35,31 @@ const UPSTREAM_STORE_REQUIRE = "const { freezeDeep } = require(\"./incursionFroz
 const UPSTREAM_STORE_EXPORTS = "module.exports = { TABLE, SCHEMA, read, readShared, mutate };";
 const UPSTREAM_READ_TALES = "  const readTales = () => (store.readShared ? store.readShared() : store.read()).tales;";
 const UPSTREAM_LIST_TALES = "  function listTales() { return Object.values(readTales()).map(validateTale); }";
+const UPSTREAM_MUTATE_HUNKS = [
+  ["// A failed write never returns a new identity or publishes a transition.\n",
+    "// A failed durable write never returns a new identity or publishes a transition.\n"],
+  ["    if (!write.success) throw new Error(`Incursion lifecycle write failed: ${write.errorMsg}`);\n  } catch (error) {\n" +
+    "    // Never overwrite the table with an older reservation counter, or serve an\n" +
+    "    // uncertain cached view. A fresh owner reconciles through gameStore and\n" +
+    "    // replays the original request ID; this owner stops mutating/publishing\n" +
+    "    // until restart.\n",
+  "    if (!write.success) throw new Error(`Incursion lifecycle write failed: ${write.errorMsg}`);\n" +
+    "    const flushed = database.flushTableSync(TABLE);\n" +
+    "    if (!flushed.success) throw new Error(`Incursion lifecycle flush failed: ${flushed.errorMsg}`);\n  } catch (error) {\n" +
+    "    // A lost flush acknowledgement can follow an actual durable commit. Never\n" +
+    "    // overwrite it with an older reservation counter, or serve the uncertain\n" +
+    "    // cached view. A fresh owner reconciles through gameStore and replays the\n" +
+    "    // original request ID; this owner stops mutating/publishing until restart.\n"],
+];
 function legacyStore(storeText) {
-  const text = lf(storeText);
+  let text = lf(storeText);
   const start = text.indexOf("// One frozen copy of the state for readers that never change it.");
   const end = text.indexOf("// All identity reservations");
-  assert.ok(start > 0 && end > start && text.includes(UPSTREAM_STORE_REQUIRE) && text.includes(UPSTREAM_STORE_EXPORTS), "hunki 261115.2");
+  assert.ok(start > 0 && end > start && text.includes(UPSTREAM_STORE_REQUIRE) && text.includes(UPSTREAM_STORE_EXPORTS), "hunks 261115.2");
+  for (const [now, before] of UPSTREAM_MUTATE_HUNKS) {
+    assert.strictEqual(text.split(now).length - 1, 1, "hunks 261130.2");
+    text = text.replace(now, () => before);
+  }
   return text.slice(0, start).replace(UPSTREAM_STORE_REQUIRE, "") + text.slice(end)
     .replace(UPSTREAM_STORE_EXPORTS, "module.exports = { TABLE, SCHEMA, read, mutate };");
 }

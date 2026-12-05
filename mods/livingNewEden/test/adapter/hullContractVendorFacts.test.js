@@ -47,7 +47,7 @@ module.exports = ({ test, skip }) => {
     assert.ok(at >= 0, "deliverItemExchangeAcceptance not found");
     const deliver = src.slice(at, src.indexOf("\nfunction ", at + 1));
     assert.match(deliver, /item: leg\.escrowItem,\s*ownerID: contract\.issuerOwnerID,\s*locationID: contract\.startStationID,/);
-    assert.match(deliver, /transferAcceptanceContentLegs\(\s*contractID,\s*"requestedLegs",\s*leg\.legID,\s*contract\.issuerOwnerID,\s*\)/);
+    assert.match(deliver, /transferAcceptanceContentLegs\(\s*contractID,\s*"requestedLegs",\s*leg\.legID,\s*contract\.issuerOwnerID,\s*content\.requestedLegs,\s*\)/);
     assert.ok(!src.includes("function transferRequestedItemsToIssuer("), "the old helper is gone");
   });
 

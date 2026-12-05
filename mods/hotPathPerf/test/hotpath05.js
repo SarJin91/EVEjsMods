@@ -390,20 +390,11 @@ function register(ctx) {
     assert.strictEqual(p.career.statsSnapshot().parityRetries, 2);
   });
 
-  test("A6 vendor facts 261108.1: upstream itself reads only abyssal (readPersistedAbyssalInstances) → careerAbyssalRead disabled:obsolete", () => {
-    const norm = (rel) => src(rel).replace(/\r\n/g, "\n");
-    const careerSrc = norm("services/career/careerAbyssalSources.js");
-    assert.ok(careerSrc.includes("function readRuns(characterID = 0) {\n  const result = database.readPersistedAbyssalInstances(characterID);"));
-    assert.ok(careerSrc.includes('database.readDurable("dungeonRuntimeState", `/instancesByID/${positive(instanceID)}`);'), "reconcileRun: one entry");
-    assert.ok(/\nfunction readDurable\(table, pth\) \{[\s\S]*?\n {2}if \(!rows\) return readPersisted\(table, pth\);/.test(norm("gameStore/index.js")), "readDurable falls back to readPersisted");
-    assert.ok(careerSrc.includes("for (const instance of Object.values(readRuns(characterID))) {"), "reconcile");
-    assert.ok(!careerSrc.includes('readPersisted("dungeonRuntimeState", "/")'), "no read of the whole table");
-    const index = norm("gameStore/index.js");
-    assert.ok(index.includes("data: sqliteStore.loadExistingAbyssalInstances(characterID) };"));
-    assert.ok(/^module\.exports = \{[\s\S]*?\n {2}readPersistedAbyssalInstances,/m.test(index));
-    const store = norm("gameStore/sqliteStore.js");
-    assert.ok(/^module\.exports = \{[\s\S]*?\n {2}loadExistingAbyssalInstances,/m.test(store));
-    assert.ok(store.includes('if (instance?.siteFamily !== "abyssal" || instance?.siteKind !== "abyssal-pocket") continue;'), "same predicate as runFrom");
+  test("A6 vendor facts 261130.2: the career system is removed (careerAbyssalSources.js) → careerAbyssalRead disabled:obsolete", () => {
+    assert.ok(!fs.existsSync(path.join(SERVER_SRC, "services", "career", "careerAbyssalSources.js")), "careerAbyssalSources.js removed");
+    const users = listJs(SERVER_SRC).filter((file) => /careerAbyssalSources|readPersistedAbyssalInstances|loadExistingAbyssalInstances/
+      .test(fs.readFileSync(file, "utf8")));
+    assert.deepStrictEqual(users, [], "no caller of the career abyssal read is left");
     const readers = [];
     for (const file of listJs(SERVER_SRC)) {
       const text = fs.readFileSync(file, "utf8");
@@ -413,23 +404,23 @@ function register(ctx) {
 
     const out = capture();
     const v = fakeVendor(new Map());
-    v.sqliteStore.loadExistingAbyssalInstances = function loadExistingAbyssalInstances() { return {}; };
-    v.gameStore.readPersistedAbyssalInstances = function readPersistedAbyssalInstances() { return { success: true, data: {} }; };
     const origRead = v.gameStore.readPersisted;
     const origLoad = v.sqliteStore.loadExistingTableObject;
     const quiet = Object.fromEntries(loader.POINTS.map((p) => [p.flag, false]));
     const st = createState({ ...careerConfig, ...quiet, prewarmLocations: false }, createRecorder({ slowCallMs: 1e9 }, () => {}),
       { log: out.log, openRowSource: () => assert.fail("open") });
-    patchTarget("sqliteStore", v.sqliteStore, st, SQLITE_FILE);
-    patchTarget("gameStore", v.gameStore, st, "/app/server/src/gameStore/index.js");
-    patchTarget("careerAbyssal", v.career, st, "/app/server/src/services/career/careerAbyssalSources.js");
+    patchTarget("sqliteStore", v.sqliteStore, st, path.join(SERVER_SRC, "gameStore", "sqliteStore.js"));
+    patchTarget("gameStore", v.gameStore, st, path.join(SERVER_SRC, "gameStore", "index.js"));
     assert.strictEqual(st.career.status().disabledReason, "obsolete");
-    assert.deepStrictEqual(out.lines, ["WARN careerAbyssalRead disabled: obsolete (EveJS reads it itself: sqliteStore.loadExistingAbyssalInstances)"]);
+    assert.deepStrictEqual(out.lines, ["WARN careerAbyssalRead disabled: obsolete (EveJS removed services/career/careerAbyssalSources.js)"]);
     assert.strictEqual(v.gameStore.readPersisted, origRead);
     assert.strictEqual(v.sqliteStore.loadExistingTableObject, origLoad);
     st.gameSeen = true;
     const msg = probeMessage(st);
     assert.ok(!msg.includes("DRIFT") && msg.endsWith("; careerAbyssalRead disabled: obsolete"), msg);
+    const stand = createState(careerConfig, createRecorder({ slowCallMs: 1e9 }, () => {}), { log: () => {} });
+    patchTarget("gameStore", fakeVendor(new Map()).gameStore, stand, "/app/server/src/gameStore/index.js");
+    assert.strictEqual(stand.career.status().disabledReason, null, "a stand-in path not on disk is not judged");
     const g = createState(careerConfig, createRecorder({ slowCallMs: 1e9 }, () => {}), { log: () => {} });
     patchTarget("gameStore", { ...fakeVendor(new Map()).gameStore, readPersistedAbyssalInstances() {} }, g);
     assert.strictEqual(g.career.status().disabledReason, "obsolete");

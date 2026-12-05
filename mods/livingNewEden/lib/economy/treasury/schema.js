@@ -11,7 +11,7 @@ const DAY_MS = 86400000;
 const MAX_ISK = 1e15;
 const TREASURY_ROWS = 10;
 const TREASURY_LOSS_ROWS_BOUND = 11;
-const KINDS = Object.freeze(["empire", "police", "pirate", "invader", "neutral"]);
+const KINDS = Object.freeze(["empire", "police", "pirate", "invader", "neutral", "alliance"]);
 const DAY_SUM_COLUMNS = Object.freeze(["trade_out"]);
 const MAX_DAYS_READ = 32;
 
@@ -86,6 +86,23 @@ function upTreasuryPressure(db) {
   for (const sql of DDL_PRESSURE) db.exec(sql);
 }
 
+const DDL_MARKET = Object.freeze([
+  "ALTER TABLE world_faction_treasury ADD COLUMN market_sales_total INTEGER NOT NULL DEFAULT 0 "
+    + "CHECK (market_sales_total BETWEEN 0 AND 1000000000000000)",
+  "ALTER TABLE world_faction_treasury ADD COLUMN market_buys_total INTEGER NOT NULL DEFAULT 0 "
+    + "CHECK (market_buys_total BETWEEN 0 AND 1000000000000000)",
+  "ALTER TABLE world_faction_treasury ADD COLUMN market_fees_total INTEGER NOT NULL DEFAULT 0 "
+    + "CHECK (market_fees_total BETWEEN 0 AND 1000000000000000)",
+  "ALTER TABLE world_faction_treasury_days ADD COLUMN market_sales INTEGER NOT NULL DEFAULT 0 "
+    + "CHECK (market_sales >= 0)",
+  "ALTER TABLE world_faction_treasury_days ADD COLUMN market_buys INTEGER NOT NULL DEFAULT 0 CHECK (market_buys >= 0)",
+  "ALTER TABLE world_faction_treasury_days ADD COLUMN market_fees INTEGER NOT NULL DEFAULT 0 CHECK (market_fees >= 0)",
+]);
+
+function upTreasuryMarket(db) {
+  for (const sql of DDL_MARKET) db.exec(sql);
+}
+
 module.exports = {
   TREASURY_TABLE_NAME,
   DAYS_TABLE_NAME,
@@ -106,4 +123,5 @@ module.exports = {
   upTreasury,
   upTreasuryMerc,
   upTreasuryPressure,
+  upTreasuryMarket,
 };

@@ -108,7 +108,8 @@ function scene(doctrine, hulls, enemy, o = {}) {
     production: { mode: "ready", recipesVersion: 1, recipes: {}, inProduction: {}, activeJobsTotal: 0, truncated: false,
       stations: [{ stationId: "st", systemId: 10, kind: "npc", lines: 2, activeJobs: [], minerals: {}, hulls }] } };
   const supply = { frontTargets: [], frontLimit: 1, anchors: [40], stationSystems: [10],
-    affordable: { resourceUnits: 1e6, reserveUnits: 1e6 }, reach: new Map([[T, 1]]),
+    affordable: { resourceUnits: 1e6, reserveUnits: 1e6, ...(o.supply ? { isk: o.supply.isk } : {}) },
+    reach: new Map([[T, 1]]), ...(o.supply ? { war: o.supply.war } : {}),
     captureReach: capture ? new Map([[T, 1]]) : new Map(), captureRoom: null, border: new Map() };
   const P = { ...PARAMS, ...(o.params || {}) };
   const out = chooseNextOperation(s, supply, P, createRng(1), createHullLedger(s, P));
@@ -216,6 +217,24 @@ module.exports = ({ test, skip }) => {
     assert.ok(r.out.notes.includes("ESCALATION_FALLBACK"), JSON.stringify(r.out.notes));
     assert.ok(!r.out.notes.includes("NO_HULLS:battleship"), JSON.stringify(r.out.notes));
     assert.ok(!r.out.notes.includes("ESCALATION_L1"), JSON.stringify(r.out.notes));
+
+    const rebalance = { escalation: escalationOn(), hullRebalance: { maxPerReview: 1, maxDemands: 4 } };
+    const withDemand = scene(d, hullsOf(d.templates.invasion, 2), enemy, { invasion: true, params: rebalance });
+    assert.deepStrictEqual(withDemand.mobs, r.mobs);
+    assert.deepStrictEqual(withDemand.out.hullDemand, []);
+    const none = scene(d, {}, enemy, { invasion: true, params: rebalance });
+    assert.strictEqual(none.mobs.length, 0, JSON.stringify(none.out));
+    assert.deepStrictEqual(none.out.hullDemand, [{ kind: "operation", systemId: 1,
+      groups: hullsOf(d.templates.invasion), maxJumps: PARAMS.maxAssemblyJumps }]);
+
+    const war = { valueByGroup: { battleship: 1e9 }, fitPermille: 1000, captureIsk: 0 };
+    assert.ok(groupsOf({ composition: d.stockTemplates.invasion }).includes("battleship"));
+    assert.ok(!groupsOf({ composition: d.templates.invasion }).includes("battleship"));
+    const mixed = scene(d, {}, enemy, { invasion: true, params: rebalance, supply: { war, isk: 1e6 } });
+    assert.strictEqual(mixed.mobs.length, 0, JSON.stringify(mixed.out));
+    assert.ok(mixed.out.notes.some((n) => n.startsWith("NO_HULLS:")), JSON.stringify(mixed.out.notes));
+    assert.ok(!mixed.out.notes.includes("WAR_CHEST_SHORT"), JSON.stringify(mixed.out.notes));
+    assert.deepStrictEqual(mixed.out.hullDemand, none.out.hullDemand);
   });
 
   test("EL5 templateLadderOf: off mode (stockTemplates = templates) drops the battleship step; stock keeps it; "

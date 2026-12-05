@@ -103,7 +103,7 @@ function bountyFreighterRows(data) {
 }
 
 const CIVILIAN_ROLES = Object.freeze(["HAULER", "MINER", "UNDOCK", "GATE_IDLE", "RATTER", "EXPLORER", "POD", "PILOT",
-  "FLEET_BOOST", "FLEET_ESCORT"]);
+  "FLEET_BOOST", "FLEET_ESCORT", "GANKER"]);
 const CIVILIAN_KEY_RE = /^[a-z0-9_]{1,24}$/;
 const posInt = (value) => Number.isSafeInteger(value) && value > 0;
 

@@ -2,15 +2,12 @@
 
 const { createLiveRateLimiter } = require("../frontChat/rateLimit");
 const { resolveCatalog, findMod, modKeys } = require("./catalog");
+const { textsFor, textsOfLang } = require("../i18n/index");
 
 const COMMAND_RE = /^!\s*mods(?:\s[\s\S]*)?$/i;
 const COMMAND_PREFIX_RE = /^!\s*mods/i;
 const COMMAND_NAME = "mods";
-const FAIL_REPLY = "LNE: !mods unavailable (HANDLER_FAILED)";
-const HEADER = "Mod commands (type in Local):";
-const HEADER_PAGE = "Mod commands, page";
-const FOOTER_EXTERNAL = "other mods: works when enabled in that mod's settings";
-const CLI_LINE = "CLI tools: mods/livingNewEden/README.md, section \"Operator tools\"";
+const EN = textsOfLang(null, "en");
 const PAGE_RE = /^[1-9]\d{0,2}$/;
 const MAX_KEY_ECHO = 32;
 const MAX_DETAIL = 120;
@@ -34,23 +31,24 @@ function argsOf(text) {
   return { filter: words[0] || "", page: pageOf(words[1]) || 1 };
 }
 
-function flagOf(row) {
-  if (row.entry.owner === "lne") return row.active ? "" : " (off)";
+function flagOf(row, tx) {
+  if (row.entry.owner === "lne") return row.active ? "" : tx.t("chat.mods.flagOff");
   if (row.unknown) return " (?)";
-  return row.shown ? "" : " (not loaded)";
+  return row.shown ? "" : tx.t("chat.mods.flagNotLoaded");
 }
 
-function lineOf(row, usage, summary, access) {
+function lineOf(row, usage, summaryKey, access, tx) {
   const gm = access === "gm" ? "[GM] " : "";
-  return `${gm}[${row.entry.title}] ${usage}${summary ? ` - ${summary}` : ""}${flagOf(row)}`;
+  const summary = summaryKey ? tx.t(summaryKey) : "";
+  return `${gm}[${row.entry.title}] ${usage}${summary ? ` - ${summary}` : ""}${flagOf(row, tx)}`;
 }
 
-function rowLines(row, detailed) {
+function rowLines(row, detailed, tx) {
   const e = row.entry;
-  if (!detailed || !e.details) return e.lines.map((l) => lineOf(row, l.usage, l.summary, l.access));
-  return [...e.details.map((d) => (typeof d === "string" ? lineOf(row, d, "", "all")
-    : lineOf(row, d.usage, d.summary, d.access))),
-    ...e.lines.filter((l) => l.access === "gm").map((l) => lineOf(row, l.usage, l.summary, l.access))];
+  if (!detailed || !e.details) return e.lines.map((l) => lineOf(row, l.usage, l.summaryKey, l.access, tx));
+  return [...e.details.map((d) => (typeof d === "string" ? lineOf(row, d, "", "all", tx)
+    : lineOf(row, d.usage, d.summaryKey, d.access, tx))),
+    ...e.lines.filter((l) => l.access === "gm").map((l) => lineOf(row, l.usage, l.summaryKey, l.access, tx))];
 }
 
 function joinedLength(lines, lineBreak) {
@@ -78,6 +76,7 @@ function paginate(all, lineBreak, maxChars, moreOf, headOf) {
 }
 
 function formatModsReply(rows, opts) {
+  const tx = opts && opts.tx && typeof opts.tx.t === "function" ? opts.tx : EN;
   const lineBreak = String(opts && opts.lineBreak != null ? opts.lineBreak : "\n");
   const maxChars = Number.isSafeInteger(opts && opts.maxReplyChars) && opts.maxReplyChars > 0
     ? opts.maxReplyChars : Number.MAX_SAFE_INTEGER;
@@ -87,23 +86,23 @@ function formatModsReply(rows, opts) {
   if (filter) {
     const known = new Set(findMod(filter));
     if (known.size === 0) {
-      return `Unknown mod ${filter.slice(0, MAX_KEY_ECHO)}. Mods: ${modKeys().join(", ")}.`;
+      return tx.t("chat.mods.unknownMod", { mod: filter.slice(0, MAX_KEY_ECHO), mods: modKeys().join(", ") });
     }
     picked = rows.filter((r) => known.has(r.entry));
   } else {
     picked = rows.filter((r) => r.shown);
   }
-  const body = picked.flatMap((r) => rowLines(r, Boolean(filter)));
+  const body = picked.flatMap((r) => rowLines(r, Boolean(filter), tx));
   const tail = [];
-  if (picked.some((r) => r.entry.owner === "external")) tail.push(FOOTER_EXTERNAL);
-  tail.push(CLI_LINE);
-  const all = [HEADER, ...body, ...tail];
+  if (picked.some((r) => r.entry.owner === "external")) tail.push(tx.t("chat.mods.footerExternal"));
+  tail.push(tx.t("chat.mods.cliLine"));
+  const all = [tx.t("chat.mods.header"), ...body, ...tail];
   if (page === 1 && joinedLength(all, lineBreak) <= maxChars) return all.join(lineBreak);
   const cmd = filter ? `!mods ${filter}` : "!mods";
-  const pages = paginate(all, lineBreak, maxChars, (k) => `... ${cmd} ${k} for more`,
-    (k) => `${HEADER_PAGE} ${k}:`);
+  const pages = paginate(all, lineBreak, maxChars, (k) => tx.t("chat.mods.more", { cmd, page: k }),
+    (k) => tx.t("chat.mods.headerPage", { page: k }));
   if (page > pages.length) {
-    return `LNE mods: no page ${page} of ${cmd} (${pages.length} page${pages.length === 1 ? "" : "s"})`;
+    return tx.tn("chat.mods.noPage", pages.length, { page, cmd });
   }
   return pages[page - 1];
 }
@@ -154,30 +153,33 @@ function startModsHelp(deps) {
     return `anon:${anonymous}`;
   }
 
-  function handle(rec, text) {
+  const i18n = deps.i18n || null;
+
+  function handle(rec, text, ctx) {
+    const tx = textsFor(i18n, ctx);
     try {
-      if (state !== STATE.RUNNING) return `LNE: !mods unavailable (${state.toUpperCase()})`;
+      if (state !== STATE.RUNNING) return tx.t("chat.mods.unavailable", { reason: state.toUpperCase() });
       const taken = limiter.take(limiterKey(rec), clock.now());
       if (!taken.ok) {
         counters.rateLimited += 1;
-        return `LNE mods: wait ${Math.max(1, Math.ceil(taken.waitMs / MS_PER_SECOND))}s before the next !mods`;
+        return tx.t("chat.mods.rateLimited", { seconds: Math.max(1, Math.ceil(taken.waitMs / MS_PER_SECOND)) });
       }
       const rows = resolveCatalog({ registered: adapter.listChatCommands(), loadedDirs });
       const { filter, page } = argsOf(text);
-      const reply = formatModsReply(rows, { filter, page, lineBreak, maxReplyChars: live().maxReplyChars });
+      const reply = formatModsReply(rows, { filter, page, lineBreak, maxReplyChars: live().maxReplyChars, tx });
       counters.replies += 1;
       return reply;
     } catch (err) {
       counters.errors += 1;
       log(`reply failed - ${messageOf(err)}`);
-      return FAIL_REPLY;
+      return tx.t("chat.mods.unavailable", { reason: "HANDLER_FAILED" });
     }
   }
 
   let installed;
   try {
     installed = adapter.installChatCommand({ name: COMMAND_NAME, match: matchModsCommand, handle,
-      failReply: FAIL_REPLY });
+      failReply: (ctx) => textsFor(i18n, ctx).t("chat.mods.unavailable", { reason: "HANDLER_FAILED" }) });
   } catch (err) {
     installed = { ok: false, reason: "THREW", detail: messageOf(err) };
   }
@@ -205,4 +207,4 @@ function startModsHelp(deps) {
   }) };
 }
 
-module.exports = { COMMAND_RE, COMMAND_NAME, FAIL_REPLY, matchModsCommand, formatModsReply, startModsHelp };
+module.exports = { COMMAND_RE, COMMAND_NAME, matchModsCommand, formatModsReply, startModsHelp };

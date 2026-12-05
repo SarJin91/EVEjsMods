@@ -440,13 +440,20 @@ function createAttackEngine(deps) {
       const c = combatOf(rt);
       const id = toInt(opts.targetId, 0);
       if (opts.source === "mirror" && id > 0) c.lastMirrorTargetId = id;
-      c.auto = autoOn() && EXPLICIT_SOURCES.includes(opts.source);
+      const explicit = EXPLICIT_SOURCES.includes(opts.source);
+      c.auto = autoOn() && (explicit || opts.auto === true);
       c.wait = null;
       if (c.auto) {
-        bump("combat.auto.armed");
+        if (explicit) bump("combat.auto.armed");
         c.nextReacquireAtMs = 0;
         if (rt.task === "ATTACK" && rt.mode === "IDLE") rt.mode = "ASSIST";
       }
+    },
+
+    resumeOpts(rt) {
+      const c = rt && rt.combat;
+      return { mode: rt && rt.mode === "ATTACK" ? "ASSIST" : (rt ? rt.mode : null),
+        auto: Boolean(c && c.auto === true) };
     },
 
     start(rt, opts = {}) {

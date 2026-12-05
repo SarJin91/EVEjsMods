@@ -1,5 +1,7 @@
 "use strict";
 
+const { withTexts, templateIn } = require("../i18n/content");
+
 const UNIT_LIMITS = Object.freeze({ maxUnitsPerPhase: 64, hpMax: 1e9, dpsMax: 1e6, sigMax: 1e9 });
 const KEY_RE = /^[a-z](?:[a-z_]*[a-z])?$/;
 const MAX_LABEL_LENGTH = 64;
@@ -11,9 +13,15 @@ const phase = (name, units) => Object.freeze({ name, units: Object.freeze(units)
 
 const DRIFTER_BS = u("bs", 4, "battleship", 34495, 150000, 1100, 400, 400);
 
-const CATALOG_V1 = Object.freeze([
+const withLabelEn = (target, key) => Object.defineProperty(target, "labelEn", { enumerable: false,
+  configurable: false, get: () => templateIn("en", key) });
+
+const labelled = (entries) => Object.freeze(entries.map((e) => Object.freeze(withLabelEn(withTexts({ ...e },
+  { label: `site.worldBoss.${e.kind}.name` }), `site.worldBoss.${e.kind}.name`))));
+
+const CATALOG_V1 = labelled([
   Object.freeze({
-    kind: "drifter_swarm", factionId: 500024, label: "Drifter Swarm Nexus",
+    kind: "drifter_swarm", factionId: 500024,
     phasePermille: Object.freeze([600, 800, 1000]),
     phases: Object.freeze([
       phase("Screen", [u("cruiser", 6, "cruiser", 47153, 40000, 350, 150, 150),
@@ -26,7 +34,7 @@ const CATALOG_V1 = Object.freeze([
     ]),
   }),
   Object.freeze({
-    kind: "rogue_mother_hive", factionId: 500025, label: "Rogue Mother Hive",
+    kind: "rogue_mother_hive", factionId: 500025,
     phasePermille: Object.freeze([600, 800, 1000]),
     phases: Object.freeze([
       phase("Swarm", [u("swarm", 10, "cruiser", null, 40000, 350, 150, 150)]),
@@ -35,7 +43,7 @@ const CATALOG_V1 = Object.freeze([
     ]),
   }),
   Object.freeze({
-    kind: "triglavian_armada", factionId: 500026, label: "Triglavian Armada Conduit",
+    kind: "triglavian_armada", factionId: 500026,
     phasePermille: Object.freeze([600, 800, 1000]),
     phases: Object.freeze([
       phase("Screen", [u("damavik", 6, "frigate", 52182, 15000, 150, 40, 40),

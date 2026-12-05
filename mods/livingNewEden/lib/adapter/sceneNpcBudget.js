@@ -3,7 +3,7 @@
 const REASON = "SCENE_NPC_BUDGET";
 
 const COUNTER_NAMES = Object.freeze(["materialization", "npcSpawn", "heavyEvents", "highsecTraffic", "bounty",
-  "situations", "ambientRats", "miningEncounters", "officerSpawn", "other"]);
+  "situations", "ambientRats", "miningEncounters", "officerSpawn", "siteReinforcements", "other"]);
 
 const SHED = "SHED";
 const OVERLOADED = "OVERLOADED";

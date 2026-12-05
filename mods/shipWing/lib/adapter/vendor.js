@@ -1,6 +1,7 @@
 "use strict";
 
 const { surfaceDistance: vecSurfaceDistance } = require("../util/vec");
+const { normalizeLanguage } = require("../i18n");
 
 const LIVE_MODULES = Object.freeze({
   runtime: "space/runtime",
@@ -87,6 +88,18 @@ function pinSlimModules(entity, fittedItems) {
 function characterIdOf(session) {
   if (!isObj(session)) return 0;
   return toPosInt(session.characterID) || toPosInt(session.charid);
+}
+
+function languageOf(sessionOrCharId, findSession = null) {
+  try {
+    let session = sessionOrCharId;
+    if (!isObj(session) && typeof findSession === "function" && toPosInt(sessionOrCharId) > 0) {
+      session = findSession(toPosInt(sessionOrCharId));
+    }
+    return isObj(session) ? normalizeLanguage(session.languageID) : null;
+  } catch (_err) {
+    return null;
+  }
 }
 
 function createWingAdapterCore(game, hooks = {}) {
@@ -222,6 +235,7 @@ function createWingAdapterCore(game, hooks = {}) {
     },
     findSession: (charId) => sessions.findSessionByCharacterID(charId) || null,
     characterIdOf,
+    languageOf: (sessionOrCharId) => languageOf(sessionOrCharId, (charId) => sessions.findSessionByCharacterID(charId)),
     spaceOf(session) {
       const space = isObj(session) ? session._space : null;
       if (!isObj(space)) return null;
@@ -626,7 +640,7 @@ function registerShutdown(gameStoreExports, name, handler) {
 }
 
 module.exports = {
-  LIVE_MODULES, LOSS_MODULES, FORMATION_MODULE, characterIdOf, createWingAdapterCore, createLiveAdapter, registerShutdown,
+  LIVE_MODULES, LOSS_MODULES, FORMATION_MODULE, characterIdOf, languageOf, createWingAdapterCore, createLiveAdapter, registerShutdown,
   slimModuleTuples, pinSlimModules, BOARD_MODULES, boardGameOf, BOARD_SERVER_MODULE, BOARD_GHOST_MODULE,
   BOARD_SCOPE_MODULES, isBoardScopeGame,
 };

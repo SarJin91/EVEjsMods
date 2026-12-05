@@ -1,0 +1,25 @@
+{"_key": 1, "categoryID": 1, "name": {"en": "Character"}}
+{"_key": 25, "categoryID": 6, "name": {"en": "Frigate"}}
+{"_key": 53, "categoryID": 7, "name": {"en": "Energy Weapon"}}
+{"_key": 55, "categoryID": 7, "name": {"en": "Projectile Weapon"}}
+{"_key": 74, "categoryID": 7, "name": {"en": "Hybrid Weapon"}}
+{"_key": 85, "categoryID": 8, "name": {"en": "Hybrid Charge"}}
+{"_key": 255, "categoryID": 16, "name": {"en": "Gunnery"}}
+{"_key": 256, "categoryID": 16, "name": {"en": "Missiles"}}
+{"_key": 257, "categoryID": 16, "name": {"en": "Spaceship Command"}}
+{"_key": 302, "categoryID": 7, "name": {"en": "Magnetic Field Stabilizer"}}
+{"_key": 367, "categoryID": 7, "name": {"en": "Ballistic Control System"}}
+{"_key": 384, "categoryID": 8, "name": {"en": "Light Missile"}}
+{"_key": 506, "categoryID": 7, "name": {"en": "Missile Launcher Cruise"}}
+{"_key": 507, "categoryID": 7, "name": {"en": "Missile Launcher Rocket"}}
+{"_key": 508, "categoryID": 7, "name": {"en": "Missile Launcher Torpedo"}}
+{"_key": 509, "categoryID": 7, "name": {"en": "Missile Launcher Light"}}
+{"_key": 510, "categoryID": 7, "name": {"en": "Missile Launcher Heavy"}}
+{"_key": 511, "categoryID": 7, "name": {"en": "Missile Launcher Rapid Light"}}
+{"_key": 524, "categoryID": 7, "name": {"en": "Missile Launcher XL Torpedo"}}
+{"_key": 771, "categoryID": 7, "name": {"en": "Missile Launcher Heavy Assault"}}
+{"_key": 1218, "categoryID": 16, "name": {"en": "Resource Processing"}}
+{"_key": 1245, "categoryID": 7, "name": {"en": "Missile Launcher Rapid Heavy"}}
+{"_key": 1674, "categoryID": 7, "name": {"en": "Missile Launcher XL Cruise"}}
+{"_key": 1986, "categoryID": 7, "name": {"en": "Precursor Weapon"}}
+{"_key": 4060, "categoryID": 7, "name": {"en": "Vorton Projector"}}

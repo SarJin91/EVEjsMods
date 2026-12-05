@@ -11,13 +11,17 @@ const { createLiveStep, formatLiveStatusLine, LIVE_COUNTER_NAMES, LIVE_STATUS_CO
 const { createBountyPayoutPump, PAYOUT_COUNTER_NAMES } = require("./payouts");
 const { createRevengeStep, REVENGE_COUNTER_NAMES } = require("./revenge");
 const { createGangMembers } = require("./gangMembers");
+const { parseHullCaps } = require("./hullCaps");
 const RR = require("./revengeRepository");
 const { createPortraitStep, PORTRAIT_COUNTER_NAMES } = require("./portraits");
 const { rankBoard, nearOf, compose, sightingsOf } = require("./view");
+const { findLeads, createLeadStore } = require("./leads");
 const { deriveSeed } = require("../util/rng");
 const { fameWantedIdOf } = require("../fame/schema");
 
 const FAME_BOSS_MEMBER = 0;
+const LEAD_COUNTER_NAMES = Object.freeze(["leadScans", "leadScansEmpty", "leadCooldown", "leadNoGraph", "leadsFound",
+  "leadLinesSent", "leadLinesFailed", "leadsServed"]);
 
 const COUNTER_NAMES = Object.freeze(["created", "moved", "held", "expired", "noSystem", "noNeighbor", "noHomeStation",
   "casLost", "duplicate", "pruned", "recovered", "ensured", "ensureFailed", "errors", "notReady", "idle",
@@ -25,8 +29,22 @@ const COUNTER_NAMES = Object.freeze(["created", "moved", "held", "expired", "noS
   "territoryFailed", "factionOff", ...LIVE_COUNTER_NAMES, ...PAYOUT_COUNTER_NAMES, "claimLine", "claimLineFailed",
   ...REVENGE_COUNTER_NAMES,
   "fameCreated", "fameSkippedOpen", "fameNoGang", "fameGangNotReady", "fameFailed",
-  "registryMembers", "registryMemberFallback", ...PORTRAIT_COUNTER_NAMES]);
+  "registryMembers", "registryMemberFallback", ...LEAD_COUNTER_NAMES, ...PORTRAIT_COUNTER_NAMES]);
 const UNKNOWN_BOSS = "a wanted outlaw";
+const MAX_LEAD_LINE = 1000;
+const MAX_POST_SYSTEMS = 1024;
+function leadParamsOf(P) {
+  return Object.freeze({ enabled: P.leadEnabled === true, scanJumps: P.leadScanJumps, maxPerScan: P.leadMaxPerScan,
+    cooldownMs: P.leadScanCooldownMs, ttlMs: P.leadTtlMs, maxCharacters: P.leadMaxCharacters,
+    postMaxRows: P.leadPostMaxRows });
+}
+
+function leadLineOf(items) {
+  const parts = items.map((l) => `${l.nick} (L${l.level}) in ${l.systemName || `system ${l.systemId}`}, `
+    + `${l.jumps} jump${l.jumps === 1 ? "" : "s"} away`);
+  const text = `Fresh lead: ${parts.join("; ")}.`;
+  return text.length <= MAX_LEAD_LINE ? text : `${text.slice(0, MAX_LEAD_LINE - 3)}...`;
+}
 
 function claimLineOf(name, level, amountIsk) {
   const isk = String(amountIsk).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -44,6 +62,7 @@ const FINAL_ENSURE_REASONS = Object.freeze(["DISABLED", "INVALID_SPEC", "ENSURE_
 
 const messageOf = (err) => String((err && err.message) || err).slice(0, MAX_DETAIL);
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
+const textOf = (v) => (typeof v === "string" && v !== "" ? v : null);
 function byLastEnsured(a, b) {
   if (a.lastEnsuredAt !== b.lastEnsuredAt) {
     if (a.lastEnsuredAt === null) return -1;
@@ -72,6 +91,9 @@ function createBountyService(deps) {
   const counters = Object.fromEntries(COUNTER_NAMES.map((n) => [n, 0]));
   const slots = P.maxGangs * P.gangMembers;
   const ram = createRamIndex({ respawnCooldownMs: P.respawnCooldownMs, killedCooldownMs: P.killedCooldownMs });
+  const LP = leadParamsOf(P);
+  const leads = createLeadStore({ maxCharacters: LP.maxCharacters, ttlMs: LP.ttlMs });
+  const defer = typeof deps.defer === "function" ? deps.defer : (fn) => fn();
   const memoryProbe = telemetry && typeof telemetry.registerMemoryProbe === "function"
     ? telemetry.registerMemoryProbe("bounty.ramIndex", () => ({ entries: ram.activeCount() })) : null;
   let stopped = false;
@@ -163,6 +185,13 @@ function createBountyService(deps) {
       const n = factionNames ? factionNames.get(factionId) : null;
       return typeof n === "string" && n !== "" ? n : null;
     } }) : null;
+  const fameSettings = deps.fameSettings && typeof deps.fameSettings === "object" ? deps.fameSettings : null;
+  let fameHullCaps = null;
+  if (fameSettings && fameSettings.bountyHullCapEnabled === true) {
+    const parsed = parseHullCaps(fameSettings.bountyHullCaps);
+    if (parsed.ok) fameHullCaps = parsed.caps;
+    else log(`fame hull caps off - ${parsed.detail}`);
+  }
   const revenge = createRevengeStep({ settings: P, store, worldSeed, journal: deps.journal || null, excludedRegions,
     getPresence: typeof deps.getPresence === "function" ? deps.getPresence : () => null,
     getGraph: () => passGraph, bump, log: (line) => log(line), onStale: () => { resyncDue = true; },
@@ -178,6 +207,7 @@ function createBountyService(deps) {
     onRevengeEndCommitted: nemesis ? nemesis.onRevengeEndCommitted : undefined,
     nemesisSquadOf: nemesis ? (row) => nemesis.squadOf(row, nemesisCtx) : undefined,
     fameHighsec: deps.fameHighsec && typeof deps.fameHighsec === "object" ? deps.fameHighsec : null,
+    fameHullCaps,
     getConcord: typeof deps.getConcord === "function" ? deps.getConcord : () => null,
     getNpcHostility: typeof deps.getNpcHostility === "function" ? deps.getNpcHostility : () => null });
   const onKilled = (k) => {
@@ -791,7 +821,7 @@ function createBountyService(deps) {
       nicks = new Map();
       tabCache = { at: now, keep, board: rankBoard(ram.activeRows(), { ...o, keep }) };
     }
-    return { ok: true, ...compose(tabCache.board, nearRowsOf(q, o), topRows) };
+    return { ok: true, ...compose(tabCache.board, nearRowsOf(q, o), topRows, true) };
   }
 
   function listMapSightings(q) {
@@ -859,6 +889,144 @@ function createBountyService(deps) {
     }
   }
 
+  const isLiveTarget = (t, now) => Boolean(t) && S.ACTIVE_STATES.includes(t.state)
+    && !(t.state === S.STATES.ROAMING && t.expiresAt <= now);
+
+  function leadRowOf(t, nickOf, graph, extra) {
+    const nick = textOf(safeCall(() => nickOf(t), null));
+    if (nick === null) return null;
+    const sys = graph ? safeCall(() => graph.getSystem(t.systemId), null) : null;
+    return { wantedId: t.wantedId, nick, level: t.level, rewardIsk: t.rewardIsk, smuggler: t.smuggler === 1,
+      characterId: t.characterId, systemId: t.systemId, systemName: sys ? textOf(sys.name) : null,
+      regionId: sys && isId(sys.regionId) ? sys.regionId : null,
+      constellationId: sys && isId(sys.constellationId) ? sys.constellationId : null, ...extra };
+  }
+
+  function sendLeadLine(characterId, systemId, text) {
+    if (typeof deps.sendCharacterSystemLine !== "function") {
+      bump("leadLinesFailed");
+      return;
+    }
+    try {
+      defer(() => {
+        if (stopped) return;
+        const r = safeCall(() => deps.sendCharacterSystemLine({ characterId, systemId, text }), null);
+        bump(r && r.ok === true ? "leadLinesSent" : "leadLinesFailed");
+      });
+    } catch (_err) {
+      bump("leadLinesFailed");
+    }
+  }
+
+  function onProbeScan(scan) {
+    if (!LP.enabled) return { ok: false, reason: "LEAD_OFF" };
+    const s = scan || {};
+    if (!isId(s.characterId) || !isId(s.systemId) || !Number.isSafeInteger(s.atMs) || s.atMs < 0) {
+      return { ok: false, reason: "INVALID_INPUT" };
+    }
+    if (stopped || !ready) return { ok: false, reason: "NOT_READY" };
+    if (leads.cooling(s.characterId, s.atMs, LP.cooldownMs)) {
+      bump("leadCooldown");
+      return { ok: true, outcome: "COOLDOWN" };
+    }
+    leads.markScan(s.characterId, s.atMs);
+    bump("leadScans");
+    const graph = graphOf();
+    if (!graph || !safeCall(() => graph.getSystem(s.systemId), null)) {
+      bump("leadNoGraph");
+      return { ok: false, reason: "NO_GRAPH" };
+    }
+    nicks = new Map();
+    const identityOf = identityCache(vcOf());
+    const nickOf = (t) => nickOfRow(identityOf, t);
+    const found = findLeads({ systemId: s.systemId, maxJumps: LP.scanJumps, maxLeads: LP.maxPerScan,
+      neighborsOf: (id) => graph.getNeighbors(id),
+      targetsIn: (id) => ram.bySystem(id).filter((t) => isLiveTarget(t, s.atMs)
+        && textOf(safeCall(() => nickOf(t), null)) !== null) });
+    leads.put(s.characterId, found, s.atMs);
+    if (found.length === 0) {
+      bump("leadScansEmpty");
+      return { ok: true, outcome: "NONE" };
+    }
+    bump("leadsFound", found.length);
+    const items = [];
+    for (const l of found) {
+      const t = ram.get(l.wantedId);
+      const row = t ? leadRowOf(t, nickOf, graph, {}) : null;
+      if (row) items.push({ ...row, jumps: l.jumps });
+    }
+    if (items.length > 0) sendLeadLine(s.characterId, s.systemId, leadLineOf(items));
+    return { ok: true, outcome: "FOUND", leads: found.length };
+  }
+
+  function leadsFor(q) {
+    if (!LP.enabled) return { ok: false, reason: "LEAD_OFF" };
+    const s = q || {};
+    if (!isId(s.characterId) || !Number.isFinite(s.now)) return { ok: false, reason: "INVALID_INPUT" };
+    const posts = s.postSystemIds;
+    if (posts !== undefined && (!Array.isArray(posts) || posts.length > MAX_POST_SYSTEMS || !posts.every(isId))) {
+      return { ok: false, reason: "INVALID_INPUT" };
+    }
+    if (stopped || !ready) return { ok: false, reason: "NOT_READY" };
+    const graph = graphOf();
+    nicks = new Map();
+    const identityOf = identityCache(vcOf());
+    const nickOf = (t) => nickOfRow(identityOf, t);
+    const rows = [];
+    const taken = new Set();
+    for (const l of leads.get(s.characterId, s.now)) {
+      const t = ram.get(l.wantedId);
+      if (!isLiveTarget(t, s.now) || t.systemId !== l.systemId || t.stayIndex !== l.stayIndex) continue;
+      const row = leadRowOf(t, nickOf, graph, { source: "scan", at: l.at, expiresAt: l.expiresAt, jumps: l.jumps });
+      if (!row) continue;
+      taken.add(t.wantedId);
+      rows.push(row);
+    }
+    if (Array.isArray(posts) && LP.postMaxRows > 0) {
+      const seen = [];
+      for (const systemId of new Set(posts)) {
+        for (const t of ram.bySystem(systemId)) {
+          if (!taken.has(t.wantedId) && isLiveTarget(t, s.now)) seen.push(t);
+        }
+      }
+      seen.sort((a, b) => b.rewardIsk - a.rewardIsk || (a.wantedId < b.wantedId ? -1 : 1));
+      let added = 0;
+      for (const t of seen) {
+        if (added >= LP.postMaxRows) break;
+        const at = Number.isFinite(t.traceAt) ? t.traceAt : t.createdAt;
+        const row = leadRowOf(t, nickOf, graph, { source: "post", at, expiresAt: null, jumps: null });
+        if (!row) continue;
+        taken.add(t.wantedId);
+        rows.push(row);
+        added += 1;
+      }
+    }
+    bump("leadsServed", rows.length);
+    return { ok: true, rows };
+  }
+
+  function leadCountsBySystem(now) {
+    const out = new Map();
+    if (!LP.enabled || stopped || !ready || !Number.isFinite(now)) return out;
+    for (const characterId of leads.characterIds()) {
+      const counted = new Set();
+      for (const l of leads.get(characterId, now)) {
+        if (counted.has(l.systemId)) continue;
+        const t = ram.get(l.wantedId);
+        if (!isLiveTarget(t, now) || t.systemId !== l.systemId || t.stayIndex !== l.stayIndex) continue;
+        counted.add(l.systemId);
+        out.set(l.systemId, (out.get(l.systemId) || 0) + 1);
+      }
+    }
+    return out;
+  }
+
+  function regionNameOf(regionId) {
+    const graph = graphOf();
+    return graph && typeof graph.getRegionName === "function"
+      ? textOf(safeCall(() => graph.getRegionName(regionId), null)) : null;
+  }
+
   function gangFactionOf(gangId) {
     const g = gangs.get(Number(gangId));
     const factionId = g && Number.isSafeInteger(g.factionId) && g.factionId > 0 ? g.factionId : 0;
@@ -877,12 +1045,17 @@ function createBountyService(deps) {
     onNpcKill,
     runPayoutPass,
     postFameBounty,
+    onProbeScan,
+    leadsFor,
+    leadCountsBySystem,
+    regionNameOf,
     stop() {
       stopped = true;
       safeCall(() => live.stop(), null);
       safeCall(() => revenge.stop(), null);
       if (nemesis) safeCall(() => nemesis.stop(), null);
       ram.load([], []);
+      leads.clear();
       if (memoryProbe && memoryProbe.ok === true) safeCall(() => memoryProbe.unregister(), null);
     },
     isStopped: () => stopped,

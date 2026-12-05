@@ -158,7 +158,48 @@ function upKillboardKills(db) {
   ) STRICT, WITHOUT ROWID;`);
 }
 
+const GANKS_TABLE = "kb_ganks";
+const GANK_CURSOR_TABLE = "kb_gank_cursor";
+const GANK_TABLE_NAMES = Object.freeze([GANKS_TABLE, GANK_CURSOR_TABLE]);
+const GANK_MODES = Object.freeze(["VIRTUAL", "LIVE"]);
+const GANK_OUTCOMES = Object.freeze(["VICTIM_KILLED", "VICTIM_SURVIVED"]);
+const GANK_VICTIM_CLASSES = Object.freeze(["INDUSTRIAL", "DST", "FREIGHTER"]);
+
+function upKillboardGanks(db) {
+  db.exec(`CREATE TABLE kb_ganks (
+    gank_key        TEXT    PRIMARY KEY CHECK (length(gank_key) BETWEEN 1 AND 64),
+    at              INTEGER NOT NULL CHECK (at >= 0),
+    system_id       INTEGER NOT NULL CHECK (system_id > 0),
+    mode            TEXT    NOT NULL CHECK (mode IN ('VIRTUAL','LIVE')),
+    outcome         TEXT    NOT NULL CHECK (outcome IN ('VICTIM_KILLED','VICTIM_SURVIVED')),
+    gang_id         INTEGER NOT NULL CHECK (gang_id > 0),
+    gang_name       TEXT    NOT NULL CHECK (length(gang_name) BETWEEN 1 AND 64),
+    victim_type_id  INTEGER NOT NULL CHECK (victim_type_id > 0),
+    victim_class    TEXT    NOT NULL CHECK (victim_class IN ('INDUSTRIAL','DST','FREIGHTER')),
+    escorts         INTEGER NOT NULL CHECK (escorts >= 0),
+    gankers         INTEGER NOT NULL CHECK (gankers >= 1),
+    value_isk       INTEGER NOT NULL CHECK (value_isk >= 0),
+    projected_at    INTEGER NOT NULL CHECK (projected_at >= 0)
+  ) WITHOUT ROWID;
+  CREATE INDEX kb_ganks_at ON kb_ganks (at, gank_key);
+  CREATE INDEX kb_ganks_gang ON kb_ganks (gang_id, at);
+
+  CREATE TABLE kb_gank_cursor (
+    id          INTEGER PRIMARY KEY CHECK (id = 1),
+    at_ms       INTEGER NOT NULL CHECK (at_ms >= 0),
+    key_text    TEXT    NOT NULL CHECK (length(key_text) <= 64),
+    updated_at  INTEGER NOT NULL CHECK (updated_at >= 0)
+  );`);
+}
+
 module.exports = {
+  GANKS_TABLE,
+  GANK_CURSOR_TABLE,
+  GANK_TABLE_NAMES,
+  GANK_MODES,
+  GANK_OUTCOMES,
+  GANK_VICTIM_CLASSES,
+  upKillboardGanks,
   BATTLES_TABLE,
   SIDES_TABLE,
   TOTALS_TABLE,

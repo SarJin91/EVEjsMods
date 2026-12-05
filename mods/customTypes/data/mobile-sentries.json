@@ -11,7 +11,37 @@
         "iconID": 389,
         "published": true,
         "marketGroupID": null,
-        "description": "Self-contained sentry gun built from a starbase battery. Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only). No control tower and no fuel. Load ammunition into it like a starbase battery: medium projectile ammunition, as the Small Artillery Battery. Shoots NPC ships of factions hostile to you; never shoots players. Destructible."
+        "description": "Self-contained sentry gun built from a starbase battery. Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only). No control tower and no fuel. Load ammunition into it like a starbase battery: medium projectile ammunition, as the Small Artillery Battery. Shoots NPC ships of factions hostile to you; never shoots players. Destructible.",
+        "translations": {
+          "de": {
+            "name": "Mobiler Wachturm (Projektil)",
+            "description": "Autarker Wachturm, gebaut aus einer Starbase-Batterie. Setzen Sie ihn aus Ihrem Frachtraum aus und verankern Sie ihn dann 5-30 km von einem Stargate, einer NPC-Station oder einer Upwell-Struktur Ihrer Corporation entfernt (nur im Lowsec, Nullsec und Wurmlochraum). Kein Kontrollturm und kein Treibstoff. Laden Sie Munition wie in eine Starbase-Batterie: mittlere Projektilmunition, wie bei der Small Artillery Battery. Beschießt NPC-Schiffe von Fraktionen, die Ihnen feindlich gesinnt sind; beschießt nie Spieler. Zerstörbar."
+          },
+          "es": {
+            "name": "Centinela móvil (proyectil)",
+            "description": "Torreta centinela autónoma construida a partir de una batería de base estelar. Lánzala desde tu bodega y fíjala («Anchor») a 5-30 km de una puerta estelar, una estación NPC o una estructura Upwell de tu corporación (solo en espacio de baja seguridad, nulo o de agujeros de gusano). No necesita torre de control ni combustible. Cárgale munición como a una batería de base estelar: munición de proyectil mediana, como la Small Artillery Battery. Dispara a naves NPC de facciones hostiles a ti; nunca dispara a jugadores. Destructible."
+          },
+          "fr": {
+            "name": "Sentinelle mobile (projectiles)",
+            "description": "Canon sentinelle autonome, construit à partir d'une batterie de base stellaire. Lancez-le depuis votre soute, puis ancrez-le à 5-30 km d'une porte stellaire, d'une station PNJ ou d'une structure Upwell de votre corporation (uniquement en lowsec, nullsec et espace de trous de ver). Aucune tour de contrôle et aucun carburant. Chargez-y les munitions comme dans une batterie de base stellaire : munitions à projectiles moyennes, comme la Small Artillery Battery. Tire sur les vaisseaux PNJ des factions qui vous sont hostiles ; ne tire jamais sur les joueurs. Destructible."
+          },
+          "ja": {
+            "name": "モバイルセントリー (プロジェクタイル)",
+            "description": "スターベース・バッテリーを改造した、自己完結型のセントリーガン。カーゴから発射し、スターゲート、NPCステーション、または自コーポレーションのUpwellストラクチャーから5-30 kmの位置にアンカーする（ローセク、ヌルセク、ワームホール宙域のみ）。コントロールタワーも燃料も不要。スターベース・バッテリーと同様に弾薬を装填する：ミディアムプロジェクタイル弾薬（Small Artillery Batteryと同じ）。自分と敵対する勢力のNPC艦船を攻撃する。プレイヤーは決して攻撃しない。破壊可能。"
+          },
+          "ko": {
+            "name": "모바일 센트리 (프로젝타일)",
+            "description": "스타베이스 포대로 제작한 독립형 센트리 건입니다. 화물칸에서 사출한 후 스타게이트, NPC 정거장 또는 소속 코퍼레이션의 Upwell 구조물에서 5-30 km 거리에 Anchor하십시오(로우시큐리티/널시큐리티/웜홀 우주에서만 가능). 컨트롤 타워와 연료가 필요 없습니다. 스타베이스 포대처럼 탄약을 장전합니다: Small Artillery Battery와 같이 중형 프로젝타일 탄약을 사용합니다. 적대 세력의 NPC 함선을 공격하며, 플레이어는 절대 공격하지 않습니다. 파괴될 수 있습니다."
+          },
+          "ru": {
+            "name": "Мобильная турель (снарядная)",
+            "description": "Автономное орудие, созданное на основе батареи станции POS. Выпустите его из грузового отсека и закрепите («Anchor») на расстоянии 5–30 км от звёздных врат, станции NPC или структуры Upwell вашей корпорации (только в системах с низким уровнем безопасности, в нулевых секторах и в червоточинах). Контрольная башня и топливо не нужны. Заряжайте его как батарею станции POS: средние снарядные боеприпасы, как у Small Artillery Battery. Стреляет по кораблям NPC враждебных вам фракций; никогда не стреляет по игрокам. Может быть уничтожено."
+          },
+          "zh": {
+            "name": "移动岗哨炮 (射弹)",
+            "description": "由星堡炮台改造而成的独立岗哨炮。从货柜舱中发射，然后在距离星门、NPC 空间站或你军团的 Upwell 建筑 5-30 km 处锚定（仅限低安、00 区和虫洞空间）。无需控制塔，无需燃料。像星堡炮台一样为其装填弹药：中型射弹弹药，与 Small Artillery Battery 相同。会攻击与你敌对的势力的 NPC 舰船；绝不攻击玩家。可被摧毁。"
+          }
+        }
       }
     },
     {
@@ -22,7 +52,37 @@
         "iconID": 349,
         "published": true,
         "marketGroupID": null,
-        "description": "Self-contained sentry gun built from a starbase battery. Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only). No control tower and no fuel. Load ammunition into it like a starbase battery: medium hybrid charges, as the Small Railgun Battery. Shoots NPC ships of factions hostile to you; never shoots players. Destructible."
+        "description": "Self-contained sentry gun built from a starbase battery. Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only). No control tower and no fuel. Load ammunition into it like a starbase battery: medium hybrid charges, as the Small Railgun Battery. Shoots NPC ships of factions hostile to you; never shoots players. Destructible.",
+        "translations": {
+          "de": {
+            "name": "Mobiler Wachturm (Hybrid)",
+            "description": "Autarker Wachturm, gebaut aus einer Starbase-Batterie. Setzen Sie ihn aus Ihrem Frachtraum aus und verankern Sie ihn dann 5-30 km von einem Stargate, einer NPC-Station oder einer Upwell-Struktur Ihrer Corporation entfernt (nur im Lowsec, Nullsec und Wurmlochraum). Kein Kontrollturm und kein Treibstoff. Laden Sie Munition wie in eine Starbase-Batterie: mittlere Hybridmunition, wie bei der Small Railgun Battery. Beschießt NPC-Schiffe von Fraktionen, die Ihnen feindlich gesinnt sind; beschießt nie Spieler. Zerstörbar."
+          },
+          "es": {
+            "name": "Centinela móvil (híbrido)",
+            "description": "Torreta centinela autónoma construida a partir de una batería de base estelar. Lánzala desde tu bodega y fíjala («Anchor») a 5-30 km de una puerta estelar, una estación NPC o una estructura Upwell de tu corporación (solo en espacio de baja seguridad, nulo o de agujeros de gusano). No necesita torre de control ni combustible. Cárgale munición como a una batería de base estelar: cargas híbridas medianas, como la Small Railgun Battery. Dispara a naves NPC de facciones hostiles a ti; nunca dispara a jugadores. Destructible."
+          },
+          "fr": {
+            "name": "Sentinelle mobile (hybride)",
+            "description": "Canon sentinelle autonome, construit à partir d'une batterie de base stellaire. Lancez-le depuis votre soute, puis ancrez-le à 5-30 km d'une porte stellaire, d'une station PNJ ou d'une structure Upwell de votre corporation (uniquement en lowsec, nullsec et espace de trous de ver). Aucune tour de contrôle et aucun carburant. Chargez-y les munitions comme dans une batterie de base stellaire : charges hybrides moyennes, comme la Small Railgun Battery. Tire sur les vaisseaux PNJ des factions qui vous sont hostiles ; ne tire jamais sur les joueurs. Destructible."
+          },
+          "ja": {
+            "name": "モバイルセントリー (ハイブリッド)",
+            "description": "スターベース・バッテリーを改造した、自己完結型のセントリーガン。カーゴから発射し、スターゲート、NPCステーション、または自コーポレーションのUpwellストラクチャーから5-30 kmの位置にアンカーする（ローセク、ヌルセク、ワームホール宙域のみ）。コントロールタワーも燃料も不要。スターベース・バッテリーと同様に弾薬を装填する：ミディアムハイブリッドチャージ（Small Railgun Batteryと同じ）。自分と敵対する勢力のNPC艦船を攻撃する。プレイヤーは決して攻撃しない。破壊可能。"
+          },
+          "ko": {
+            "name": "모바일 센트리 (하이브리드)",
+            "description": "스타베이스 포대로 제작한 독립형 센트리 건입니다. 화물칸에서 사출한 후 스타게이트, NPC 정거장 또는 소속 코퍼레이션의 Upwell 구조물에서 5-30 km 거리에 Anchor하십시오(로우시큐리티/널시큐리티/웜홀 우주에서만 가능). 컨트롤 타워와 연료가 필요 없습니다. 스타베이스 포대처럼 탄약을 장전합니다: Small Railgun Battery와 같이 중형 하이브리드 차지를 사용합니다. 적대 세력의 NPC 함선을 공격하며, 플레이어는 절대 공격하지 않습니다. 파괴될 수 있습니다."
+          },
+          "ru": {
+            "name": "Мобильная турель (гибридная)",
+            "description": "Автономное орудие, созданное на основе батареи станции POS. Выпустите его из грузового отсека и закрепите («Anchor») на расстоянии 5–30 км от звёздных врат, станции NPC или структуры Upwell вашей корпорации (только в системах с низким уровнем безопасности, в нулевых секторах и в червоточинах). Контрольная башня и топливо не нужны. Заряжайте его как батарею станции POS: средние гибридные заряды, как у Small Railgun Battery. Стреляет по кораблям NPC враждебных вам фракций; никогда не стреляет по игрокам. Может быть уничтожено."
+          },
+          "zh": {
+            "name": "移动岗哨炮 (混合)",
+            "description": "由星堡炮台改造而成的独立岗哨炮。从货柜舱中发射，然后在距离星门、NPC 空间站或你军团的 Upwell 建筑 5-30 km 处锚定（仅限低安、00 区和虫洞空间）。无需控制塔，无需燃料。像星堡炮台一样为其装填弹药：中型混合弹药，与 Small Railgun Battery 相同。会攻击与你敌对的势力的 NPC 舰船；绝不攻击玩家。可被摧毁。"
+          }
+        }
       }
     },
     {
@@ -33,7 +93,37 @@
         "iconID": 352,
         "published": true,
         "marketGroupID": null,
-        "description": "Self-contained sentry gun built from a starbase battery. Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only). No control tower and no fuel. Load ammunition into it like a starbase battery: medium frequency crystals, as the Small Beam Laser Battery. Shoots NPC ships of factions hostile to you; never shoots players. Destructible."
+        "description": "Self-contained sentry gun built from a starbase battery. Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only). No control tower and no fuel. Load ammunition into it like a starbase battery: medium frequency crystals, as the Small Beam Laser Battery. Shoots NPC ships of factions hostile to you; never shoots players. Destructible.",
+        "translations": {
+          "de": {
+            "name": "Mobiler Wachturm (Laser)",
+            "description": "Autarker Wachturm, gebaut aus einer Starbase-Batterie. Setzen Sie ihn aus Ihrem Frachtraum aus und verankern Sie ihn dann 5-30 km von einem Stargate, einer NPC-Station oder einer Upwell-Struktur Ihrer Corporation entfernt (nur im Lowsec, Nullsec und Wurmlochraum). Kein Kontrollturm und kein Treibstoff. Laden Sie Munition wie in eine Starbase-Batterie: mittlere Frequenzkristalle, wie bei der Small Beam Laser Battery. Beschießt NPC-Schiffe von Fraktionen, die Ihnen feindlich gesinnt sind; beschießt nie Spieler. Zerstörbar."
+          },
+          "es": {
+            "name": "Centinela móvil (láser)",
+            "description": "Torreta centinela autónoma construida a partir de una batería de base estelar. Lánzala desde tu bodega y fíjala («Anchor») a 5-30 km de una puerta estelar, una estación NPC o una estructura Upwell de tu corporación (solo en espacio de baja seguridad, nulo o de agujeros de gusano). No necesita torre de control ni combustible. Cárgale munición como a una batería de base estelar: cristales de frecuencia medianos, como la Small Beam Laser Battery. Dispara a naves NPC de facciones hostiles a ti; nunca dispara a jugadores. Destructible."
+          },
+          "fr": {
+            "name": "Sentinelle mobile (laser)",
+            "description": "Canon sentinelle autonome, construit à partir d'une batterie de base stellaire. Lancez-le depuis votre soute, puis ancrez-le à 5-30 km d'une porte stellaire, d'une station PNJ ou d'une structure Upwell de votre corporation (uniquement en lowsec, nullsec et espace de trous de ver). Aucune tour de contrôle et aucun carburant. Chargez-y les munitions comme dans une batterie de base stellaire : cristaux de fréquence moyens, comme la Small Beam Laser Battery. Tire sur les vaisseaux PNJ des factions qui vous sont hostiles ; ne tire jamais sur les joueurs. Destructible."
+          },
+          "ja": {
+            "name": "モバイルセントリー (レーザー)",
+            "description": "スターベース・バッテリーを改造した、自己完結型のセントリーガン。カーゴから発射し、スターゲート、NPCステーション、または自コーポレーションのUpwellストラクチャーから5-30 kmの位置にアンカーする（ローセク、ヌルセク、ワームホール宙域のみ）。コントロールタワーも燃料も不要。スターベース・バッテリーと同様に弾薬を装填する：ミディアムフリーケンシークリスタル（Small Beam Laser Batteryと同じ）。自分と敵対する勢力のNPC艦船を攻撃する。プレイヤーは決して攻撃しない。破壊可能。"
+          },
+          "ko": {
+            "name": "모바일 센트리 (레이저)",
+            "description": "스타베이스 포대로 제작한 독립형 센트리 건입니다. 화물칸에서 사출한 후 스타게이트, NPC 정거장 또는 소속 코퍼레이션의 Upwell 구조물에서 5-30 km 거리에 Anchor하십시오(로우시큐리티/널시큐리티/웜홀 우주에서만 가능). 컨트롤 타워와 연료가 필요 없습니다. 스타베이스 포대처럼 탄약을 장전합니다: Small Beam Laser Battery와 같이 중형 주파수 크리스탈을 사용합니다. 적대 세력의 NPC 함선을 공격하며, 플레이어는 절대 공격하지 않습니다. 파괴될 수 있습니다."
+          },
+          "ru": {
+            "name": "Мобильная турель (лазерная)",
+            "description": "Автономное орудие, созданное на основе батареи станции POS. Выпустите его из грузового отсека и закрепите («Anchor») на расстоянии 5–30 км от звёздных врат, станции NPC или структуры Upwell вашей корпорации (только в системах с низким уровнем безопасности, в нулевых секторах и в червоточинах). Контрольная башня и топливо не нужны. Заряжайте его как батарею станции POS: средние частотные кристаллы, как у Small Beam Laser Battery. Стреляет по кораблям NPC враждебных вам фракций; никогда не стреляет по игрокам. Может быть уничтожено."
+          },
+          "zh": {
+            "name": "移动岗哨炮 (激光)",
+            "description": "由星堡炮台改造而成的独立岗哨炮。从货柜舱中发射，然后在距离星门、NPC 空间站或你军团的 Upwell 建筑 5-30 km 处锚定（仅限低安、00 区和虫洞空间）。无需控制塔，无需燃料。像星堡炮台一样为其装填弹药：中型频率晶体，与 Small Beam Laser Battery 相同。会攻击与你敌对的势力的 NPC 舰船；绝不攻击玩家。可被摧毁。"
+          }
+        }
       }
     },
     {
@@ -44,7 +134,37 @@
         "iconID": 169,
         "published": true,
         "marketGroupID": null,
-        "description": "Self-contained sentry gun built from a starbase battery. Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only). No control tower and no fuel. Load ammunition into it like a starbase battery: cruise missiles, as the Cruise Missile Battery. Shoots NPC ships of factions hostile to you; never shoots players. Destructible."
+        "description": "Self-contained sentry gun built from a starbase battery. Launch it from your cargo, then Anchor it 5-30 km from a stargate, an NPC station or your corporation's Upwell structure (low/null/wormhole space only). No control tower and no fuel. Load ammunition into it like a starbase battery: cruise missiles, as the Cruise Missile Battery. Shoots NPC ships of factions hostile to you; never shoots players. Destructible.",
+        "translations": {
+          "de": {
+            "name": "Mobiler Wachturm (Rakete)",
+            "description": "Autarker Wachturm, gebaut aus einer Starbase-Batterie. Setzen Sie ihn aus Ihrem Frachtraum aus und verankern Sie ihn dann 5-30 km von einem Stargate, einer NPC-Station oder einer Upwell-Struktur Ihrer Corporation entfernt (nur im Lowsec, Nullsec und Wurmlochraum). Kein Kontrollturm und kein Treibstoff. Laden Sie Munition wie in eine Starbase-Batterie: Marschflugkörper, wie bei der Cruise Missile Battery. Beschießt NPC-Schiffe von Fraktionen, die Ihnen feindlich gesinnt sind; beschießt nie Spieler. Zerstörbar."
+          },
+          "es": {
+            "name": "Centinela móvil (misiles)",
+            "description": "Torreta centinela autónoma construida a partir de una batería de base estelar. Lánzala desde tu bodega y fíjala («Anchor») a 5-30 km de una puerta estelar, una estación NPC o una estructura Upwell de tu corporación (solo en espacio de baja seguridad, nulo o de agujeros de gusano). No necesita torre de control ni combustible. Cárgale munición como a una batería de base estelar: misiles de crucero, como la Cruise Missile Battery. Dispara a naves NPC de facciones hostiles a ti; nunca dispara a jugadores. Destructible."
+          },
+          "fr": {
+            "name": "Sentinelle mobile (missiles)",
+            "description": "Canon sentinelle autonome, construit à partir d'une batterie de base stellaire. Lancez-le depuis votre soute, puis ancrez-le à 5-30 km d'une porte stellaire, d'une station PNJ ou d'une structure Upwell de votre corporation (uniquement en lowsec, nullsec et espace de trous de ver). Aucune tour de contrôle et aucun carburant. Chargez-y les munitions comme dans une batterie de base stellaire : missiles de croisière, comme la Cruise Missile Battery. Tire sur les vaisseaux PNJ des factions qui vous sont hostiles ; ne tire jamais sur les joueurs. Destructible."
+          },
+          "ja": {
+            "name": "モバイルセントリー (ミサイル)",
+            "description": "スターベース・バッテリーを改造した、自己完結型のセントリーガン。カーゴから発射し、スターゲート、NPCステーション、または自コーポレーションのUpwellストラクチャーから5-30 kmの位置にアンカーする（ローセク、ヌルセク、ワームホール宙域のみ）。コントロールタワーも燃料も不要。スターベース・バッテリーと同様に弾薬を装填する：巡航ミサイル（Cruise Missile Batteryと同じ）。自分と敵対する勢力のNPC艦船を攻撃する。プレイヤーは決して攻撃しない。破壊可能。"
+          },
+          "ko": {
+            "name": "모바일 센트리 (미사일)",
+            "description": "스타베이스 포대로 제작한 독립형 센트리 건입니다. 화물칸에서 사출한 후 스타게이트, NPC 정거장 또는 소속 코퍼레이션의 Upwell 구조물에서 5-30 km 거리에 Anchor하십시오(로우시큐리티/널시큐리티/웜홀 우주에서만 가능). 컨트롤 타워와 연료가 필요 없습니다. 스타베이스 포대처럼 탄약을 장전합니다: Cruise Missile Battery와 같이 크루즈 미사일을 사용합니다. 적대 세력의 NPC 함선을 공격하며, 플레이어는 절대 공격하지 않습니다. 파괴될 수 있습니다."
+          },
+          "ru": {
+            "name": "Мобильная турель (ракетная)",
+            "description": "Автономное орудие, созданное на основе батареи станции POS. Выпустите его из грузового отсека и закрепите («Anchor») на расстоянии 5–30 км от звёздных врат, станции NPC или структуры Upwell вашей корпорации (только в системах с низким уровнем безопасности, в нулевых секторах и в червоточинах). Контрольная башня и топливо не нужны. Заряжайте его как батарею станции POS: крылатые ракеты, как у Cruise Missile Battery. Стреляет по кораблям NPC враждебных вам фракций; никогда не стреляет по игрокам. Может быть уничтожено."
+          },
+          "zh": {
+            "name": "移动岗哨炮 (导弹)",
+            "description": "由星堡炮台改造而成的独立岗哨炮。从货柜舱中发射，然后在距离星门、NPC 空间站或你军团的 Upwell 建筑 5-30 km 处锚定（仅限低安、00 区和虫洞空间）。无需控制塔，无需燃料。像星堡炮台一样为其装填弹药：巡航导弹，与 Cruise Missile Battery 相同。会攻击与你敌对的势力的 NPC 舰船；绝不攻击玩家。可被摧毁。"
+          }
+        }
       }
     },
     {
@@ -56,7 +176,37 @@
         "iconID": 2185,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Mobile Sentry (Projectile), a self-contained sentry gun built from a Small Artillery Battery: 7729 Tritanium, 2648 Pyerite and 771 Mexallon, Industry V. See the item description."
+        "description": "Blueprint of the Mobile Sentry (Projectile), a self-contained sentry gun built from a Small Artillery Battery: 7729 Tritanium, 2648 Pyerite and 771 Mexallon, Industry V. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Mobiler Wachturm (Projektil)",
+            "description": "Blaupause des Mobilen Wachturms (Projektil), eines autarken Wachturms, gebaut aus einer Small Artillery Battery: 7729 Tritanium, 2648 Pyerite und 771 Mexallon, Industrie V. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Centinela móvil (proyectil)",
+            "description": "Plano del Centinela móvil (proyectil), una torreta centinela autónoma construida a partir de una Small Artillery Battery: 7729 Tritanium, 2648 Pyerite y 771 Mexallon, Industry V. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Sentinelle mobile (projectiles)",
+            "description": "Plan de construction de la Sentinelle mobile (projectiles), un canon sentinelle autonome construit à partir d'une Small Artillery Battery : 7729 Tritanium, 2648 Pyerite et 771 Mexallon, Industrie V. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "モバイルセントリー (プロジェクタイル) ブループリント",
+            "description": "モバイルセントリー (プロジェクタイル) のブループリント。Small Artillery Batteryを改造した自己完結型のセントリーガン：Tritanium 7729、Pyerite 2648、Mexallon 771、Industry V。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "모바일 센트리 (프로젝타일) 블루프린트",
+            "description": "모바일 센트리 (프로젝타일)의 블루프린트입니다. Small Artillery Battery로 제작한 독립형 센트리 건입니다: Tritanium 7729, Pyerite 2648, Mexallon 771, Industry V. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Мобильная турель (снарядная)",
+            "description": "Чертёж мобильной турели (снарядной) — автономного орудия на основе Small Artillery Battery: 7729 Tritanium, 2648 Pyerite и 771 Mexallon, Industry V. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "移动岗哨炮 (射弹) 蓝图",
+            "description": "移动岗哨炮 (射弹) 的蓝图，这是一种由 Small Artillery Battery 改造而成的独立岗哨炮：7729 三钛合金、2648 类晶体胶矿和 771 类银超金属，需要工业学 V。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -68,7 +218,37 @@
         "iconID": 2185,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Mobile Sentry (Hybrid), a self-contained sentry gun built from a Small Railgun Battery: 7729 Tritanium, 2648 Pyerite and 771 Mexallon, Industry V. See the item description."
+        "description": "Blueprint of the Mobile Sentry (Hybrid), a self-contained sentry gun built from a Small Railgun Battery: 7729 Tritanium, 2648 Pyerite and 771 Mexallon, Industry V. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Mobiler Wachturm (Hybrid)",
+            "description": "Blaupause des Mobilen Wachturms (Hybrid), eines autarken Wachturms, gebaut aus einer Small Railgun Battery: 7729 Tritanium, 2648 Pyerite und 771 Mexallon, Industrie V. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Centinela móvil (híbrido)",
+            "description": "Plano del Centinela móvil (híbrido), una torreta centinela autónoma construida a partir de una Small Railgun Battery: 7729 Tritanium, 2648 Pyerite y 771 Mexallon, Industry V. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Sentinelle mobile (hybride)",
+            "description": "Plan de construction de la Sentinelle mobile (hybride), un canon sentinelle autonome construit à partir d'une Small Railgun Battery : 7729 Tritanium, 2648 Pyerite et 771 Mexallon, Industrie V. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "モバイルセントリー (ハイブリッド) ブループリント",
+            "description": "モバイルセントリー (ハイブリッド) のブループリント。Small Railgun Batteryを改造した自己完結型のセントリーガン：Tritanium 7729、Pyerite 2648、Mexallon 771、Industry V。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "모바일 센트리 (하이브리드) 블루프린트",
+            "description": "모바일 센트리 (하이브리드)의 블루프린트입니다. Small Railgun Battery로 제작한 독립형 센트리 건입니다: Tritanium 7729, Pyerite 2648, Mexallon 771, Industry V. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Мобильная турель (гибридная)",
+            "description": "Чертёж мобильной турели (гибридной) — автономного орудия на основе Small Railgun Battery: 7729 Tritanium, 2648 Pyerite и 771 Mexallon, Industry V. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "移动岗哨炮 (混合) 蓝图",
+            "description": "移动岗哨炮 (混合) 的蓝图，这是一种由 Small Railgun Battery 改造而成的独立岗哨炮：7729 三钛合金、2648 类晶体胶矿和 771 类银超金属，需要工业学 V。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -80,7 +260,37 @@
         "iconID": 2185,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Mobile Sentry (Laser), a self-contained sentry gun built from a Small Beam Laser Battery: 7200 Tritanium, 3309 Pyerite and 621 Mexallon, Industry V. See the item description."
+        "description": "Blueprint of the Mobile Sentry (Laser), a self-contained sentry gun built from a Small Beam Laser Battery: 7200 Tritanium, 3309 Pyerite and 621 Mexallon, Industry V. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Mobiler Wachturm (Laser)",
+            "description": "Blaupause des Mobilen Wachturms (Laser), eines autarken Wachturms, gebaut aus einer Small Beam Laser Battery: 7200 Tritanium, 3309 Pyerite und 621 Mexallon, Industrie V. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Centinela móvil (láser)",
+            "description": "Plano del Centinela móvil (láser), una torreta centinela autónoma construida a partir de una Small Beam Laser Battery: 7200 Tritanium, 3309 Pyerite y 621 Mexallon, Industry V. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Sentinelle mobile (laser)",
+            "description": "Plan de construction de la Sentinelle mobile (laser), un canon sentinelle autonome construit à partir d'une Small Beam Laser Battery : 7200 Tritanium, 3309 Pyerite et 621 Mexallon, Industrie V. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "モバイルセントリー (レーザー) ブループリント",
+            "description": "モバイルセントリー (レーザー) のブループリント。Small Beam Laser Batteryを改造した自己完結型のセントリーガン：Tritanium 7200、Pyerite 3309、Mexallon 621、Industry V。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "모바일 센트리 (레이저) 블루프린트",
+            "description": "모바일 센트리 (레이저)의 블루프린트입니다. Small Beam Laser Battery로 제작한 독립형 센트리 건입니다: Tritanium 7200, Pyerite 3309, Mexallon 621, Industry V. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Мобильная турель (лазерная)",
+            "description": "Чертёж мобильной турели (лазерной) — автономного орудия на основе Small Beam Laser Battery: 7200 Tritanium, 3309 Pyerite и 621 Mexallon, Industry V. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "移动岗哨炮 (激光) 蓝图",
+            "description": "移动岗哨炮 (激光) 的蓝图，这是一种由 Small Beam Laser Battery 改造而成的独立岗哨炮：7200 三钛合金、3309 类晶体胶矿和 621 类银超金属，需要工业学 V。详见物品描述。"
+          }
+        }
       }
     },
     {
@@ -92,7 +302,37 @@
         "iconID": 2185,
         "basePrice": 0,
         "marketGroupID": null,
-        "description": "Blueprint of the Mobile Sentry (Missile), a self-contained sentry gun built from a Cruise Missile Battery: 8258 Tritanium, 5426 Pyerite and 707 Mexallon, Industry V. See the item description."
+        "description": "Blueprint of the Mobile Sentry (Missile), a self-contained sentry gun built from a Cruise Missile Battery: 8258 Tritanium, 5426 Pyerite and 707 Mexallon, Industry V. See the item description.",
+        "translations": {
+          "de": {
+            "name": "Blaupause: Mobiler Wachturm (Rakete)",
+            "description": "Blaupause des Mobilen Wachturms (Rakete), eines autarken Wachturms, gebaut aus einer Cruise Missile Battery: 8258 Tritanium, 5426 Pyerite und 707 Mexallon, Industrie V. Siehe Gegenstandsbeschreibung."
+          },
+          "es": {
+            "name": "Plano: Centinela móvil (misiles)",
+            "description": "Plano del Centinela móvil (misiles), una torreta centinela autónoma construida a partir de una Cruise Missile Battery: 8258 Tritanium, 5426 Pyerite y 707 Mexallon, Industry V. Consulta la descripción del objeto."
+          },
+          "fr": {
+            "name": "Plan de construction : Sentinelle mobile (missiles)",
+            "description": "Plan de construction de la Sentinelle mobile (missiles), un canon sentinelle autonome construit à partir d'une Cruise Missile Battery : 8258 Tritanium, 5426 Pyerite et 707 Mexallon, Industrie V. Voir la description de l'objet."
+          },
+          "ja": {
+            "name": "モバイルセントリー (ミサイル) ブループリント",
+            "description": "モバイルセントリー (ミサイル) のブループリント。Cruise Missile Batteryを改造した自己完結型のセントリーガン：Tritanium 8258、Pyerite 5426、Mexallon 707、Industry V。詳細はアイテムの説明を参照。"
+          },
+          "ko": {
+            "name": "모바일 센트리 (미사일) 블루프린트",
+            "description": "모바일 센트리 (미사일)의 블루프린트입니다. Cruise Missile Battery로 제작한 독립형 센트리 건입니다: Tritanium 8258, Pyerite 5426, Mexallon 707, Industry V. 아이템 설명을 참조하십시오."
+          },
+          "ru": {
+            "name": "Чертёж: Мобильная турель (ракетная)",
+            "description": "Чертёж мобильной турели (ракетной) — автономного орудия на основе Cruise Missile Battery: 8258 Tritanium, 5426 Pyerite и 707 Mexallon, Industry V. Подробности — в описании предмета."
+          },
+          "zh": {
+            "name": "移动岗哨炮 (导弹) 蓝图",
+            "description": "移动岗哨炮 (导弹) 的蓝图，这是一种由 Cruise Missile Battery 改造而成的独立岗哨炮：8258 三钛合金、5426 类晶体胶矿和 707 类银超金属，需要工业学 V。详见物品描述。"
+          }
+        }
       }
     }
   ],

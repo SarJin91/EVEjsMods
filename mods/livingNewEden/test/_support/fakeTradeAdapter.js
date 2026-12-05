@@ -53,9 +53,25 @@ function issuerOwnerOf(contract) {
   return contract.issuerOwnerId ?? contract.corporationId;
 }
 
+function vendorPublicBrokerFee(info) {
+  const brokerLevel = 0;
+  const base = Math.max(Number(info.price) || 0, Number(info.reward) || 0);
+  const extraDays = Math.trunc((Number(info.minutesExpire) || 0) / 1440) - 1;
+  const costMultiplier = info.contractType === 3 ? 0.1 : 1;
+  const fee = (0.004 - brokerLevel * 0.0002) * costMultiplier;
+  const amount = Math.trunc(Math.min(Math.max(base * fee, 10000), 100000000 * (1 - brokerLevel * 0.05)));
+  return Math.round(Math.max(0, amount * (1 + extraDays * 0.05)) * 100) / 100;
+}
+
 function createFakeTradeAdapter(initialState = {}, opts = {}) {
   const leaveDeletedRecord = opts.leaveDeletedRecord === true;
   const privateBrokerFee = Number.isSafeInteger(opts.privateBrokerFee) && opts.privateBrokerFee > 0 ? opts.privateBrokerFee : 0;
+  const publicBrokerFee = opts.publicBrokerFee === true;
+  const brokerFeeOf = (info) => {
+    if (info.contractType === 2) return 0;
+    if (info.isPrivate) return privateBrokerFee;
+    return publicBrokerFee ? vendorPublicBrokerFee(info) : 0;
+  };
   const persistentState = {
     contracts: new Map(),
     receipts: new Set(),
@@ -379,6 +395,12 @@ function createFakeTradeAdapter(initialState = {}, opts = {}) {
         if (!flagOk) return Promise.reject(new Error(`Item ${itemID} cannot be added to a contract from its current hangar.`));
         if (s.quantity < qty) return Promise.reject(new Error(`Item ${itemID} does not have the requested quantity.`));
       }
+      const sellRef = walletRefOf(info, session);
+      const sellFee = brokerFeeOf(info);
+      if (balanceOf(sellRef.ownerId, sellRef.accountKey) < sellFee) {
+        return Promise.reject(new Error(`Contract broker fee ${sellFee} ISK does not have enough funds.`));
+      }
+      if (sellFee > 0) addBalance(sellRef.ownerId, sellRef.accountKey, -sellFee);
       const itemTypes = new Map();
       for (const [itemID, qty] of info.itemList) {
         const s = stacks.get(itemID);
@@ -407,7 +429,7 @@ function createFakeTradeAdapter(initialState = {}, opts = {}) {
     },
 
     tradePrivateContractFee() {
-      return { ok: true, feeIsk: privateBrokerFee };
+      return { ok: true, feeIsk: privateBrokerFee, publicFee: publicBrokerFee };
     },
 
     tradeCreateContract(payload) {
@@ -430,7 +452,7 @@ function createFakeTradeAdapter(initialState = {}, opts = {}) {
 
       const walletRef = walletRefOf(call.info, call.session);
       const reward = call.info.reward;
-      const fee = call.info.isPrivate && call.info.assignedToID ? privateBrokerFee : 0;
+      const fee = call.info.isPrivate && !call.info.assignedToID ? 0 : brokerFeeOf(call.info);
       if (balanceOf(walletRef.ownerId, walletRef.accountKey) < reward + fee) {
         return Promise.resolve({
           ok: false, reason: "CONTRACT_CREATE_FAILED", permanent: false,
@@ -940,4 +962,4 @@ function createFakeTradeAdapter(initialState = {}, opts = {}) {
   return api;
 }
 
-module.exports = { createFakeTradeAdapter };
+module.exports = { createFakeTradeAdapter, vendorPublicBrokerFee };

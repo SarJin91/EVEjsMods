@@ -24,7 +24,8 @@ const COUNTER_NAMES = Object.freeze(["checks", "started", "noTarget", "contested
   "waits", "repelled", "destroyed", "captured", "sacked", "anchorKilled", "stale", "aborted", "occupationRefused",
   "buildFailRefused", "enqueueRefused", "reconciled", "checkAfterBattle", "consequenceSkipped", "wreckRefused",
   "coreProtected", "nativeEnded", "gridMoves", "gridMoveRefused", "gridGathers", "gridApproach", "gridFallback",
-  "gridNoAnchor", "repelCooldown"]);
+  "gridNoAnchor", "repelCooldown", "rhythmAligned", "rhythmShiftMsTotal"]);
+const RHYTHM_FACTION = "FACTION";
 const SIEGE_PURPOSE = "SIEGE";
 const NATIVE = Object.freeze({ DESTROYED: "DESTROYED", DUPLICATE: "DUPLICATE", NO_SIEGE: "NO_SIEGE",
   NOT_ASSAULT: "NOT_ASSAULT", STATION_STATE_CHANGED: "STATION_STATE_CHANGED", SIEGE_OFF: "SIEGE_OFF",
@@ -76,6 +77,14 @@ function parseStepPayload(p) {
   if (typeof p.siegeId !== "string" || p.siegeId === "" || p.siegeId.length > S.MAX_ID_LENGTH
     || !isTime(p.phaseSeq) || !isTime(p.round)) return null;
   return { siegeId: p.siegeId, phaseSeq: p.phaseSeq, round: p.round };
+}
+
+function exitAlignerOf(C, getRhythm, ownerFactionId) {
+  if (!C || C.rhythmEnabled !== true || typeof getRhythm !== "function" || !isId(ownerFactionId)) return null;
+  const r = call(getRhythm, null);
+  if (!r || r.available !== true || typeof r.alignToPrime !== "function") return null;
+  const maxShiftMs = C.rhythmMaxShiftMs;
+  return (t) => call(() => r.alignToPrime(RHYTHM_FACTION, ownerFactionId, t, maxShiftMs), t);
 }
 
 const unitsOf = (lost) => Math.min(S.MAX_TOTAL, (lost || []).reduce((n, e) => n + Math.max(0, e.quantity || 0), 0));
@@ -518,9 +527,16 @@ function createSiegeService(deps) {
     if (fl.truncated) hold.contested = true;
     const cap = captureOf(siege.attackerFactionId);
     const coreProtected = protectedStation(siege.stationId, siege.systemId, siege.ownerFactionId);
+    const aligner = exitAlignerOf(C, deps.getRhythm, siege.ownerFactionId);
+    let rhythmShiftMs = 0;
+    const alignExit = aligner ? (t) => {
+      const aligned = aligner(t);
+      rhythmShiftMs = Number.isSafeInteger(aligned) && aligned > t ? aligned - t : 0;
+      return aligned;
+    } : null;
     const d = decideStep(siege, station, hold, { at, phaseSeq: p.phaseSeq, round: p.round,
       maxWaitRounds: C.maxWaitRounds, canCapture: cap.canCapture, captureUpwell: C.captureUpwell === true,
-      coreProtected, ...(gridded ? { gridAway: hold.awayShips } : {}) });
+      coreProtected, ...(gridded ? { gridAway: hold.awayShips } : {}), ...(alignExit ? { alignExit } : {}) });
     Object.assign(out, { action: d.action, reason: d.reason || null, systemId: siege.systemId,
       stationId: siege.stationId, attackerFactionId: siege.attackerFactionId, ownerFactionId: siege.ownerFactionId });
     if (C.gridEnabled === true) Object.assign(out, { gridFallback: gs.fallback, gridNoAnchor: gs.noAnchor });
@@ -565,7 +581,8 @@ function createSiegeService(deps) {
         if (!t.ok) return t;
         regroup();
         const e = enqueueStep(tx, siege.siegeId, siege.phaseSeq + 1, 0, d.phaseEndsAt);
-        return e.ok ? { ok: true, ...out, to: d.to } : e;
+        if (!e.ok) return e;
+        return { ok: true, ...out, to: d.to, ...(d.station && rhythmShiftMs > 0 ? { rhythmShiftMs } : {}) };
       }
       case "REPEL":
         return closeWith(S.REPELLED, d.reason, d.stationTo);
@@ -688,7 +705,13 @@ function createSiegeService(deps) {
         bump("waits");
         bump("gridGathers");
         return;
-      case "ADVANCE": bump("advanced"); return;
+      case "ADVANCE":
+        bump("advanced");
+        if (v.rhythmShiftMs > 0) {
+          bump("rhythmAligned");
+          bump("rhythmShiftMsTotal", v.rhythmShiftMs);
+        }
+        return;
       case "REPEL":
         bump("repelled");
         if (v.reason === "CORE_PROTECTED") bump("coreProtected");
@@ -859,4 +882,4 @@ function createSiegeService(deps) {
   });
 }
 
-module.exports = { createSiegeService, parseCheckPayload, parseStepPayload, COUNTER_NAMES };
+module.exports = { createSiegeService, parseCheckPayload, parseStepPayload, exitAlignerOf, COUNTER_NAMES };

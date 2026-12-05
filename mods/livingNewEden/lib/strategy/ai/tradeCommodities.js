@@ -2,6 +2,7 @@
 
 const { mulDivFloor } = require("../data/tradeTiers");
 const { pairTaken } = require("../data/tradePairs");
+const { quoteAt } = require("../data/tradePricing");
 const TRADE_STATES = require("../data/tradeStates");
 const { factionCapOf, planSellOffers, ceilDiv } = require("./tradeSell");
 
@@ -47,7 +48,7 @@ function planCommodityBuys(args) {
       notes.push(`TRADE_STATION_LIMIT:${stationId}`);
       continue;
     }
-    const q = hasOwn(quotes, itemKey) ? quotes[itemKey] : null;
+    const q = hasOwn(quotes, itemKey) ? quoteAt(trade, stationId, itemKey, quotes) : null;
     if (!q || q.ok !== true || !posInt(q.unitMilli) || !hasOwn(kinds, itemKey)) {
       if (!noPrice.has(itemKey)) {
         noPrice.add(itemKey);

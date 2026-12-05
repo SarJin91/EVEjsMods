@@ -1,0 +1,221 @@
+{
+  "defaultSuffix": "默认：{value}。",
+  "groups": {
+    "General": "常规",
+    "Modules": "模块",
+    "Danger": "危险",
+    "Limits": "限制",
+    "Load governor": "负载调节器",
+    "Observer": "观察器"
+  },
+  "fields": {
+    "debug": {
+      "label": "调试日志行",
+      "description": "在控制台窗口输出额外的 [debug] 行。不改变游戏内任何内容。"
+    },
+    "modules.graph.enabled": {
+      "label": "模块：宇宙图",
+      "description": "构建模组用于规划的星系、星门和星域地图。关闭会使该模块休眠。"
+    },
+    "modules.world.enabled": {
+      "label": "模块：世界状态",
+      "description": "在模组自己的数据库中保存势力领地、影响力和占领情况。关闭会使该模块休眠。"
+    },
+    "modules.fleets.enabled": {
+      "label": "模块：虚拟舰队",
+      "description": "以记录形式在地图上移动 NPC 势力舰队，不生成舰船。关闭会使该模块休眠。"
+    },
+    "modules.scheduler.enabled": {
+      "label": "模块：调度器",
+      "description": "在服务器 tick 之外，约每秒一次以小额预算批次执行模组的到期工作。关闭会使该模块休眠。"
+    },
+    "modules.strategy.enabled": {
+      "label": "模块：战略 AI",
+      "description": "让势力选择目标、前线和舰队命令。关闭会使该模块休眠。"
+    },
+    "modules.battle.enabled": {
+      "label": "模块：战斗结算",
+      "description": "结算远离玩家的虚拟舰队之间的战斗。关闭会使该模块休眠。"
+    },
+    "modules.events.enabled": {
+      "label": "模块：事件导演",
+      "description": "将模组的世界状态转化为玩家附近的游戏内事件。会在游戏世界中创建玩家可见的物体。默认关闭。"
+    },
+    "modules.sites.enabled": {
+      "label": "模块：站点生成",
+      "description": "根据势力活动在太空中生成战斗站点。会在游戏世界中创建玩家可见的物体。默认关闭。"
+    },
+    "modules.materialization.enabled": {
+      "label": "模块：实时舰队",
+      "description": "将玩家附近的虚拟舰队转化为太空中真实的 NPC 舰船。会在游戏世界中创建玩家可见的物体。默认关闭。"
+    },
+    "modules.persistence.enabled": {
+      "label": "模块：持久化",
+      "description": "将模组状态保存在数据文件夹下它自己的数据库中。关闭会使该模块休眠。"
+    },
+    "modules.telemetry.enabled": {
+      "label": "模块：遥测",
+      "description": "测量模组每个 tick 的工作量并写入指标。关闭会使该模块休眠。"
+    },
+    "modules.presence.enabled": {
+      "label": "模块：玩家在线",
+      "description": "追踪哪些星系有已登录的玩家，只读。关闭会使该模块休眠。"
+    },
+    "modules.virtualCorps.enabled": {
+      "label": "模块：虚拟身份",
+      "description": "为每个符合条件的势力创建真实的 EveJS 联盟、军团和角色（离线，accountId 0）。会在游戏世界中创建玩家可见的物体。默认关闭。"
+    },
+    "modules.sovProjection.enabled": {
+      "label": "模块：主权投射",
+      "description": "将模组的控制者变更投射到 EveJS 原生主权（Sov Hubs、宣称）。会在游戏世界中创建玩家可见的物体。默认关闭。"
+    },
+    "modules.structures.enabled": {
+      "label": "模块：Upwell 建筑",
+      "description": "将势力的 Upwell 空间站投射为真实的 EveJS 建筑。会在游戏世界中创建玩家可见的物体。默认关闭。"
+    },
+    "limits.maxVirtualFleets": {
+      "label": "最大虚拟舰队数",
+      "description": "模组同时在地图上保留的 NPC 势力舰队上限。"
+    },
+    "limits.maxDueEventsPerPass": {
+      "label": "每批次最大到期事件数",
+      "description": "调度器在一个批次中处理的到期事件上限。"
+    },
+    "limits.maxSchedulerWorkMs": {
+      "label": "每批次调度器工作时间（ms）",
+      "description": "模组调度器在一个批次中使用的服务器时间上限（毫秒）。"
+    },
+    "limits.maxBattleResolutionsPerPass": {
+      "label": "每批次最大战斗结算数",
+      "description": "一个批次中结算的虚拟舰队战斗上限。"
+    },
+    "limits.maxLiveMaterializationsPerSystem": {
+      "label": "每星系最大实时 NPC 舰船数",
+      "description": "模组在单个恒星系中投放到太空的真实 NPC 舰船上限。"
+    },
+    "limits.maxLiveMaterializationsGlobal": {
+      "label": "实时 NPC 舰船总数上限",
+      "description": "模组在整个宇宙中投放到太空的真实 NPC 舰船上限。"
+    },
+    "limits.maxNewSitesPerSystemPerWindow": {
+      "label": "每星系最大新站点数",
+      "description": "模组在每个时间窗口内于单个恒星系中生成的新战斗站点上限。"
+    },
+    "limits.maxActiveFrontsPerFaction": {
+      "label": "每势力最大活跃前线数",
+      "description": "单个 NPC 势力同时作战的战争前线上限。"
+    },
+    "limits.maxCatchUpEventsPerPass": {
+      "label": "每批次最大补偿事件数",
+      "description": "服务器关闭后，模组每批次重放的错过事件上限。"
+    },
+    "limits.maxSovWritesPerWindow": {
+      "label": "每窗口最大主权写入数",
+      "description": "每个时间窗口内允许的主权表刷新次数上限。"
+    },
+    "limits.sovWriteWindowMs": {
+      "label": "主权写入窗口（ms）",
+      "description": "主权写入预算的时间窗口（毫秒）。"
+    },
+    "persistence.busyTimeoutMs": {
+      "label": "数据库忙等待（ms）",
+      "description": "数据库写入等待其他连接短暂锁定的时长。同一文件上的第二个服务器进程会被立即拒绝。"
+    },
+    "persistence.maxRowsPerTransaction": {
+      "label": "每次数据库写入最大行数",
+      "description": "模组在一个事务中修改其数据库的行数上限。"
+    },
+    "persistence.maxWriteMsPerPass": {
+      "label": "每批次数据库写入时间（ms）",
+      "description": "模组在一个调度器批次中写入数据库所用的毫秒数上限。"
+    },
+    "wormholes.enabled": {
+      "label": "虫洞航线",
+      "description": "读取 EveJS 已开启的虫洞对（只读），使模组可以规划经过虫洞的航线。关闭：不轮询，航线仅使用星门。"
+    },
+    "standings.enabled": {
+      "label": "打击海盗获得声望",
+      "description": "在海盗控制或争夺中的星系击杀海盗 NPC，会少量提升你在与其作战的帝国处的声望（写入你的角色声望）。"
+    },
+    "telemetry.intervalSeconds": {
+      "label": "遥测间隔（s）",
+      "description": "模组重建指标快照并写入 telemetry/latest.json 的频率。"
+    },
+    "governor.warningP95Ms": {
+      "label": "Tick p95 警告（ms）",
+      "description": "当 tick 间隔 p95 达到此值时，模组推迟其战略工作（仅在调节器信号为 p95 时）。"
+    },
+    "governor.overloadP95Ms": {
+      "label": "Tick p95 过载（ms）",
+      "description": "当 tick 间隔 p95 达到此值时，模组只执行结算和实时工作（仅在调节器信号为 p95 时）。"
+    },
+    "governor.emergencyMs": {
+      "label": "Tick 紧急阈值（ms）",
+      "description": "单个 tick 达到此时长时，模组会短暂暂停所有后台工作。"
+    },
+    "governor.recoverySeconds": {
+      "label": "恢复窗口（s）",
+      "description": "tick 需保持健康多久，模组才会重新全速工作。"
+    },
+    "governor.minModeHoldSeconds": {
+      "label": "模式最短保持时间（s）",
+      "description": "调节器从当前负载模式降级前的最短时间。"
+    },
+    "governor.latenessWarningPercent": {
+      "label": "Tick 延迟警告（%）",
+      "description": "使调节器进入 CONSTRAINED 的 tick 延迟时间占比。"
+    },
+    "governor.latenessOverloadPercent": {
+      "label": "Tick 延迟过载（%）",
+      "description": "使调节器进入 OVERLOADED 的 tick 延迟时间占比。"
+    },
+    "governor.latenessRecoveryPercent": {
+      "label": "Tick 延迟恢复（%）",
+      "description": "tick 延迟占比必须降到此值以下，CONSTRAINED 才能恢复为 NORMAL。"
+    },
+    "governor.latenessOverloadExitPercent": {
+      "label": "Tick 延迟过载退出（%）",
+      "description": "tick 延迟占比必须降到此值以下，OVERLOADED 才能降级。"
+    },
+    "observer.enabled": {
+      "label": "网页观察器",
+      "description": "在浏览器中通过 http://127.0.0.1:26410/ 提供关于模组状态的只读页面。不改变游戏内任何内容。"
+    },
+    "observer.port": {
+      "label": "观察器端口",
+      "description": "观察器页面的 TCP 端口。在 Docker 中请改为在 compose 中设置 EVEJS_LNE_OBSERVER_PORT。"
+    },
+    "observer.refreshSeconds": {
+      "label": "页面刷新（s）",
+      "description": "浏览器中的观察器页面重新加载数据的频率。"
+    },
+    "observer.journalLimit": {
+      "label": "显示的日志条目",
+      "description": "观察器页面列出的最新日志条目数量。"
+    },
+    "observer.galaxyEnabled": {
+      "label": "银河地图",
+      "description": "在观察器页面上显示银河地图（星系、星门、领地控制）。不改变游戏内任何内容。"
+    },
+    "observer.galaxyMaxLabels": {
+      "label": "银河地图标签",
+      "description": "放大时银河地图同时绘制的星系名称上限。"
+    },
+    "observer.galaxyPlayersEnabled": {
+      "label": "银河地图上的玩家",
+      "description": "在观察器地图上标记有已登录玩家的星系及其角色名。不改变游戏内任何内容。"
+    },
+    "observer.galaxyPlayersMaxNames": {
+      "label": "每星系玩家名数",
+      "description": "银河地图每个星系列出的角色名上限；0 仅显示数量。"
+    },
+    "observer.sovProjectionEnabled": {
+      "label": "主权投射图层",
+      "description": "在银河地图上显示带有虚拟联盟主权投射的星系。不改变游戏内任何内容。"
+    },
+    "abyssal.enabled": {
+      "label": "深渊行动记录",
+      "description": "记录玩家的 Abyssal Deadspace 行动（只读：游戏不受影响），并在观察器面板 abyssal-runs 中显示。需要玩家在线模块。关闭：无钩子、无读取、无记录行。"
+    }
+  }
+}

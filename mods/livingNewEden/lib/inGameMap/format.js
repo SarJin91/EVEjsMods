@@ -1,9 +1,14 @@
 "use strict";
 
+const { textsOfLang } = require("../i18n/index");
+
 const COMMAND = "!map";
 const DEFAULT_HOST = "127.0.0.1";
 const MS_PER_SECOND = 1000;
 const ENTITIES = Object.freeze({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" });
+const EN = textsOfLang(null, "en");
+
+const txOf = (opts) => (opts && opts.tx && typeof opts.tx.t === "function" ? opts.tx : EN);
 
 function escapeChatText(text) {
   return String(text ?? "").replace(/[&<>"']/g, (c) => ENTITIES[c]);
@@ -18,36 +23,41 @@ function resolveObserverUrl(settings, observer) {
 
 function formatMapReply(input) {
   const i = input || {};
+  const tx = txOf(i);
   const id = Number.isSafeInteger(i.systemId) && i.systemId > 0 ? i.systemId : null;
   const href = `${String(i.url || "")}#map${id === null ? "" : `/${id}`}`;
   const name = id !== null && i.systemName ? ` - ${escapeChatText(i.systemName)}` : "";
   const lineBreak = String(i.lineBreak ?? "\n");
-  return `LNE map: <a href="${href}">Living New Eden map${name}</a>${lineBreak}(${href} - opens in your browser)`;
+  return tx.t("chat.map.reply", { href, name, lineBreak });
 }
 
 function formatMapRefusal(reason, opts = {}) {
+  const tx = txOf(opts);
   switch (reason) {
     case "RATE_LIMITED":
-      return `LNE map: wait ${Math.max(1, Math.ceil((Number(opts.waitMs) || 0) / MS_PER_SECOND))} s before the next `
-        + COMMAND;
+      return tx.t("chat.map.rateLimited", { seconds: Math.max(1, Math.ceil((Number(opts.waitMs) || 0) / MS_PER_SECOND)),
+        command: COMMAND });
     case "OBSERVER_OFF":
-      return "LNE map: the observer is off (observer.enabled)";
+      return tx.t("chat.map.observerOff");
     default:
-      return `LNE map unavailable (${String(opts.detail || reason)})`;
+      return tx.t("chat.map.unavailable", { reason: String(opts.detail || reason) });
   }
 }
 
-function formatProbeReply(spec) {
+function formatProbeReply(spec, opts = {}) {
   const s = spec || {};
-  return `LNE map probe sent (${String(s.mode || "nodes")}, ${Number.isSafeInteger(s.n) ? s.n : 0})`;
+  return txOf(opts).t("chat.map.probeSent", { mode: String(s.mode || "nodes"),
+    n: Number.isSafeInteger(s.n) ? s.n : 0 });
 }
 
-function formatProbeRefusal(reason) {
+function formatProbeRefusal(reason, opts = {}) {
+  const tx = txOf(opts);
   const r = String(reason || "UNAVAILABLE").replace(/[^A-Z0-9_:]/gi, "_").slice(0, 60);
-  return `LNE map probe unavailable (${r})${r === "NOT_DELIVERED" ? " - relog after enabling" : ""}`;
+  return tx.t("chat.map.probeUnavailable", { reason: r,
+    hint: r === "NOT_DELIVERED" ? tx.t("chat.map.probeRelog") : "" });
 }
 
-const WINDOW_OPENED_REPLY = "LNE map window opened";
+const WINDOW_OPENED_REPLY = EN.t("chat.map.windowOpened");
 
 module.exports = { COMMAND, WINDOW_OPENED_REPLY, escapeChatText, resolveObserverUrl, formatMapReply, formatMapRefusal,
   formatProbeReply, formatProbeRefusal };

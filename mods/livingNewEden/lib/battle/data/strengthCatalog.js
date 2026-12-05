@@ -11,10 +11,10 @@ function deepFreeze(value) {
 const HEADER = {
   "catalogVersion": 1,
   "methodVersion": "strength-v2",
-  "evejsVersion": "261126.2",
+  "evejsVersion": "261130.2",
   "sdeBuild": 3724492,
   "sdeReleaseDate": "2026-11-19T11:07:08Z",
-  "sourceHash": "e7fc65e3eac3abee70433e5b131d78a1e8cddd0878c0d946b5deb2ac89bc7c95",
+  "sourceHash": "1f00ac0700d790f8ef02a482c5beeeef11aa04f80f209f634ee643ad161832b7",
   "method": "Hull attributes plus reference T1 armament per weapon size (blaster + antimatter, launcher + Scourge, T1 drones per Mbit, T1 fighters per squadron - heavy tubes first, support skipped - T1 remote reps for logistics), no hull bonuses, no skills, uniform damage profile; values are relative between groups, the absolute scale is resolver config.",
   "fields": [
     "dps",

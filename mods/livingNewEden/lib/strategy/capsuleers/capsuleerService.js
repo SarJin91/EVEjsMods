@@ -31,6 +31,7 @@ const METRIC_ENSURE_CALLS = "capsuleers.ensureCalls";
 const METRIC_ENSURE_REFUSED = "capsuleers.ensureRefused";
 const METRIC_CORPS = "capsuleers.corps";
 const METRIC_FLEETS = "capsuleers.fleets";
+const METRIC_BROKE_CORPS = "capsuleers.brokeCorps";
 const METRIC_REVIEW_MS = "capsuleers.reviewMs";
 const METRIC_APPLY_FAILED = "capsuleers.applyFailed";
 const METRIC_DISPATCHED = "capsuleers.dispatched";
@@ -131,6 +132,9 @@ function createCapsuleerService(deps) {
   let fleetsByCorp = new Map();
   let claimList = Object.freeze([]);
   let claimsVersion = 0;
+  const LR = config.lossReplacement;
+  const insuranceFlag = Boolean(LR && LR.enabled === true && LR.capsuleers && LR.capsuleers.enabled === true);
+  const cheapestTemplateIsk = Math.min(...P.templates.map((t) => t.costIsk));
 
   function metric(kind, name, value) {
     if (!telemetry || typeof telemetry[kind] !== "function") return;
@@ -578,8 +582,24 @@ function createCapsuleerService(deps) {
       if (f.duplicate) return { ok: false, reason: "NESTED_KEY_REUSED" };
       const d = corps.debitForFleet(db, { slot: b.slot, expectedVersion: corp.version, amount: b.costIsk, at });
       if (!d.ok) return d;
-      return { ok: true, fleetId: f.fleetId, corporationId: corp.corporationId, fleetRole };
+      const insurer = insurerNow();
+      if (!insurer) return { ok: true, fleetId: f.fleetId, corporationId: corp.corporationId, fleetRole };
+      const ins = insurer.buyInTx(db, { corp: d.corp, fleetId: f.fleetId, costIsk: b.costIsk,
+        composition: template.composition, systemId: corp.baseSystemId, at });
+      if (!ins || ins.ok !== true) return ins || { ok: false, reason: "INSURANCE_FAILED" };
+      return { ok: true, fleetId: f.fleetId, corporationId: corp.corporationId, fleetRole, insurance: ins.insurance };
     });
+  }
+
+  function insurerNow() {
+    const lr = soft(deps.getLossReplacement);
+    if (!lr || typeof lr.getCapsuleerInsurance !== "function") return null;
+    try {
+      const ins = lr.getCapsuleerInsurance();
+      return ins && typeof ins.buyInTx === "function" ? ins : null;
+    } catch (_err) {
+      return null;
+    }
   }
 
   function hireEffect(etx, at, round, h, corp) {
@@ -870,6 +890,14 @@ function createCapsuleerService(deps) {
     bump("mercFleetsBought", v.bought.filter((b) => b.fleetRole === MERC_ROLE).length);
     bump("fleetLimit", v.fleetLimit);
     bump("buyRefused", v.buyRefused);
+    const insuredBuys = v.bought.filter((b) => b.insurance).map((b) => b.insurance);
+    if (insuredBuys.length > 0) {
+      const lr = soft(deps.getLossReplacement);
+      try {
+        if (lr && typeof lr.noteCapsuleerBuys === "function") lr.noteCapsuleerBuys(insuredBuys);
+      } catch (_err) {
+      }
+    }
     if (v.refusals.length > 0) lastRefusal = v.refusals[v.refusals.length - 1];
     const byCorp = new Map(r.read.fleetsByCorp);
     for (const b of v.bought) byCorp.set(b.corporationId, (byCorp.get(b.corporationId) || 0) + 1);
@@ -877,6 +905,7 @@ function createCapsuleerService(deps) {
     corpList = Object.freeze(v.corps.slice());
     metric("gauge", METRIC_CORPS, v.corps.length);
     metric("gauge", METRIC_FLEETS, r.read.fleetCount + v.bought.length);
+    if (insuranceFlag) metric("gauge", METRIC_BROKE_CORPS, brokeCorpsOf());
     bump("dispatched", v.dispatched.filter((d) => d.kind === "rat").length);
     bump("homingDispatched", v.dispatched.filter((d) => d.kind === "home").length);
     bump("salvageDispatched", v.dispatched.filter((d) => d.kind === S.SALVAGE_TRIP_KIND).length);
@@ -952,9 +981,15 @@ function createCapsuleerService(deps) {
     corpList = Object.freeze((list || []).slice());
   }
 
+  function brokeCorpsOf() {
+    return corpList.filter((c) => c.state === "ACTIVE" && c.corporationId
+      && (fleetsByCorp.get(c.corporationId) || 0) === 0 && c.iskBalance < cheapestTemplateIsk).length;
+  }
+
   function getStatus() {
     return Object.freeze({ state: stopped() ? "off" : "ready", counters: Object.freeze({ ...counters }),
-      corps: corpList.length, lastRound, lastReviewAt, lastRefusal });
+      corps: corpList.length, lastRound, lastReviewAt, lastRefusal,
+      ...(insuranceFlag ? { brokeCorps: brokeCorpsOf() } : {}) });
   }
 
   return Object.freeze({

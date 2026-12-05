@@ -14,6 +14,7 @@ const { createFreeCorpVentureRepository } = require("../../lib/freeCorps/venture
 const { createContractPump } = require("../../lib/freeCorps/contractPump");
 const { loadDriver, withStore, withStoreAsync } = require("../notices/storeHelper");
 const H = require("./hunting.test").harness;
+const { vendorPublicBrokerFee } = require("../_support/fakeTradeAdapter");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const IC = require("../../lib/economy/data/industryCatalog");
@@ -450,6 +451,53 @@ module.exports = ({ test, skip }) => {
       await pump.runNow();
       assert.deepStrictEqual(ctRows(opened).map((r) => [r.contract_key, r.kind, r.state, r.end_reason]),
         [["fcc:2:1", "WTS", "RETURNING", "DELETED_EXTERNALLY"], ["fcc:3:1", "COURIER", "ACCEPTED", null]]);
+    });
+  });
+
+  needsDriver("CC7 public broker fee: the CEO wallet gets reward + fee, the vendor takes both, the corp pays R + fee; "
+    + "a failed grant defunds the reward and the fee once", async () => {
+    const withFee = (vendor) => {
+      vendor.adapter.tradePrivateContractFee = () => ({ ok: true, feeIsk: 10000, publicFee: true });
+      const create = vendor.adapter.tradeCreateCourierContract;
+      vendor.adapter.tradeCreateCourierContract = async (p) => {
+        const fee = vendorPublicBrokerFee({ contractType: 3, price: 0, reward: p.rewardIsk,
+          minutesExpire: p.minutesExpire });
+        const have = vendor.wallet.get(p.ceoId) || 0;
+        if (have < p.rewardIsk + fee) return { ok: false, reason: "CONTRACT_CREATE_FAILED", permanent: false };
+        const r = await create(p);
+        if (r.ok) vendor.wallet.set(p.ceoId, (vendor.wallet.get(p.ceoId) || 0) - fee);
+        return r;
+      };
+      return vendor;
+    };
+    await withStoreAsync(driver, async (opened) => {
+      const { S, c: c0, isk0 } = plannedCr(opened);
+      const R = c0.reward_isk;
+      const fee = Math.ceil(vendorPublicBrokerFee({ contractType: 3, price: 0, reward: R,
+        minutesExpire: Math.ceil(S.contractTtlMs / 60000) }));
+      const clock = createManualClock(H.T0 + 1000);
+      const vendor = withFee(courierVendor());
+      const { pump, counters } = pumpOf(opened, { clock, vendor, S });
+      assert.strictEqual((await pump.runNow()).issued, "issued");
+      assert.deepStrictEqual(vendor.funds, ["lne:fc:ct:fcv:3:1:fund", "lne:fc:ct:fcv:3:1:fee"]);
+      assert.deepStrictEqual([rowOf(opened, "fcc:3:1").state, vendor.wallet.get(CEO3)], ["OPEN", 0],
+        "the vendor took reward + fee");
+      assert.strictEqual(corpOf(opened, 3).isk, isk0 - R - fee);
+      assert.strictEqual(counters.ctBrokerFeeIsk, fee);
+    });
+    await withStoreAsync(driver, async (opened) => {
+      const { S, isk0 } = plannedCr(opened);
+      const clock = createManualClock(H.T0 + 1000);
+      const vendor = withFee(courierVendor());
+      vendor.grantResult = { ok: false, reason: "GRANT_FAILED", permanent: true, ambiguous: false };
+      const { pump } = pumpOf(opened, { clock, vendor, S });
+      assert.strictEqual((await pump.runNow()).issued, "failed");
+      await runs(pump, 3);
+      const c = rowOf(opened, "fcc:3:1");
+      assert.deepStrictEqual([c.state, c.end_reason], ["CLOSED", "ISSUE_FAILED"]);
+      assert.deepStrictEqual(vendor.funds.filter((k) => k.endsWith(":fee") || k.endsWith(":feeDefund")),
+        ["lne:fc:ct:fcv:3:1:fee", "lne:fc:ct:fcv:3:1:fee", "lne:fc:ct:fcv:3:1:feeDefund"]);
+      assert.deepStrictEqual([corpOf(opened, 3).isk, vendor.wallet.get(CEO3)], [isk0, 0]);
     });
   });
 };

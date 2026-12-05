@@ -1,6 +1,7 @@
 "use strict";
 
-const { POP_PREFIX, POP_CORP_PREFIX, popCorpSpec, popPilotSpec } = require("./sources");
+const { POP_PREFIX, POP_CORP_PREFIX, POP_ALLY_PREFIX, POP_IDENTITY_PREFIX, popCorpSpec, popAllianceSpec, popPilotSpec,
+  popIdentityPilotSpec } = require("./sources");
 const { nameKeyOf, MAX_DETAIL_LENGTH } = require("./schema");
 
 const STOPPED = Object.freeze({ ok: false, reason: "STOPPED" });
@@ -17,7 +18,9 @@ function createPopulationWriter(deps) {
   const slotKey = new Map();
   const pendingPilots = new Set();
   const pendingCorps = new Set();
-  const written = { pilots: 0, corps: 0, retired: 0 };
+  const pendingAlliances = new Set();
+  const refRetry = new Map();
+  const written = { pilots: 0, corps: 0, alliances: 0, retired: 0 };
   let retireQueue = [];
   let closeQueue = [];
   const knownUnregistered = new Set();
@@ -29,6 +32,7 @@ function createPopulationWriter(deps) {
 
   const pilotKeyOf = (identityKey) => POP_PREFIX + identityKey;
   const corpKeyOf = (corpId) => POP_CORP_PREFIX + corpId;
+  const allianceKeyOf = (allianceId) => POP_ALLY_PREFIX + allianceId;
   const orgKeyWanted = (row) => (isId(row.corpId) ? corpKeyOf(row.corpId) : null);
 
   function pilotDiffers(row, view) {
@@ -42,7 +46,30 @@ function createPopulationWriter(deps) {
     if (!view) return spec.state === "ACTIVE";
     return view.name !== spec.name || view.ticker !== spec.ticker || view.state !== spec.state
       || (spec.homeRegionId !== undefined && view.homeRegionId !== spec.homeRegionId)
-      || (spec.homeSystemId !== undefined && view.homeSystemId !== spec.homeSystemId);
+      || (spec.homeSystemId !== undefined && view.homeSystemId !== spec.homeSystemId)
+      || (spec.evejsId !== undefined && view.evejsId !== spec.evejsId)
+      || spec.allianceOrgKey !== reader.orgKeyOf(view.allianceOrgId);
+  }
+
+  function identityPilotsDue(list) {
+    const out = [];
+    for (const p of listOf(list)) {
+      if (!p || !isId(p.characterId)) continue;
+      const view = reader.pilot(POP_IDENTITY_PREFIX + p.characterId);
+      if (view === null && (typeof p.name !== "string" || p.name === "")) continue;
+      const orgKey = isId(p.corpId) ? corpKeyOf(p.corpId) : null;
+      if (view !== null && view.state === "ACTIVE" && reader.orgKeyOf(view.orgId) === orgKey
+        && view.evejsCharacterId === p.characterId) continue;
+      out.push(p);
+    }
+    return out;
+  }
+
+  function allianceDiffers(row, view) {
+    const spec = popAllianceSpec(row);
+    if (!view) return spec.state === "ACTIVE";
+    return view.name !== spec.name || view.ticker !== spec.ticker || view.state !== spec.state
+      || (spec.evejsId !== undefined && !(view.evejsId > 0));
   }
 
   function active() {
@@ -55,12 +82,20 @@ function createPopulationWriter(deps) {
     try {
       const dirtyPilots = [];
       const dirtyCorps = [];
+      const dirtyAlliances = [];
       const seenPilots = new Set();
       const seenOrgs = new Set();
       slotKey.clear();
       pendingPilots.clear();
       pendingCorps.clear();
+      pendingAlliances.clear();
+      refRetry.clear();
       knownUnregistered.clear();
+      for (const row of listOf(input && input.alliances)) {
+        const key = allianceKeyOf(row.allianceId);
+        seenOrgs.add(key);
+        if (allianceDiffers(row, reader.org(key))) dirtyAlliances.push(row.allianceId);
+      }
       for (const row of listOf(input && input.corps)) {
         const key = corpKeyOf(row.corpId);
         seenOrgs.add(key);
@@ -77,14 +112,16 @@ function createPopulationWriter(deps) {
         });
       }
       retireQueue = reader.listKeys({ table: "pilots", prefix: POP_PREFIX }).filter((k) => !seenPilots.has(k));
-      closeQueue = reader.listKeys({ table: "orgs", prefix: POP_CORP_PREFIX }).filter((k) => !seenOrgs.has(k));
+      closeQueue = reader.listKeys({ table: "orgs", prefix: POP_CORP_PREFIX })
+        .concat(reader.listKeys({ table: "orgs", prefix: POP_ALLY_PREFIX })).filter((k) => !seenOrgs.has(k));
       for (const id of dirtyPilots) pendingPilots.add(id);
       for (const id of dirtyCorps) pendingCorps.add(id);
+      for (const id of dirtyAlliances) pendingAlliances.add(id);
       reconcileDone = true;
       released = null;
       reconcileMs = Math.max(0, nowMs() - t0);
-      return { ok: true, dirtyPilots, dirtyCorps, retireQueued: retireQueue.length, closeQueued: closeQueue.length,
-        ms: reconcileMs };
+      return { ok: true, dirtyPilots, dirtyCorps, dirtyAlliances, retireQueued: retireQueue.length,
+        closeQueued: closeQueue.length, ms: reconcileMs };
     } catch (err) {
       return { ok: false, reason: "RECONCILE_FAILED", detail: messageOf(err) };
     }
@@ -104,7 +141,11 @@ function createPopulationWriter(deps) {
   function costOf(input, rowBudget) {
     const budget = Number.isSafeInteger(rowBudget) ? rowBudget : 0;
     let rows = 0;
+    for (const a of listOf(input && input.alliances)) {
+      if (allianceDiffers(a, reader.org(allianceKeyOf(a.allianceId)))) rows += 1;
+    }
     for (const c of listOf(input && input.corps)) if (corpDiffers(c, reader.org(corpKeyOf(c.corpId)))) rows += 1;
+    rows += identityPilotsDue(input && input.identityPilots).length;
     let pilotsFit = 0;
     for (const p of listOf(input && input.pilots)) {
       const c = pilotCost(p);
@@ -118,13 +159,43 @@ function createPopulationWriter(deps) {
   function settleCorps(rows, failed) {
     for (const row of rows) {
       const view = reader.org(corpKeyOf(row.corpId));
-      if (!failed && (view !== null || row.state === "DISSOLVED")) {
+      const want = popCorpSpec(row).allianceOrgKey;
+      if (!failed && (row.state === "DISSOLVED" || (view !== null && reader.orgKeyOf(view.allianceOrgId) === want))) {
         pendingCorps.delete(row.corpId);
+        refRetry.delete(row.corpId);
+      } else if (!failed && view !== null && want !== null) {
+        pendingCorps.add(row.corpId);
+        refRetry.set(row.corpId, want);
       } else {
         pendingCorps.add(row.corpId);
         refused += 1;
       }
     }
+  }
+
+  function settleAlliances(rows, failed) {
+    for (const row of rows) {
+      const view = reader.org(allianceKeyOf(row.allianceId));
+      if (!failed && (view !== null || row.state === "DISSOLVED")) {
+        pendingAlliances.delete(row.allianceId);
+      } else {
+        pendingAlliances.add(row.allianceId);
+        refused += 1;
+      }
+    }
+  }
+
+  function takeRefRetry(limit) {
+    const out = [];
+    const max = Number.isSafeInteger(limit) ? limit : 0;
+    for (const [corpId, key] of refRetry) {
+      if (out.length >= max) break;
+      const view = reader.org(key);
+      if (view === null || view.state !== "ACTIVE") continue;
+      refRetry.delete(corpId);
+      out.push(corpId);
+    }
+    return out;
   }
 
   function settlePilots(rows) {
@@ -168,10 +239,20 @@ function createPopulationWriter(deps) {
     if (registry.isStopped()) return STOPPED;
     const st = cur.stage;
     const after = cur.after;
+    const alliances = listOf(input && input.alliances);
     const corps = listOf(input && input.corps);
     const pilots = listOf(input && input.pilots);
     let budget = input && Number.isSafeInteger(input.rowBudget) ? Math.max(0, input.rowBudget) : 0;
-    const done = { rows: 0, pilots: 0, corps: 0, retired: 0 };
+    const done = { rows: 0, pilots: 0, corps: 0, alliances: 0, retired: 0 };
+    if (alliances.length > 0) {
+      const r = st.upsertOrgsInTx(tx, alliances.map(popAllianceSpec));
+      budget -= r.ok ? r.inserted + r.updated : alliances.length;
+      if (r.ok) {
+        done.alliances = r.inserted + r.updated;
+        done.rows += done.alliances;
+      }
+      after.push(() => settleAlliances(alliances, r.ok !== true));
+    }
     if (corps.length > 0) {
       const r = st.upsertOrgsInTx(tx, corps.map(popCorpSpec));
       budget -= r.ok ? r.inserted + r.updated : corps.length;
@@ -180,6 +261,17 @@ function createPopulationWriter(deps) {
         done.rows += done.corps;
       }
       after.push(() => settleCorps(corps, r.ok !== true));
+    }
+    const idPilots = identityPilotsDue(input && input.identityPilots);
+    if (idPilots.length > 0) {
+      const r = st.upsertPilotsInTx(tx, idPilots.map(popIdentityPilotSpec));
+      budget -= r.ok ? r.inserted + r.updated : idPilots.length;
+      if (r.ok) {
+        done.identityPilots = r.inserted + r.updated;
+        done.rows += done.identityPilots;
+      } else {
+        done.identityPilotsRefused = idPilots;
+      }
     }
     if (pilots.length > 0) {
       const oldKeys = [];
@@ -219,6 +311,7 @@ function createPopulationWriter(deps) {
     after.push(() => {
       written.pilots += done.pilots;
       written.corps += done.corps;
+      written.alliances += done.alliances;
       written.retired += done.retired;
     });
     return { ok: true, ...done };
@@ -263,8 +356,23 @@ function createPopulationWriter(deps) {
     if (isId(corpId)) registry.releaseOrgName(corpKeyOf(corpId));
   }
 
+  function reserveAllianceName(name, allianceId) {
+    if (!isId(allianceId)) return false;
+    const r = registry.reserveOrgName(name, allianceKeyOf(allianceId));
+    return Boolean(r) && r.ok === true;
+  }
+
+  function releaseAllianceName(allianceId) {
+    if (isId(allianceId)) registry.releaseOrgName(allianceKeyOf(allianceId));
+  }
+
   function markPending(input) {
     let n = 0;
+    for (const row of listOf(input && input.alliances)) {
+      if (!allianceDiffers(row, reader.org(allianceKeyOf(row.allianceId)))) continue;
+      pendingAlliances.add(row.allianceId);
+      n += 1;
+    }
     for (const row of listOf(input && input.pilots)) {
       if (!pilotDiffers(row, reader.pilot(pilotKeyOf(row.identityKey)))) continue;
       pendingPilots.add(row.pilotId);
@@ -284,18 +392,20 @@ function createPopulationWriter(deps) {
   }
 
   function reconciled() {
-    return reconcileDone && pendingPilots.size === 0 && pendingCorps.size === 0 && retireQueue.length === 0
-      && closeQueue.length === 0;
+    return reconcileDone && pendingPilots.size === 0 && pendingCorps.size === 0 && pendingAlliances.size === 0
+      && retireQueue.length === 0 && closeQueue.length === 0;
   }
 
   function status() {
     return { claimed: true, reconciled: reconciled(), pendingPilots: pendingPilots.size,
-      pendingCorps: pendingCorps.size, retireQueue: retireQueue.length, closeQueue: closeQueue.length,
-      written: { ...written }, refused, reconcileMs, ...(released !== null ? { released } : {}) };
+      pendingCorps: pendingCorps.size, pendingAlliances: pendingAlliances.size, refRetry: refRetry.size,
+      retireQueue: retireQueue.length, closeQueue: closeQueue.length, written: { ...written }, refused, reconcileMs,
+      ...(released !== null ? { released } : {}) };
   }
 
   return Object.freeze({ active, reconcile, costOf, withStage, writeInTx, markPending, release, pilotName,
-    reserveCorpName, releaseCorpName, reconciled, status, owns: () => reconcileDone && !registry.isStopped() });
+    reserveCorpName, releaseCorpName, reserveAllianceName, releaseAllianceName, takeRefRetry, reconciled, status,
+    owns: () => reconcileDone && !registry.isStopped() });
 }
 
 module.exports = { createPopulationWriter };

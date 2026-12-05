@@ -655,6 +655,14 @@ function validateAuthorityFrom(vendor, session, ownerCorpId, operation) {
 
 function createSentrySeam(deps) {
   const requireGame = deps && typeof deps.requireGame === "function" ? deps.requireGame : null;
+  const fireDisabled = deps && typeof deps.fireDisabled === "function" ? deps.fireDisabled : () => false;
+  const safeFlag = (fn) => {
+    try {
+      return fn() === true;
+    } catch (_err) {
+      return true;
+    }
+  };
   let vendor = null;
   const load = () => {
     if (vendor !== null) return vendor;
@@ -719,6 +727,20 @@ function createSentrySeam(deps) {
       return null;
     }
   };
+  let damageVendor = null;
+  const fireOf = () => {
+    try {
+      if (damageVendor !== null) return damageVendor;
+      if (requireGame === null) return null;
+      const r = requireGame("space/combat/damage");
+      if (!r || r.ok !== true || !isObj(r.exports) || typeof r.exports.getEntityMaxHealthLayers !== "function"
+        || typeof r.exports.getEntityCurrentHealthLayers !== "function") return null;
+      damageVendor = r.exports;
+      return damageVendor;
+    } catch (_err) {
+      return null;
+    }
+  };
   const combatMemo = new Map();
   const withFaction = (fn) => {
     try {
@@ -740,9 +762,17 @@ function createSentrySeam(deps) {
     checkCombat: () => withVendor((v) => combat.checkCombatFrom(v)),
     readSentryScene: (systemId, sentryItemIds, lneEntityIds, opts) => withVendor((v) => {
       const scan = isObj(opts) && Number.isSafeInteger(opts.defendScanMax) && opts.defendScanMax > 0;
-      const pass = scan || (isObj(opts) && opts.defendPlayers === true);
-      return combat.readSentrySceneFrom(scan ? { ...v, registry: defendOf() } : v, systemId, sentryItemIds,
-        lneEntityIds, pass ? opts : undefined);
+      const asked = isObj(opts) && Number.isSafeInteger(opts.fireProbeMax) && opts.fireProbeMax > 0;
+      const fire = asked && safeFlag(fireDisabled) !== true;
+      let readOpts = opts;
+      if (asked && !fire) {
+        const { fireProbeMax: _dropped, ...rest } = opts;
+        readOpts = rest;
+      }
+      const pass = scan || fire || (isObj(opts) && opts.defendPlayers === true);
+      const extra = { ...(scan ? { registry: defendOf() } : {}), ...(fire ? { damage: fireOf() } : {}) };
+      return combat.readSentrySceneFrom(scan || fire ? { ...v, ...extra } : v, systemId, sentryItemIds,
+        lneEntityIds, pass ? readOpts : undefined);
     }),
     hasLimitedEngagement: (firstCharacterId, secondCharacterId) =>
       combat.limitedEngagementFrom(crimewatchOf(), firstCharacterId, secondCharacterId),

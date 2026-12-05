@@ -5,6 +5,8 @@ const { KIND_APPLY } = require("../../persistence/journal");
 const { BUSY_STATES } = require("../../world/occupation/schema");
 const { nextReconcileKey } = require("../../economy/reconcileSlots");
 const { stationCorporationOf } = require("../stationSeed");
+const { STATION_STATES, DESTROYED_STATION_STATE } = require("../schema");
+const { isAllianceSlot } = require("../../util/allianceSlots");
 const S = require("./schema");
 const { ACTION, decideBuildStep } = require("./buildMachine");
 
@@ -19,6 +21,7 @@ const DUE_KEYS = Object.freeze(["phaseSeq", "round", "stationId"]);
 const SITE_REFUSALS = Object.freeze(["SYSTEM_STATION_LIMIT", "SYSTEM_FACTION_STATION_LIMIT", "FACTION_STATION_LIMIT",
   "STATION_LIMIT", "UNKNOWN_FACTION", "STATION_EXISTS"]);
 const SAVEPOINT_ABORT = Symbol("construction-savepoint-abort");
+const LIVE_STATION_STATES = Object.freeze(STATION_STATES.filter((s) => s !== DESTROYED_STATION_STATE));
 
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
 const isTime = (v) => Number.isSafeInteger(v) && v >= 0;
@@ -129,8 +132,14 @@ function createConstructionService(deps) {
   const isActive = (factionId) => call(() => registry.isActive(factionId) === true, false);
   const corporationOf = (factionId) => call(() => {
     const faction = registry.getFaction(factionId);
-    return faction ? stationCorporationOf(registry, faction) : null;
+    const corp = faction ? stationCorporationOf(registry, faction) : null;
+    return corp === null && faction && isAllianceSlot(factionId) ? factionId : corp;
   }, null);
+  const capOf = (factionId) => {
+    if (typeof deps.stationCapOf !== "function") return null;
+    const cap = call(() => deps.stationCapOf(factionId), null);
+    return Number.isSafeInteger(cap) && cap >= 0 ? cap : null;
+  };
 
   const savepoints = new WeakMap();
   function inSavepoint(tx, fn) {
@@ -186,6 +195,8 @@ function createConstructionService(deps) {
       return { ok: true, good: false, reason: "SYSTEM_FACTION_STATION_LIMIT" };
     }
     if (n("ofFaction") >= L.maxPerFaction) return { ok: true, good: false, reason: "FACTION_STATION_LIMIT" };
+    const cap = capOf(factionId);
+    if (cap !== null && n("ofFaction") >= cap) return { ok: true, good: false, reason: "FACTION_STATION_LIMIT" };
     if (n("all") >= L.maxStations) return { ok: true, good: false, reason: "STATION_LIMIT" };
     return { ok: true, good: true, reason: null };
   }
@@ -534,6 +545,17 @@ function createConstructionService(deps) {
     }
   }
 
+  function factionCappedOf(tx, repository, factionId) {
+    const cap = capOf(factionId);
+    if (cap === null) return { ok: true, capped: false };
+    const held = repository ? repository.listStationsOfFaction(tx, factionId, { states: LIVE_STATION_STATES })
+      : { ok: true, records: [] };
+    if (!held || held.ok !== true) return held || { ok: false, reason: "STATIONS_READ_FAILED" };
+    const supplying = builds.countOpen(tx, { factionId, states: [S.SUPPLYING] });
+    if (!supplying.ok) return supplying;
+    return { ok: true, capped: held.records.length + supplying.count >= cap };
+  }
+
   function readOpen(tx, factionId, opts) {
     if (stopped()) return { ok: false, reason: "CONSTRUCTION_UNAVAILABLE", detail: "stopped" };
     if (!tx || tx.inTransaction !== true) return { ok: false, reason: "TX_REQUIRED" };
@@ -551,8 +573,10 @@ function createConstructionService(deps) {
     if (!supplying.ok) return supplying;
     const last = builds.lastCreatedAtOfFaction(tx, factionId);
     if (!last.ok) return last;
+    const capped = factionCappedOf(tx, repository, factionId);
+    if (!capped.ok) return capped;
     return { ok: true, openTotal: total.count, liveTotal: live.count + supplying.count, lastBuildAt: last.at,
-      truncated: r.builds.length > limit, builds: r.builds.slice(0, limit).map((b) => {
+      factionCapped: capped.capped, truncated: r.builds.length > limit, builds: r.builds.slice(0, limit).map((b) => {
       const remaining = {};
       for (const k of Object.keys(b.required).sort()) {
         const left = b.required[k] - (b.delivered[k] || 0);

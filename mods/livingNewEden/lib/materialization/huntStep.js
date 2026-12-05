@@ -18,6 +18,7 @@ const { ONE_AU_M } = require("../fleets/data/travelProfiles");
 const { NO_CAPITAL_RULES } = require("./capitalRules");
 const { createSpawnBackoff, failureReasonOf } = require("./spawnBackoff");
 const { sceneRefusalOf, isSceneRefusal } = require("./sceneBudget");
+const { NO_FIT_PILOTS } = require("./fitPilots");
 const { assignHuntTargets, CLS_NPC } = require("../npcHostility/assign");
 
 const SCENE_SOURCE = "npcSpawn";
@@ -45,7 +46,8 @@ const COUNTER_NAMES = Object.freeze(["started", "refusedBudget", "refusedStandin
   "escalationHeatReads", "escalationHeated", "escalationReadFailed", "detachmentMatched",
   "officerSpawned", "officerRefused",
   "refusedBackoff",
-  "npcHostilitySynced", "npcHostilityAssigned", "npcHostilityFailed"]);
+  "npcHostilitySynced", "npcHostilityAssigned", "npcHostilityFailed",
+  "grudgeTargeted"]);
 const { QUIET_REASONS: OFFICER_QUIET } = require("../officers/schema");
 
 const WORK_CLASS_NEW = "OPERATIONAL";
@@ -70,6 +72,7 @@ const LOG_LINES_PER_MIN = 10;
 const MS_DECIMALS = 1000;
 const HOSTILITY_READY = "ready";
 const HOSTILITY_OWNER_PREFIX = "hunt:";
+const GRUDGE_COUNTED_MAX = 4096;
 
 class StepError extends Error {
   constructor(reason, detail) {
@@ -113,6 +116,7 @@ function distanceSq(a, b) {
 
 function createHuntStep(deps) {
   const { store, clock, npcSpawn, budget, lossTracker } = deps;
+  const fitPilots = deps.fitPilots || NO_FIT_PILOTS;
   const S = deps.settings;
   const telemetry = deps.telemetry || null;
   const logger = deps.logger && typeof deps.logger.log === "function" ? deps.logger : { log: noop };
@@ -133,6 +137,7 @@ function createHuntStep(deps) {
   const getLneGroups = typeof deps.getLneGroups === "function" ? deps.getLneGroups : null;
   const isFactionEnemy = typeof deps.isFactionEnemy === "function" ? deps.isFactionEnemy : null;
   const getNpcHostility = typeof deps.getNpcHostility === "function" ? deps.getNpcHostility : () => null;
+  const corpGrudgeHostile = typeof deps.corpGrudgeHostile === "function" ? deps.corpGrudgeHostile : null;
   const hostilityFlag = S.npcHostilityEnabled === true;
   const lneOn = S.lneRetaliationEnabled === true && getLneGroups !== null && isFactionEnemy !== null;
   const lneArmMax = Number.isSafeInteger(S.lneArmMaxPerPass) ? S.lneArmMaxPerPass : 0;
@@ -172,10 +177,11 @@ function createHuntStep(deps) {
   let errorLines = 0;
   let pass = newPass(null);
   const armedIds = new Set();
+  const grudgeCounted = new Set();
 
   function newPass(at) {
     return { at, standing: new Map(), reads: 0, players: new Map(), routes: new Map(), lneShips: null,
-      warned: 0, lneFaction: null, arms: 0, heat: new Map(), hostility: undefined };
+      warned: 0, lneFaction: null, arms: 0, heat: new Map(), hostility: undefined, grudge: new Map() };
   }
 
   function bump(name, n = 1) {
@@ -285,10 +291,36 @@ function createHuntStep(deps) {
     }
   }
 
-  function targetByStanding(characterId, factionId) {
+  function grudgeOf(characterId, fleetLike) {
+    const key = `${characterId}:${fleetLike.fleetId}`;
+    if (pass.grudge.has(key)) return pass.grudge.get(key);
+    let hostile = false;
+    try {
+      hostile = corpGrudgeHostile(characterId, fleetLike) === true;
+    } catch (_err) {
+      hostile = false;
+    }
+    pass.grudge.set(key, hostile);
+    if (!hostile) {
+      grudgeCounted.delete(key);
+      return false;
+    }
+    if (!grudgeCounted.has(key)) {
+      if (grudgeCounted.size >= GRUDGE_COUNTED_MAX) grudgeCounted.delete(grudgeCounted.values().next().value);
+      grudgeCounted.add(key);
+      bump("grudgeTargeted");
+    }
+    return true;
+  }
+
+  function targetByStanding(characterId, factionId, fleetLike) {
     const standing = standingOf(characterId, factionId);
     if (standing === null) return { target: false, standing: null };
-    return { target: relationOf(standing, kindOf(factionId), thresholds, neutralPolicy) === "hostile", standing };
+    if (relationOf(standing, kindOf(factionId), thresholds, neutralPolicy) === "hostile") {
+      return { target: true, standing };
+    }
+    if (corpGrudgeHostile !== null && fleetLike && grudgeOf(characterId, fleetLike)) return { target: true, standing };
+    return { target: false, standing };
   }
 
   function stepLosses(now, ph) {
@@ -593,7 +625,7 @@ function createHuntStep(deps) {
         continue;
       }
       if (!lead || lead.inWarp || distanceSq(lead.position, p.position) > gridSq) continue;
-      if (targetByStanding(p.characterId, e.factionId).target) out.push(p.entityId);
+      if (targetByStanding(p.characterId, e.factionId, e).target) out.push(p.entityId);
     }
     if (npc) {
       for (const [id, a] of npc) {
@@ -952,7 +984,7 @@ function createHuntStep(deps) {
     const opts = { roles, maxShips: S.maxShipsPerHunt, oversizeOk: false, excludedFactions: excluded,
       factionKindOf: kindOf };
     if (pickCandidate([fleet], opts) === null) return { started: false, aborted: false, reason: "NOT_A_CANDIDATE" };
-    const t = targetByStanding(p.characterId, fleet.factionId);
+    const t = targetByStanding(p.characterId, fleet.factionId, fleet);
     if (!t.target) return { started: false, aborted: false, reason: "STANDING" };
     const before = counters.started;
     const aborted = startHunt(ph, seam, fleet, p.characterId, t.standing, sys, now, out, quarryName,
@@ -1427,7 +1459,7 @@ function createHuntStep(deps) {
         }
         const last = read.lastEnded.get(`${w.characterId}:${c.fleet.factionId}`);
         if (last !== null && last !== undefined && now - last < S.cooldownMs) continue;
-        const t = targetByStanding(w.characterId, c.fleet.factionId);
+        const t = targetByStanding(w.characterId, c.fleet.factionId, c.fleet);
         if (t.target) {
           pick = { ...c, standing: t.standing };
           break;
@@ -1546,8 +1578,9 @@ function createHuntStep(deps) {
     for (let i = 0; i < members.length; i += 1) {
       const spread = capital.isCapital(members[i].hullGroup) && capital.distanceMeters !== null
         ? capital.distanceMeters : S.landingSpreadMeters;
-      const r = npcSpawn.spawnShip(e.systemId, { profileId: profiles[i], anchorDescriptor: anchor,
-        spawnDistanceMeters: spread, behavior: "search", keepMaterialized: true });
+      const r = npcSpawn.spawnShip(e.systemId, fitPilots.specFor({ profileId: profiles[i], anchorDescriptor: anchor,
+        spawnDistanceMeters: spread, behavior: "search", keepMaterialized: true }, { factionId: e.factionId,
+        seedKey: `${e.huntId}:${members[i].memberKey}`, corporationId: e.corporationId }));
       if (!r || r.ok !== true) throw new StepError((r && r.reason) || SPAWN_FAILED, r && r.detail);
       if (owned.has(r.entityId) || idsOf(e).includes(r.entityId)) {
         throw new StepError("ENTITY_REUSED", `entity ${r.entityId}`);
@@ -1616,7 +1649,8 @@ function createHuntStep(deps) {
     const trimmed = members.length < all.length;
     const mode = hasScanner(compositionOf(members), scannerHullGroups) ? MODE_SCAN : MODE_SWEEP;
     const profiles = npcSpawn.resolveProfiles(members.map((m) => ({ memberKey: m.memberKey,
-      factionId: fleet.factionId, hullGroup: m.hullGroup, typeId: m.typeId })), { seedPrefix: huntId });
+      factionId: fleet.factionId, hullGroup: m.hullGroup, typeId: m.typeId })),
+    { seedPrefix: huntId, ...fitPilots.optionsFor(systemId) });
     if (!profiles || profiles.ok !== true) {
       capital.noteRefused(profiles, `hunt ${fleet.fleetId}`);
       refuse(out, (profiles && profiles.reason) || "NO_PROFILE", "refusedProfile", fleet.fleetId);
@@ -1661,7 +1695,9 @@ function createHuntStep(deps) {
         "refusedClaim", fleet.fleetId);
       return false;
     }
-    const e = { huntId: claimed.huntId, fleetId: fleet.fleetId, factionId: fleet.factionId, characterId,
+    const e = { huntId: claimed.huntId, fleetId: fleet.fleetId, factionId: fleet.factionId,
+      corporationId: Number.isSafeInteger(fleet.corporationId) ? fleet.corporationId : null,
+      fleetRole: fleet.fleetRole ?? null, characterId,
       quarryName: typeof quarryName === "string" && quarryName !== "" ? quarryName : null, systemId, mode,
       seed: Number.isSafeInteger(claimed.seed) ? claimed.seed : 0, state: "SPAWNING", version: claimed.version,
       reservationId, spawned: [], objects: listed.objects, objectIndex: 0, visited: 1, phase: PHASES.SWEEP_DWELL,
@@ -1815,7 +1851,7 @@ function createHuntStep(deps) {
           cooled = true;
           continue;
         }
-        if (targetByStanding(characterId, fleet.factionId).target) {
+        if (targetByStanding(characterId, fleet.factionId, fleet).target) {
           pick = { fleet, characterId };
           break;
         }
@@ -1930,7 +1966,7 @@ function createHuntStep(deps) {
             cooled = true;
             continue;
           }
-          const t = targetByStanding(characterId, fleet.factionId);
+          const t = targetByStanding(characterId, fleet.factionId, fleet);
           if (t.target) {
             pick = { fleet, characterId, standing: t.standing, claim };
             break;

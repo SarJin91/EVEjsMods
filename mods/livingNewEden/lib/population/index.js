@@ -3,15 +3,34 @@
 const { createPoller } = require("../presence/poller");
 const { settingsOf } = require("./schema");
 const { createPopulationService } = require("./service");
+const { populationLossSettingsOf } = require("./corps/lossCover");
 
 const VIEW = require("./view");
+const CORPS_VIEW = require("./corpsView");
 
 const POPULATION_METHODS = Object.freeze(["getStatus", "countIn", "listIn", "pilot", "runPass", "whenReady", "stop",
   "tierOf", "arrivalsInto", "onTierChange", "localIdsIn", "liveCandidatesIn", "claimLive", "releaseLive",
-  "liveGroupOf", "releaseGroupMember", "listAffiliations", "listAffiliationCorps", "identityKeyOf"]);
+  "liveGroupOf", "releaseGroupMember", "listAffiliations", "listAffiliationCorps", "identityKeyOf", "killVirtual",
+  "gankCandidatesIn", "liveGankViewOf", "corpsPanel", "corpsNewsAfter", "identityCharacterIds",
+  "allianceFactionStats", "bindFaction", "unbindFaction", "offerRefund", "setFactionWriter", "setMarketWriter",
+  "regionOfSystem"]);
 
 const messageOf = (err) => String((err && err.message) || err);
+
+function populationPricesOf(config, getPrices) {
+  const P = config && config.prices && config.prices.population;
+  if (!P || P.enabled !== true || typeof getPrices !== "function") return undefined;
+  return Object.freeze({ getPrices, maxCachedRegions: P.maxCachedRegions });
+}
+
+function populationMarketOf(config) {
+  const M = config && config.market;
+  return M && M.populationSales && M.populationSales.enabled === true ? M : undefined;
+}
+
 const EMPTY = Object.freeze([]);
+const NOT_RUNNING = Object.freeze({ ok: false, reason: "NOT_RUNNING" });
+const POPULATION_NOT_RUNNING = Object.freeze({ ok: false, reason: "POPULATION_NOT_RUNNING" });
 
 function createUnavailablePopulation(reason, detail) {
   const status = Object.freeze({ state: String(reason) === "disabled_by_config" ? "disabled_by_config" : "unavailable",
@@ -24,7 +43,13 @@ function createUnavailablePopulation(reason, detail) {
     liveCandidatesIn: () => EMPTY, claimLive: () => refusal,
     releaseLive: () => Object.freeze({ ok: true, applied: false }),
     liveGroupOf: () => refusal, releaseGroupMember: () => Object.freeze({ ok: true, applied: false }),
-    listAffiliations: () => refusal, listAffiliationCorps: () => refusal, identityKeyOf: () => 0 });
+    listAffiliations: () => refusal, listAffiliationCorps: () => refusal, identityKeyOf: () => 0,
+    killVirtual: () => NOT_RUNNING, gankCandidatesIn: () => EMPTY, liveGankViewOf: () => NOT_RUNNING,
+    corpsPanel: () => NOT_RUNNING, corpsNewsAfter: () => NOT_RUNNING, identityCharacterIds: () => EMPTY,
+    allianceFactionStats: () => POPULATION_NOT_RUNNING, bindFaction: () => POPULATION_NOT_RUNNING,
+    unbindFaction: () => POPULATION_NOT_RUNNING, offerRefund: () => POPULATION_NOT_RUNNING,
+    setFactionWriter: () => POPULATION_NOT_RUNNING, setMarketWriter: () => POPULATION_NOT_RUNNING,
+    regionOfSystem: () => -1 });
 }
 
 function registerViews(deps, service, S, log) {
@@ -33,6 +58,14 @@ function registerViews(deps, service, S, log) {
   const defs = [];
   if (S.observer.panelEnabled === true) {
     defs.push([VIEW.VIEW_ID, () => VIEW.buildPopulationPanel({ service, settings: S, clock: deps.clock })]);
+  }
+  if (S.corps.observer.panelEnabled === true) {
+    if (S.corps.enabled === true) {
+      defs.push([CORPS_VIEW.CORPS_VIEW_ID, () => CORPS_VIEW.buildCorpsPanel({ service, settings: S,
+        clock: deps.clock })]);
+    } else {
+      log(`population: view ${CORPS_VIEW.CORPS_VIEW_ID} off - corps disabled`);
+    }
   }
   const observer = (deps.config && deps.config.observer) || {};
   if (observer.galaxyEnabled === true && S.observer.layerEnabled === true) {
@@ -75,8 +108,15 @@ function startPopulation(deps) {
       listStations: deps.listStations, buildHubDistance: deps.buildHubDistance, yieldTurn: deps.yieldTurn,
       nowMs: deps.nowMs, slowOpMs: T.slowOpMs, slowOpLogPerMin: T.slowOpLogPerMin, getPresence: deps.getPresence,
       liveMaxOwned: deps.liveMaxOwned, contextSources: deps.contextSources, standingFactions: deps.standingFactions,
-      generateName: deps.generateName, activityIntents: deps.activityIntents, presentationOf: deps.presentationOf,
-      getAffiliation: deps.getAffiliation });
+      generateName: deps.generateName, orgNameTaken: deps.orgNameTaken, activityIntents: deps.activityIntents, presentationOf: deps.presentationOf,
+      getVirtualCorps: deps.getVirtualCorps, bloodlinesOf: deps.bloodlinesOf, noteOrgNameTaken: deps.noteOrgNameTaken,
+      ownerCharacterBudget: deps.ownerCharacterBudget,
+      allianceFactions: config.strategy && config.strategy.allianceFactions,
+      getAffiliation: deps.getAffiliation, getLiberation: deps.getLiberation,
+      lossCover: populationLossSettingsOf(config), getLossReplacement: deps.getLossReplacement,
+      prices: populationPricesOf(config, deps.getPrices),
+      market: populationMarketOf(config),
+      newsFeed: Boolean(config.news && config.news.populationCorpsEnabled === true) });
     const unregisterViews = registerViews(deps, service, S, (line) => logger.log(line));
     const poller = createPoller({
       runPass: () => service.runPass(clock.now()),
@@ -110,6 +150,19 @@ function startPopulation(deps) {
       listAffiliations: (afterPilotId, limit, needName) => service.listAffiliations(afterPilotId, limit, needName),
       listAffiliationCorps: (afterCorpId, limit) => service.listAffiliationCorps(afterCorpId, limit),
       identityKeyOf: (pilotId) => service.identityKeyOf(pilotId),
+      killVirtual: (pilotId, systemId, expectedSeq, now) => service.killVirtual(pilotId, systemId, expectedSeq, now),
+      gankCandidatesIn: (systemId, opts) => service.gankCandidatesIn(systemId, opts),
+      liveGankViewOf: (pilotId, systemId, opts) => service.liveGankViewOf(pilotId, systemId, opts),
+      corpsPanel: (topN) => service.corpsPanel(topN),
+      corpsNewsAfter: (afterSeq, limit) => service.corpsNewsAfter(afterSeq, limit),
+      identityCharacterIds: () => service.identityCharacterIds(),
+      allianceFactionStats: () => service.allianceFactionStats(),
+      bindFaction: (allianceId, factionId, gen, open) => service.bindFaction(allianceId, factionId, gen, open),
+      unbindFaction: (allianceId) => service.unbindFaction(allianceId),
+      offerRefund: (allianceId, gen, isk) => service.offerRefund(allianceId, gen, isk),
+      setFactionWriter: (writer) => service.setFactionWriter(writer),
+      setMarketWriter: (writer) => service.setMarketWriter(writer),
+      regionOfSystem: (systemId) => service.regionOfSystem(systemId),
       stop() {
         poller.stop();
         for (const unregister of unregisterViews) {

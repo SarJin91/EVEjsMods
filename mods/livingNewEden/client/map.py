@@ -79,6 +79,31 @@ try:
   _LNE_CHECK_LADDER = (('checkbox', (('eve', 'eve.client.script.ui.control.checkbox', 'Checkbox'),
                                      ('carbon', 'carbonui.control.checkbox', 'Checkbox'))), ('button', None))
   _LNE_ACTIONS = (('route', 'starmap', 'SetWaypoint'), ('info', 'info', 'ShowInfo'), ('photo', 'photo', 'GetPortrait'))
+  _LNE_T = {
+    'galaxy': 'Galaxy', 'here': 'Here', 'refresh': 'Refresh', 'map': 'Map', 'bounty': 'Bounty',
+    'bountyOn': 'Bounty: on', 'bountyOff': 'Bounty: off', 'loading': 'Loading...', 'wanted': 'Wanted',
+    'nearYou': 'Near you', 'mostWanted': 'Most wanted', 'more': '+{count} more', 'nobody': 'Nobody is wanted',
+    'info': 'Info', 'route': 'Route', 'openRegion': 'Open region', 'clickNode': 'Click a node',
+    'pickNode': 'Pick a node in the list', 'noController': 'no controller',
+  }
+
+  def _lne_t(key, **kw):
+    text = _LNE_T.get(key, key)
+    try:
+      return text.format(**kw)
+    except Exception:
+      return text
+
+  def _lne_apply_texts(texts):
+    if not isinstance(texts, dict):
+      return 0
+    applied = 0
+    for key, value in texts.items():
+      name = ('%s' % key)[11:]
+      if ('%s' % key).startswith('client.map.') and name in _LNE_T and value:
+        _LNE_T[name] = value
+        applied += 1
+    return applied
 
   def _lne_item(key, error):
     text = key + '=1' if error is None else key + '=0:' + error
@@ -427,6 +452,12 @@ try:
       args = (PROTO, scope, ident, known_static, known_state)
       if self.ui.get('bounty'):
         args += (self.layers,)
+      if not getattr(self.owner, 'texts_loaded', False):
+        self.owner.texts_loaded = True
+        try:
+          _lne_apply_texts(self.owner.sm.RemoteSvc(SVC).GetTexts())
+        except Exception as error:
+          self.owner.report([_lne_item('m.ui.texts', _lne_error_name(error))])
       try:
         return self.owner.sm.RemoteSvc(SVC).GetMap(*args)
       except Exception as error:
@@ -475,7 +506,7 @@ try:
               wait = min(max(_lne_int(data.get('retryMs')), _LNE_RETRY_MS[0]), _LNE_RETRY_MS[1])
               self.wait_until = _lne_now() + wait
               self.pending = True
-            self.note = reason.lower().replace('_', ' ')
+            self.note = 'server busy, retrying' if reason == 'BUSY' else reason.lower().replace('_', ' ')
           elif data.get('v') != WIRE:
             self.note = 'other version'
             self.owner.report([_lne_item('m.ui.wire', 'Mismatch')])
@@ -582,16 +613,16 @@ try:
       bar = self.bar
       self.empty(bar)
       self.bar_bounty = bool(self.ui.get('bounty'))
-      entries = [('Galaxy', self.go('galaxy', 0)), ('Here', self.go('here', 0)),
-                 ('Refresh', lambda *a, **k: _lne_uthread.new(self.refresh, self.generation))]
+      entries = [(_lne_t('galaxy'), self.go('galaxy', 0)), (_lne_t('here'), self.go('here', 0)),
+                 (_lne_t('refresh'), lambda *a, **k: _lne_uthread.new(self.refresh, self.generation))]
       if self.bar_bounty:
-        entries += [('Map', self.tab_handler('map')), ('Bounty', self.tab_handler('bounty'))]
+        entries += [(_lne_t('map'), self.tab_handler('map')), (_lne_t('bounty'), self.tab_handler('bounty'))]
       for text, func in entries:
         self.place(button, {'padRight': _LNE_GAP}, parent=bar, label=text, func=func, align=const.TOLEFT)
       if self.bar_bounty:
         self.check(bar, button)
       box = self.place(cont, {'clipChildren': True}, parent=bar, align=const.TOALL)
-      self.status = label(parent=box, text='Loading...', align=const.TOLEFT)
+      self.status = label(parent=box, text=_lne_t('loading'), align=const.TOLEFT)
       self.show_status()
 
     def check(self, bar, button):
@@ -600,13 +631,13 @@ try:
       while self.check_rung != 'button':
         try:
           self.place(self.make(self.check_rung, dict(_LNE_CHECK_LADDER)[self.check_rung]), {'padRight': _LNE_GAP},
-                     parent=bar, align=self.const.TOLEFT, width=_LNE_CHECK_WIDTH, text='Bounty', checked=on,
+                     parent=bar, align=self.const.TOLEFT, width=_LNE_CHECK_WIDTH, text=_lne_t('bounty'), checked=on,
                      callback=func)
           return
         except Exception as error:
           self.drop('check_rung', _LNE_CHECK_LADDER, 'check', error)
       self.place(button, {'padRight': _LNE_GAP}, parent=bar, align=self.const.TOLEFT, func=func,
-                 label='Bounty: on' if on else 'Bounty: off')
+                 label=_lne_t('bountyOn' if on else 'bountyOff'))
 
     def drop(self, attr, ladder, key, error, skip=()):
       old = getattr(self, attr)
@@ -690,9 +721,9 @@ try:
     def show_status(self):
       if self.status is None:
         return
-      text = 'Loading...'
+      text = _lne_t('loading')
       if self.tab == 'bounty':
-        text = 'Wanted' if self.wanted is not None else text
+        text = _lne_t('wanted') if self.wanted is not None else text
       elif self.current is not None:
         key, static, state = self.data()
         text = '%s, %d nodes' % (self.scope_name(key), len(_lne_list(static, 'ids')))
@@ -711,7 +742,7 @@ try:
 
     def scope_name(self, key):
       if key[0] == 'galaxy':
-        return 'Galaxy'
+        return _lne_t('galaxy')
       galaxy = self.cache.get(('galaxy', 0))
       ids = _lne_list(galaxy[1], 'ids') if galaxy else []
       names = _lne_list(galaxy[1], 'nm') if galaxy else []
@@ -865,7 +896,7 @@ try:
       parts = ['L%d %d' % (i, s[i]) for i in range(1, len(s)) if s[i] > 0]
       head = '%d wanted' % (s[0] if s else 0) + (' (%s)' % ', '.join(parts) if parts else '')
       sections = []
-      for title, key in (('Near you', 'n'), ('Most wanted', 't')):
+      for title, key in ((_lne_t('nearYou'), 'n'), (_lne_t('mostWanted'), 't')):
         rows = [self.wanted_text(r) for r in _lne_list(data, key) if isinstance(r, dict)]
         if rows:
           sections.append((title, rows))
@@ -916,9 +947,9 @@ try:
           self.wanted_row(holder, row)
           self.tick(generation, build_no)
       if more > 0:
-        self.line(holder, '+%d more' % more, True)
+        self.line(holder, _lne_t('more', count=more), True)
       if not sections:
-        self.line(holder, 'Nobody is wanted', True)
+        self.line(holder, _lne_t('nobody'), True)
       if position is not None:
         try:
           holder.ScrollToVertical(position)
@@ -941,11 +972,11 @@ try:
       available = self.owner.available
       buttons = []
       if cid > 0 and available.get('info'):
-        buttons.append(('Info', lambda *a, **k: self.action('info', 'info', 'ShowInfo', _LNE_CHARACTER_TYPE, cid)))
+        buttons.append((_lne_t('info'), lambda *a, **k: self.action('info', 'info', 'ShowInfo', _LNE_CHARACTER_TYPE, cid)))
       if sid > 0 and available.get('route'):
-        buttons.append(('Route', self.route_handler(sid)))
+        buttons.append((_lne_t('route'), self.route_handler(sid)))
       if rid > 0:
-        buttons.append(('Map', self.wanted_map_handler(rid)))
+        buttons.append((_lne_t('map'), self.wanted_map_handler(rid)))
       for label, func in buttons:
         self.place(button, {'padRight': _LNE_GAP}, parent=bottom, align=const.TOLEFT, label=label, func=func)
 
@@ -988,7 +1019,7 @@ try:
       line = cont(parent=self.panel, align=const.TOTOP, height=_LNE_LINE_HEIGHT)
       if index is None or index >= len(ids):
         self.place(label, {'color': _LNE_DIM_COLOR}, parent=line, align=const.TOLEFT,
-                   text='Click a node' if self.click_rung == 'onclick' else 'Pick a node in the list')
+                   text=_lne_t('clickNode' if self.click_rung == 'onclick' else 'pickNode'))
         return
       names = _lne_list(static, 'nm')
       sec = _lne_list(static, 'sec')
@@ -996,17 +1027,17 @@ try:
       fac = _lne_list(state, 'fac')
       owner = _lne_int(own[index]) if index < len(own) else -1
       row = _lne_row(fac[owner], 2) if 0 <= owner < len(fac) else None
-      faction = _lne_text(row[1], _LNE_NAME_CHARS) if row is not None else 'no controller'
+      faction = _lne_text(row[1], _LNE_NAME_CHARS) if row is not None else _lne_t('noController')
       label(parent=line, align=const.TOLEFT, text='%s  sec %.1f  %s' % (
         _lne_text(names[index] if index < len(names) else '?', _LNE_NAME_CHARS),
         _lne_int(sec[index] if index < len(sec) else 0) / 10.0, faction))
       bottom = cont(parent=self.panel, align=const.TOTOP, height=_LNE_BAR_HEIGHT)
       target = _lne_int(ids[index])
-      buttons = [('Open region', self.go('region', target))] if key[0] == 'galaxy' else []
+      buttons = [(_lne_t('openRegion'), self.go('region', target))] if key[0] == 'galaxy' else []
       if key[0] != 'galaxy' and self.owner.available.get('info'):
-        buttons.append(('Info', self.info_handler(target)))
+        buttons.append((_lne_t('info'), self.info_handler(target)))
       if key[0] != 'galaxy' and self.owner.available.get('route'):
-        buttons.append(('Route', self.route_handler(target)))
+        buttons.append((_lne_t('route'), self.route_handler(target)))
       for text, func in buttons:
         self.place(button, {'padRight': _LNE_GAP}, parent=bottom, align=const.TOLEFT, label=text, func=func)
 

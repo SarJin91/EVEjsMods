@@ -5,12 +5,13 @@ const { createPoller } = require("../../presence/poller");
 const { relationOf, huntThresholds } = require("../../playerHunt/policy");
 const { parseNeutralPolicy } = require("../../playerHunt/schema");
 const S = require("./schema");
-const { planCharacter } = require("./plan");
+const { planCharacter, opKeyOf } = require("./plan");
 const { createLocalContactsRepository } = require("./repository");
 
 const MS_DECIMALS = 10;
 const MAX_DETAIL = 160;
 const PRESENCE_MAX_CHARACTERS = 4096;
+const GRUDGE_LEVEL = "corporation";
 
 class Abort extends Error {}
 
@@ -44,6 +45,7 @@ function startLocalContacts(deps) {
   const telemetry = deps.telemetry || null;
   const logger = deps.logger && typeof deps.logger.log === "function" ? deps.logger : null;
   const getFactionKind = typeof deps.getFactionKind === "function" ? deps.getFactionKind : () => null;
+  const grudgeContactsOf = typeof deps.grudgeContactsOf === "function" ? deps.grudgeContactsOf : null;
   const full = LC.enabled === true && Boolean(config.localPilots && config.localPilots.enabled === true)
     && Boolean(config.modules && config.modules.virtualCorps && config.modules.virtualCorps.enabled === true);
 
@@ -92,6 +94,25 @@ function startLocalContacts(deps) {
   let lastPassAt = null;
   let lastCounts = { live: 0, released: 0 };
   let vcReady = false;
+  const blocked = new Map();
+
+  function blockOps(characterId, ops) {
+    if (ops.length === 0) return;
+    let mine = blocked.get(characterId);
+    if (!mine) {
+      if (blocked.size >= S.BLOCKED_MAX_CHARACTERS) blocked.delete(blocked.keys().next().value);
+      mine = new Map();
+      blocked.set(characterId, mine);
+    }
+    for (const op of ops) mine.set(op.contactId, opKeyOf(op));
+  }
+
+  function unblock(characterId, contactIds) {
+    const mine = blocked.get(characterId);
+    if (!mine) return;
+    for (const id of contactIds) mine.delete(id);
+    if (mine.size === 0) blocked.delete(characterId);
+  }
 
   function metric(kind, name, value) {
     if (!telemetry || typeof telemetry[kind] !== "function") return;
@@ -179,7 +200,7 @@ function startLocalContacts(deps) {
     return [...all.filter((id) => id > cursor), ...all.filter((id) => id <= cursor)];
   }
 
-  function desiredOf(characterId, layout) {
+  function desiredOf(characterId, layout, registry) {
     const desired = new Map();
     const unknown = new Set();
     const known = new Set();
@@ -211,7 +232,44 @@ function startLocalContacts(deps) {
       if (rel === undefined) continue;
       for (const c of ids) desired.set(c, { factionId, level: layout.contactFaction.get(c).level, rel });
     }
+    if (grudgeContactsOf !== null && mode === S.MODE.FULL) {
+      addGrudges(characterId, layout, registry, desired, unknown, known);
+    }
     return { desired, unknown, known };
+  }
+
+  function addGrudges(characterId, layout, registry, desired, unknown, known) {
+    let g;
+    try {
+      g = grudgeContactsOf(characterId);
+    } catch (_err) {
+      g = null;
+    }
+    if (!g || g.ok !== true || !Array.isArray(g.entries)) {
+      bump("grudgeReadFailed");
+      for (const row of registry) {
+        if (row.level !== GRUDGE_LEVEL || row.writtenRel !== S.RELATIONSHIP_OF.hostile || desired.has(row.contactId)) {
+          continue;
+        }
+        known.add(row.contactId);
+        unknown.add(row.contactId);
+      }
+      return;
+    }
+    for (const e of g.entries) {
+      if (!e || !isId(e.contactId)) continue;
+      const fromLayout = layout.contactFaction.get(e.contactId);
+      let factionId = isId(e.factionId) ? e.factionId : null;
+      if (factionId === null && fromLayout && isId(fromLayout.factionId)) factionId = fromLayout.factionId;
+      if (factionId === null) {
+        bump("grudgeNoFaction");
+        continue;
+      }
+      known.add(e.contactId);
+      unknown.delete(e.contactId);
+      desired.set(e.contactId, { factionId, level: GRUDGE_LEVEL, rel: S.RELATIONSHIP_OF.hostile });
+      bump("grudgeDesired");
+    }
   }
 
   function writeTransitions(characterId, plan, byContact, now) {
@@ -260,6 +318,17 @@ function startLocalContacts(deps) {
     else bump("failed");
   }
 
+  function dropCharacter(characterId) {
+    blocked.delete(characterId);
+    const gone = store.transaction("localContacts.gone", (db) => {
+      const r = repo.deleteLiveOfCharacter(db, characterId);
+      if (!r.ok) throw new Abort(`deleteLiveOfCharacter: ${r.reason}`);
+      return r.removed;
+    });
+    log(`character ${characterId} has no record - ${gone && gone.ok === true ? `${gone.value} live rows dropped`
+      : "drop refused"}`);
+  }
+
   function processCharacter(characterId, layout, now) {
     const listed = store.transaction("localContacts.read", (db) => repo.listForCharacter(db, characterId));
     if (!listed || listed.ok !== true || !listed.value || listed.value.ok !== true) {
@@ -268,26 +337,20 @@ function startLocalContacts(deps) {
     }
     const registry = listed.value.rows;
     const byContact = new Map(registry.map((r) => [r.contactId, r]));
-    const { desired, unknown, known } = mode === S.MODE.FULL ? desiredOf(characterId, layout)
+    const { desired, unknown, known } = mode === S.MODE.FULL ? desiredOf(characterId, layout, registry)
       : { desired: new Map(), unknown: new Set(), known: new Set() };
     const ids = [...new Set([...known, ...byContact.keys()])].sort((a, b) => a - b);
     const read = seam.read(characterId, ids);
     if (!read || read.ok !== true) {
       bump("failed");
-      if (read && read.reason === "CHARACTER_NOT_FOUND") {
-        const gone = store.transaction("localContacts.gone", (db) => {
-          const r = repo.deleteLiveOfCharacter(db, characterId);
-          if (!r.ok) throw new Abort(`deleteLiveOfCharacter: ${r.reason}`);
-          return r.removed;
-        });
-        log(`character ${characterId} has no record - ${gone && gone.ok === true ? `${gone.value} live rows dropped`
-          : "drop refused"}`);
-      }
+      if (read && read.reason === "CHARACTER_NOT_FOUND") dropCharacter(characterId);
       return "failed";
     }
     const plan = planCharacter({ desired, known, unknown, registry, vendor: read.rows, nowMs: now,
-      confirmDelayMs: LC.confirmDelayMs });
+      confirmDelayMs: LC.confirmDelayMs, maxOps: LC.maxOpsPerCharacter, blocked: blocked.get(characterId) });
     bump("skippedManual", plan.skippedManual);
+    bump("opsDeferred", plan.deferredOps);
+    bump("opsBlocked", plan.blockedOps);
     if (!writeTransitions(characterId, plan, byContact, now)) {
       bump("failed");
       return "failed";
@@ -300,9 +363,25 @@ function startLocalContacts(deps) {
     const applied = seam.apply(characterId, plan.ops);
     if (!applied || applied.ok !== true) {
       bump("failed");
+      if (applied && applied.permanent === true && applied.reason === "CHARACTER_NOT_FOUND") {
+        dropCharacter(characterId);
+        return "failed";
+      }
+      if (applied && applied.permanent === true && applied.reason === "BAD_OP") {
+        blockOps(characterId, plan.ops);
+        bump("opsRejected", plan.ops.length);
+      }
       log(`vendor write refused for ${characterId} - ${(applied && applied.reason) || "no_result"}`
         + `${applied && applied.detail ? ` ${applied.detail}` : ""}`);
       return "failed";
+    }
+    unblock(characterId, [...applied.applied, ...applied.conflicts]);
+    const rejected = Array.isArray(applied.rejected) ? applied.rejected : [];
+    if (rejected.length > 0) {
+      const refused = new Set(rejected);
+      blockOps(characterId, plan.ops.filter((op) => refused.has(op.contactId)));
+      bump("opsRejected", rejected.length);
+      log(`vendor refused ${rejected.length} contact ops for ${characterId} - blocked until restart or change`);
     }
     if (applied.conflicts.length > 0) {
       bump("conflicts", applied.conflicts.length);
@@ -394,7 +473,10 @@ function startLocalContacts(deps) {
   }
 
   function getStatus() {
-    return { mode, liveRows: lastCounts.live, releasedRows: lastCounts.released, lastPassAt, counters: { ...counters } };
+    let blockedContacts = 0;
+    for (const mine of blocked.values()) blockedContacts += mine.size;
+    return { mode, liveRows: lastCounts.live, releasedRows: lastCounts.released, lastPassAt, blockedContacts,
+      counters: { ...counters } };
   }
 
   return { ok: true, localContacts: Object.freeze({ runPassNow: () => pass(), getStatus, stop }) };

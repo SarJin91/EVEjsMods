@@ -8,7 +8,7 @@ const { createRateLimiter, WINDOW_MS } = require("../frontChat/rateLimit");
 const { systemsWithin } = require("../notices/recipients");
 const { buildSnapshot } = require("./readModel");
 const { toWireV1, asciiText, WIRE_VERSION } = require("./wire");
-const { COMMAND_NAME, FAIL_REPLY, matchBoardCommand, createBoardChat } = require("./chat");
+const { COMMAND_NAME, matchBoardCommand, createBoardChat } = require("./chat");
 const { createPinRepository, isRef } = require("./pinRepository");
 const { PIN_REF_PREFIX } = require("./schema");
 const { createNearby } = require("./nearby");
@@ -16,10 +16,12 @@ const { createWanted } = require("./wanted");
 const prefsRepo = require("./prefsRepository");
 const { createLoginOpen } = require("./loginOpen");
 const { defaultSetTimer } = require("../presence/poller");
+const { clientTextsFor } = require("../i18n/index");
 
 const SERVICE_NAME = "lneBoardSvc";
 const NOTIFY_OPEN = "OnLneBoardOpen";
 const CLIENT_SOURCE = path.join(__dirname, "..", "..", "client", "board.py");
+const CLIENT_TEXT_PREFIX = "client.board.";
 const COUNTER_NAMES = Object.freeze(["reads", "rateLimited", "busy", "refused", "errors", "opens", "openNoSession",
   "reports", "reportSuppressed", "composed", "composeSkipped",
   "pins", "pinsAlready", "unpins", "pinRefused", "pinsPruned",
@@ -328,7 +330,7 @@ function startJobBoard(deps) {
         ...(wantedInput ? { wanted: wantedInput } : {}),
         revealSignatures: settings.eventsRevealSignatures === true });
       const wire = toWireV1(snapshot, { pollMs: settings.clientPollMs, travel: true, contracts: snapshot.warsOk,
-        pins: pinsUi });
+        pins: pinsUi }, { unicodeText: settings.unicodeText });
       bump("reads");
       observe(Math.round((nowMs() - t0) * MS_DECIMALS) / MS_DECIMALS);
       return { ok: true, wire };
@@ -456,7 +458,9 @@ function startJobBoard(deps) {
   try {
     const registered = adapter.registerClientService(deps.world || null, { name: SERVICE_NAME,
       handlers: { GetBoard: getBoard, Report: report, Pin: (req) => pinRequest(req, true),
-        Unpin: (req) => pinRequest(req, false) }, log: (line) => log(line) });
+        Unpin: (req) => pinRequest(req, false),
+        GetTexts: (req) => clientTextsFor(ctx.i18n || null, req.characterId, CLIENT_TEXT_PREFIX) },
+      log: (line) => log(line) });
     if (registered && registered.ok === true) {
       service = registered;
       svcStatus = "ok";
@@ -561,13 +565,13 @@ function startJobBoard(deps) {
 
   let chat = "off";
   const boardChat = createBoardChat({ settings, frontChatSettings: config.frontChat || {}, open, prefsOf, applySwitch,
-    clock, isRunning: () => state === STATE.RUNNING, log });
+    clock, isRunning: () => state === STATE.RUNNING, log, i18n: ctx.i18n || null });
   if (settings.chatEnabled === true) {
     let r;
     try {
       r = typeof adapter.installChatCommand === "function"
         ? adapter.installChatCommand({ name: COMMAND_NAME, match: matchBoardCommand, handle: boardChat.handle,
-          failReply: FAIL_REPLY })
+          failReply: boardChat.failReply })
         : { ok: false, reason: "adapter_unavailable" };
     } catch (err) {
       r = { ok: false, reason: "THREW", detail: messageOf(err) };

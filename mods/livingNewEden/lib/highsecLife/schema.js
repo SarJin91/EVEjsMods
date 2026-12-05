@@ -19,6 +19,7 @@ const CHATTER_METRICS = Object.freeze({
   sendFailed: "highsecLife.chatterSendFailed",
   passMs: "highsecLife.chatterPassMs",
   aiLines: "highsecLife.chatterAiLines",
+  rumourGankNamed: "highsecLife.rumourGankNamed",
 });
 
 const CHATTER_COUNTER_NAMES = Object.freeze(["lines", "rumours", "rateLimited", "deferred", "sendNoSocket",
@@ -45,6 +46,7 @@ const TRAFFIC_METRICS = Object.freeze({
   aggroMs: "highsecLife.trafficAggroMs",
   miningFleets: "highsecLife.trafficMiningFleets",
   fleetLines: "highsecLife.trafficFleetLines",
+  cargoFilled: "highsecLife.trafficCargoFilled",
 });
 
 const FLEET_COUNTER_NAMES = Object.freeze(["checks", "rolledOut", "systemFull", "globalFull", "noRoute", "noRoom",
@@ -54,7 +56,9 @@ const FLEET_COUNTER_NAMES = Object.freeze(["checks", "rolledOut", "systemFull", 
   "corpOriginPopulation", "corpOriginFree", "corpOriginCivilian", "corpOriginOther", "groupAdopted", "groupShort",
   "groupFull", "grudgeChecks", "yieldRecords", "yieldDuplicate", "yieldNoSink", "yieldRefused", "yieldEmpty",
   "yieldUnknownHull", "yieldDropped", "yieldM3", "anomalyRolls", "anomalyFleets", "anomalyNone", "anomalyOwned",
-  "anomalyMission", "anomalyBare", "anomalyTaken", "anomalyPlayerNear", "anomalyEmpty"]);
+  "anomalyMission", "anomalyBare", "anomalyTaken", "anomalyPlayerNear", "anomalyEmpty", "wreckOreFills",
+  "wreckOreM3", "wreckOreBudgetEmpty", "wreckOreBudgetCut", "wreckOreRefused", "wreckOreSkipped", "wreckOreNoBand",
+  "wreckOreUnloads", "wreckOreCleared", "wreckOreClearFailed", "rhythmCut", "rhythmFallback"]);
 
 const FLEET_ORG_ORIGINS = Object.freeze(["civilian", "free"]);
 
@@ -112,19 +116,54 @@ const TRAFFIC_COUNTER_NAMES = Object.freeze(["passes", "spawned", "arrived", "ex
   "crewPopUnavailable", "pilotCrewed", "groupFleets", "groupFleetKind", "groupFleetNoOrg", "groupFleetFallback",
   "groupFleetFull", "groupFleetOtherOrg", "groupFleetNoSlot", "groupFleetDemoted",
   "ownerApplied", "ownerUnbound", "ownerCharacter", "ownerNoCorporation", "ownerUnverified", "ownerSpawnRefused",
-  "ownerCacheCleared", "corpApplied"]);
+  "ownerCacheCleared", "corpApplied",
+  "cargoFilled", "cargoUnits", "cargoIsk", "cargoRefused", "cargoNoProfile", "cargoBudgetEmpty", "cargoBudgetCut",
+  "cargoZeroUnits", "cargoSeamMissing", "cargoFreighterFilled", "cargoFreighterBudgetEmpty", "gankHolds"]);
 
 const TRAFFIC_STATE = Object.freeze({ OFF: "off", RUNNING: "running", STOPPED: "stopped" });
 
 const GANK_METRICS = Object.freeze({
   fields: "highsecLife.gankFields",
   passMs: "highsecLife.gankPassMs",
+  kills: "highsecLife.gankKills",
 });
 
+const GANK_POD_REFUSALS = Object.freeze(["NOT_RUNNING", "NO_PILOT", "NOT_IN_SYSTEM", "POD", "LIVE_OWNED",
+  "GROUP_MEMBER", "STALE"]);
+
+const GANK_LIVE_METRICS = Object.freeze({
+  passMs: "highsecLife.gankLivePassMs",
+  active: "highsecLife.gankLiveActive",
+});
+const GANK_LIVE_SPAWN_REFUSALS = Object.freeze(["HOLD", "SPAWN_FAILED", "SCENE_NOT_LOADED", "SCENE_NPC_BUDGET",
+  "GANKER_IDENTITY", "PUBLISH_PARTIAL", "SEAM_UNAVAILABLE", "ARM", "OTHER"]);
+const GANK_LIVE_CLAIM_REFUSALS = Object.freeze(["PLAYER_COOLDOWN", "GANG_CHANGED", "BUCKET_TAKEN", "OTHER"]);
+const GANK_LIVE_ABORTS = Object.freeze(["SCENE_UNLOADED", "VICTIM_LEFT", "OTHER"]);
+const GANK_LIVE_OUTCOMES = Object.freeze(["VICTIM_KILLED", "VICTIM_SURVIVED", "VICTIM_ESCAPED"]);
+const GANK_LIVE_COUNTER_NAMES = Object.freeze(["livePasses", "livePending", "liveCapVirtual", "liveFallbackVirtual",
+  ...GANK_LIVE_SPAWN_REFUSALS.map((r) => `liveSpawnRefused.${r}`), "liveDuplicate",
+  ...GANK_LIVE_CLAIM_REFUSALS.map((r) => `liveClaimRefused.${r}`), "liveClaimRetry", "liveOpened",
+  "liveConcordSpawned", "liveConcordRefused", ...GANK_LIVE_OUTCOMES.map((o) => `liveSettled.${o}`), "liveSettleRetry",
+  ...GANK_LIVE_ABORTS.map((r) => `liveAborted.${r}`), "liveRecovered", "livePlayerTargets", "liveNewGangVirtual",
+  "liveNoGangCorp", "liveGangSlotAssigned", "liveGangSlotFull", "liveGangCorpEnsured", "liveGangCorpRefused",
+  "liveFailed"]);
+
 const GANK_COUNTER_NAMES = Object.freeze(["passes", "created", "duplicate", "quiet", "tooLate", "notHighsec",
-  "noFaction", "failed", "refused.WRECKS", "deferred.GOVERNOR", "rumoursAdded"]);
+  "noFaction", "failed", "refused.WRECKS", "deferred.GOVERNOR", "rumoursAdded", "noPopulation", "noVictim", "noGang",
+  "observedVirtual", "valueFallback", "concordFallback", "gangCreated", "gangRetired", "victimKilled",
+  "victimSurvived", "bucketTaken", "podApplied", ...GANK_POD_REFUSALS.map((r) => `podRefused.${r}`),
+  ...GANK_LIVE_COUNTER_NAMES]);
 
 const GANK_STATE = Object.freeze({ OFF: "off", RUNNING: "running", STOPPED: "stopped" });
+
+const CONCORD_METRICS = Object.freeze({
+  triggered: "highsecLife.concordTriggered",
+});
+
+const CONCORD_COUNTER_NAMES = Object.freeze(["evaluated", "escalated", "safetyBlocked", "triggered",
+  "triggerFailed", "notPlayerAttacker", "penaltyApplied", "penaltyFailed", "penaltyKeysEvicted", "errors"]);
+
+const CONCORD_STATE = Object.freeze({ OFF: "off", RUNNING: "running", STOPPED: "stopped" });
 
 const CIVILIAN_OWNER_KIND = "civilian";
 
@@ -252,19 +291,22 @@ const TRAFFIC_INTS = Object.freeze(["pollMs", "spawnIntervalMs", "maxLifetimeMs"
   "explorerSiteOffsetMeters", "explorerNpcClearMeters", "explorerSafeSpotOffsetMeters", "explorerSafeSpotMinMeters",
   "explorerSafeSpotTries", "explorerSiteReadsPerPass", "explorerLegMs", "fleeAlarmMeters", "fleeAlarmMaxPerPass",
   "visibleWarpMaxFxPerPass", "gateArrivalTurnMinDeg", "gateArrivalTurnMaxDeg", "registryMaxCandidates",
-  "ownerCacheMax"]);
+  "ownerCacheMax", "cargoMaxM3PerShip", "cargoMaxIskPerShip", "cargoMaxIskPerSystemWindow", "cargoMaxIskPerWindow",
+  "cargoWindowMs"]);
 const TRAFFIC_POSITIVE = Object.freeze(["pollMs", "spawnIntervalMs", "maxLifetimeMs", "civiliansPerShip",
   "maxSystemsPerPass", "arrivalMeters", "maxWarpAttempts", "gateJumpInDurationMs", "gateJumpOutDespawnMs",
   "alignTimeoutMs", "miningBeamViewMeters", "miningBeamRockMeters", "miningBeamRefreshMs", "fleeWindowMs",
   "fleeRetryMs", "miningBeamStartMeters", "miningBeamApproachMeters", "miningBeamRetryMs",
   "ratterBeltsMin", "ratterBeltsMax", "ratterDwellMinMs", "ratterOrbitMeters", "ratterOrbitSpeedPermille",
   "ratterLegMs", "explorerMaxSites", "explorerScanMs", "explorerSiteDwellMs", "explorerNpcClearMeters",
-  "explorerSafeSpotTries", "explorerLegMs", "fleeAlarmMeters", "registryMaxCandidates", "ownerCacheMax"]);
+  "explorerSafeSpotTries", "explorerLegMs", "fleeAlarmMeters", "registryMaxCandidates", "ownerCacheMax",
+  "cargoWindowMs"]);
 const TRAFFIC_BOOLEANS = Object.freeze(["undockEnabled", "dockToPointEnabled", "gateIdleEnabled", "namesEnabled",
   "minerEnabled", "gateJumpFxEnabled", "alignBeforeWarpEnabled", "miningBeamsEnabled", "fleeEnabled",
   "gateControllerEventsEnabled", "miningBeamApproachEnabled", "ratterEnabled", "explorerEnabled", "fleeAlarmEnabled",
   "visibleWarpEnabled", "gateArrivalPoseEnabled", "registryFleetCorp", "registryPresent", "ownerFromRegistry",
-  "corpFromRegistry"]);
+  "corpFromRegistry", "cargoEnabled"]);
+
 const NO_ACTIVITY_INTENTS = Object.freeze([]);
 const EXPLORER_FAMILIES = Object.freeze(["data", "relic"]);
 
@@ -285,6 +327,12 @@ function trafficActivityIntentsOf(config) {
   if (T.explorerEnabled === true) out.push("EXPLORE");
   return out.length > 0 ? Object.freeze(out) : NO_ACTIVITY_INTENTS;
 }
+
+const FREIGHTER_CARGO_KEYS = Object.freeze({
+  cargoMaxM3PerFreighter: [60000, 1, 440000],
+  cargoMaxIskPerFreighter: [300000000, 1, 5000000000],
+  cargoMaxIskFreightersPerWindow: [1000000000, 1, 50000000000],
+});
 
 function trafficSettingsOf(config) {
   const T = config && config.highsecLife && config.highsecLife.traffic;
@@ -334,6 +382,19 @@ function trafficSettingsOf(config) {
   settings.ratterOrbitSpeedPermille = Math.min(T.ratterOrbitSpeedPermille, MAX_PERMILLE);
   settings.explorerPermille = Math.min(T.explorerPermille, MAX_PERMILLE);
   settings.miningBeamApproachMeters = followMetersOf(T.miningBeamApproachMeters, T.miningBeamStartMeters);
+  if (T.cargoFreightersEnabled !== undefined) {
+    if (typeof T.cargoFreightersEnabled !== "boolean") {
+      return { ok: false, reason: "INVALID_SETTINGS", detail: "traffic.cargoFreightersEnabled" };
+    }
+    settings.cargoFreightersEnabled = T.cargoFreightersEnabled;
+    for (const [k, [def, min, max]] of Object.entries(FREIGHTER_CARGO_KEYS)) {
+      const v = T[k] === undefined ? def : T[k];
+      if (!Number.isSafeInteger(v) || v < min || v > max) {
+        return { ok: false, reason: "INVALID_SETTINGS", detail: `traffic.${k}` };
+      }
+      settings[k] = v;
+    }
+  }
   return { ok: true, settings: Object.freeze(settings) };
 }
 
@@ -403,6 +464,7 @@ function miningFleetSettingsOf(config, hulls) {
   const settings = { enabled: F.enabled, bargeHulls, boostHull };
   for (const k of FLEET_INTS) settings[k] = F[k];
   settings.spawnPermille = Math.min(F.spawnPermille, MAX_PERMILLE);
+  settings.rhythm = F.rhythmEnabled === true;
   settings.boostOrbitSpeedPermille = Math.min(F.boostOrbitSpeedPermille, MAX_PERMILLE);
   settings.escort = null;
   if (F.escortEnabled === true) {
@@ -448,6 +510,12 @@ function miningFleetSettingsOf(config, hulls) {
       settings.yieldInvalid = "yieldMaxStepMs";
     }
   }
+  settings.wreckOre = null;
+  if (F.wreckOreEnabled === true) {
+    const w = wreckOreSettingsOf(F);
+    if (w.ok) settings.wreckOre = w.settings;
+    else settings.wreckOreInvalid = w.detail;
+  }
   settings.anomaly = null;
   if (Number.isSafeInteger(F.anomalyPermille) && F.anomalyPermille > 0) {
     const a = anomalySettingsOf(F);
@@ -455,6 +523,18 @@ function miningFleetSettingsOf(config, hulls) {
     else settings.anomalyInvalid = a.detail;
   }
   return { ok: true, settings: Object.freeze(settings) };
+}
+
+const WRECK_ORE_MINS = Object.freeze([["wreckOreMaxM3", 1], ["wreckOrePermille", 0],
+  ["wreckOreMaxM3PerSystemHour", 0], ["wreckOreMaxM3PerHour", 0], ["wreckOreSyncStepM3", 1], ["yieldMaxStepMs", 1]]);
+
+function wreckOreSettingsOf(F) {
+  for (const [k, min] of WRECK_ORE_MINS) {
+    if (!Number.isSafeInteger(F[k]) || F[k] < min) return { ok: false, detail: k };
+  }
+  return { ok: true, settings: Object.freeze({ maxM3: F.wreckOreMaxM3,
+    permille: Math.min(F.wreckOrePermille, MAX_PERMILLE), maxM3PerSystemHour: F.wreckOreMaxM3PerSystemHour,
+    maxM3PerHour: F.wreckOreMaxM3PerHour, syncStepM3: F.wreckOreSyncStepM3, maxStepMs: F.yieldMaxStepMs }) };
 }
 
 const FLEET_BAND_SUFFIX = Object.freeze({ highsec: "Highsec", lowsec: "Lowsec", nullsec: "Nullsec" });
@@ -589,11 +669,135 @@ function gankSettingsOf(config) {
   for (const [lo, hi] of GANK_RANGES) {
     if (G[lo] > G[hi]) return { ok: false, reason: "INVALID_SETTINGS", detail: `gank.${lo}>${hi}` };
   }
+  if (G.v2Enabled !== undefined && typeof G.v2Enabled !== "boolean") {
+    return { ok: false, reason: "INVALID_SETTINGS", detail: "gank.v2Enabled" };
+  }
   const settings = { enabled: G.enabled, systemIds };
   for (const k of GANK_INTS) settings[k] = G[k];
   settings.chancePermille = Math.min(G.chancePermille, MAX_PERMILLE);
   settings.freighterPermille = Math.min(G.freighterPermille, MAX_PERMILLE);
+  settings.v2Enabled = G.v2Enabled === true;
+  if (settings.v2Enabled) {
+    const v2 = gankV2SettingsOf(G);
+    if (!v2.ok) return v2;
+    Object.assign(settings, v2.settings);
+  }
+  if (G.liveEnabled !== undefined) {
+    if (typeof G.liveEnabled !== "boolean") {
+      return { ok: false, reason: "INVALID_SETTINGS", detail: "gank.liveEnabled" };
+    }
+    settings.liveEnabled = G.liveEnabled;
+    if (settings.liveEnabled) {
+      const live = gankLiveSettingsOf(G);
+      if (!live.ok) return live;
+      Object.assign(settings, live.settings);
+    }
+  }
   return { ok: true, settings: Object.freeze(settings) };
+}
+
+const GANK_LIVE_KEYS = Object.freeze({
+  livePollMs: [2000, 500, 10000],
+  liveWaitMs: [60000, 0, 600000],
+  liveMaxMs: [180000, 30000, 900000],
+  maxLiveGanksPerSystem: [1, 1, 4],
+  maxLiveGanksGlobal: [4, 1, 32],
+  maxLiveGankers: [8, 1, 20],
+  liveCandidates: [16, 1, 64],
+  gankerSpawnDistanceMeters: [15000, 2000, 100000],
+  concordExtraMs: [0, 0, 60000],
+  concordKillMs: [60000, 10000, 300000],
+  leaveMs: [30000, 5000, 120000],
+  recoverMaxRows: [32, 1, 256],
+  livePlayerPermille: [250, 0, 1000],
+  livePlayerCooldownMs: [3600000, 600000, 86400000],
+  gankerCorpSlots: [16, 1, 64],
+  gankerCorpEnsurePerPass: [1, 1, 4],
+  gankerCorpEnsureStaleMs: [600000, 60000, 86400000],
+});
+const GANK_LIVE_DEFAULT_GROUP_IDS = "28,380,513,902";
+const GANKER_OWNER_MODES = Object.freeze(["npcOwner", "corp"]);
+const GANK_LIVE_DEFAULT_OWNER_MODE = "npcOwner";
+
+function parseGroupIds(value) {
+  const parts = splitList(value);
+  if (!parts || parts.length === 0) return null;
+  const ids = parts.map((p) => (/^\d+$/.test(p) ? Number(p) : NaN));
+  if (ids.some((id) => !Number.isSafeInteger(id) || id <= 0)) return null;
+  return Object.freeze([...new Set(ids)].sort((a, b) => a - b));
+}
+
+function gankLiveSettingsOf(G) {
+  const out = {};
+  for (const [k, [def, min, max]] of Object.entries(GANK_LIVE_KEYS)) {
+    const v = G[k] === undefined ? def : G[k];
+    if (!Number.isSafeInteger(v) || v < min || v > max) {
+      return { ok: false, reason: "INVALID_SETTINGS", detail: `gank.${k}` };
+    }
+    out[k] = v;
+  }
+  const targets = G.liveTargetPlayers === undefined ? false : G.liveTargetPlayers;
+  if (typeof targets !== "boolean") return { ok: false, reason: "INVALID_SETTINGS", detail: "gank.liveTargetPlayers" };
+  out.liveTargetPlayers = targets;
+  const groups = parseGroupIds(G.livePlayerGroupIds === undefined ? GANK_LIVE_DEFAULT_GROUP_IDS
+    : G.livePlayerGroupIds);
+  if (!groups) return { ok: false, reason: "INVALID_SETTINGS", detail: "gank.livePlayerGroupIds" };
+  out.livePlayerGroupIds = groups;
+  const mode = G.gankerOwnerMode === undefined ? GANK_LIVE_DEFAULT_OWNER_MODE : G.gankerOwnerMode;
+  if (!GANKER_OWNER_MODES.includes(mode)) {
+    return { ok: false, reason: "INVALID_SETTINGS", detail: "gank.gankerOwnerMode" };
+  }
+  out.gankerOwnerMode = mode;
+  return { ok: true, settings: out };
+}
+
+const GANK_V2_KEYS = Object.freeze({
+  maxCandidates: [64, 1, 512],
+  maxGangs: [8, 1, 64],
+  maxGangsPerSystem: [2, 1, 16],
+  startSecMilli: [0, -10000, 5000],
+  secLossMilliPerGank: [1500, 0, 10000],
+  secRegenMilliPerDay: [300, 0, 10000],
+  secRegenCapMilli: [0, -10000, 5000],
+  outlawSecMilli: [-5000, -10000, 5000],
+  minSecMilliForOutlaws: [600, 100, 1000],
+  retireSecMilli: [-9500, -10000, 5000],
+  standingLossMilliPerGank: [200, 0, 10000],
+  valueUnitIsk: [1000000, 1, 1000000000],
+  escortFactorPermille: [300, 0, 1000],
+  standingFactorPermille: [500, 0, 1000],
+  goodStandingMin: [30, -100, 100],
+  gankerDps: [450, 1, 10000],
+  victimEhpIndustrial: [12000, 1, 10000000],
+  victimEhpDst: [45000, 1, 10000000],
+  victimEhpFreighter: [90000, 1, 10000000],
+  escortEhpPermille: [250, 0, 5000],
+  maxEscortsCounted: [4, 0, 16],
+  damageVarMinPermille: [850, 1, 1000],
+  damageVarMaxPermille: [1150, 1000, 3000],
+  concordDelayFallbackMs: [19000, 1000, 120000],
+  eventRetentionMs: [604800000, 86400000, 7776000000],
+  pruneMaxRows: [16, 1, 256],
+});
+
+const GANK_V2_DEFAULTS = Object.freeze(Object.fromEntries(Object.entries(GANK_V2_KEYS).map(([k, [d]]) => [k, d])));
+
+function gankV2SettingsOf(G) {
+  const out = {};
+  for (const [k, [def, min, max]] of Object.entries(GANK_V2_KEYS)) {
+    const v = G[k] === undefined ? def : G[k];
+    if (!Number.isSafeInteger(v) || v < min || v > max) {
+      return { ok: false, reason: "INVALID_SETTINGS", detail: `gank.${k}` };
+    }
+    out[k] = v;
+  }
+  if (out.damageVarMinPermille > out.damageVarMaxPermille) {
+    return { ok: false, reason: "INVALID_SETTINGS", detail: "gank.damageVarMinPermille>damageVarMaxPermille" };
+  }
+  if (out.retireSecMilli >= out.outlawSecMilli) {
+    return { ok: false, reason: "INVALID_SETTINGS", detail: "gank.retireSecMilli>=outlawSecMilli" };
+  }
+  return { ok: true, settings: out };
 }
 
 function settingsOf(config) {
@@ -662,7 +866,22 @@ module.exports = {
   TRAFFIC_STATE,
   GANK_METRICS,
   GANK_COUNTER_NAMES,
+  GANK_POD_REFUSALS,
+  GANK_V2_KEYS,
+  GANK_V2_DEFAULTS,
+  GANK_LIVE_KEYS,
+  GANK_LIVE_METRICS,
+  GANK_LIVE_SPAWN_REFUSALS,
+  GANK_LIVE_CLAIM_REFUSALS,
+  GANK_LIVE_ABORTS,
+  GANK_LIVE_OUTCOMES,
+  GANK_LIVE_COUNTER_NAMES,
+  GANKER_OWNER_MODES,
+  FREIGHTER_CARGO_KEYS,
   GANK_STATE,
+  CONCORD_METRICS,
+  CONCORD_COUNTER_NAMES,
+  CONCORD_STATE,
   CIVILIAN_OWNER_KIND,
   TARGET_REASON,
   STATE,
@@ -677,6 +896,7 @@ module.exports = {
   parseHourCurve,
   parseHubSystemIds,
   parseGankSystemIds,
+  parseGankPlayerGroupIds: parseGroupIds,
   parseExplorerFamilies,
   parseFleetHullKeys,
   parseFleetAnomalyFamilies,

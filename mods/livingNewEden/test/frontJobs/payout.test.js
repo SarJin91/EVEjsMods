@@ -216,3 +216,5 @@ module.exports = ({ test, skip }) => {
       assert.deepStrictEqual(payoutsOf(store).map((r) => [r.s, r.state, r.a]), [["DONE", "PAID", 0]]);
     }));
 };
+
+module.exports.harness = Object.freeze({ fakeAdapter, seed, job, PARAMS, T0 });

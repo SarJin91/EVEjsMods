@@ -18,8 +18,8 @@ const ISSUE_TIMEOUT_MS = 1800000;
 const WATCHED = ["tradeGrantStock", "tradeGrantReceipt", "tradeCreateSellContract", "tradeCreateContract",
   "tradeAdjustWallet", "tradeVoidStack"];
 
-function fakeAdapter() {
-  const fake = createFakeTradeAdapter();
+function fakeAdapter(opts = {}) {
+  const fake = createFakeTradeAdapter({}, opts);
   fake.tradeReadIssuer = (corporationId) => Promise.resolve({ ok: true,
     issuer: { corporationId, ceoId: CEO, isNpc: true, hasRuntime: true } });
   const calls = [];
@@ -231,6 +231,42 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual(fake._hangarStacksOf(W.CORP, NPC_A).filter((s) => s.typeId === 38).map((s) => [s.itemId, s.quantity]),
       [[5, 50]]);
     assert.strictEqual(W.stockOf(env, "npc-a", "type:38"), 100);
+  }));
+
+  needsDriver("WTI10 WTS public fee: fee leg before the grant, the vendor takes the fee from the issuer wallet, the budget "
+    + "pays it at OPEN; abort funds and defunds the fee leg once", () => H.withStore(driver, async (reopen) => {
+    const shared = H.sharedOf();
+    const { env, offer } = await setup(reopen, shared);
+    const { fake, calls } = fakeAdapter({ publicBrokerFee: true });
+    const key = W.DEFAULTS.trade.walletAccountKey;
+    const funded = env.tx((db) => env.budgets.fundInTx(db, { factionId: F, units: 100, paidUntilTo: env.at,
+      iskPerUnit: 1000000, capIsk: 1e12, at: env.at }, "wti10:fund"));
+    assert.ok(funded.ok && funded.fundedIsk > 0, JSON.stringify(funded));
+    const spent0 = env.tx((db) => env.budgets.getBudget(db, F)).budget.spentTotal;
+    const pass = await makeExec(env, shared, fake).runPass();
+    assert.strictEqual(pass.opened, 1, JSON.stringify(pass));
+    assert.deepStrictEqual(calls, ["tradeAdjustWallet", "tradeGrantStock", "tradeCreateSellContract"]);
+    const p = entryOf(env, TS.issueOutboxKey(offer.offerId)).entry.payload;
+    assert.deepStrictEqual([p.minutesExpire, p.brokerFeeIsk], [4320, 11000]);
+    assert.strictEqual(fake._balance(W.CORP, key), 0, "the vendor took the funded fee");
+    const spent1 = env.tx((db) => env.budgets.getBudget(db, F)).budget.spentTotal;
+    assert.strictEqual(spent1, spent0 + 11000, "the budget pays the fee");
+
+    W.seed(env, "npc-a", "type:37", 400, "37");
+    const g = W.create(env, W.sellSpec(env, "npc-a", "type:37", 400), "wti10:g:offer").offer;
+    calls.length = 0;
+    fake._failNextSellCreate("Item 1 cannot be added to a contract from its current hangar.");
+    const exec = makeExec(env, shared, fake);
+    await exec.runPass();
+    assert.strictEqual(fake._balance(W.CORP, key), 11000, "the fee leg is funded before the failed create");
+    await exec.runPass();
+    const og = W.offerOf(env, g.offerId);
+    assert.deepStrictEqual([og.state, og.endReason], ["CANCELLED", "ISSUE_FAILED"]);
+    assert.strictEqual(fake._balance(W.CORP, key), 0, "the abort defunds the fee");
+    assert.strictEqual(calls.filter((c) => c === "tradeAdjustWallet").length, 3, calls.join(","));
+    assert.strictEqual(env.tx((db) => env.budgets.getBudget(db, F)).budget.spentTotal, spent1, "no fee for an abort");
+    await exec.runPass();
+    assert.strictEqual(fake._balance(W.CORP, key), 0);
   }));
 
   needsDriver("WTI9 WTS over the vendor contract limit (NPC CEO and virtual character issuer): CONTRACT_LIMIT "

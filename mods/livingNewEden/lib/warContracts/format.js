@@ -4,6 +4,10 @@ const { groupDigits } = require("../frontJobs/format");
 const { MAX_LINE } = require("../notices/schema");
 const S = require("./schema");
 const { UNKNOWN } = require("../names/fallback");
+const { textsOfLang } = require("../i18n/index");
+const { sharedTexts } = require("../i18n/content");
+
+const EN = textsOfLang(null, "en");
 
 const COMMAND_RE = /^!\s*(kontrakty|war)(?:\s[\s\S]*)?$/i;
 const WAR_COMMAND = "!war";
@@ -16,7 +20,7 @@ const MS_PER_HOUR = 3600000;
 const MS_PER_DAY = 86400000;
 const HOURS_SHOWN_BELOW_MS = 2 * MS_PER_DAY;
 const GROUP_PREFIX = "group:";
-const CORP_TEXT = "accepted by a corporation, no reward";
+const CORP_TEXT = EN.t("chat.war.corpRow");
 const ANNOUNCE_MAX_ITEMS = 5;
 
 function matchWarCommand(text) {
@@ -48,12 +52,14 @@ function ageText(ms) {
   return `${Math.floor(age / MS_PER_DAY)}d`;
 }
 
-function rewardText(row) {
+function rewardText(row, tx = EN) {
   const parts = [];
   if (Number(row.lpAmount) > 0) parts.push(`+${groupDigits(row.lpAmount)} LP`);
   if (Number(row.iskAmount) > 0) parts.push(`+${groupDigits(row.iskAmount)} ISK`);
-  if (Number(row.standingMicro) > 0) parts.push(`+${(row.standingMicro / MICRO).toFixed(STANDING_DECIMALS)} standing`);
-  return parts.length > 0 ? parts.join(", ") : "no reward";
+  if (Number(row.standingMicro) > 0) {
+    parts.push(tx.t("chat.war.standing", { value: (row.standingMicro / MICRO).toFixed(STANDING_DECIMALS) }));
+  }
+  return parts.length > 0 ? parts.join(", ") : tx.t("chat.war.noReward");
 }
 
 const isCorpRow = (row) => row.state === S.STATE.LAPSED && row.endReason === S.END_REASON_NO_CHARACTER;
@@ -82,62 +88,71 @@ function cutJoined(lines, maxChars, lineBreak) {
 const cutLine = (text, maxLine) => (text.length <= maxLine ? text
   : `${text.slice(0, Math.max(0, maxLine - ELLIPSIS.length))}${ELLIPSIS}`);
 
-function lineOf(row, v) {
+function lineOf(row, v, tx) {
   const region = call(v.regionOf, row.systemId);
   const regionName = region === null ? null : call(v.names && v.names.region, region);
   const where = `${systemOf(row.systemId, v.names)}${regionName ? ` (${regionName})` : ""}`;
   const head = `${factionOf(row, v.names)}: ${row.quantity} x ${typeOf(row, v.names)} -> ${where}`;
-  if (isCorpRow(row)) return `${head}: ${CORP_TEXT}`;
+  if (isCorpRow(row)) return `${head}: ${tx.t("chat.war.corpRow")}`;
   const front = call(v.frontOf, row.factionId);
-  return `${head}, ${rewardText(row)}, listed ${ageText(v.now - row.adoptedAt)} ago`
-    + `${front !== null ? `, front: ${systemOf(front, v.names)}` : ""}`;
+  return tx.t("chat.war.row", { head, reward: rewardText(row, tx), age: ageText(v.now - row.adoptedAt),
+    front: front !== null ? tx.t("chat.war.front", { system: systemOf(front, v.names) }) : "" });
 }
 
+const txOf = (o) => (o && o.tx && typeof o.tx.t === "function" ? o.tx : EN);
+
 function formatWarReply(v) {
+  const tx = txOf(v);
   const lineBreak = String(v.lineBreak);
   const rows = Array.isArray(v.rows) ? v.rows : [];
-  if (rows.length === 0) return cutJoined(["LNE war contracts: none open"], v.maxChars, lineBreak);
+  if (rows.length === 0) return cutJoined([tx.t("chat.war.none")], v.maxChars, lineBreak);
   const home = Number.isSafeInteger(v.playerRegionId) ? v.playerRegionId : null;
   const rank = (row) => (home !== null && call(v.regionOf, row.systemId) === home ? 0 : 1);
   const sorted = [...rows].sort((a, b) => rank(a) - rank(b)
     || (a.offerId < b.offerId ? -1 : a.offerId > b.offerId ? 1 : 0));
-  const lines = ["LNE war contracts:", ...sorted.slice(0, Math.max(1, v.maxLines)).map((row) => lineOf(row, v))];
+  const lines = [tx.t("chat.war.head"), ...sorted.slice(0, Math.max(1, v.maxLines)).map((row) => lineOf(row, v, tx))];
   return cutJoined(lines, v.maxChars, lineBreak);
 }
 
 function formatWarRefusal(code, o = {}) {
+  const tx = txOf(o);
   switch (code) {
     case "RATE_LIMITED":
-      return `LNE war contracts: wait ${Math.max(1, Math.ceil((Number(o.waitMs) || 0) / MS_PER_SECOND))} s before `
-        + `the next ${WAR_COMMAND}`;
+      return tx.t("chat.war.rateLimited", { seconds: Math.max(1, Math.ceil((Number(o.waitMs) || 0) / MS_PER_SECOND)),
+        command: WAR_COMMAND });
     case "BUSY":
-      return "LNE war contracts: server busy, try again later";
+      return tx.t("chat.war.busy");
     default:
-      return `LNE war contracts unavailable (${String(o.detail || code)})`;
+      return tx.t("chat.war.unavailable", { reason: String(o.detail || code) });
   }
 }
 
 function formatAwardLine(row, o, names) {
+  const tx = txOf(o) === EN ? sharedTexts() : txOf(o);
   const faction = factionOf(row, names);
-  const what = `${row.quantity} x ${typeOf(row, names)} for ${faction} at ${systemOf(row.systemId, names)}`;
+  const what = tx.t("war.mail.what", { quantity: row.quantity, type: typeOf(row, names), faction,
+    system: systemOf(row.systemId, names) });
   let text;
-  if (o.outcome === "CORP") text = `War contract delivered: ${what}, ${CORP_TEXT}.`;
-  else if (o.outcome === "CAPPED") text = `War contract delivered: ${what}, daily cap reached, no reward.`;
-  else text = `War contract done: ${what}. Reward ${rewardText(row)} (paid shortly).`;
+  if (o.outcome === "CORP") text = tx.t("war.mail.corp", { what, corp: tx.t("chat.war.corpRow") });
+  else if (o.outcome === "CAPPED") text = tx.t("war.mail.capped", { what });
+  else text = tx.t("war.mail.done", { what, reward: rewardText(row, tx) });
   if (Number.isSafeInteger(o.stockQuantity) && o.stockQuantity >= 0) {
     const at = o.stationName || systemOf(row.systemId, names);
-    text += ` ${faction} now holds ${groupDigits(o.stockQuantity)} x ${stockLabelOf(row, names)} at ${at}.`;
+    text += tx.t("war.mail.stock", { faction, quantity: groupDigits(o.stockQuantity), item: stockLabelOf(row, names),
+      at });
   }
   return cutLine(text, Number.isSafeInteger(o.maxLine) ? o.maxLine : MAX_LINE);
 }
 
 function formatAnnounceLine(rows, names, maxLine = MAX_LINE) {
+  const tx = sharedTexts();
   const list = Array.isArray(rows) ? rows : [];
-  const items = list.slice(0, ANNOUNCE_MAX_ITEMS).map((row) => `${row.quantity} x ${typeOf(row, names)} -> `
-    + `${systemOf(row.systemId, names)} for ${factionOf(row, names)} (${rewardText(row)})`);
-  const more = list.length > ANNOUNCE_MAX_ITEMS ? `; +${list.length - ANNOUNCE_MAX_ITEMS} more` : "";
-  return cutLine(`New war contracts in your region, type ${WAR_COMMAND} in local: ${items.join("; ")}${more}`,
-    maxLine);
+  const items = list.slice(0, ANNOUNCE_MAX_ITEMS).map((row) => tx.t("war.announce.item", { quantity: row.quantity,
+    type: typeOf(row, names), system: systemOf(row.systemId, names), faction: factionOf(row, names),
+    reward: rewardText(row, tx) }));
+  const more = list.length > ANNOUNCE_MAX_ITEMS ? tx.t("war.announce.more", { count: list.length - ANNOUNCE_MAX_ITEMS })
+    : "";
+  return cutLine(tx.t("war.announce.line", { command: WAR_COMMAND, items: items.join("; "), more }), maxLine);
 }
 
 module.exports = { COMMAND_RE, matchWarCommand, formatWarReply, formatWarRefusal, formatAwardLine,

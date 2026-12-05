@@ -109,6 +109,7 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual([wreck.wreckID, "lneAnomalyId" in wreck, "lneSlot" in wreck], [placed.wreckId, false, false]);
     assert.strictEqual(db.prepare("SELECT count(*) AS n FROM npcWreckItems WHERE key LIKE 'items_%'").get().n, 2);
     assert.deepStrictEqual(tags.wrecks.get(placed.wreckId), { wreckId: placed.wreckId, anomalyId: "salv:abc", slot: 0,
-      createdAt: 1_700_000_000_000 });
+      createdAt: 1_700_000_000_000, systemId: wreck.systemID, createdAtMs: wreck.createdAtMs });
+    assert.deepStrictEqual([wreck.systemID > 0, wreck.createdAtMs > 0], [true, true]);
   });
 };

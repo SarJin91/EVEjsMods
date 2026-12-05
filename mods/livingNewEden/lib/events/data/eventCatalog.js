@@ -1,5 +1,7 @@
 "use strict";
 
+const { withTexts } = require("../../i18n/content");
+
 const CATALOG_VERSION = 2;
 
 const CAUSE = Object.freeze({
@@ -78,8 +80,10 @@ const OUTPOST_TEMPLATES = Object.freeze({
 });
 
 const selfFactionsOf = (templatesByFaction) => Object.freeze(Object.keys(templatesByFaction).map(Number));
+const labelled = (entries) => Object.freeze(entries.map((e) => Object.freeze(withTexts({ ...e },
+  { labelNoun: `site.event.${e.eventType}.name` }))));
 
-const EVENT_CATALOG = Object.freeze([
+const EVENT_CATALOG = labelled([
   Object.freeze({
     eventType: "pirate_incursion",
     cause: CAUSE.OCCUPATION_CLAIM,
@@ -87,7 +91,7 @@ const EVENT_CATALOG = Object.freeze([
     causeFactions: selfFactionsOf(INCURSION_TEMPLATES),
     startStates: Object.freeze(["RECON", "CONTESTED", "INVASION"]),
     securityClasses: Object.freeze(["nullsec"]),
-    labelNoun: "Incursion Staging",
+    labelNoun: null,
     weight: 3,
     slots: 1,
     durationMs: 4 * 3600000,
@@ -102,7 +106,7 @@ const EVENT_CATALOG = Object.freeze([
     causeFactions: selfFactionsOf(STRONGHOLD_TEMPLATES),
     startStates: Object.freeze(["OCCUPIED", "CONSOLIDATING"]),
     securityClasses: Object.freeze(["nullsec"]),
-    labelNoun: "Stronghold",
+    labelNoun: null,
     weight: 2,
     slots: 1,
     durationMs: 6 * 3600000,
@@ -117,7 +121,7 @@ const EVENT_CATALOG = Object.freeze([
     causeFactions: selfFactionsOf(OUTPOST_TEMPLATES),
     startStates: Object.freeze(["STABLE"]),
     securityClasses: Object.freeze(["nullsec"]),
-    labelNoun: "Outpost",
+    labelNoun: null,
     weight: 1,
     slots: 1,
     durationMs: 3 * 3600000,
@@ -132,7 +136,7 @@ const EVENT_CATALOG = Object.freeze([
     causeFactions: INSURGENTS,
     startStates: Object.freeze(["RECON", "CONTESTED", "INVASION"]),
     securityClasses: Object.freeze(["nullsec"]),
-    labelNoun: "Resistance",
+    labelNoun: null,
     weight: 3,
     slots: 1,
     durationMs: 4 * 3600000,
@@ -147,7 +151,7 @@ const EVENT_CATALOG = Object.freeze([
     causeFactions: INSURGENTS,
     startStates: Object.freeze(["OCCUPIED", "CONSOLIDATING"]),
     securityClasses: Object.freeze(["nullsec"]),
-    labelNoun: "Holdout",
+    labelNoun: null,
     weight: 2,
     slots: 1,
     durationMs: 6 * 3600000,
@@ -162,7 +166,7 @@ const EVENT_CATALOG = Object.freeze([
     causeFactions: EMPIRES,
     startStates: Object.freeze(["STABLE"]),
     securityClasses: Object.freeze(["nullsec"]),
-    labelNoun: "Outpost",
+    labelNoun: null,
     weight: 1,
     slots: 1,
     durationMs: 3 * 3600000,
@@ -201,7 +205,7 @@ function templatesOfKeys(templatesByFaction, keysOf) {
 const WAR_DEPOT_TEMPLATES = templatesOfKeys(OUTPOST_TEMPLATES, REWARD_FACTIONS);
 const WAR_VAULT_TEMPLATES = templatesOfKeys(STRONGHOLD_TEMPLATES, REWARD_FACTIONS);
 
-const REWARD_EVENT_CATALOG = Object.freeze([
+const REWARD_EVENT_CATALOG = labelled([
   Object.freeze({
     eventType: "pirate_war_depot",
     cause: CAUSE.OCCUPATION_CLAIM,
@@ -209,7 +213,7 @@ const REWARD_EVENT_CATALOG = Object.freeze([
     causeFactions: selfFactionsOf(WAR_DEPOT_TEMPLATES),
     startStates: Object.freeze(["CONTESTED", "INVASION"]),
     securityClasses: Object.freeze(["nullsec"]),
-    labelNoun: "Supply Depot",
+    labelNoun: null,
     weight: 2,
     slots: 1,
     durationMs: 3 * 3600000,
@@ -225,7 +229,7 @@ const REWARD_EVENT_CATALOG = Object.freeze([
     causeFactions: selfFactionsOf(WAR_VAULT_TEMPLATES),
     startStates: Object.freeze(["OCCUPIED", "CONSOLIDATING"]),
     securityClasses: Object.freeze(["nullsec"]),
-    labelNoun: "War Vault",
+    labelNoun: null,
     weight: 1,
     slots: 1,
     durationMs: 4 * 3600000,
@@ -259,7 +263,7 @@ const BATTLE_RELIC_TEMPLATES = Object.freeze({
     "client-dungeon:12240"]),
 });
 
-const ANOMALY_EVENT_CATALOG = Object.freeze([
+const ANOMALY_EVENT_CATALOG = labelled([
   Object.freeze({
     eventType: "ded_complex",
     cause: CAUSE.OCCUPATION_HELD,
@@ -267,7 +271,7 @@ const ANOMALY_EVENT_CATALOG = Object.freeze([
     causeFactions: selfFactionsOf(DED_COMPLEX_TEMPLATES),
     startStates: Object.freeze(["OCCUPIED", "CONSOLIDATING"]),
     securityClasses: Object.freeze(["nullsec"]),
-    labelNoun: "Deadspace Complex",
+    labelNoun: null,
     weightKey: "dedComplexWeight",
     slots: 1,
     durationMs: 6 * 3600000,
@@ -282,7 +286,7 @@ const ANOMALY_EVENT_CATALOG = Object.freeze([
     causeFactions: selfFactionsOf(BATTLE_RELIC_TEMPLATES),
     startStates: OCCUPATION_STATES,
     securityClasses: Object.freeze(["nullsec"]),
-    labelNoun: "Battlefield Ruins",
+    labelNoun: null,
     weightKey: "battleRelicsWeight",
     slots: 1,
     durationMs: 3 * 3600000,
@@ -302,7 +306,7 @@ const RICH_VEIN_FRONT_TEMPLATES = Object.freeze(["client-dungeon:1527", "client-
 const MOON_VEIN_TEMPLATES = Object.freeze(["evejs-mod:moon-ore:r16:v1", "evejs-mod:moon-ore:r32:v1",
   "evejs-mod:moon-ore:r64:v1"]);
 
-const RICH_VEIN_EVENT_CATALOG = Object.freeze([
+const RICH_VEIN_EVENT_CATALOG = labelled([
   Object.freeze({
     eventType: "rich_vein_liberated",
     cause: CAUSE.LIBERATED,
@@ -310,7 +314,7 @@ const RICH_VEIN_EVENT_CATALOG = Object.freeze([
     causeFactions: null,
     startStates: Object.freeze(["STABLE"]),
     securityClasses: Object.freeze(["nullsec"]),
-    labelNoun: "Rich Ore Vein",
+    labelNoun: null,
     weightKey: "liberatedWeight",
     slots: 1,
     durationMs: 36 * 3600000,
@@ -326,7 +330,7 @@ const RICH_VEIN_EVENT_CATALOG = Object.freeze([
     causeFactions: null,
     startStates: Object.freeze(["CONTESTED", "INVASION"]),
     securityClasses: Object.freeze(["nullsec"]),
-    labelNoun: "Frontline Ore Vein",
+    labelNoun: null,
     weightKey: "frontWeight",
     slots: 1,
     durationMs: 36 * 3600000,
@@ -377,16 +381,16 @@ const devType = (eventType, cause, content, securityClasses, labelNoun, weightKe
     clearedConsequence: false,
   });
 const neutralOf = (list) => Object.freeze({ [NEUTRAL_CONTENT_KEY]: list });
-const DEVELOPED_EVENT_CATALOG = Object.freeze([
-  devType("developed_ore_highsec", CAUSE.DEVELOPED_INDUSTRY, CONTENT.NEUTRAL, ["highsec"], "Prospect Field",
+const DEVELOPED_EVENT_CATALOG = labelled([
+  devType("developed_ore_highsec", CAUSE.DEVELOPED_INDUSTRY, CONTENT.NEUTRAL, ["highsec"], null,
     "anomalyOreWeight", 24 * 3600000, neutralOf(DEV_ORE_HIGHSEC_TEMPLATES)),
-  devType("developed_ore_lowsec", CAUSE.DEVELOPED_INDUSTRY, CONTENT.NEUTRAL, ["lowsec"], "Prospect Field",
+  devType("developed_ore_lowsec", CAUSE.DEVELOPED_INDUSTRY, CONTENT.NEUTRAL, ["lowsec"], null,
     "anomalyOreWeight", 24 * 3600000, neutralOf(DEV_ORE_LOWSEC_TEMPLATES)),
-  devType("developed_ore_nullsec", CAUSE.DEVELOPED_INDUSTRY, CONTENT.NEUTRAL, ["nullsec"], "Prospect Field",
+  devType("developed_ore_nullsec", CAUSE.DEVELOPED_INDUSTRY, CONTENT.NEUTRAL, ["nullsec"], null,
     "anomalyOreWeight", 24 * 3600000, neutralOf(DEV_ORE_NULLSEC_TEMPLATES)),
-  devType("developed_rats_highsec", CAUSE.DEVELOPED_MILITARY, CONTENT.SELF, ["highsec"], "Raider Den",
+  devType("developed_rats_highsec", CAUSE.DEVELOPED_MILITARY, CONTENT.SELF, ["highsec"], null,
     "anomalyRatsWeight", 4 * 3600000, DEV_RATS_HIGHSEC_TEMPLATES),
-  devType("developed_rats_frontier", CAUSE.DEVELOPED_MILITARY, CONTENT.SELF, ["lowsec", "nullsec"], "Raider Den",
+  devType("developed_rats_frontier", CAUSE.DEVELOPED_MILITARY, CONTENT.SELF, ["lowsec", "nullsec"], null,
     "anomalyRatsWeight", 4 * 3600000, DEV_RATS_FRONTIER_TEMPLATES),
 ]);
 

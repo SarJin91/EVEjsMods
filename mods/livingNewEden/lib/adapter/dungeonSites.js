@@ -1,5 +1,7 @@
 "use strict";
 
+const { isSaveCallRefused } = require("./gameStoreFlush");
+
 const MAX_DETAIL = 120;
 
 const PROVIDER_ID = "livingNewEden";
@@ -336,8 +338,8 @@ function ensureSiteFrom(mods, spec) {
     try {
       const result = flushFn(DUNGEON_TABLE);
       durable = result && result.success === true;
-    } catch (_err) {
-      durable = false;
+    } catch (err) {
+      durable = isSaveCallRefused(err) ? null : false;
     }
   }
 

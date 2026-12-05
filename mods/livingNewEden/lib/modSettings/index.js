@@ -150,7 +150,7 @@ function startModSettings(deps) {
     web = startSettingsWeb({ config, getModSettings: () => (state === STATE.RUNNING ? modSettings : null),
       httpRoutes: deps.httpRoutes || null, adapter, clock: deps.clock || { now: () => Date.now() },
       telemetry: deps.telemetry || null, log, isRunning: () => state === STATE.RUNNING,
-      randomBytes: deps.randomBytes });
+      randomBytes: deps.randomBytes, i18n: deps.i18n || null });
   } catch (err) {
     log(`web panel not started - ${messageOf(err)}`);
   }

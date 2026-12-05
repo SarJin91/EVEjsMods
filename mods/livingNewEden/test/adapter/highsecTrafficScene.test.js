@@ -108,7 +108,8 @@ module.exports = ({ test, skip }) => {
         getHuntScene: () => null });
       assert.deepStrictEqual(Object.keys(seam), [...seams.SEAM_METHODS, ...seams.AGGRO_METHODS,
         ...seams.RAT_AGGRO_METHODS, ...seams.FX_METHODS, ...seams.PATROL_METHODS, ...seams.EXPLORER_METHODS,
-        ...seams.FLEET_METHODS, ...seams.MINING_SITE_METHODS, ...seams.ESCORT_METHODS, ...seams.OWNER_METHODS]);
+        ...seams.FLEET_METHODS, ...seams.MINING_SITE_METHODS, ...seams.ESCORT_METHODS, ...seams.OWNER_METHODS,
+        ...seams.CARGO_METHODS, ...seams.GANK_METHODS, ...seams.WRECK_ORE_METHODS]);
       assert.deepStrictEqual(seam.readNodes(SYSTEM), { ok: true,
         gates: [{ itemId: 50001, position: GATE.position, radius: 15000 },
           { itemId: 50002, position: { x: 1, y: 2, z: 3 }, radius: 0 }],

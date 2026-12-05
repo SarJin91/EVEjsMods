@@ -1,0 +1,6 @@
+{
+  "notify.drill.generic": "이 드릴은 지금 발사할 수 없습니다: 서버가 행성 자원을 확인할 수 없습니다. 드릴은 화물칸에 남아 있습니다.",
+  "notify.drill.p0TooPoor": "{item}은(는) {planet}에서 발사할 수 없습니다: 이 행성의 {p0} 매장량이 너무 적어 채굴할 수 없습니다. 드릴은 화물칸에 남아 있습니다.",
+  "notify.drill.p0NotOnPlanet": "{item}은(는) {planet}에서 발사할 수 없습니다: 이 행성에는 {p0}이(가) 없습니다. {p0}은(는) {classes} 유형의 행성에 있습니다. 드릴은 화물칸에 남아 있습니다.",
+  "notify.drill.precheckUnavailable": "{item}은(는) 지금 발사할 수 없습니다: 서버가 행성 자원을 확인할 수 없습니다. 드릴은 화물칸에 남아 있습니다."
+}

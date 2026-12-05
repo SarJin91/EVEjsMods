@@ -21,7 +21,7 @@ module.exports = ({ test }) => {
     const r = validateCatalog(EVENT_CATALOG);
     assert.ok(r.ok, JSON.stringify(r.errors));
     const doctrines = new Map(DOCTRINES_V1.map((d) => [d.doctrineId, d]));
-    const invaders = FACTIONS_V1.filter((f) => {
+    const invaders = FACTIONS_V1.filter((f) => f.kind !== "alliance").filter((f) => {
       const d = f.doctrineId ? doctrines.get(f.doctrineId) : null;
       return Boolean(d && Array.isArray(d.operationTypes) && d.operationTypes.includes("invasion"));
     }).map((f) => f.factionId).sort((a, b) => a - b);

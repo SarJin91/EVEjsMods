@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "dailyGoalsPersist",
   "displayName": "Daily Goals Persist",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Daily goal progress, claimed rewards and the Monthly Reward Track survive a server restart. Logs the goal UUID and error codes when claiming a daily goal fails with 404.",
   "kind": "loader",
   "supportedBackends": [
@@ -15,7 +15,7 @@
   "restart": "game_server",
   "compatibility": {
     "evejsVersions": [
-      "261126.2"
+      "261130.2"
     ]
   },
   "updates": {

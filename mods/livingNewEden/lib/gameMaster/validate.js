@@ -2,6 +2,7 @@
 
 const { VALIDATOR_REASONS, TEXT_MAX, MAX_PARAMS_BYTES, MS_PER_HOUR, SOURCES } = require("./schema");
 const { arcOf, fillTemplate } = require("./data/arcs");
+const { sharedLang } = require("../i18n/content");
 const { ROLES } = require("./data/factions");
 const { arcsInCooldown, systemsInCooldown } = require("./digest");
 const { arcFitsFaction } = require("./siteTemplates");
@@ -161,7 +162,7 @@ function validateProposal(rawText, offer, registry, S, source, fieldS) {
   if ((counts.get("SITE") || 0) > S.maxSiteStepsPerThread) return refuse(R.STEP_LIMIT);
   if (steps.reduce((sum, s) => sum + s.durationMs, 0) > S.maxThreadMs) return refuse(R.TOO_LONG);
   const names = { system: place.name, region: place.regionName, faction: faction.name, actor: actor ? actor.name : "" };
-  const en = arc.texts.en;
+  const en = arc.texts[sharedLang()] || arc.texts.en;
   const textFallback = [];
   const fieldOf = (field, value) => {
     const r = checkField(value, { maxChars: TEXT_MAX[field] }, offer, fieldS);

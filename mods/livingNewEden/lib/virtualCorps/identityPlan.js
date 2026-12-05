@@ -11,6 +11,7 @@ const {
   OWNER_PREFIXES,
   identityKeyForOwnerCorporation,
   identityKeyForOwnerCharacter,
+  identityKeyForOwnerAlliance,
 } = require("./schema");
 
 const MAX_OWNER_MEMBERS = 10;
@@ -252,8 +253,30 @@ function buildOwnerPlan(spec) {
   return { ok: true, entries };
 }
 
+const ALLIANCE_OWNER_KINDS = Object.freeze([OWNER_KINDS.POPULATION]);
+
+function buildOwnerAlliancePlan(spec) {
+  const bad = (detail) => ({ ok: false, reason: "INVALID_SPEC", detail });
+  if (!spec || typeof spec !== "object") return bad("spec");
+  if (!ALLIANCE_OWNER_KINDS.includes(spec.ownerKind)) return { ok: false, reason: "INVALID_OWNER" };
+  for (const k of ["ownerId", "executorCorporationId", "executorCeoId"]) {
+    if (!Number.isSafeInteger(spec[k]) || spec[k] <= 0) return bad(k);
+  }
+  const a = spec.alliance || {};
+  if (typeof a.name !== "string" || a.name.length < 1 || a.name.length > 50) return bad("alliance.name");
+  if (typeof a.ticker !== "string" || !/^[A-Z0-9]{2,5}$/.test(a.ticker)) return bad("alliance.ticker");
+  if (a.description !== undefined && typeof a.description !== "string") return bad("alliance.description");
+  const key = identityKeyForOwnerAlliance(OWNER_PREFIXES[spec.ownerKind], spec.ownerId);
+  const entry = { kind: IDENTITY_KINDS.ALLIANCE, key, foundingOp: foundingOpOf(key), ownerKind: spec.ownerKind,
+    ownerId: spec.ownerId, name: a.name, ticker: a.ticker, state: IDENTITY_STATES.PLANNED };
+  const v = validateEntry(entry);
+  if (!v.ok) return bad(v.reason);
+  return { ok: true, entry };
+}
+
 module.exports = {
   buildOwnerPlan,
+  buildOwnerAlliancePlan,
   MAX_OWNER_MEMBERS,
   checkFactionQualifies,
   buildIdentityPlan,

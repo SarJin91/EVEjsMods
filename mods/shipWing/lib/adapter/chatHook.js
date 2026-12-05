@@ -26,6 +26,15 @@ function createChatHook(deps) {
     }
   }
 
+  function failReplyOf(session) {
+    try {
+      const text = deps && typeof deps.failReply === "function" ? deps.failReply(session) : null;
+      return typeof text === "string" && text.length > 0 ? text : FAIL_REPLY;
+    } catch (_err) {
+      return FAIL_REPLY;
+    }
+  }
+
   function matches(message) {
     try {
       return match(String(message === undefined || message === null ? "" : message)) === true;
@@ -46,7 +55,7 @@ function createChatHook(deps) {
     const base = original;
     wrapper = function shipWingChat(session, message) {
       if (!active || !matches(message)) return base.apply(this, arguments);
-      let reply = FAIL_REPLY;
+      let reply = failReplyOf(session);
       try {
         const out = handle(session, String(message));
         if (typeof out === "string" && out.length > 0) reply = out;

@@ -216,4 +216,33 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(side.view({ active: { localRep: [], remote: [rr], prop: { on: false } } }),
       { propOn: false, localRepOn: false, repairing: "host" });
   });
+
+  test("AT-WP1 warp pause during a local repair: the pending apply is dropped (no apply after the landing, "
+    + "active.localRep.stop.WARP), the repair keeps cycling after the resume while the layer is still below the "
+    + "stop level", () => {
+    const { fakeVendor, config, EFFECT, OWNER } = fakes;
+    const v = fakeVendor();
+    const cfg = config();
+    const access = createActiveAccess({ deps: v.deps, config: cfg });
+    let sim = 10000;
+    const tasks = createWingTasks({ sidecars: [createActiveSidecar({ access, scene: { simNow: () => sim },
+      config: cfg })] });
+    const twin = { itemID: TWIN, kind: "ship", typeID: 24690, conditionState: { armorDamage: 0.5, shieldCharge: 1 },
+      fittedItems: [{ itemID: 13, typeID: 3540, flagID: 13 }] };
+    const scene = { getEntityByID: (id) => (id === TWIN ? twin : null), broadcastSpecialFx: () => { v.fx += 1; } };
+    const rec = { shipItemId: 501, ownerCharacterId: OWNER, twinEntityId: TWIN };
+    tasks.start(rec, { active: { localRep: [{ moduleId: 13, flagId: 13, typeId: 3540,
+      effectRecord: EFFECT.armorRep, layer: "armor" }], summary: {} } });
+    tasks.step(rec, null, { twin, scene, nowMs: 1, host: null });
+    assert.deepStrictEqual([v.prepare.length, v.execute.length], [1, 0]);
+    assert.strictEqual(tasks.pause(501, "WARP", { record: rec, scene }).paused, true);
+    assert.strictEqual(tasks.stats().counters["active.localRep.stop.WARP"], 1);
+    twin.conditionState.armorDamage = 0.2;
+    sim += 8000;
+    tasks.resume(rec, null, { twin, scene });
+    tasks.step(rec, null, { twin, scene, nowMs: 2, host: null });
+    assert.strictEqual(twin.conditionState.armorDamage, 0.2, "no apply of the cycle cut by the warp");
+    assert.strictEqual(v.prepare.length, 2, "80 % armor (between start 70 and stop 95): a new cycle");
+    assert.deepStrictEqual(tasks.activeOf(501), { localRepOn: true, propOn: false });
+  });
 };

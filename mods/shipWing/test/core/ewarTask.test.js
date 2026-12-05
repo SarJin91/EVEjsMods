@@ -138,6 +138,25 @@ module.exports = ({ test }) => {
     assert.strictEqual(r2.ewar.disposed, true);
   });
 
+  test("ET-WP1 (wingTasks) warp pause releases the effectState of every EWAR module with the scene, "
+    + "ewar.stop.WARP per module, no new cycle while paused", () => {
+    const w = world();
+    const tasks = createWingTasks({ sidecars: [w.sidecar] });
+    const record = { shipItemId: 501, twinEntityId: TWIN };
+    tasks.start(record);
+    const r = tasks.context(501);
+    Object.assign(r, w.rt(), { ran: r.ran });
+    r.launch.active.ewar.push({ moduleId: 12, flagId: 28, typeId: 526, effectRecord: {}, kind: "web" });
+    w.step(r, 1);
+    assert.strictEqual(w.of("start").length, 2);
+    assert.strictEqual(tasks.pause(501, "WARP", { record, scene: w.scene }).paused, true);
+    assert.deepStrictEqual(w.of("release"), [["release", NPC, TWIN, "scene"], ["release", NPC, TWIN, "scene"]]);
+    assert.deepStrictEqual(r.ewar.mods.map((m) => m.effectState), [null, null]);
+    assert.strictEqual(w.counters()["ewar.stop.WARP"], 2);
+    tasks.step(record, null, { scene: w.scene, twin: w.scene.ents.get(TWIN), host: { itemID: 1 }, nowMs: 2 });
+    assert.strictEqual(w.of("start").length, 2);
+  });
+
   test("ET5 (wingTasks) drop(id, LOST, {scene}) -> sidecar dispose gets {shipItemId, scene}; dropAll -> scene null",
     () => {
       const seen = [];

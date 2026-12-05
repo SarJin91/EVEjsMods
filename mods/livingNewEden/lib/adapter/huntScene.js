@@ -6,6 +6,7 @@ const dormancyGuard = require("./dormancyGuard");
 const { attackLockFields } = require("./attackLock");
 const { presentBeams, motionOf } = require("./miningBeams");
 const { queueWarpingFx } = require("./ballUpdates");
+const { scrambledOf } = require("./warpScramble");
 
 const MAX_DETAIL = 120;
 
@@ -20,6 +21,9 @@ const FACTION_KILL_PATH = "services/character/factionKillStandingRuntime";
 
 const SIGNATURE_RUNTIME_PATH = "services/exploration/signatures/signatureRuntime";
 
+const ITEM_STORE_PATH = "services/inventory/itemStore";
+const SHIP_CATEGORY_ID = 6;
+
 const ANOMALY_READ_OPTIONS = Object.freeze({ allowTemplateDiscovery: false });
 
 const REQUIRED_FUNCTIONS = Object.freeze({
@@ -31,7 +35,7 @@ const REQUIRED_FUNCTIONS = Object.freeze({
 });
 
 const SEAM_METHODS = Object.freeze(["listSystemObjects", "readPlayerShips", "readShips", "warpShips", "setSearch",
-  "attackTargets", "readAggressors", "explainShips", "armNpcCombat", "presentMiningBeams"]);
+  "attackTargets", "readAggressors", "explainShips", "armNpcCombat", "presentMiningBeams", "readStoredShips"]);
 
 const NOT_IN_SCENE = "ENTITY_NOT_IN_SCENE";
 const ALIGN_ORDER = "align";
@@ -323,8 +327,9 @@ function createHuntScene({ requireGame, data, attackLock }) {
     }
   };
 
-  const readShips = (systemId, entityIds) => {
+  const readShips = (systemId, entityIds, options) => {
     if (!isPositiveInt(systemId) || !isIdList(entityIds)) return { ok: false, reason: "INVALID_INPUT" };
+    const tackle = Boolean(options && typeof options === "object" && options.tackle === true);
     try {
       const loaded = load(["runtime"]);
       if (!loaded.ok) return loaded;
@@ -338,6 +343,7 @@ function createHuntScene({ requireGame, data, attackLock }) {
         const position = pointOf(entity && entity.position);
         if (!entity || position === null) continue;
         const ship = { entityId, position, inWarp: isInWarp(entity) };
+        if (tackle) ship.scrambled = scrambledOf(scene, entity);
         const controller = npc ? npc.getControllerByEntityID(entityId) : null;
         if (controller && typeof controller === "object") {
           const order = controller.manualOrder;
@@ -659,9 +665,35 @@ function createHuntScene({ requireGame, data, attackLock }) {
     }
   };
 
+  const readStoredShips = (shipId, ownerId) => {
+    if (!isPositiveInt(shipId) || !isPositiveInt(ownerId)) return { ok: false, reason: "INVALID_INPUT" };
+    try {
+      const loaded = requireGame(ITEM_STORE_PATH);
+      const itemStore = loaded && loaded.ok === true ? loaded.exports : null;
+      const flag = itemStore && itemStore.ITEM_FLAGS ? itemStore.ITEM_FLAGS.SHIP_HANGAR : undefined;
+      if (!itemStore || typeof itemStore.listContainerItems !== "function" || !isPositiveInt(flag)) {
+        return { ok: false, reason: "SEAM_UNAVAILABLE" };
+      }
+      const rows = itemStore.listContainerItems(ownerId, shipId, flag);
+      const ships = [];
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!row || toInt(row.categoryID) !== SHIP_CATEGORY_ID || toInt(row.singleton) !== 1) continue;
+        if (toInt(row.groupID) === data.CAPSULE_GROUP_ID) continue;
+        const typeId = toPositiveInt(row.typeID);
+        const itemId = toPositiveInt(row.itemID);
+        if (typeId === 0 || itemId === 0) continue;
+        ships.push({ itemId, typeId, groupId: toPositiveInt(row.groupID) || null });
+      }
+      ships.sort((a, b) => a.itemId - b.itemId);
+      return { ok: true, ships };
+    } catch (err) {
+      return { ok: false, reason: "READ_FAILED", detail: messageOf(err) };
+    }
+  };
+
   return { listSystemObjects, readPlayerShips, readShips, warpShips, setSearch, attackTargets, readAggressors,
-    explainShips, armNpcCombat, presentMiningBeams };
+    explainShips, armNpcCombat, presentMiningBeams, readStoredShips };
 }
 
-module.exports = { MODULE_PATHS, FACTION_KILL_PATH, SIGNATURE_RUNTIME_PATH, REQUIRED_FUNCTIONS, SEAM_METHODS, createHuntScene, checkHuntSceneFrom,
+module.exports = { MODULE_PATHS, FACTION_KILL_PATH, SIGNATURE_RUNTIME_PATH, ITEM_STORE_PATH, REQUIRED_FUNCTIONS, SEAM_METHODS, createHuntScene, checkHuntSceneFrom,
   factionResolverOf };

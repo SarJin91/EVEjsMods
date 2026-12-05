@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pickle
 import pickletools
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .resource_index import ResourceIndex, ResourceRecord
@@ -20,6 +20,17 @@ class LocalizedItem:
     description: str
     name_message_id: int
     description_message_id: int
+    translations: dict[str, dict[str, str]] = field(default_factory=dict)
+
+
+def translation_key(language: str) -> str:
+    return str(language).casefold().replace("_", "-")
+
+
+def localized_texts(item: LocalizedItem, language: str) -> tuple[str, str]:
+    wanted = translation_key(language)
+    text = next((value for key, value in item.translations.items() if translation_key(key) == wanted), None) or {}
+    return text.get("name") or item.name, text.get("description") or item.description
 
 
 def localization_records(index: ResourceIndex) -> list[ResourceRecord]:
@@ -68,8 +79,10 @@ def _protocol_zero_message(message_id: int, text: str) -> bytes:
     )
 
 
-def patch_language_payload(payload: bytes, items: list[LocalizedItem]) -> bytes:
-    _language, messages = read_language_payload(payload)
+def patch_language_payload(payload: bytes, items: list[LocalizedItem], languages_seen: set[str] | None = None) -> bytes:
+    language, messages = read_language_payload(payload)
+    if languages_seen is not None:
+        languages_seen.add(language)
     if not payload.endswith(pickle.TUPLE + pickle.STOP):
         raise ValueError("Localization pickle does not end with the expected protocol-0 root tuple")
     source_globals = localization_pickle_globals(payload)
@@ -79,8 +92,9 @@ def patch_language_payload(payload: bytes, items: list[LocalizedItem]) -> bytes:
     for item in items:
         if item.name_message_id in messages or item.description_message_id in messages:
             raise ValueError(f"{item.name} localization ID collides with client data")
-        additions.extend(_protocol_zero_message(item.name_message_id, item.name))
-        additions.extend(_protocol_zero_message(item.description_message_id, item.description))
+        name, description = localized_texts(item, language)
+        additions.extend(_protocol_zero_message(item.name_message_id, name))
+        additions.extend(_protocol_zero_message(item.description_message_id, description))
     patched = payload[:-2] + additions + payload[-2:]
     globals_used = localization_pickle_globals(patched)
     if globals_used:

@@ -30,6 +30,7 @@ const DEFAULTS = Object.freeze({
   sceneRetentionMaxPinnedTotal: 16,
   sceneRetentionRssCeilingMb: 0,
   prewarmLocations: true,
+  prewarmAnomalyLists: true,
   careerAbyssalRead: false,
   careerAbyssalReadParityCheck: false,
   careerAbyssalReadReclassifyPerCall: 64,
@@ -76,6 +77,8 @@ const DEFAULTS = Object.freeze({
   schedulerDueGateStaleDropMs: 120000,
   schedulerDueGateMaxHeld: 100000,
   schedulerDueGateUnseenReleaseMs: 10000,
+  schedulerDueGateIdleMs: 60000,
+  schedulerDueGateMaxHoldHardMs: 600000,
   stallWatch: true,
   stallWatchThresholdMs: 5000,
   stallWatchSampleEveryMs: 20000,
@@ -85,6 +88,27 @@ const DEFAULTS = Object.freeze({
   stallWatchHeartbeatMs: 250,
   schedulerOwnersSlowCallMs: 10000,
   sovCaptureOwnedEchoSkip: true,
+  sovBootSkip: true,
+  sovBootSkipDryRun: false,
+  sovBootSkipBusyTimeoutMs: 2000,
+  sovBootSkipMirrorSliceMs: 250,
+  authorityCache: true,
+  authorityCacheVerify: false,
+  authorityCacheHashMode: "sha256",
+  authorityCacheKeepFiles: 1,
+  authorityCacheMaxMb: 2048,
+  authorityCacheTmpMaxAgeMin: 60,
+  dungeonReadCache: true,
+  dungeonReadCacheVerifySample: 64,
+  dungeonReadCacheBatch: 200,
+  dungeonReadCachePauseMs: 50,
+  dungeonReadCacheStartDelayMs: 60000,
+  dungeonReadCacheBusyTimeoutMs: 5000,
+  dungeonReadCacheWorkerHeapMb: 512,
+  dungeonReadCachePackSize: 500,
+  preloadSkip: true,
+  preloadSkipTables: "dungeonClientContent,dungeonAuthority",
+  bootTimeline: true,
   cynoBroadcastSessionFilter: true,
   incursionTalesMemo: false,
   incursionTalesMemoParityCheck: false,
@@ -101,6 +125,31 @@ const CAREER_REPROCESSING_RANGES = Object.freeze({
   reprocessingReceiptRetireDelayMs: Object.freeze([1000, 600000]),
   reprocessingReceiptRetireMaxPendingKeys: Object.freeze([100, 200000]),
 });
+
+const SOV_BOOT_SKIP_RANGES = Object.freeze({
+  sovBootSkipBusyTimeoutMs: Object.freeze([0, 30000]),
+  sovBootSkipMirrorSliceMs: Object.freeze([0, 5000]),
+});
+
+const AUTHORITY_CACHE_RANGES = Object.freeze({
+  authorityCacheKeepFiles: Object.freeze([1, 4]),
+  authorityCacheMaxMb: Object.freeze([64, 8192]),
+  authorityCacheTmpMaxAgeMin: Object.freeze([1, 10080]),
+});
+
+const AUTHORITY_CACHE_HASH_MODES = Object.freeze(["sha256", "stat"]);
+
+const DUNGEON_READ_CACHE_RANGES = Object.freeze({
+  dungeonReadCacheVerifySample: Object.freeze([0, 4096]),
+  dungeonReadCacheBatch: Object.freeze([10, 5000]),
+  dungeonReadCachePauseMs: Object.freeze([0, 5000]),
+  dungeonReadCacheStartDelayMs: Object.freeze([0, 3600000]),
+  dungeonReadCacheBusyTimeoutMs: Object.freeze([0, 30000]),
+  dungeonReadCacheWorkerHeapMb: Object.freeze([64, 4096]),
+  dungeonReadCachePackSize: Object.freeze([50, 5000]),
+});
+
+const TABLE_NAME = /^[A-Za-z0-9_]+$/;
 
 const STALL_WATCH_RANGES = Object.freeze({
   stallWatchThresholdMs: Object.freeze([500, 600000]),
@@ -122,6 +171,8 @@ const SCHEDULER_DUE_GATE_RANGES = Object.freeze({
   schedulerDueGateStaleDropMs: Object.freeze([1000, 600000]),
   schedulerDueGateMaxHeld: Object.freeze([1000, 1000000]),
   schedulerDueGateUnseenReleaseMs: Object.freeze([1000, 600000]),
+  schedulerDueGateIdleMs: Object.freeze([0, 600000]),
+  schedulerDueGateMaxHoldHardMs: Object.freeze([60000, 1800000]),
 });
 
 const TICK_STRUCTURES_MAX_INTERVAL_MS = 10000;
@@ -152,6 +203,7 @@ const ENV = Object.freeze({
   sceneRetentionMaxPinnedTotal: "HOTPATH_SCENE_RETENTION_MAX_TOTAL",
   sceneRetentionRssCeilingMb: "HOTPATH_SCENE_RETENTION_RSS_CEILING_MB",
   prewarmLocations: "HOTPATH_PREWARM_LOCATIONS",
+  prewarmAnomalyLists: "HOTPATH_PREWARM_ANOMALY_LISTS",
   careerAbyssalRead: "HOTPATH_CAREER_ABYSSAL_READ",
   careerAbyssalReadParityCheck: "HOTPATH_CAREER_ABYSSAL_READ_PARITY",
   careerAbyssalReadReclassifyPerCall: "HOTPATH_CAREER_ABYSSAL_READ_RECLASSIFY",
@@ -198,6 +250,8 @@ const ENV = Object.freeze({
   schedulerDueGateStaleDropMs: "HOTPATH_SCHEDULER_DUE_GATE_STALE_DROP_MS",
   schedulerDueGateMaxHeld: "HOTPATH_SCHEDULER_DUE_GATE_MAX_HELD",
   schedulerDueGateUnseenReleaseMs: "HOTPATH_SCHEDULER_DUE_GATE_UNSEEN_RELEASE_MS",
+  schedulerDueGateIdleMs: "HOTPATH_SCHEDULER_DUE_GATE_IDLE_MS",
+  schedulerDueGateMaxHoldHardMs: "HOTPATH_SCHEDULER_DUE_GATE_MAX_HOLD_HARD_MS",
   stallWatch: "HOTPATH_STALL_WATCH",
   stallWatchThresholdMs: "HOTPATH_STALL_WATCH_THRESHOLD_MS",
   stallWatchSampleEveryMs: "HOTPATH_STALL_WATCH_SAMPLE_EVERY_MS",
@@ -207,6 +261,27 @@ const ENV = Object.freeze({
   stallWatchHeartbeatMs: "HOTPATH_STALL_WATCH_HEARTBEAT_MS",
   schedulerOwnersSlowCallMs: "HOTPATH_SCHEDULER_OWNERS_SLOW_CALL_MS",
   sovCaptureOwnedEchoSkip: "HOTPATH_SOV_CAPTURE_OWNED_ECHO_SKIP",
+  sovBootSkip: "HOTPATH_SOV_BOOT_SKIP",
+  sovBootSkipDryRun: "HOTPATH_SOV_BOOT_SKIP_DRY_RUN",
+  sovBootSkipBusyTimeoutMs: "HOTPATH_SOV_BOOT_SKIP_BUSY_MS",
+  sovBootSkipMirrorSliceMs: "HOTPATH_SOV_BOOT_SKIP_MIRROR_SLICE_MS",
+  authorityCache: "HOTPATH_AUTHORITY_CACHE",
+  authorityCacheVerify: "HOTPATH_AUTHORITY_CACHE_VERIFY",
+  authorityCacheHashMode: "HOTPATH_AUTHORITY_CACHE_HASH",
+  authorityCacheKeepFiles: "HOTPATH_AUTHORITY_CACHE_KEEP",
+  authorityCacheMaxMb: "HOTPATH_AUTHORITY_CACHE_MAX_MB",
+  authorityCacheTmpMaxAgeMin: "HOTPATH_AUTHORITY_CACHE_TMP_MAX_AGE_MIN",
+  dungeonReadCache: "HOTPATH_DUNGEON_READ_CACHE",
+  dungeonReadCacheVerifySample: "HOTPATH_DUNGEON_READ_CACHE_VERIFY_SAMPLE",
+  dungeonReadCacheBatch: "HOTPATH_DUNGEON_READ_CACHE_BATCH",
+  dungeonReadCachePauseMs: "HOTPATH_DUNGEON_READ_CACHE_PAUSE_MS",
+  dungeonReadCacheStartDelayMs: "HOTPATH_DUNGEON_READ_CACHE_START_DELAY_MS",
+  dungeonReadCacheBusyTimeoutMs: "HOTPATH_DUNGEON_READ_CACHE_BUSY_MS",
+  dungeonReadCacheWorkerHeapMb: "HOTPATH_DUNGEON_READ_CACHE_WORKER_HEAP_MB",
+  dungeonReadCachePackSize: "HOTPATH_DUNGEON_READ_CACHE_PACK_SIZE",
+  bootTimeline: "HOTPATH_BOOT_TIMELINE",
+  preloadSkip: "HOTPATH_PRELOAD_SKIP",
+  preloadSkipTables: "HOTPATH_PRELOAD_SKIP_TABLES",
   cynoBroadcastSessionFilter: "HOTPATH_CYNO_BROADCAST_SESSION_FILTER",
   incursionTalesMemo: "HOTPATH_INCURSION_TALES_MEMO",
   incursionTalesMemoParityCheck: "HOTPATH_INCURSION_TALES_MEMO_PARITY_CHECK",
@@ -318,12 +393,33 @@ function loadConfig(options = {}) {
     if (clamped !== value) warnGate(`WARN ${key}=${value} clamped to ${clamped} (${min}..${max})`);
     config[key] = clamped;
   }
-  for (const [key, [min, max]] of Object.entries(CAREER_REPROCESSING_RANGES)) {
+  if (config.schedulerDueGateMaxHoldHardMs < config.schedulerDueGateMaxHoldMs) {
+    warnGate(`WARN schedulerDueGateMaxHoldHardMs=${config.schedulerDueGateMaxHoldHardMs}` +
+      ` raised to schedulerDueGateMaxHoldMs=${config.schedulerDueGateMaxHoldMs}`);
+    config.schedulerDueGateMaxHoldHardMs = config.schedulerDueGateMaxHoldMs;
+  }
+  for (const [key, [min, max]] of [...Object.entries(CAREER_REPROCESSING_RANGES), ...Object.entries(SOV_BOOT_SKIP_RANGES),
+    ...Object.entries(AUTHORITY_CACHE_RANGES), ...Object.entries(DUNGEON_READ_CACHE_RANGES)]) {
     const value = Math.floor(config[key]);
     const clamped = Math.min(max, Math.max(min, value));
     if (clamped !== value) warnGate(`WARN ${key}=${value} clamped to ${clamped} (${min}..${max})`);
     config[key] = clamped;
   }
+  const hashMode = String(config.authorityCacheHashMode).trim().toLowerCase();
+  if (!AUTHORITY_CACHE_HASH_MODES.includes(hashMode)) {
+    warnGate(`WARN authorityCacheHashMode=${config.authorityCacheHashMode} unknown, using ${DEFAULTS.authorityCacheHashMode}`);
+    config.authorityCacheHashMode = DEFAULTS.authorityCacheHashMode;
+  } else {
+    config.authorityCacheHashMode = hashMode;
+  }
+  const skipTables = [];
+  for (const part of String(config.preloadSkipTables).split(",")) {
+    const name = part.trim();
+    if (!name || skipTables.includes(name)) continue;
+    if (TABLE_NAME.test(name)) skipTables.push(name);
+    else warnGate(`WARN preloadSkipTables: ignored invalid table name ${JSON.stringify(name.slice(0, 64))}`);
+  }
+  config.preloadSkipTables = skipTables.join(",");
   const gateTypes = parseGateTypes(config.schedulerDueGateTypes);
   if (gateTypes.dropped.length > 0) {
     warnGate(`WARN schedulerDueGateTypes: skipped ${gateTypes.dropped.length} (≤ 16 types, ≤ 160 characters, no *)`);
@@ -333,4 +429,5 @@ function loadConfig(options = {}) {
 }
 
 module.exports = { DEFAULTS, ENV, loadConfig, resolveDataDir, TICK_STRUCTURES_MAX_INTERVAL_MS, SCHEDULER_MAX_PENDING_CAP,
-  SCHEDULER_REQUEST_TIMEOUT_CAP_MS, CONFIG_SNAPSHOT_MEMO_REVALIDATE_CAP_MS, SCHEDULER_DUE_GATE_RANGES, STALL_WATCH_RANGES };
+  SCHEDULER_REQUEST_TIMEOUT_CAP_MS, CONFIG_SNAPSHOT_MEMO_REVALIDATE_CAP_MS, SCHEDULER_DUE_GATE_RANGES, STALL_WATCH_RANGES, SOV_BOOT_SKIP_RANGES,
+  AUTHORITY_CACHE_RANGES, AUTHORITY_CACHE_HASH_MODES, DUNGEON_READ_CACHE_RANGES };

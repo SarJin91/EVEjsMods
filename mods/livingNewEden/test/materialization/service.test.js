@@ -191,7 +191,7 @@ function setup(driver, opts = {}) {
         timers.push(ms);
         return { cancel() {}, hasRef: () => false };
       }, hooks: extra.hooks, getFleets: extra.getFleets, ownerFactionIds: extra.ownerFactionIds,
-      getPlayerHunt: extra.getPlayerHunt, getFactionKind: extra.getFactionKind,
+      ownerCorporationOf: extra.ownerCorporationOf, getPlayerHunt: extra.getPlayerHunt, getFactionKind: extra.getFactionKind,
       getFleetExposure: extra.getFleetExposure });
     assert.ok(r.ok, JSON.stringify(r));
     return r.materialization;
@@ -993,6 +993,58 @@ module.exports = ({ test, skip }) => {
       ["corp null", true, "LIVE", none, 2],
       ["no fleets", true, "LIVE", none, 4],
       ["default", true, "LIVE", none, 0]]);
+  });
+
+  needsDriver("LM7 alliance slot owner comes from ownerCorporationOf, not the fleet corporation column; "
+    + "null -> no ownerId, ownerUnknown, still LIVE", () => {
+    const CAPS = 500018;
+    const SLOT = 590003;
+    const COLUMN = 98000001;
+    const OWNER = 98000777;
+    const slotP = `prof_${SLOT}_cruiser`;
+    const s = setup(driver, { observed: [SYS, SYS2] });
+    const seen = [];
+    try {
+      let owner = OWNER;
+      const asked = [];
+      const svc = s.start({ getFleets: () => s.env.fleets, ownerFactionIds: [CAPS, SLOT],
+        ownerCorporationOf: (factionId, fleetCorporationId) => {
+          asked.push([factionId, fleetCorporationId]);
+          return factionId === SLOT ? owner : fleetCorporationId;
+        } });
+      const mkSlotBattle = (tag, system) => {
+        const fleet = (key, factionId, corporationId) => {
+          const r = s.env.fleets.createFleet({ factionId, corporationId, currentSystemId: system,
+            homeSystemId: system, fleetRole: "patrol", composition: COMP2.map((e) => ({ ...e })) },
+          `test:lm7:${tag}:${key}`);
+          assert.ok(r.ok, JSON.stringify(r));
+          return r.fleetId;
+        };
+        const side = (factionId, id) => ({ factionId, fleets: [{ fleetId: id, expectedVersion: s.env.fleet(id).version }] });
+        const spec = { systemId: system, environment: "nullsec", objective: "destroy", resolverVersion: "internal-v1",
+          maxResolutionMs: 20, garrison: null, sideA: side(SLOT, fleet("a", SLOT, COLUMN)),
+          sideB: side(C.SANSHA, fleet("b", C.SANSHA, null)) };
+        const created = s.T((db) => s.env.battle.repository.createBattle(db, spec, `lm7:${tag}:battle`));
+        assert.strictEqual(created.ok, true, JSON.stringify(created));
+        return created.battleId;
+      };
+      const pass = (tag, id) => {
+        s.npc.owners.length = 0;
+        const r = svc.runPass();
+        seen.push([tag, r.materialized.includes(id), s.rec(id).state,
+          s.npc.owners.filter((o) => o[0] === slotP).map((o) => o[1]), s.count("ownerUnknown")]);
+      };
+      pass("owned", mkSlotBattle("o", SYS));
+      owner = null;
+      pass("unknown", mkSlotBattle("u", SYS2));
+      assert.ok(asked.length > 0 && asked.every(([f, c]) => f === SLOT && c === COLUMN), JSON.stringify(asked));
+      svc.stop("test");
+    } finally {
+      s.env.close();
+    }
+    assert.deepStrictEqual(seen, [
+      ["owned", true, "LIVE", [OWNER, OWNER], 0],
+      ["unknown", true, "LIVE", [undefined, undefined], 2]]);
   });
 
   needsDriver("LM6 SWEEP (05c3): a throwing fleet read stays in ownersInTx (LIVE, ownerUnknown), a battle "

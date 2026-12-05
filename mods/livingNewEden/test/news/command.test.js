@@ -11,18 +11,32 @@ const { loadDriver, withStore } = require("../notices/storeHelper");
 const R = require("./mailRig");
 
 module.exports = ({ test, skip }) => {
-  test("NC1a news mail text: ASCII title <= 150, body <= 8000 by whole paragraphs, escaped, footer, stable", () => {
+  test("NC1a news mail text: printable title <= 150, body <= 8000 by whole paragraphs, escaped, footer, stable", () => {
     const e = { seq: 12, title: `Łódź – żółć ${"x".repeat(200)}`, fallbackTitle: "f", paragraphs: ["a <b> & c",
       ...Array.from({ length: 30 }, (_v, i) => `${i} ${"y".repeat(400)}`)], fallbackParagraphs: [] };
     const opts = { maxTitleChars: 150, maxBodyChars: 8000, lineBreak: "<br>", language: "pl" };
     const mail = formatEditionMail(e, opts);
-    assert.ok(mail.title.startsWith("Scope News #12: Lodz - zolc x") && mail.title.length <= 150, mail.title);
-    assert.ok(/^[\x20-\x7E]+$/.test(mail.title), mail.title);
+    assert.ok(mail.title.startsWith(`Scope News #12: ${e.title.slice(0, 13)}`) && mail.title.length === 150,
+      mail.title);
+    assert.ok(mail.title.endsWith("x..."), mail.title);
     assert.ok(mail.body.length <= 8000, String(mail.body.length));
     assert.ok(mail.body.startsWith("a &lt;b&gt; &amp; c<br><br>0 y"), mail.body.slice(0, 40));
     assert.ok(mail.body.endsWith("Wpisz !news off w czacie lokalnym, aby wyłączyć te maile."), mail.body.slice(-80));
     assert.ok(!mail.body.includes("29 y"), "whole paragraphs cut from the end");
     assert.deepStrictEqual(formatEditionMail(e, opts), mail, "the same row -> the same text");
+  });
+
+  test("U5 news mail title keeps a ru headline and cuts with '...' on code points", () => {
+    const opts = { maxTitleChars: 40, maxBodyChars: 8000, lineBreak: "<br>", language: "ru" };
+    const ru = formatEditionMail({ seq: 4, title: "Мировой босс у ворот", paragraphs: ["p"] }, opts);
+    assert.strictEqual(ru.title, "Scope News #4: Мировой босс у ворот");
+    const emoji = String.fromCodePoint(0x1f680);
+    const head = "x".repeat(21);
+    const cut = formatEditionMail({ seq: 4, title: `${head}${emoji}${"y".repeat(20)}`, paragraphs: ["p"] },
+      { ...opts, maxTitleChars: 40 });
+    assert.strictEqual(cut.title, `Scope News #4: ${head}${emoji}...`);
+    assert.strictEqual(formatEditionMail({ seq: 4, title: `${head}x${emoji}${"y".repeat(20)}`, paragraphs: ["p"] },
+      opts).title, `Scope News #4: ${head}x...`);
   });
 
   const driver = loadDriver();

@@ -9,7 +9,8 @@ const path = require("node:path");
 const { resolveConfig } = require("../../config");
 const { VIEW_ID, SOURCE_IDS, buildFactionOverviewView, buildNameIndex, idOf } =
   require("../../lib/observer/views/factionOverview");
-const { CALDARI, GURISTAS, SOURCES, factionNames } = require("./fixtures/factionOverviewSources");
+const { createFactionNameOverlay } = require("../../lib/adapter/factionNames");
+const { CALDARI, GURISTAS, SOURCES, factionNames } =require("./fixtures/factionOverviewSources");
 
 const DEFAULTS = resolveConfig({ modDir: path.resolve(__dirname, "..", ".."), env: {} }).config;
 const SETTINGS = Object.freeze({ refreshMs: 15000, maxFactions: 32, maxNotes: 12, maxJobs: 16, maxStations: 16 });
@@ -91,6 +92,11 @@ module.exports = ({ test }) => {
     assert.strictEqual(data.factionsTruncated, 0);
     const index = buildNameIndex([{ factionId: 1, name: "A" }], new Map([[2, "A"], [3, "B"]]));
     assert.deepStrictEqual([idOf("A", index), idOf("B", index), idOf(7, index), idOf("?", index)], [null, 3, 7, null]);
+    const overlay = createFactionNameOverlay();
+    const liveNames = overlay.wrap(new Map());
+    overlay.setSlotNameSource((id) => (id === 590001 ? "Test Alliance" : null));
+    const live = buildNameIndex([], liveNames);
+    assert.deepStrictEqual([idOf("Test Alliance", live), idOf("Alliance faction 1", live)], [590001, null]);
     const cut = build(s.views, { settings: { ...SETTINGS, maxFactions: 1, maxNotes: 1, maxJobs: 1, maxStations: 2 } });
     const one = cut.get();
     assert.deepStrictEqual([one.factions.length, one.factionsTruncated], [1, 2]);

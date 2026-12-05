@@ -88,6 +88,7 @@ function createVendor({ runtimeRoot, load = require, worldData = () => null, lau
       characterState.syncInventoryItemForSession(session, item, previous || {}, { emitCfgLocation: true });
       return true;
     },
+    launchSourceFlags,
     normalizeLaunchRequests: (raw) => {
       const exports = launchRuntime();
       const testing = exports && exports._testing;
@@ -124,12 +125,23 @@ function createVendor({ runtimeRoot, load = require, worldData = () => null, lau
     return loaded[name];
   }
 
+  function launchSourceFlags() {
+    const store = moduleOf("itemStore");
+    const flags = store && store.ITEM_FLAGS;
+    if (!flags || typeof flags !== "object") return null;
+    const values = LAUNCH_SOURCE_FLAG_NAMES.map((name) => toInt(flags[name], 0));
+    return values.every((value) => value > 0) ? new Set(values) : null;
+  }
+
   function launchReady() {
     const exports = launchRuntime();
     return Boolean(exports && exports._testing && typeof exports._testing.normalizeLaunchRequests === "function") &&
-      moduleOf("orbital") !== null && launchModuleOf("itemStore") !== null && launchModuleOf("dataRoot") !== null;
+      moduleOf("orbital") !== null && launchModuleOf("itemStore") !== null && launchModuleOf("dataRoot") !== null &&
+      launchSourceFlags() !== null;
   }
 }
+
+const LAUNCH_SOURCE_FLAG_NAMES = Object.freeze(["CARGO_HOLD", "FLEET_HANGAR", "INFRASTRUCTURE_HOLD"]);
 
 const LAUNCH_MODULES = Object.freeze({
   characterState: "server/src/services/character/characterState.js",
@@ -144,6 +156,7 @@ const LAUNCH_REQUIRED = Object.freeze({
 module.exports = {
   LAUNCH_MODULES,
   LAUNCH_REQUIRED,
+  LAUNCH_SOURCE_FLAG_NAMES,
   MODULES,
   REQUIRED,
   createVendor,

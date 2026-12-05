@@ -2,7 +2,9 @@
 
 A pilot launches "copies" of the fitted ships in their current ship's Ship Maintenance Bay. Any hull works: the mod has no host or wing-ship type limit. A ship only needs to be assembled and flyable with your skills. A copy follows the pilot, can mine, fight NPCs, salvage and repair, and comes back on command. The real ship stays in the bay and is locked while its copy is in space. If an NPC destroys the copy, the real ship is lost: wreck, killmail, and the ship leaves the bay.
 
-Version 0.3.0 is a test version. The mod is off by default (`enabled=false`), and every feature has its own switch.
+Most hulls have no Ship Maintenance Bay in their type data. To give any hull a bay, turn on the separate mod `smbForEveryShip`.
+
+Version 0.3.1 is a test version. The mod is off by default (`enabled=false`), and every feature has its own switch.
 
 ## Warning: test servers first
 
@@ -16,7 +18,7 @@ Turn the mod on for players only after you have tried it on a test server.
 
 - The ship must be the pilot's own, assembled (not packaged), and the pilot must have the skills for the hull.
 - While a copy is out, its real ship cannot be boarded, launched, refitted or moved (`Ship is deployed as a wing copy. Use !wing return first.`).
-- Idle copies warp with the pilot and land in formation around the pilot (see [Warping with the pilot](#warping-with-the-pilot)); a copy that cannot join the warp returns to the bay.
+- Copies warp with the pilot and land in formation around the pilot (see [Warping with the pilot](#warping-with-the-pilot)); a copy that cannot join the warp returns to the bay.
 - A copy returns to the bay by itself when the pilot docks, jumps, logs off or changes ship, when the host ship disappears, or when the copy stays further than `controlRangeMeters` for longer than `outOfRangeGraceMs`. Damage on the copy is written back to the real ship.
 - A server restart ends every copy (copies are transient).
 - Do not launch copies in a dungeon or in the Abyss: the copy's wreck has no dungeon scope and can end up out of reach.
@@ -128,7 +130,7 @@ A formation places one pilot's copies around the flying host ship: `none` (defau
 
 ### Warping with the pilot
 
-With `wingWarpEnabled` (on), idle copies align together with the pilot, enter warp right after the pilot to the same place and land in their formation slots around the pilot's landing point (`none` lands in a `sphere`). After landing they follow or take their formation again. Idle means a follow or hold order, no drones in space, no active EWAR and the prop module off.
+With `wingWarpEnabled` (on), copies align together with the pilot, enter warp right after the pilot to the same place and land in their formation slots around the pilot's landing point (`none` lands in a `sphere`). When the align starts, a busy copy pauses its work: drones go back to the bay at once, EWAR effects stop, the prop module turns off, and the task lets go of its rock, target or wreck. Ore in the copy's hold stays there. After landing (or when the pilot stops the align) the copy gets its last order again (`mine`, `attack`, `salvage`, `hold`); if the new grid has nothing for it, the copy follows. Drones launch again by the usual drone rules.
 
 - `wingWarpJoinRangeMeters`: a copy farther from the pilot when the warp starts does not join.
 - `wingWarpSpeedMode`: `host` (the pilot's warp speed, they land together) or `own`.
@@ -136,7 +138,7 @@ With `wingWarpEnabled` (on), idle copies align together with the pilot, enter wa
 - `wingWarpStartTimeoutMs`, `wingWarpMaxMs`: a copy that does not start its warp in time ends; after the longest warp the usual range checks apply again.
 - `wingWarpOrdersPerTick`: most align, warp and catch-up orders per tick for all copies.
 
-A copy ends as before (back to the bay, relaunch with a formation) when it is returning, busy (task, drones, EWAR, prop), too far, scrambled, refused by the server (bubble, too close), stopped while aligning, late to start, or when the pilot warps into a dungeon or mission pocket. Docking, jumps and logoff end copies during their warp as usual. The `ready` line ends with `wingWarp=<status>` (`ok`, `off`, `probe_wingWarp_unavailable`, `no_goto`).
+A copy ends as before (back to the bay, relaunch with a formation) when it is returning, too far, scrambled, refused by the server (bubble, too close), stopped while aligning, late to start, or when the pilot warps into a dungeon or mission pocket. Docking, jumps and logoff end copies during their warp as usual. The `ready` line ends with `wingWarp=<status>` (`ok`, `off`, `probe_wingWarp_unavailable`, `no_goto`).
 
 ## Boarding a copy
 
@@ -165,6 +167,9 @@ Main keys:
 |---|---|---|
 | `enabled` | `false` | Master switch. `false` = no hook at all (restart needed). |
 | `maxWingPerPilot` | 2 | Copies out at once per pilot (1..10). |
+| `wingRigBonusesEnabled` | `false` | Wing rigs fitted to the host ship raise the limit. Off = the mod reads no rigs. |
+| `maxWingPerPilotWithRigs` | 6 | Limit with wing rigs (1..10); never lowers `maxWingPerPilot`. A failed rig read keeps `maxWingPerPilot`, logs one `wing rigs not read (<cause>)` line per cause and counts in `rigs.readError`. |
+| `wingRigBonuses` | T1 +1, T2 +2 | `typeID:bonus,...` of the wing rigs (pack `hangar-fleet-rigs.json` of `mods/customTypes`). |
 | `controlRangeMeters` | 20000 | Copies further than this from the host are recalled after `outOfRangeGraceMs` (10000). |
 | `recallRangeMeters` | 2500 | Distance at which a returning copy goes into the bay; `recallTimeoutMs` (60000) ends the return anyway. |
 | `commandCooldownMs` | 2000 | Minimum time between two launches of one pilot. |
@@ -183,15 +188,19 @@ Main keys:
 | `cargoCollectBudgetMs` | 20 | Time one collect may take (1..1000); checked before each stack after the first move. |
 | `cargoCollectConfirmMs` | 4000 | The `Collect` button needs a second click within this time (0..30000); `0` = one click. |
 | `chatTrigger` | `!wing` | Chat command prefix. |
+| `language` | `auto` | Language of the `!wing` replies, the board notices and the client window. `auto` = `EVEJS_MODS_LANGUAGE`, else the language of the game client, else English. Or one of `en`, `pl`, `de`, `fr`, `ru`, `zh_CN`, `ja`, `ko`, `nl`. The command words, the usage lines and the short button codes (`Go`, `Bk`, `D:A`, ...) stay English. |
 | `clientWindowEnabled` | `false` | Client window. |
 | `clientWindowMaxCommandsPerSecond` | 5 | Window calls per pilot per second. |
 | `clientWindowMaxShipsPerCommand` | 20 | Ships in one window command. |
 | `clientWindowMaxRows` | 30 | Rows in the window; copies in space are always listed. |
+| `clientWindowCargoPollMs` | 0 | `0` = the open Cargo window reloads with every window state. Above `0` (minimum 1000) it reloads on server pushes, after a move and every this many ms while the Ship Wing window is open. |
 | `conditionWriteBack` | `true` | Copy damage goes back to the real ship. |
 | `salvageAchievementMode` | `deferred` | Wrecks salvaged by copies and copy drones: `deferred` = count toward the owner's salvage achievement with a debounced save, `off` = do not count, `vendor` = the game's path with a synchronous save per wreck. |
 | `lossSettleRetryMs` / `lossSettleMaxAttempts` | 5000 / 20 | Loss settle retries. |
 | `miningEnabled`, `combatEnabled`, `activeModulesEnabled`, `logiEnabled`, `activePropEnabled`, `ewarEnabled`, `dronesEnabled`, `salvageEnabled`, `commandMirrorEnabled`, `burstEnabled`, `npcAggroEnabled`, `cargoPanelEnabled`, `cargoCollectAllEnabled`, `miningRealCargoEnabled`, `boardEnabled` | `false` | Feature switches (see Features). |
 | `formationEnabled`, `miningOverflowCanEnabled`, `combatAutoTargetEnabled` | `true` | Feature switches that are on by default. |
+
+The texts are in `i18n/<language>.json`. English is the source; the other languages are machine-assisted translations, corrections are welcome.
 
 State: `${EVEJS_DATA_ROOT}/mods/shipWing/wings.json` (Docker: volume `/var/lib/evejs`), never in the mod folder. A damaged file is moved aside as `wings.json.corrupt-<time>`.
 

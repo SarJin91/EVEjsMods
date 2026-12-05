@@ -23,7 +23,9 @@ const CORP_C = 1000127;
 function cfg(extra = {}) {
   return { enabled: true, modules: { world: { enabled: true } }, corpMemory: { enabled: true, heatPerKill: 10,
     heatMax: 100, halfLifeMs: HALF, tierWary: 10, tierHostile: 30, tierVendetta: 60, forgetBelow: 1, maxRows: 100,
-    maxOwnersPerCharacter: 8, pruneEveryMs: 60000, pruneBatch: 50, excludeKinds: "", ...extra } };
+    maxOwnersPerCharacter: 8, pruneEveryMs: 60000, pruneBatch: 50, excludeKinds: "", heatPerTheft: 5,
+    favorPerDefense: 3, favorPerJob: 15, favorMax: 100, favorHalfLifeMs: HALF, favorTierGrateful: 10,
+    favorTierTrusted: 30, favorTierHonored: 60, favorLossOnKillPermille: 500, ...extra } };
 }
 
 function withFile(fn) {
@@ -85,7 +87,8 @@ module.exports = ({ test, skip }) => {
   test("CPM2 service: kill row and reads, duplicate, one tier-up, facade methods", () => {
     const resolved = config.resolveConfig({ modDir: MOD_DIR,
       env: { EVEJS_DATA_ROOT: os.tmpdir(), EVEJS_LNE_CORP_MEMORY_ENABLED: "1" } });
-    assert.deepStrictEqual((resolved.warnings || []).filter((w) => w.includes("corpMemory")), []);
+    assert.deepStrictEqual((resolved.warnings || []).filter((w) => w.includes("corpMemory")
+      && !w.includes("(W350)")), []);
     assert.strictEqual(resolved.config.corpMemory.enabled, true);
     withFile((file) => {
       const opened = open(driver, file);

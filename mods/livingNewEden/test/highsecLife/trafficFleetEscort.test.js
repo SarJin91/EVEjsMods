@@ -155,6 +155,7 @@ function harness(o) {
       for (const r of releases) engaged.delete(r.escortId);
       return { ok: true, released: releases.map((r) => r.escortId), untouched: [], failed: [] };
     },
+    ...(opts.sceneExtra || {}),
   };
   const core = opts.core || fakeCore(engaged);
   const settings = opts.settings || T({ maxShipsPerSystem: 8 });

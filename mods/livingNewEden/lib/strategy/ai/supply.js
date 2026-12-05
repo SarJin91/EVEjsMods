@@ -29,6 +29,18 @@ function controllersOf(snapshot) {
   return new Map(snapshot.systems.map((s) => [s.systemId, s.controllerFactionId]));
 }
 
+function beltCaptureOnly(params, b, stationsMode) {
+  const E = params && params.empireBelt;
+  return Boolean(E) && E.enabled === true && Boolean(b) && b.mode === "ready" && b.captures === true
+    && b.reach instanceof Map && b.reach.size > 0 && stationsMode === "ready";
+}
+
+function theatreInRange(theatre, range) {
+  const out = new Map();
+  for (const id of Array.isArray(theatre) ? theatre : []) if (range.has(id)) out.set(id, range.get(id));
+  return out;
+}
+
 function evaluateSupplyAndFronts(snapshot, params) {
   const f = snapshot.factionId;
   const controllers = controllersOf(snapshot);
@@ -54,8 +66,14 @@ function evaluateSupplyAndFronts(snapshot, params) {
     ? snapshot.captureAnchors : stationSystems;
   const fromStations = anchorsOfCapture.length === 0 ? new Map()
     : bfs(anchorsOfCapture, snapshot.neighbors, { maxJumps: captureJumps, maxSystems });
-  let captureReach = b && b.captures === true && border.size > 0 && snapshot.stationsMode === "ready"
-    ? mergeMin(fromStations, border) : fromStations;
+  let captureReach;
+  if (beltCaptureOnly(params, b, snapshot.stationsMode)) {
+    captureReach = params.empireBelt.theatreExempt === true
+      ? mergeMin(border, theatreInRange(snapshot.theatre, fromStations)) : new Map(border);
+  } else {
+    captureReach = b && b.captures === true && border.size > 0 && snapshot.stationsMode === "ready"
+      ? mergeMin(fromStations, border) : fromStations;
+  }
   const capturesStations = snapshot.doctrine.capturesStations !== false;
   if (!capturesStations && footholds.length > 0) {
     const footholdGroups = footholds.map((fh) => ({
@@ -111,4 +129,4 @@ function evaluateSupplyAndFronts(snapshot, params) {
   };
 }
 
-module.exports = { evaluateSupplyAndFronts, kindsByType, controllersOf, mergeMin };
+module.exports = { evaluateSupplyAndFronts, kindsByType, controllersOf, mergeMin, beltCaptureOnly };

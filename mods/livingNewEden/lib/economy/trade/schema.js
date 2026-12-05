@@ -130,6 +130,7 @@ const END_REASON_NOTHING_RETURNED = "NOTHING_RETURNED";
 const END_REASON_SELL_STOCK_OUT_MISSING = "SELL_STOCK_OUT_MISSING";
 const EVENT_BUDGET_WTS_PROCEEDS = "TRADE_BUDGET_WTS_PROCEEDS";
 const END_REASON_PROCEEDS_FAILED = "PROCEEDS_FAILED";
+const END_REASON_BROKER_FEE_UNPAID = "BROKER_FEE_UNPAID";
 function proceedsBudgetKey(offerId) {
   return `trade:${String(offerId)}:proceeds:budget`;
 }
@@ -374,6 +375,7 @@ module.exports = {
   upTradeSell,
   EVENT_BUDGET_WTS_PROCEEDS,
   END_REASON_PROCEEDS_FAILED,
+  END_REASON_BROKER_FEE_UNPAID,
   proceedsBudgetKey,
   proceedsTreasuryKey,
   proceedsLegKey,

@@ -15,6 +15,7 @@ const { deriveSeed } = require("../util/rng");
 const { NO_CAPITAL_RULES } = require("./capitalRules");
 const { createSpawnBackoff, failureReasonOf } = require("./spawnBackoff");
 const { sceneRefusalOf, isSceneRefusal } = require("./sceneBudget");
+const { NO_FIT_PILOTS } = require("./fitPilots");
 
 const SCENE_SOURCE = "npcSpawn";
 
@@ -95,6 +96,7 @@ function sameMembers(stored, planned) {
 
 function createGarrisonStep(deps) {
   const { store, clock, npcSpawn, budget, lossTracker } = deps;
+  const fitPilots = deps.fitPilots || NO_FIT_PILOTS;
   const G = deps.settings;
   const HS = deps.huntSettings && typeof deps.huntSettings === "object" ? deps.huntSettings : {};
   const telemetry = deps.telemetry || null;
@@ -1456,9 +1458,10 @@ function createGarrisonStep(deps) {
       const ownerId = seat && Number.isSafeInteger(seat.ownerId) && seat.ownerId > 0 ? seat.ownerId : null;
       const spread = capital.isCapital(members[i].hullGroup) && capital.distanceMeters !== null
         ? capital.distanceMeters : G.landingSpreadMeters;
-      const r = npcSpawn.spawnShip(e.systemId, { profileId: profiles[i], anchorDescriptor: anchor,
+      const r = npcSpawn.spawnShip(e.systemId, fitPilots.specFor({ profileId: profiles[i], anchorDescriptor: anchor,
         spawnDistanceMeters: spread, behavior: "search", keepMaterialized: true,
-        ...(ownerId !== null ? { ownerId } : {}) });
+        ...(ownerId !== null ? { ownerId } : {}) }, { factionId: e.factionId,
+        seedKey: `${e.huntId}:${members[i].memberKey}`, corporationId: null }));
       if (!r || r.ok !== true) throw new StepError((r && r.reason) || SPAWN_FAILED, r && r.detail);
       if (owned.has(r.entityId) || idsOf(e).includes(r.entityId)) {
         throw new StepError("ENTITY_REUSED", `entity ${r.entityId}`);
@@ -1526,7 +1529,8 @@ function createGarrisonStep(deps) {
       return false;
     }
     const profiles = npcSpawn.resolveProfiles(members.map((m) => ({ memberKey: m.memberKey,
-      factionId: fleet.factionId, hullGroup: m.hullGroup, typeId: m.typeId })), { seedPrefix: huntId });
+      factionId: fleet.factionId, hullGroup: m.hullGroup, typeId: m.typeId })),
+    { seedPrefix: huntId, ...fitPilots.optionsFor(systemId) });
     if (!profiles || profiles.ok !== true) {
       capital.noteRefused(profiles, `patrol ${fleet.fleetId}`);
       refuse(out, (profiles && profiles.reason) || "NO_PROFILE", "refusedProfile", fleet.fleetId);

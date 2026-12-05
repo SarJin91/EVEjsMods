@@ -61,7 +61,7 @@ function fakeAdapter(rt) {
   }, checkStandingWrite: () => ({ ok: true }), readPirateFactionIds: () => ({ ok: true, ids: PIRATES }) };
 }
 
-function bootStd(opened, shared, envOver, rt) {
+function bootStd(opened, shared, envOver, rt, extraDeps = {}) {
   const config = configOf(envOver);
   const env = H.boot(opened, shared);
   const repo = createWorldStateRepository({ journal: env.journal, clock: shared.clock, limits: LIMITS });
@@ -75,7 +75,7 @@ function bootStd(opened, shared, envOver, rt) {
   const r = startStandings({ config, persistence: { ok: true, store: env.store, journal: env.journal },
     clock: shared.clock, scheduler, world: { repository: repo },
     graph: { getGraph: () => ({ ok: true, graph: shared.graph }) }, adapter,
-    logger: { log: (l) => lines.push(l) }, nowMs: () => 0 });
+    logger: { log: (l) => lines.push(l) }, nowMs: () => 0, ...extraDeps });
   assert.ok(r.ok, JSON.stringify(r));
   return { ...env, repo, standings: r.standings, adapter, lines, handler: captured[S.EVENT_TYPE], config };
 }

@@ -144,7 +144,7 @@ module.exports = ({ test }) => {
     const two = scene([st("far", 25, {}, { cruiser: 2 })], { enemy: PATROL_STRENGTH });
     assert.deepStrictEqual(two.out.intents.filter((i) => i.type === "LAUNCH"), [], "required 2 fleets, 1 template");
     assert.deepStrictEqual(two.mobs, [], JSON.stringify(two.out));
-    assert.deepStrictEqual(two.out.notes, ["NO_HULLS:cruiser", "INSUFFICIENT_FORCE"]);
+    assert.deepStrictEqual(two.out.notes, ["NO_HULLS_NO_STATION", "INSUFFICIENT_FORCE"]);
     const atT = scene([st("atT", 1, {}, { cruiser: 4 })]);
     assert.deepStrictEqual(atT.mobs, [], JSON.stringify(atT.out));
     assert.ok(!atT.out.notes.includes("MOBILIZE_FAR"), JSON.stringify(atT.out.notes));
@@ -154,7 +154,7 @@ module.exports = ({ test }) => {
     + "LAUNCH, no MOBILIZE_FAR, hulls and budget untouched", () => {
     const r = scene([st("far", 25, {}, { cruiser: 2 })], { enemy: PATROL_STRENGTH });
     assert.deepStrictEqual(r.out.intents, [], JSON.stringify(r.out));
-    assert.deepStrictEqual(r.out.notes, ["NO_HULLS:cruiser", "INSUFFICIENT_FORCE"]);
+    assert.deepStrictEqual(r.out.notes, ["NO_HULLS_NO_STATION", "INSUFFICIENT_FORCE"]);
     assert.strictEqual(r.ledger.available("far", "cruiser"), 2);
     assert.strictEqual(r.spent, 0);
     assert.deepStrictEqual(r.supply.affordable, { resourceUnits: 1e6, reserveUnits: 1e6 });

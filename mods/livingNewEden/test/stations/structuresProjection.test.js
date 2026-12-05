@@ -34,7 +34,7 @@ const opsOf = (result) => result.ops.map((o) => [o.op, o.stationId, o.structureI
 
 module.exports = ({ test }) => {
   test("TS1 desiredStructure: mapping table, now = state_until_at -> vulnerable, never ANCHORING 2, absent "
-    + "unmapped; projection.js imports only ./, ../schema, ../../util/rng", () => {
+    + "unmapped; projection.js imports only ./, ../schema and pure util modules", () => {
     const d = (extra) => desiredStructure(station("s1", extra), NOW, CFG, STATES);
     const pick = (x) => [x.state, x.stateEndsAt, x.condition];
     assert.deepStrictEqual(pick(d({ state: "ANCHORING", stateUntilAt: NOW + 5 })), [115, null, CONDITION_ARMOR_STAGE]);
@@ -63,7 +63,16 @@ module.exports = ({ test }) => {
     }
     const source = fs.readFileSync(PROJECTION_FILE, "utf8");
     const imports = [...source.matchAll(/\brequire\("([^"]+)"\)/g)].map((m) => m[1]).sort();
-    assert.deepStrictEqual(imports, ["../../util/rng", "../schema", "./schema"]);
+    assert.deepStrictEqual(imports, ["../../util/allianceSlots", "../../util/rng", "../schema", "./schema"]);
+  });
+
+  test("TS1b desiredStructure of an alliance slot station: slot id as owner corporation -> absent, an EveJS "
+    + "corporation with a type -> present with that owner", () => {
+    const slotOwned = station("a1", { ownerFactionId: 590001, ownerCorporationId: 590001 });
+    assert.deepStrictEqual(desiredStructure(slotOwned, NOW, CFG, STATES), { kind: "absent" });
+    const corpOwned = desiredStructure(station("a2", { ownerFactionId: 590001, ownerCorporationId: 98000042 }),
+      NOW, CFG, STATES);
+    assert.deepStrictEqual([corpOwned.kind, corpOwned.typeId, corpOwned.ownerCorpId], ["present", 35832, 98000042]);
   });
 
   test("TS2 diffStructure/planPass: CREATE, NOOP, UPDATE, condition on state change, DESTROY, RECREATE "

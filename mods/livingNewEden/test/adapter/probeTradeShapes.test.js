@@ -21,7 +21,7 @@ const VENDOR_LIKE = Object.freeze({
   "services/inventory/itemStore": {
     listContainerItems: noop, getItemMetadata: noop, ITEM_FLAGS: { HANGAR: 4, CORP_DELIVERIES: 62 },
     grantItemToOwnerLocationIdempotent: noop, getIdempotentGrantReceipt: noop,
-    pruneIdempotentGrantReceipts: noop,
+    pruneIdempotentGrantReceipts: noop, retireIdempotentGrantReceipts: noop,
     consumeInventoryItemQuantityIdempotent: noop,
     findItemById: noop, isCapsuleTypeID: noop,
     listStarbaseItems: noop,

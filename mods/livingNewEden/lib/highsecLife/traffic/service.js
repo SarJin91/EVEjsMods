@@ -15,14 +15,18 @@ const { createFleetVoice } = require("./fleetVoice");
 const { createRegistryView } = require("./registryView");
 const { GROUP_FLEET_SLOT } = require("./fleetGroup");
 const { ownerCandidateOf, createOwnerGate } = require("./shipOwner");
+const { createHaulerCargo } = require("./cargo");
 
 const SCENE_METHODS = Object.freeze(["readNodes", "readPlayers", "spawnCivilian", "warpTo", "readShips", "despawn",
   "listTrafficIds", "dockPointOf"]);
 const AGGRO_SCENE_METHODS = Object.freeze(["readThreats", "armPilotTarget", "disarmPilotTarget"]);
 const RAT_AGGRO_SCENE_METHODS = Object.freeze(["armPilotRatTarget", "releaseEngagedRats"]);
-const FLEET_FEED_HOOKS = Object.freeze(["grudgesOf", "yieldRateOf", "yieldGroupOf", "recordFleetYield"]);
+const FLEET_FEED_HOOKS = Object.freeze(["grudgesOf", "yieldRateOf", "yieldGroupOf", "recordFleetYield",
+  "activityOf"]);
 const WORK_CLASS = "OPERATIONAL";
 const LEFT = "LEFT";
+const GANK_VICTIM_STATES = Object.freeze([SHIP_STATE.RUNNING, SHIP_STATE.ARRIVED, SHIP_STATE.DWELLING]);
+const DEFAULT_MAX_GANK_HOLDS = 32;
 const MS_DECIMALS = 10;
 const PERMILLE = 1000;
 const MAX_DETAIL = 160;
@@ -87,6 +91,11 @@ function createTraffic(deps) {
   const aggroCounters = AG ? Object.fromEntries(AGGRO_COUNTER_NAMES.map((name) => [name, 0])) : null;
   const armed = new Map();
   const isLiveBattleShip = PL && typeof PL.isLiveBattleShip === "function" ? PL.isLiveBattleShip : null;
+  const isGankShip = typeof deps.isGankShip === "function" ? deps.isGankShip : null;
+  const excludeLive = isGankShip === null ? isLiveBattleShip
+    : (id) => (isLiveBattleShip ? isLiveBattleShip(id) === true : false) || isGankShip(id) === true;
+  const gankHolds = new Map();
+  const maxGankHolds = Number.isSafeInteger(deps.maxGankHolds) && deps.maxGankHolds > 0 ? deps.maxGankHolds : 0;
   const cooldownUntil = new Map();
   let aggroOff = false;
   let aggroCursor = 0;
@@ -139,6 +148,27 @@ function createTraffic(deps) {
 
   const ownerGate = T.ownerFromRegistry === true ? createOwnerGate({ cacheMax: T.ownerCacheMax, bump,
     read: (id) => (typeof scene.readTrafficOwner === "function" ? scene.readTrafficOwner(id) : null) }) : null;
+
+  let cargoLogAt = null;
+  function cargoLogLimited(now, line) {
+    if (cargoLogAt !== null && now >= cargoLogAt && now - cargoLogAt < T.cargoWindowMs) return;
+    cargoLogAt = now;
+    log(line);
+  }
+
+  function cargoOf() {
+    if (T.cargoEnabled !== true) return null;
+    const made = createHaulerCargo({ settings: T, scene, bump, logLimited: cargoLogLimited, metric });
+    if (made.ok) return made;
+    bump("cargoSeamMissing");
+    log(`hauler cargo off - ${made.detail} unavailable`);
+    return null;
+  }
+  const cargo = cargoOf();
+
+  function noteCargo(ship, now) {
+    if (cargo !== null) cargo.onSpawned(ship, now);
+  }
 
   function shipOwnerOf(presentedOrOrg) {
     if (ownerGate === null || !presentedOrOrg || typeof presentedOrOrg !== "object") return 0;
@@ -326,6 +356,8 @@ function createTraffic(deps) {
   }
 
   function releasePilot(ship, outcome) {
+    const hold = ship ? gankHolds.get(ship.entityId) : undefined;
+    if (hold && hold.ended === null) hold.ended = String(outcome);
     if (!PL || !ship || !Number.isSafeInteger(ship.pilotId)) return;
     if (pilotOf.get(ship.pilotId) === ship.entityId) pilotOf.delete(ship.pilotId);
     forgetAggro(ship.entityId);
@@ -644,6 +676,7 @@ function createTraffic(deps) {
     if (fleeOn) noteSystemAggression(list.filter((s) => controlOf(s) === "none"), live, seenOf, alarmOn, now);
     for (const ship of list) {
       if (!ships.has(ship.entityId)) continue;
+      if (gankHolds.size > 0 && heldForGank(ship.entityId, now)) continue;
       const ctl = controlOf(ship);
       if (ctl === "hold") continue;
       const seen = seenOf(ship);
@@ -1057,6 +1090,7 @@ function createTraffic(deps) {
       targetPoint: plan.targetPoint, docking: plan.docking, idleUntil: plan.idleUntil, slimName,
       spawnedAt: now, warpAt: null, arrivedAt: null, warpAttempts: 0, ...(plan.miner || {}),
       ...(plan.patrol || {}), ...(local || {}), ...ownerShipOf(r, ownerId) });
+    noteCargo(ships.get(r.entityId), now);
     bump("spawned");
     noteRole(plan);
     if (T.namesEnabled === true) bump(slimName !== null ? "named" : "noName");
@@ -1255,6 +1289,7 @@ function createTraffic(deps) {
         ...(plan.patrol || {}), pilotId: cand.pilotId, token: claim.token, exit: cand.exit, ...(who.own || {}),
         ...ownerShipOf(r, ownerId) };
       ships.set(r.entityId, leaderShip);
+      noteCargo(leaderShip, now);
       pilotOf.set(cand.pilotId, r.entityId);
       refused = false;
       if (backoff) backoff.clear(key);
@@ -1378,6 +1413,7 @@ function createTraffic(deps) {
       }
     }
     ships.set(r.entityId, ship);
+    noteCargo(ship, now);
     if (!Array.isArray(leaderShip.groupShips)) leaderShip.groupShips = [];
     leaderShip.groupShips.push(r.entityId);
     pilotOf.set(m.pilotId, r.entityId);
@@ -1679,6 +1715,7 @@ function createTraffic(deps) {
     const by = new Map();
     for (const ship of ships.values()) {
       if (!Number.isSafeInteger(ship.pilotId) || armed.has(ship.entityId) || PATROL_ROLES.includes(ship.role)) continue;
+      if (gankHolds.has(ship.entityId)) continue;
       const until = cooldownUntil.get(ship.entityId);
       if (until !== undefined) {
         if (until > now) continue;
@@ -1732,7 +1769,7 @@ function createTraffic(deps) {
         borrowedHits += 1;
         return true;
       }
-      return isLiveBattleShip ? isLiveBattleShip(id) === true : false;
+      return excludeLive ? excludeLive(id) === true : false;
     };
     let start = list.findIndex(([systemId]) => systemId > aggroCursor);
     if (start < 0) start = 0;
@@ -1744,7 +1781,7 @@ function createTraffic(deps) {
       const opts = rats ? { rangeMeters: AG.rangeMeters, maxCandidates: AG.maxCandidates, excludeOf: excludeRat,
         ...(VR.maxPerSystemWindow > 0 ? { vendorRats: true } : {}) }
         : { rangeMeters: AG.rangeMeters, maxCandidates: AG.maxCandidates,
-          ...(isLiveBattleShip ? { excludeOf: isLiveBattleShip } : {}) };
+          ...(excludeLive ? { excludeOf: excludeLive } : {}) };
       const read = call(() => scene.readThreats(systemId, ids, opts));
       if (!read || read.ok !== true || !Array.isArray(read.threats)) {
         if (!(read && read.reason === "SCENE_NOT_LOADED")) failAggro(read && read.reason);
@@ -1852,6 +1889,7 @@ function createTraffic(deps) {
       }
     }
     armed.clear();
+    gankHolds.clear();
     cooldownUntil.clear();
     ratWindow.clear();
     for (const [systemId, list] of shipsBySystem()) {
@@ -1878,6 +1916,56 @@ function createTraffic(deps) {
           counters: Object.freeze({ ...ratCounters }) }) } : {}) }) } : {}),
       ...(fleetRunner ? { miningFleets: fleetRunner.status() } : {}),
       counters: Object.freeze({ ...counters }) });
+  }
+
+  function heldForGank(entityId, now) {
+    const hold = gankHolds.get(entityId);
+    if (!hold) return false;
+    if (hold.ended !== null) return true;
+    if (now < hold.untilMs) return true;
+    gankHolds.delete(entityId);
+    return false;
+  }
+
+  function gankVictimsIn(systemId, limit) {
+    const id = Number(systemId);
+    const max = Number.isSafeInteger(limit) && limit > 0 ? limit : 0;
+    if (stopped || !Number.isSafeInteger(id) || id <= 0 || max === 0) return [];
+    const out = [];
+    for (const s of ships.values()) {
+      if (s.systemId !== id || !Number.isSafeInteger(s.pilotId) || s.token === undefined || s.token === null) continue;
+      if (Number.isSafeInteger(s.leaderPilotId) || (s.fleetId !== undefined && s.fleetId !== null)) continue;
+      if (armed.has(s.entityId) || gankHolds.has(s.entityId) || !GANK_VICTIM_STATES.includes(s.state)) continue;
+      out.push({ entityId: s.entityId, pilotId: s.pilotId, profileId: s.profileId });
+    }
+    out.sort((a, b) => a.entityId - b.entityId);
+    return out.slice(0, max);
+  }
+
+  function holdForGank(entityId, untilMs) {
+    const ship = ships.get(Number(entityId));
+    if (stopped || !ship || !Number.isSafeInteger(untilMs)) return { ok: false, reason: "NO_SHIP" };
+    if (gankHolds.has(ship.entityId) || armed.has(ship.entityId)) return { ok: false, reason: "HELD" };
+    if (gankHolds.size >= (maxGankHolds > 0 ? maxGankHolds : DEFAULT_MAX_GANK_HOLDS)) {
+      return { ok: false, reason: "HOLD_FULL" };
+    }
+    gankHolds.set(ship.entityId, { untilMs, ended: null });
+    bump("gankHolds");
+    return { ok: true };
+  }
+
+  function gankHoldState(entityId) {
+    const hold = gankHolds.get(Number(entityId));
+    if (!hold) return { state: "NONE" };
+    return hold.ended !== null ? { state: "ENDED", outcome: hold.ended } : { state: "HELD" };
+  }
+
+  function releaseGankHold(entityId, now) {
+    const id = Number(entityId);
+    if (!gankHolds.delete(id)) return { ok: true };
+    const ship = ships.get(id);
+    if (ship && ship.exitPoint && !stopped && Number.isSafeInteger(now)) leave(ship, now);
+    return { ok: true };
   }
 
   function shipsIn(systemId) {
@@ -1954,7 +2042,8 @@ function createTraffic(deps) {
 
   const fleetRunner = fleetRunnerOf();
 
-  return { ok: true, traffic: Object.freeze({ tick, stop, status, shipsIn, presentedOf }) };
+  return { ok: true, traffic: Object.freeze({ tick, stop, status, shipsIn, presentedOf, gankVictimsIn, holdForGank,
+    gankHoldState, releaseGankHold }) };
 }
 
 function pilotAuditOf(shipList) {

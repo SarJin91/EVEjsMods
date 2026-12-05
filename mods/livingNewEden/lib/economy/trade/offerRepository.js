@@ -158,10 +158,18 @@ function createOfferRepository(deps) {
         + "ORDER BY issuer_corporation_id LIMIT ?"
       ),
       countOpenByIssuer: db.prepare(
-        "SELECT issuer_character_id AS characterId, COUNT(*) AS cnt FROM world_trade_offers " +
+        "SELECT issuer_character_id AS characterId, COUNT(*) AS cnt, " +
+        "SUM(CASE WHEN state IN ('ISSUING', 'OPEN') THEN 1 ELSE 0 END) AS issuing FROM world_trade_offers " +
         "WHERE faction_id = ? AND issuer_character_id IS NOT NULL " +
         "AND state IN ('PLANNED', 'ISSUING', 'OPEN', 'ACCEPTED', 'INTAKE') " +
         "GROUP BY issuer_character_id"
+      ),
+      countContractIssuesByCorp: db.prepare(
+        "SELECT issuer_corporation_id AS corporationId, " +
+        "SUM(CASE WHEN state IN ('ISSUING', 'OPEN') THEN 1 ELSE 0 END) AS cnt FROM world_trade_offers " +
+        "WHERE state IN ('PLANNED', 'ISSUING', 'OPEN', 'ACCEPTED', 'INTAKE') " +
+        "AND issuer_character_id IS NULL AND channel = 'contract' " +
+        "GROUP BY issuer_corporation_id"
       ),
       listSuppliers: db.prepare(
         `SELECT acceptor_character_id AS characterId, COUNT(*) AS deliveries, MAX(updated_at) AS lastAt
@@ -707,10 +715,24 @@ function createOfferRepository(deps) {
     const s = stmts(tx);
     const rows = s.countOpenByIssuer.all(toBind(factionId));
     const counts = new Map();
+    const issuing = new Map();
     for (const r of rows) {
       const cid = Number(r.characterId);
       const cnt = Number(r.cnt);
+      const live = Number(r.issuing);
       if (isId(cid) && Number.isSafeInteger(cnt) && cnt >= 0) counts.set(cid, cnt);
+      if (isId(cid) && Number.isSafeInteger(live) && live >= 0) issuing.set(cid, live);
+    }
+    return { ok: true, counts, issuing };
+  }
+
+  function countContractIssuesByCorp(tx) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    const counts = new Map();
+    for (const r of stmts(tx).countContractIssuesByCorp.all()) {
+      const corp = Number(r.corporationId);
+      const cnt = Number(r.cnt);
+      if (isId(corp) && Number.isSafeInteger(cnt) && cnt >= 0) counts.set(corp, cnt);
     }
     return { ok: true, counts };
   }
@@ -903,7 +925,7 @@ function createOfferRepository(deps) {
     return tx;
   }
 
-  return Object.freeze({ createOfferInTx, transitionOfferInTx, recallOfferInTx, getOffer, listByStates, listOpenOfFaction, countOpenAll, listRecent, sumOpenReserved, readForExecutor, findByContractId, listSuppliers, lastRejectedAt, getSuppliersWithRejection, listIssuerCharacterIds, listIssuerCorporationIds, countOpenByIssuer, listMarketCorporations, marketOrderGuard, recordFillInTx, findByMarketOrderId, listOpenMarketOrderIds });
+  return Object.freeze({ createOfferInTx, transitionOfferInTx, recallOfferInTx, getOffer, listByStates, listOpenOfFaction, countOpenAll, listRecent, sumOpenReserved, readForExecutor, findByContractId, listSuppliers, lastRejectedAt, getSuppliersWithRejection, listIssuerCharacterIds, listIssuerCorporationIds, countOpenByIssuer, countContractIssuesByCorp, listMarketCorporations, marketOrderGuard, recordFillInTx, findByMarketOrderId, listOpenMarketOrderIds });
 }
 
 const deliveriesCache = new WeakMap();

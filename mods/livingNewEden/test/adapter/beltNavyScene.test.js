@@ -36,11 +36,19 @@ function fakeGame(over = {}) {
 }
 
 module.exports = ({ test }) => {
-  test("BNC1 readGroup: fields, no scene = ships [], a ship outside the scene is skipped, bad input refused", () => {
+  test("BNC1 readGroup: fields, ownerID before corporationID, no owner = 0, no scene = ships [], a ship outside "
+    + "the scene is skipped, bad input refused", () => {
     const { seam, entities } = fakeGame();
-    assert.deepStrictEqual(seam.readGroup(SYSTEM, [1, 2, 3]), { ok: true, ships: [
-      { entityId: 1, position: { x: 1, y: 0, z: 0 }, manualTargetId: 700, aggressorEntityId: 700, aggressedAtMs: 5000 },
-      { entityId: 2, position: { x: 2, y: 0, z: 0 }, manualTargetId: 0, aggressorEntityId: 0, aggressedAtMs: 0 },
+    Object.assign(entities.get(1), { ownerID: 1000125, corporationID: 1000126 });
+    Object.assign(entities.get(2), { corporationID: "1000127" });
+    entities.set(4, { itemID: 4, position: { x: 4, y: 0, z: 0 } });
+    assert.deepStrictEqual(seam.readGroup(SYSTEM, [1, 2, 3, 4]), { ok: true, ships: [
+      { entityId: 1, position: { x: 1, y: 0, z: 0 }, manualTargetId: 700, aggressorEntityId: 700, aggressedAtMs: 5000,
+        ownerId: 1000125 },
+      { entityId: 2, position: { x: 2, y: 0, z: 0 }, manualTargetId: 0, aggressorEntityId: 0, aggressedAtMs: 0,
+        ownerId: 1000127 },
+      { entityId: 4, position: { x: 4, y: 0, z: 0 }, manualTargetId: 0, aggressorEntityId: 0, aggressedAtMs: 0,
+        ownerId: 0 },
     ] });
     assert.deepStrictEqual(seam.readGroup(OTHER, [1]), { ok: true, ships: [] }, "a sleeping or unloaded scene");
     entities.set(3, { itemID: 3 });

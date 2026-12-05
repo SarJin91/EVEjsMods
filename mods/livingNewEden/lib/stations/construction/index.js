@@ -109,7 +109,7 @@ function startConstruction(deps) {
     const builds = createBuildRepository({ journal: persistence.journal });
     const service = createConstructionService({ store, journal: persistence.journal, builds, scheduler,
       getStations: deps.getStations, worldRepository, registry, kits, clock, ids, config,
-      telemetry: deps.telemetry || null, logger, nowMs: deps.nowMs });
+      telemetry: deps.telemetry || null, logger, nowMs: deps.nowMs, stationCapOf: deps.stationCapOf });
 
     let registration;
     try {

@@ -26,6 +26,7 @@ const SUMMARY_RE = /^\d+ keys overridden in game \(settings\.override\.json\)$/;
 const ENV_NAME_RULE_EXCEPTIONS = Object.freeze(["archaeology.seasonKey", "chatterAi.maxTokens", "chatterAi.newsMaxTokens",
   "chatterAi.plotMaxTokens",
   "chatterAi.talkMaxTokens",
+  "highsecLife.concord.maxPenaltyKeys",
   "persistence.walPerTx.maxKeys",
   "seasons.maxPendingKeys",
   "shipAi.maxTokens", "shipAi.perCharacterDailyTokens", "shipAi.sharedKeyMaxRpm", "shipAi.summaryMaxTokens",
@@ -160,8 +161,9 @@ module.exports = ({ test }) => {
     const d = lneConfig({}).modSettings;
     assert.deepStrictEqual([d.enabled, d.allowedCharacterIds, d.mods, d.maxRowsPerPage],
       [false, "", "livingNewEden,shipWing,EveJS-AdvancedUtilityDrones-1.0.3,hotPathPerf,scenePerfFix,npcKillsGiveSp,"
-        + "moonOreAnomalies,soloProgressionBalance,autopilotJumpZero,droneClassBalance,blueprintDrops,marketAllRegions,"
-        + "dailyGoalsPersist,industryOrphanCleanup,skyhookOrphanFix,customTypes,planetaryDrill,missionStructureRestore",
+        + "moonOreAnomalies,soloProgressionBalance,smbForEveryShip,autopilotJumpZero,droneClassBalance,blueprintDrops,"
+        + "marketAllRegions,dailyGoalsPersist,industryOrphanCleanup,skyhookOrphanFix,customTypes,planetaryDrill,"
+        + "missionStructureRestore",
       200]);
   }));
 

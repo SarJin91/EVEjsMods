@@ -6,7 +6,8 @@ const { GROUPS: STRENGTH_GROUPS } = require("../battle/data/strengthCatalog");
 const { expandStrengthGroups } = require("../battle/strength");
 const { capitalPowerOverlayOf } = require("../battle/data/capitalStrengthRows");
 const { createHostility } = require("../battle/data/hostility");
-const { REGISTRY_DATA_V1, createFactionRegistry, BORDER_REACH_KEYS } = require("./registry");
+const { REGISTRY_DATA_V1, createFactionRegistry, BORDER_REACH_KEYS, DYNAMIC_KINDS } = require("./registry");
+const { createSlotBindings, withDynamicEntries } = require("./dynamicEntries");
 const { createBorderIndex } = require("./border");
 const { createHive } = require("./hive");
 const { createReviewFootholdsOf } = require("./reviewFootholds");
@@ -67,6 +68,7 @@ function createUnavailableStrategy(reason, detail) {
   const status = Object.freeze({ state: STATE.UNAVAILABLE, reason: refusal.reason });
   return Object.freeze({
     registry: null,
+    allianceSlots: null,
     whenReady: () => Promise.resolve(status),
     getStatus: () => status,
     getFaction: refuse,
@@ -80,6 +82,7 @@ function createUnavailableStrategy(reason, detail) {
     intelRepository: null,
     intelConsequence: null,
     listTruced: refuse,
+    enqueueReview: refuse,
     hive: null,
     stop: noop,
   });
@@ -100,13 +103,14 @@ function resolveActiveFactions(registry, text, max, enabledFlags) {
   if (wanted !== REGISTRY_ACTIVE) {
     for (const factionId of wanted) {
       const entry = registry.getFaction(factionId);
-      if (!entry || entry.activity !== "active"
+      if (!entry || entry.activity !== "active" || DYNAMIC_KINDS.includes(entry.kind)
         || (entry.requiresFlag !== undefined && !flags.includes(entry.requiresFlag))) {
         return { ok: false, detail: String(factionId) };
       }
     }
   }
-  const count = wanted === REGISTRY_ACTIVE ? registry.listActiveFactions().length : wanted.length;
+  const count = wanted === REGISTRY_ACTIVE
+    ? registry.listActiveFactions().filter((f) => !DYNAMIC_KINDS.includes(f.kind)).length : wanted.length;
   if (count > max) return { ok: false, detail: `count=${count} max=${max}` };
   return { ok: true, wanted, count };
 }
@@ -116,6 +120,10 @@ function enabledFlagsOf(config) {
   if (config && config.hive && config.hive.enabled === true) flags.push("hive");
   if (config && config.invasions && config.invasions.drifters && config.invasions.drifters.enabled === true) {
     flags.push("drifters");
+  }
+  if (config && config.strategy && config.strategy.allianceFactions
+    && config.strategy.allianceFactions.enabled === true) {
+    flags.push("allianceFactions");
   }
   return flags;
 }
@@ -168,7 +176,8 @@ function startStrategy(deps) {
       built = createFactionRegistry(REGISTRY_DATA_V1, { ...registryCtx, activeFactionIds: act.wanted });
       if (!built.ok) return { ok: false, reason: "STRATEGY_REGISTRY_INVALID", detail: built.detail };
     }
-    const registry = built.registry;
+    const allianceSlots = createSlotBindings();
+    const registry = withDynamicEntries(built.registry, allianceSlots);
     const activeFactionIds = Object.freeze(registry.listActiveFactions().map((f) => f.factionId));
     const unknown = activeIds.find((id) => registry.getCampaign(id) === null);
     if (unknown !== undefined) return { ok: false, reason: "STRATEGY_CAMPAIGN_UNKNOWN", detail: unknown };
@@ -183,7 +192,8 @@ function startStrategy(deps) {
       }
     }, settings: { enabled: settings.borderEnabled === true, maxBfsSystems: settings.maxBfsSystems,
       routeMaxJumps: config.graph.routeMaxJumps, reach: Object.fromEntries(BORDER_REACH_KEYS
-        .filter((k) => Number.isSafeInteger(settings[k])).map((k) => [k, settings[k]])) },
+        .filter((k) => Number.isSafeInteger(settings[k])).map((k) => [k, settings[k]])),
+      empireBelt: settings.empireBelt || null },
     logger: deps.logger, hostility: registryCtx.hostility });
 
     const hive = createHive({ registry, getGraph: () => {
@@ -324,10 +334,13 @@ function startStrategy(deps) {
         getTransit: deps.getTransit || null,
         getDevIndices: deps.getDevIndices || null,
         getTreasury: deps.getTreasury || null,
+        getPrices: deps.getPrices || null,
         getSentries: deps.getSentries || null,
         getHunt: deps.getHunt || null,
         getBlockade: deps.getBlockade || null,
+        getCivilStructures: deps.getCivilStructures || null,
         getVirtualCorps: deps.getVirtualCorps || null,
+        getRhythm: deps.getRhythm || null,
         getTrim: () => (trimOn ? trim : null),
         getHive: () => hive,
         footholdsOf: createReviewFootholdsOf({ hive, footholdsOf: deps.footholdsOf,
@@ -714,6 +727,7 @@ function startStrategy(deps) {
 
     const strategy = Object.freeze({
       registry,
+      allianceSlots,
       powerTable,
       whenReady: () => ready,
       getStatus,
@@ -734,6 +748,8 @@ function startStrategy(deps) {
       intelConsequence,
       listTruced: (factionId, at) => (truceRepository === null ? { ok: false, reason: "TRUCE_OFF" }
         : run("listTruced", (tx) => truceRepository.listTrucedInDb(tx, factionId, at))),
+      enqueueReview: (factionId) => (ai.service ? ai.service.enqueueReview(factionId)
+        : { ok: false, reason: "AI_OFF" }),
       stop(reason) {
         if (stopped()) return;
         if (playerActivity !== null && killObservation.getPlayerActivity() === playerActivity) {

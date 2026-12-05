@@ -1,5 +1,7 @@
 "use strict";
 
+const { localizedText } = require("../i18n.js");
+
 const MASK = "***";
 const MAX_QUERY_CHARS = 64;
 
@@ -22,9 +24,15 @@ function shown(value, secret) {
   return value === undefined ? null : value;
 }
 
-function matches(row, q) {
+function textIn(row, prop, lang) {
+  const map = isPlainObject(row.labels) && lang !== "en" ? row.labels[prop] : null;
+  return map ? localizedText(map, lang) || row[prop] : row[prop];
+}
+
+function matches(row, q, lang) {
   if (q === "") return true;
-  return [row.key, row.label, row.description, row.env].some((t) => typeof t === "string" && t.toLowerCase().includes(q));
+  return [row.key, row.label, row.description, row.env, textIn(row, "label", lang), textIn(row, "description", lang)]
+    .some((t) => typeof t === "string" && t.toLowerCase().includes(q));
 }
 
 function intIn(value, min, max, fallback) {
@@ -41,6 +49,7 @@ function describeRows(provider, state, query) {
   const q = typeof (query && query.q) === "string" ? query.q.trim().toLowerCase().slice(0, MAX_QUERY_CHARS) : "";
   const group = typeof (query && query.group) === "string" && query.group !== "" ? query.group : null;
   const exact = typeof (query && query.key) === "string" ? query.key : null;
+  const lang = typeof (query && query.lang) === "string" && query.lang !== "" ? query.lang : "en";
   const maxRows = query.maxRowsPerPage;
   const offset = intIn(query.offset, 0, Number.MAX_SAFE_INTEGER, 0);
   const limit = intIn(query.limit, 1, maxRows, maxRows);
@@ -50,12 +59,13 @@ function describeRows(provider, state, query) {
   const groups = [...counts.keys()].sort().map((g) => ({ group: g, count: counts.get(g) }));
 
   const picked = all.filter((row) => (group === null || row.group === group) && (exact === null || row.key === exact)
-    && matches(row, q));
+    && matches(row, q, lang));
   const rows = picked.slice(offset, offset + limit).map((row) => {
     const secret = row.secret === true;
     const lock = provider.locked(row.key);
     const hasOverride = hasOwn(overrides, row.key);
-    const out = { key: row.key, label: row.label, description: row.description, group: row.group, type: row.type,
+    const out = { key: row.key, label: textIn(row, "label", lang), description: textIn(row, "description", lang),
+      group: row.group, type: row.type,
       default: shown(row.default, secret) };
     for (const field of ["min", "max", "step", "values"]) if (row[field] !== undefined) out[field] = row[field];
     Object.assign(out, {

@@ -9,9 +9,12 @@ from __future__ import annotations
 import ast
 import contextlib
 import hashlib
+import inspect
 import io
 import json
 import os
+import pickle
+import pickletools
 import struct
 import sys
 import tempfile
@@ -24,6 +27,7 @@ import apply_client_data as tool
 from fsd import profile as fsd_profile
 from fsd.cfsd import _split, clone_integer_record, clone_record_in_body, contains_root_key
 from fsd.items import _patch_dogma, append_type_dogma_attributes
+from fsd.localization import LocalizedItem, patch_language_payload, read_language_payload
 from PIL import Image
 
 CLIENT_TOOL_DIR = Path(__file__).resolve().parent
@@ -46,16 +50,17 @@ class MultiPack(unittest.TestCase):
     def test_default_is_every_shipped_pack_in_server_order(self) -> None:
         paths = tool.default_pack_paths()
         self.assertEqual([path.name for path in paths],
-                         ["archaeology-relics.json", "heavy-sentries.json", "listening-post.json", "mobile-sentries.json",
-                          "officer-blueprints.json", "pi-blueprints.json", "planetary-drill.json", "season-trophies.json",
-                          "trig-bridge.json"])
+                         ["archaeology-relics.json", "hangar-fleet-rigs.json", "heavy-sentries.json", "listening-post.json",
+                          "mobile-sentries.json", "officer-blueprints.json", "pi-blueprints.json", "planetary-drill.json",
+                          "season-trophies.json", "trig-bridge.json"])
         packs = tool.load_packs(paths)
-        self.assertEqual(packs["packIDs"], ["archaeology-relics", "heavy-sentries", "listening-post", "mobile-sentries",
-                                            "officer-blueprints", "pi-blueprints", "planetary-drill", "season-trophies",
-                                            "trig-bridge"])
+        self.assertEqual(packs["packIDs"], ["archaeology-relics", "hangar-fleet-rigs", "heavy-sentries", "listening-post",
+                                            "mobile-sentries", "officer-blueprints", "pi-blueprints", "planetary-drill",
+                                            "season-trophies", "trig-bridge"])
         all_type_ids = [entry["typeID"] for _, entry in packs["types"]]
         self.assertEqual(all_type_ids[:6], list(range(341600, 341606)))
-        all_type_ids = all_type_ids[6:]
+        self.assertEqual(all_type_ids[6:42], list(range(341650, 341686)))
+        all_type_ids = all_type_ids[42:]
         self.assertEqual(all_type_ids[:10], list(range(340522, 340530)) + [340520, 340521])
         type_ids = all_type_ids[10:]
         sentries = [340500, 340501, 340502, 340503]
@@ -73,7 +78,8 @@ class MultiPack(unittest.TestCase):
         self.assertIn(340431, type_ids)
         blueprint_ids = [entry["blueprintTypeID"] for entry in packs["blueprints"]]
         self.assertEqual(blueprint_ids[:2], [341601, 341603])
-        blueprint_ids = blueprint_ids[2:]
+        self.assertEqual(blueprint_ids[2:18], list(range(341670, 341686)))
+        blueprint_ids = blueprint_ids[18:]
         self.assertEqual(blueprint_ids[:5], [340526, 340527, 340528, 340529, 340521])
         blueprint_ids = blueprint_ids[5:]
         self.assertEqual(len(blueprint_ids), 88 + 593 + 1)
@@ -218,10 +224,24 @@ def vector(payload: bytes, key: int) -> list[tuple[float, int]]:
 
 
 def write_overlay(directory: Path, **smb: object) -> Path:
+    """A field given as None is left out of the file."""
     path = directory / "dogma-overlays.json"
-    settings = {"enabled": True, "ratioPermille": 750, "excludedGroupIds": [29], "maxCapacityM3": 0, **smb}
+    settings = {"enabled": True, "volumeRatio": 0.75, "excludedGroupIds": [29], "maxCapacityM3": 0, **smb}
+    settings = {key: value for key, value in settings.items() if value is not None}
     path.write_text(json.dumps({"schema": 1, "smbForEveryShip": settings}), "utf-8")
     return path
+
+
+# The same table is in mods/smbForEveryShip/test/smb.test.js (server parity).
+# (label, groupID, volume, type SMB, volumeRatio, maxCapacityM3, expected capacity)
+SMB_PARITY_VECTORS = (
+    ("myrmidon", 419, 270000.0, None, 0.75, 0, 202500.0),
+    ("orca", 941, 10250000.0, 400000.0, 0.75, 0, 7687500.0),
+    ("ratio 0.7", 419, 270000.0, None, 0.7, 0, 189000.0),
+    ("capsule", 29, 1000.0, None, 0.75, 0, None),
+    ("orca limited", 941, 10250000.0, 400000.0, 0.75, 100000, 400000.0),
+    ("limit cuts the extension", 419, 270000.0, None, 0.75, 100000, 100000.0),
+)
 
 
 class DogmaOverlays(unittest.TestCase):
@@ -279,9 +299,57 @@ class DogmaOverlays(unittest.TestCase):
             state = {"packs": applied}
             self.assertEqual(applied[-1]["packID"], tool.SMB_OVERLAY_ID)
             self.assertTrue(tool.same_packs(state, packs + tool.overlay_pack_entries(tool.load_dogma_overlays(path))))
-            write_overlay(Path(temporary), ratioPermille=800)
+            write_overlay(Path(temporary), volumeRatio=0.8)
             self.assertFalse(tool.same_packs(state, packs + tool.overlay_pack_entries(tool.load_dogma_overlays(path))))
             self.assertFalse(tool.same_packs(state, packs), "disabling the overlay forces a re-apply too")
+
+    def test_co6_volume_ratio_gives_the_bytes_of_ratio_permille(self) -> None:
+        table = dogma_table({24700: [(400.0, 38)], 28606: [(1.0, 907), (400000.0, 908)]})
+        ships = {24700: (419, 270000.0), 28606: (941, 10250000.0)}
+        with tempfile.TemporaryDirectory() as temporary:
+            new = tool.load_dogma_overlays(write_overlay(Path(temporary), volumeRatio=0.75))
+            old = tool.load_dogma_overlays(write_overlay(Path(temporary), volumeRatio=None, ratioPermille=750))
+        self.assertEqual(new["config"], old["config"])
+        self.assertEqual(new["config"]["ratioPermille"], 750)
+        self.assertEqual(tool.apply_smb_overlay(table, ships, new["config"])[0],
+                         tool.apply_smb_overlay(table, ships, old["config"])[0])
+
+    def test_co7_volume_ratio_refusals(self) -> None:
+        cases = [{"volumeRatio": 0.7505}, {"volumeRatio": 0}, {"volumeRatio": 11}, {"volumeRatio": True},
+                 {"volumeRatio": "0,75"}, {"volumeRatio": 0.75, "ratioPermille": 750},
+                 {"volumeRatio": None}]
+        for fields in cases:
+            with self.subTest(fields=fields), tempfile.TemporaryDirectory() as temporary:
+                with self.assertRaises(tool.ToolError):
+                    tool.load_dogma_overlays(write_overlay(Path(temporary), **fields))
+        for good, permille in ((0.001, 1), (10, 10000), (1.5, 1500), (0.7, 700)):
+            self.assertEqual(tool.volume_ratio_permille(good), permille)
+
+    def test_co8_ratio_warning_reads_the_new_key_then_the_old_one(self) -> None:
+        config = dict(SMB_CONFIG)
+        with tempfile.TemporaryDirectory() as temporary:
+            env = Path(temporary) / ".env"
+            self.assertIsNone(tool.smb_ratio_warning(config, env), "no .env = default 0.75")
+            env.write_text("EVEJS_SMB_VOLUME_RATIO=0.75\nEVEJS_SOLO_SMB_RATIO_PERMILLE=900\n", "utf-8")
+            self.assertIsNone(tool.smb_ratio_warning(config, env), "the new key wins")
+            env.write_text("EVEJS_SMB_VOLUME_RATIO=0.8\n", "utf-8")
+            warning = tool.smb_ratio_warning(config, env)
+            self.assertIn("EVEJS_SMB_VOLUME_RATIO", warning)
+            self.assertIn("0.8", warning)
+            env.write_text("EVEJS_SMB_VOLUME_RATIO=0,8\n", "utf-8")
+            self.assertIn("the server refuses it", tool.smb_ratio_warning(config, env))
+            env.write_text("EVEJS_SOLO_SMB_RATIO_PERMILLE=900\n", "utf-8")
+            legacy = tool.smb_ratio_warning(config, env)
+            self.assertIn("EVEJS_SOLO_SMB_RATIO_PERMILLE", legacy)
+            self.assertIn("set EVEJS_SMB_VOLUME_RATIO", legacy)
+            env.write_text("EVEJS_SOLO_SMB_RATIO_PERMILLE=750\n", "utf-8")
+            self.assertIsNone(tool.smb_ratio_warning(config, env))
+
+    def test_co9_server_parity_vectors(self) -> None:
+        for label, group_id, volume, base, ratio, maximum, expected in SMB_PARITY_VECTORS:
+            config = {"ratioPermille": tool.volume_ratio_permille(ratio), "excludedGroupIds": frozenset({29}),
+                      "maxCapacityM3": maximum}
+            self.assertEqual(tool.smb_capacity(group_id, volume, base, config), expected, label)
 
 
 SOURCES = {24700: [(0.0, 3), (400.0, 38)], 24702: [(1.0, 1000)], 5: [(25.0, 6), (2.0, 38)]}
@@ -376,7 +444,45 @@ class PackV2(unittest.TestCase):
                 with self.assertRaisesRegex(tool.ToolError, f"unknown key {key}"):
                     tool.load_pack(write_pack(directory, f"{key}.json", pack))
             tool.load_pack(write_pack(directory, "ok.json", base))
-        self.assertEqual(len(tool.load_packs(tool.default_pack_paths())["packIDs"]), 9)
+        self.assertEqual(len(tool.load_packs(tool.default_pack_paths())["packIDs"]), 10)
+
+    def test_ct7_translations_reach_the_language_pickles(self) -> None:
+        overrides = {"iconID": 1, "name": "Drill", "translations": {"de": {"name": "Bohrer"}}}
+        base = {"packID": "a", "types": [{"typeID": 340900, "sourceTypeID": 971, "overrides": overrides}]}
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            tool.load_pack(write_pack(directory, "ok.json", base))
+            bad = {**base, "types": [{**base["types"][0], "overrides": {**overrides,
+                                                                        "translations": {"de": {"title": "x"}}}}]}
+            with self.assertRaisesRegex(tool.ToolError, "unknown key title"):
+                tool.load_pack(write_pack(directory, "bad.json", bad))
+        source = inspect.getsource(tool)
+        self.assertIn('translations=dict(overrides.get("translations", {}))', source)
+        item = LocalizedItem(name="Drill", description="Drill text", name_message_id=900001,
+                             description_message_id=900002, translations=overrides["translations"])
+        seen: set[str] = set()
+        texts = {}
+        for language in ("de", "en-us"):
+            payload = pickletools.optimize(pickle.dumps((language, {1: ("x", None, None)}), protocol=0))
+            _language, messages = read_language_payload(patch_language_payload(payload, [item], seen))
+            texts[language] = (messages[900001][0], messages[900002][0])
+        self.assertEqual(texts, {"de": ("Bohrer", "Drill text"), "en-us": ("Drill", "Drill text")})
+        self.assertEqual(seen, {"de", "en-us"})
+
+    def test_ct7_translation_length_limits_match_the_server(self) -> None:
+        def pack(text: dict[str, str]) -> dict[str, Any]:
+            overrides = {"iconID": 1, "name": "Drill", "translations": {"de": text}}
+            return {"packID": "a", "types": [{"typeID": 340900, "sourceTypeID": 971, "overrides": overrides}]}
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            tool.load_pack(write_pack(directory, "ok.json", pack({"name": "x" * 100, "description": "x" * 3000})))
+            for text, message in (({"name": "x" * 101}, "de.name must be a non-empty string of at most 100"),
+                                  ({"description": "x" * 3001},
+                                   "de.description must be a non-empty string of at most 3000"),
+                                  ({"name": " "}, "de.name must be a non-empty string of at most 100")):
+                with self.subTest(text=list(text)), self.assertRaisesRegex(tool.ToolError, message):
+                    tool.load_pack(write_pack(directory, "bad.json", pack(text)))
 
     def test_ct3_dogma_override_only_on_carried_attributes(self) -> None:
         table = dogma_table(SOURCES)
