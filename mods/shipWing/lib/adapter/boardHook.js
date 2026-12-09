@@ -28,6 +28,7 @@ const COUNTER_NAMES = Object.freeze([
   "board.scope.host", "board.scope.hull",
   "board.back.cargo.moved", "board.back.cargo.noRoom", "board.back.cargo.unmovable", "board.back.cargo.tooMany",
   "board.back.cargo.failed", "board.back.cargo.skipped",
+  "board.refused.ALREADY_BOARDED", "board.back.left",
 ]);
 const CARGO_STOP = Object.freeze({ NO_ROOM: "board.back.cargo.noRoom", UNMOVABLE: "board.back.cargo.unmovable",
   TOO_MANY: "board.back.cargo.tooMany", MOVE_FAILED: "board.back.cargo.failed" });
@@ -58,7 +59,8 @@ const SERVER_BOARD_FAILURE = Object.freeze(["LAUNCH_FAILED", "BOARD_FAILED", "BO
 
 const REFUSAL_KEYS = Object.freeze(["NOT_OWNER", "TWIN_DYING", "TOO_FAR", "OWNER_WARPING", "MISSING_SKILLS",
   "NOT_IN_SMB", "COOLDOWN", "HOST_TOO_FAR", "HOST_GONE", "ABYSSAL", "SHIP_DEATH_PENDING", "CONCORD_PURSUIT",
-  "FACTION_POLICE_PURSUIT", "SCOPE_INVALID"]);
+  "FACTION_POLICE_PURSUIT", "SCOPE_INVALID", "ALREADY_BOARDED"]);
+const BACK_WHY = Object.freeze(["TARGET_TOO_FAR", "SHIP_MAINTENANCE_BAY_FULL"]);
 const FROM_HOST_REASONS = Object.freeze(["HOST_CHANGED", "NOT_IN_SPACE", "SCENE_NOT_LOADED"]);
 
 function text(lang, key, params) {
@@ -240,6 +242,11 @@ function boardSteps(deps) {
   }
 
   function release(id, session, charId) {
+    const out = boardedOut.get(charId);
+    if (out && activeOf(charId) === out.shipItemId) {
+      bump("board.refused.ALREADY_BOARDED");
+      return { refused: "ALREADY_BOARDED" };
+    }
     const vendorRefusal = adapter.boardVendorRefusal(session);
     if (vendorRefusal) {
       bump(`board.refused.${vendorRefusal}`);
@@ -294,12 +301,15 @@ function boardSteps(deps) {
       const charId = characterIdOf(session);
       const entry = charId ? boardedOut.get(charId) : undefined;
       if (!entry) return null;
+      const target = toId(Array.isArray(args) ? args[0] : null);
       if (expired(entry, now())) {
         boardedOut.delete(charId);
         bump("board.back.expired");
+        if (target === entry.hostShipId && activeOf(charId) === entry.shipItemId) {
+          tellLeft(session, null, text(langOf(session), "notify.board.back.why.EXPIRED"));
+        }
         return null;
       }
-      const target = toId(Array.isArray(args) ? args[0] : null);
       if (target === entry.hostShipId && activeOf(charId) === entry.shipItemId) return { charId, entry };
       boardedOut.delete(charId);
       return null;
@@ -316,6 +326,18 @@ function boardSteps(deps) {
     } catch (err) {
       onError(err);
     }
+  }
+
+  function tellLeft(session, result, why) {
+    bump("board.back.left");
+    const lang = langOf(session);
+    const name = isObj(result) && typeof result.name === "string" && result.name !== "" ? result.name
+      : text(lang, "notify.board.cargo.theShip");
+    notify(session, text(lang, "notify.board.back.left", { name, why }));
+  }
+
+  function whyText(reason, lang) {
+    return text(lang, `notify.board.back.why.${BACK_WHY.includes(reason) ? reason : "default"}`);
   }
 
   function unloadCargo(entry, charId, session) {
@@ -343,7 +365,7 @@ function boardSteps(deps) {
     const reason = isObj(u) ? u.reason : undefined;
     if (Object.prototype.hasOwnProperty.call(CARGO_STOP, reason)) {
       bump(CARGO_STOP[reason]);
-      notify(session, cargoText(reason, u, config, langOf(session)));
+      tellLeft(session, u, cargoText(reason, u, config, langOf(session)));
       const detail = u.detail ? `:${String(u.detail).slice(0, 100)}` : "";
       logThrottled(`backCargo:${reason}`, `board back on ${entry.hostShipId}: ship ${entry.shipItemId} has cargo the `
         + `bay refuses (${reason}${detail}) - not stowed, it stays in space`);
@@ -381,6 +403,7 @@ function boardSteps(deps) {
       logThrottled(`back:${reason}`, `board back on ${entry.hostShipId}: ship ${entry.shipItemId} not stowed `
         + `(${reason}) - it stays in space for the native Scoop`);
       if (unloaded) notify(session, cargoText("STAYS", unloaded, config, langOf(session)));
+      else tellLeft(session, null, whyText(reason, langOf(session)));
     } catch (err) {
       bump("board.back.failed");
       onError(err);

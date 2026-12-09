@@ -19,12 +19,16 @@ function curveAt(hourCurvePermille, at) {
     ? hourCurvePermille[hour] : PERMILLE;
 }
 
-function planGank(systemId, bucket, worldSeed, hourCurvePermille, G, hourOf) {
+function planGank(systemId, bucket, worldSeed, hourCurvePermille, G, hourOf, chanceBonusPermille = 0) {
   const rng = createRng(deriveSeed(worldSeed >>> 0, "hs-gank", systemId, bucket));
   const at = bucket * G.bucketMs + rng.nextInt(0, G.bucketMs - 1);
   const fromRhythm = rhythmPermille(hourOf, systemId, bucket * G.bucketMs);
   const curve = fromRhythm !== null ? fromRhythm : curveAt(hourCurvePermille, at);
-  const hit = rng.nextInt(0, PERMILLE - 1) < Math.floor((G.chancePermille * curve) / PERMILLE);
+  const bonus = Number.isSafeInteger(chanceBonusPermille) && chanceBonusPermille > 0 ? chanceBonusPermille : 0;
+  const base = G.chancePermille * curve;
+  const chance = bonus === 0 ? Math.floor(base / PERMILLE)
+    : Math.min(PERMILLE, Math.floor((base * (PERMILLE + bonus)) / (PERMILLE * PERMILLE)));
+  const hit = rng.nextInt(0, PERMILLE - 1) < chance;
   const victimKind = rng.nextInt(0, PERMILLE - 1) < G.freighterPermille ? "freighter" : "industrial";
   const gankers = victimKind === "freighter"
     ? rng.nextInt(G.gankersFreighterMin, G.gankersFreighterMax)

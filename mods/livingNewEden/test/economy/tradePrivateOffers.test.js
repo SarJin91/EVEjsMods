@@ -505,6 +505,40 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     });
   });
 
+  needsDriver("TP7d readForReview: privateContractsEnabled=false closes the private path, default keeps it open", async () => {
+    await H.withStore(H.loadDriver(), async (reopen) => {
+      const opened = reopen();
+      const shared = H.sharedOf();
+      const journal = createJournal({ clock: shared.clock, maxPayloadBytes: 16384, maxRows: 500 });
+      const budgets = createBudgetRepository({ journal, clock: shared.clock });
+      const offers = createOfferRepository({ journal, budgets, ids: IDS, clock: shared.clock });
+      const tx = (fn) => { const r = opened.store.transaction("test", fn); assert.ok(r.ok, JSON.stringify(r)); return r.value; };
+      tx((db) => budgets.fundInTx(db, { factionId: F, units: 1000, paidUntilTo: AT, iskPerUnit: 1000, capIsk: 1000000, at: AT }, "fund:1"));
+      seedSupplier(tx, offers, { characterId: 222, typeId: 35, at: AT - 1000, contractId: 720000 });
+
+      assert.strictEqual(DEFAULTS.trade.privateContractsEnabled, true);
+      const suppliersWith = (privateContractsEnabled) => {
+        const trade = createTradeService({
+          budgets, offers, clock: shared.clock, telemetry: null, logger: { log: () => {} },
+          config: { ...DEFAULTS, trade: { ...DEFAULTS.trade, privateOffersEnabled: true, privateContractsEnabled } },
+          readStanding: () => ({ ok: true, found: true, standing: 5.5 }),
+        });
+        trade.getPriceCache().put(34, { bidMilli: 1000, askMilli: 2000, baseMilli: 500 }, AT);
+        const snap = tx((db) => trade.readForReview(db, F, {
+          stations: [{ stationId: "npc-1", systemId: 30000001, kind: "npc", ownerCorporationId: 1000001 }],
+          at: AT, limit: 10,
+        }));
+        assert.ok(snap.ok, JSON.stringify(snap));
+        return snap.trade;
+      };
+      const on = suppliersWith(DEFAULTS.trade.privateContractsEnabled);
+      assert.deepStrictEqual(on.suppliers.map((s) => s.characterId), [222]);
+      const off = suppliersWith(false);
+      assert.deepStrictEqual(off.suppliers, []);
+      assert.deepStrictEqual(off.privateQuotes, {});
+    });
+  });
+
   test("TP8a config: 13 new keys with defaults and ranges", () => {
     const cfg = config.resolveConfig({ modDir: MOD_DIR, env: {} }).config;
     assert.strictEqual(cfg.trade.privateOffersEnabled, false);
@@ -538,6 +572,12 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
 
     const cfg3 = config.resolveConfig({ modDir: MOD_DIR, env: { ...on, EVEJS_LNE_TRADE_MAX_OPEN_PRIVATE_OFFERS_PER_FACTION: "10", EVEJS_LNE_TRADE_MAX_OPEN_OFFERS_PER_FACTION: "8" } });
     assert.ok(cfg3.warnings.some(w => w.includes("maxOpenPrivateOffersPerFaction > trade.maxOpenOffersPerFaction")));
+
+    const cfg4 = config.resolveConfig({ modDir: MOD_DIR, env: { ...on, EVEJS_LNE_TRADE_PRIVATE_CONTRACTS_ENABLED: "0",
+      EVEJS_LNE_TRADE_MAX_PRIVATE_OFFERS_PER_REVIEW: "5", EVEJS_LNE_TRADE_MAX_OFFERS_PER_REVIEW: "2",
+      EVEJS_LNE_TRADE_STANDING_THRESHOLD_1_MIN: "5.0", EVEJS_LNE_TRADE_STANDING_THRESHOLD_2_MIN: "2.0" } });
+    assert.ok(!cfg4.warnings.some(w => w.includes("PRIVATE_TIERS_INVALID") || w.includes("maxPrivate")),
+      JSON.stringify(cfg4.warnings));
   });
 
   test("TP8c params.trade has 5 planner keys", () => {

@@ -4,12 +4,13 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { spreadOffsetMs, spreadCampaignJob, wrapCampaignBinding, runCampaignRetry, WRAPPED_CAMPAIGN_SPREAD } =
-  require("../../lib/adapter/sovCampaignSpread");
+const { spreadOffsetMs, spreadCampaignJob, wrapCampaignBinding, runCampaignRetry, WRAPPED_CAMPAIGN_SPREAD,
+  decideCatchUp } = require("../../lib/adapter/sovCampaignSpread");
 const { findServerSrcOnDisk } = require("../../lib/adapter/locator");
 const { stableHash32 } = require("../../lib/util/rng");
 const config = require("../../config");
 const loader = require("../../loader");
+const { buildDefaultServiceDefs } = require("../../lib/runtime/services");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const SERVER_SEARCH_MAX_DEPTH = 5;
@@ -21,6 +22,9 @@ const LNE_ALLIANCE = 99000001;
 const PLAYER_ALLIANCE = 99012345;
 const HUB_A = 1000000123456;
 const WINDOW_START = 1793890800000;
+const CATCH_UP_SPREAD_MS = 7200000;
+const CATCH_UP_GRACE_MS = 300000;
+const CATCH_UP_NOW = WINDOW_START + 6 * 3600000;
 
 function windowJob(systemID, targetID) {
   const captureEpoch = `owned-hub:${systemID}:${targetID}:1790000000000`;
@@ -65,6 +69,34 @@ function fakeExports() {
     },
   };
   return { exportsObject, state };
+}
+
+function catchUpExports() {
+  const { exportsObject, state } = fakeExports();
+  state.vendorCalls = [];
+  exportsObject.handleDurableSovereigntyCampaignTick = function handle(job, options) {
+    state.vendorCalls.push({ self: this, job, options });
+    return { success: true, data: { windowTicked: true } };
+  };
+  return { exportsObject, state };
+}
+
+function catchUpDeps(extra) {
+  return deps({
+    catchUpSpreadMs: CATCH_UP_SPREAD_MS,
+    catchUpGraceMs: CATCH_UP_GRACE_MS,
+    catchUpMax: 10,
+    catchUpUnknown: true,
+    now: () => CATCH_UP_NOW,
+    isVirtualCorpsReady: () => true,
+    ...extra,
+  });
+}
+
+function overdueJob(systemID, targetID) {
+  const job = windowJob(systemID, targetID);
+  const windowEventMs = CATCH_UP_NOW - 2 * 3600000;
+  return { ...job, dueAtMs: CATCH_UP_NOW - 1000, payload: { ...job.payload, windowEventMs } };
 }
 
 function fakeScheduler() {
@@ -379,6 +411,10 @@ module.exports = ({ test }) => {
     + "only with campaignSpreadRetryMax > 0", () => {
     const def = config.resolveConfig({ modDir: MOD_DIR, env: {} });
     assert.strictEqual(def.config.world.sovProjection.campaignSpreadProvisionalEnabled, false);
+    const sovDefaults = def.config.world.sovProjection;
+    assert.deepStrictEqual([sovDefaults.campaignSpreadMs, sovDefaults.campaignCatchUpSpreadMs,
+      sovDefaults.campaignCatchUpGraceMs, sovDefaults.campaignCatchUpMax, sovDefaults.campaignCatchUpUnknownEnabled],
+    [21600000, 7200000, 300000, 5000, true]);
     const on = config.resolveConfig({ modDir: MOD_DIR,
       env: { EVEJS_LNE_WORLD_SOVPROJECTION_CAMPAIGN_SPREAD_PROVISIONAL_ENABLED: "1" } });
     assert.strictEqual(on.config.world.sovProjection.campaignSpreadProvisionalEnabled, true);
@@ -403,6 +439,157 @@ module.exports = ({ test }) => {
     };
     assert.strictEqual(viaLoader(10), WINDOW_START + spreadOffsetMs(HUB_A, SPREAD_MS), "retryMax > 0: provisional");
     assert.strictEqual(viaLoader(0), WINDOW_START, "retryMax 0: no provisional");
+  });
+
+  test("T12 sovCampaignSpread catch-up: an overdue window tick of an LNE hub (re-leased dueAtMs) is re-armed on the "
+    + "original scheduler at now + fnv1a32(targetID) % catchUpSpreadMs without the vendor; the next delivery runs "
+    + "the vendor once", async () => {
+    const { exportsObject, state } = catchUpExports();
+    const outcomes = [];
+    const wrapped = wrapCampaignBinding(exportsObject, catchUpDeps({ onOutcome: (r) => outcomes.push(r) }));
+    assert.strictEqual(wrapped.catchUp, "wrapped");
+    const { scheduler, scheduled } = fakeScheduler();
+    exportsObject.bindDurableScheduler(scheduler);
+    const job = Object.freeze(overdueJob(LNE_SYSTEM, HUB_A));
+    const offset = spreadOffsetMs(HUB_A, CATCH_UP_SPREAD_MS);
+    assert.ok(offset > 0);
+    const out = await exportsObject.handleDurableSovereigntyCampaignTick(job);
+    assert.deepStrictEqual(out, { success: true, data: { deferred: true, dueAtMs: CATCH_UP_NOW + offset } });
+    assert.strictEqual(state.vendorCalls.length, 0, "vendor not called");
+    assert.strictEqual(scheduled.length, 1);
+    assert.strictEqual(scheduled[0].self, scheduler, "original scheduler, not the spread proxy");
+    assert.deepStrictEqual(scheduled[0].job, { jobID: job.jobID, type: job.type, dueAtMs: CATCH_UP_NOW + offset,
+      payload: job.payload });
+    assert.strictEqual(scheduled[0].job.payload, job.payload, "payload unchanged");
+    assert.strictEqual(wrapped.deferredSize(), 1);
+    assert.deepStrictEqual(outcomes, ["CATCHUP_DEFERRED"]);
+
+    const again = { ...job, dueAtMs: CATCH_UP_NOW + offset };
+    const second = await exportsObject.handleDurableSovereigntyCampaignTick(again, { nowMs: CATCH_UP_NOW + offset });
+    assert.deepStrictEqual(second, { success: true, data: { windowTicked: true } });
+    assert.strictEqual(state.vendorCalls.length, 1, "vendor exactly once");
+    assert.strictEqual(state.vendorCalls[0].job, again);
+    assert.strictEqual(state.vendorCalls[0].self, exportsObject);
+    assert.deepStrictEqual(state.vendorCalls[0].options, { nowMs: CATCH_UP_NOW + offset }, "arguments passed through");
+    assert.strictEqual(scheduled.length, 1, "no second re-arm");
+    assert.strictEqual(wrapped.deferredSize(), 0);
+  });
+
+  test("T13 sovCampaignSpread catch-up: reinforced tick, on time, known player alliance, catchUpSpreadMs 0 -> vendor "
+    + "every time, schedule never", async () => {
+    const { exportsObject, state } = catchUpExports();
+    wrapCampaignBinding(exportsObject, catchUpDeps());
+    const { scheduler, scheduled } = fakeScheduler();
+    exportsObject.bindDurableScheduler(scheduler);
+    const lne = overdueJob(LNE_SYSTEM, HUB_A);
+    const reinforced = { ...lne, payload: { targetID: HUB_A, captureEpoch: lne.payload.captureEpoch,
+      reinforcementExitMs: CATCH_UP_NOW - 3600000 } };
+    const onTime = { ...lne, payload: { ...lne.payload, windowEventMs: CATCH_UP_NOW - 60000 } };
+    const player = overdueJob(PLAYER_SYSTEM, HUB_A + 1);
+    const empty = new Map();
+    assert.strictEqual(decideCatchUp(reinforced, CATCH_UP_NOW, catchUpDeps(), empty).reason, "NOT_WINDOW");
+    assert.strictEqual(decideCatchUp(onTime, CATCH_UP_NOW, catchUpDeps(), empty).reason, "ON_TIME");
+    assert.strictEqual(decideCatchUp(player, CATCH_UP_NOW, catchUpDeps(), empty).reason, "NOT_LNE");
+    for (const job of [reinforced, onTime, player]) {
+      const out = await exportsObject.handleDurableSovereigntyCampaignTick(job);
+      assert.deepStrictEqual(out, { success: true, data: { windowTicked: true } });
+    }
+    assert.strictEqual(state.vendorCalls.length, 3);
+    assert.strictEqual(scheduled.length, 0);
+
+    const off = catchUpExports();
+    const original = off.exportsObject.handleDurableSovereigntyCampaignTick;
+    const w = wrapCampaignBinding(off.exportsObject, catchUpDeps({ catchUpSpreadMs: 0 }));
+    assert.strictEqual(w.catchUp, "disabled");
+    assert.strictEqual(off.exportsObject.handleDurableSovereigntyCampaignTick, original, "handler not wrapped");
+    assert.strictEqual(decideCatchUp(lne, CATCH_UP_NOW, catchUpDeps({ catchUpSpreadMs: 0 }), empty).reason, "OFF");
+    const noHandler = wrapCampaignBinding(fakeExports().exportsObject, catchUpDeps());
+    assert.strictEqual(noHandler.catchUp, "HANDLER_NOT_A_FUNCTION");
+  });
+
+  test("T14 sovCampaignSpread catch-up: a rejected schedule falls back to the vendor (CATCHUP_FAILED, nothing "
+    + "remembered); no bound scheduler -> vendor", async () => {
+    const { exportsObject, state } = catchUpExports();
+    const outcomes = [];
+    const wrapped = wrapCampaignBinding(exportsObject, catchUpDeps({ onOutcome: (r) => outcomes.push(r) }));
+    const job = overdueJob(LNE_SYSTEM, HUB_A);
+    const unbound = await exportsObject.handleDurableSovereigntyCampaignTick(job);
+    assert.deepStrictEqual(unbound, { success: true, data: { windowTicked: true } });
+    assert.deepStrictEqual(outcomes, ["CATCHUP_NO_SCHEDULER"]);
+    exportsObject.bindDurableScheduler({ schedule: () => Promise.reject(new Error("busy")) });
+    const out = await exportsObject.handleDurableSovereigntyCampaignTick(job);
+    assert.deepStrictEqual(out, { success: true, data: { windowTicked: true } });
+    assert.strictEqual(state.vendorCalls.length, 2);
+    assert.strictEqual(outcomes.filter((r) => r === "CATCHUP_FAILED").length, 1);
+    assert.ok(!outcomes.includes("CATCHUP_DEFERRED"));
+    assert.strictEqual(wrapped.deferredSize(), 0);
+  });
+
+  test("T15 sovCampaignSpread catch-up: virtualCorps not ready -> unknown alliance re-armed (CATCHUP_UNKNOWN) with "
+    + "catchUpUnknown, vendor without it", async () => {
+    const notReady = { isVirtualAlliance: () => false, isVirtualCorpsReady: () => false };
+    const run = async (unknown) => {
+      const { exportsObject, state } = catchUpExports();
+      const outcomes = [];
+      wrapCampaignBinding(exportsObject, catchUpDeps({ ...notReady, catchUpUnknown: unknown,
+        onOutcome: (r) => outcomes.push(r) }));
+      const { scheduler, scheduled } = fakeScheduler();
+      exportsObject.bindDurableScheduler(scheduler);
+      await exportsObject.handleDurableSovereigntyCampaignTick(overdueJob(LNE_SYSTEM, HUB_A));
+      return { vendor: state.vendorCalls.length, scheduled: scheduled.length, outcomes };
+    };
+    assert.deepStrictEqual(await run(true), { vendor: 0, scheduled: 1, outcomes: ["CATCHUP_UNKNOWN"] });
+    assert.deepStrictEqual(await run(false), { vendor: 1, scheduled: 0, outcomes: [] });
+  });
+
+  test("T17 sovCampaignSpread catch-up: virtualCorps disabled by config -> alliance known and not LNE, the vendor "
+    + "runs the overdue tick; virtualCorps unavailable stays unknown", async () => {
+    const def = buildDefaultServiceDefs({}).find((d) => d.name === "virtualCorps");
+    const stubOf = (reason) => {
+      const ctx = {};
+      def.onUnavailable(ctx, reason);
+      return ctx.virtualCorps;
+    };
+    const disabled = stubOf("disabled_by_config");
+    const unavailable = stubOf("dependency_disabled:world");
+    assert.deepStrictEqual([disabled.countOwnerCharacters().reason, unavailable.countOwnerCharacters().reason],
+      ["VIRTUAL_CORPS_DISABLED", "VIRTUAL_CORPS_UNAVAILABLE"]);
+    assert.deepStrictEqual([loader.virtualCorpsKnownOf(disabled), loader.virtualCorpsKnownOf(unavailable),
+      loader.virtualCorpsKnownOf(null)], [true, false, false]);
+    const run = async (vc) => {
+      const { exportsObject, state } = catchUpExports();
+      const outcomes = [];
+      wrapCampaignBinding(exportsObject, catchUpDeps({ isVirtualAlliance: (id) => vc.isVirtualAlliance(id),
+        isVirtualCorpsReady: () => loader.virtualCorpsKnownOf(vc), catchUpUnknown: true,
+        onOutcome: (r) => outcomes.push(r) }));
+      const { scheduler, scheduled } = fakeScheduler();
+      exportsObject.bindDurableScheduler(scheduler);
+      await exportsObject.handleDurableSovereigntyCampaignTick(overdueJob(LNE_SYSTEM, HUB_A));
+      return { vendor: state.vendorCalls.length, scheduled: scheduled.length, outcomes };
+    };
+    assert.deepStrictEqual(await run(disabled), { vendor: 1, scheduled: 0, outcomes: [] });
+    assert.deepStrictEqual(await run(unavailable), { vendor: 0, scheduled: 1, outcomes: ["CATCHUP_UNKNOWN"] });
+  });
+
+  test("T16 vendor facts: the runtime calls the campaign handler on the module object, the worker re-leases an "
+    + "expired running job at nowMs, only the window payload carries windowEventMs", () => {
+    const src = findSrcDir();
+    assert.ok(src, "EveJS server/src not found above the mod");
+    const runtime = fs.readFileSync(path.join(src, "services", "scheduler", "productionSchedulerRuntime.js"), "utf8");
+    assert.ok(/sovereigntyCampaignOwner\s*\.handleDurableSovereigntyCampaignTick\(job\)/.test(runtime),
+      "handler called through the module object");
+    assert.ok(!/\{[^}]*handleDurableSovereigntyCampaignTick[^}]*\}\s*=\s*require/.test(runtime), "never destructured");
+    const worker = fs.readFileSync(path.join(src, "services", "scheduler", "durableSchedulerProcess.worker.js"), "utf8");
+    assert.ok(/if \(job\.state === "running"\) \{[\s\S]{0,200}?dueAtMs: nowMs,/.test(worker),
+      "expired running job re-leased at nowMs");
+    const campaign = fs.readFileSync(path.join(src, "services", "sovereignty", "sovCampaignState.js"), "utf8");
+    const start = campaign.indexOf("function buildCampaignTickJob(");
+    const body = campaign.slice(start, campaign.indexOf("\n}\n", start));
+    const split = body.indexOf('state.phase !== "reinforced"');
+    assert.ok(start >= 0 && split > 0, "buildCampaignTickJob found");
+    assert.ok(body.slice(0, split).includes("windowEventMs,"), "window payload carries windowEventMs");
+    assert.ok(!body.slice(split).includes("windowEventMs"), "reinforced payload has no windowEventMs");
+    assert.ok(body.slice(split).includes("reinforcementExitMs: Number(state.reinforcementExitMs)"));
   });
 
   test("T5 vendor facts freeze: campaign tick jobs go through durableScheduler.schedule, window payload "

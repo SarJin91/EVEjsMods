@@ -62,11 +62,14 @@ const toId = (value) => {
   return Number.isSafeInteger(number) && number > 0 ? number : 0;
 };
 
+function serverModuleRequire(runtimeRoot) {
+  return (relative) => require(path.join(runtimeRoot, "server", "src", ...relative.split("/")));
+}
+
 function createShopVendor(options = {}) {
   const runtimeRoot = options.runtimeRoot;
   const liveContractRead = options.liveContractRead === true;
-  const requireModule = options.requireModule
-    || ((relative) => require(path.join(runtimeRoot, "server", "src", ...relative.split("/"))));
+  const requireModule = options.requireModule || serverModuleRequire(runtimeRoot);
   const cache = new Map();
   const pool = new Set();
   const poolKey = (characterID, corporationID) => `${corporationID}:${characterID}`;
@@ -493,5 +496,6 @@ module.exports = {
   MODULES,
   TAG_PATTERN,
   createShopVendor,
+  serverModuleRequire,
   tagOf,
 };

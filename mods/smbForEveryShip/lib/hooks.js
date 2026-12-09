@@ -3,60 +3,8 @@
 const Module = require("node:module");
 const path = require("node:path");
 
-const { ATTRIBUTE_HAS_SMB, ATTRIBUTE_SMB_CAPACITY } = require("./capacity");
-
 const OVERLAY_MARK = Symbol.for("evejs.smbForEveryShip.overlayInstalled");
 const GM_DOGMA_REQUEST_TOKEN = "gmDogmaOverrides";
-
-function isActive(api) {
-  return Boolean(api && api.smb) && !(typeof api.legacyYield === "function" && api.legacyYield());
-}
-
-/** @returns {boolean} true = replaced (or already replaced); throws when the export is missing. */
-function installShipBaseAttributeOverlay(liveFittingExports, api) {
-  if (!liveFittingExports || !api || !api.smb) return false;
-  if (liveFittingExports[OVERLAY_MARK]) return true;
-  const original = liveFittingExports.getShipBaseAttributeValue;
-  if (typeof original !== "function") throw new Error("liveFittingState.getShipBaseAttributeValue missing");
-  liveFittingExports.getShipBaseAttributeValue = api.smb.wrap(original);
-  Object.defineProperty(liveFittingExports, OVERLAY_MARK, { value: true });
-  return true;
-}
-
-/** The in-space refit provider keeps the vanilla answer unless fittingService is on. */
-function installEjectRuntimeOverlay(ejectExports, api) {
-  if (!ejectExports || !api || !api.smb) return false;
-  if (ejectExports[OVERLAY_MARK]) return true;
-  const original = ejectExports.isShipMaintenanceBaySource;
-  if (typeof original !== "function") throw new Error("ejectRuntime.isShipMaintenanceBaySource missing");
-  ejectExports.isShipMaintenanceBaySource = function isShipMaintenanceBaySource(item) {
-    if (api.config.fittingService === true || !api.smb.hasVanilla()) {
-      return original.apply(this, arguments);
-    }
-    return api.smb.isVanillaSmbSource(item);
-  };
-  Object.defineProperty(ejectExports, OVERLAY_MARK, { value: true });
-  return true;
-}
-
-/** A view of gmDogmaOverrides whose getAttributeOverrides adds 907/908 as the ship's base attributes. */
-function createGmDogmaView(realExports, api) {
-  function getAttributeOverrides(item) {
-    const base = realExports.getAttributeOverrides.apply(realExports, arguments);
-    if (!isActive(api) || !item || typeof item !== "object") return base;
-    let capacity = null;
-    try {
-      capacity = api.smb.capacityFor(item.typeID);
-    } catch (_error) {
-      capacity = null;
-    }
-    if (capacity == null || capacity <= 0) return base;
-    return { [ATTRIBUTE_HAS_SMB]: 1, [ATTRIBUTE_SMB_CAPACITY]: capacity, ...base };
-  }
-  return Object.create(realExports, {
-    getAttributeOverrides: { value: getAttributeOverrides, enumerable: true },
-  });
-}
 
 /**
  * Runs onCompiled(key, module) right after a target file compiles, before require() returns its exports.
@@ -91,8 +39,8 @@ function installCompileHook(options) {
 }
 
 /**
- * Gives liveFittingState (and only it) the gmDogmaOverrides view; every other parent gets the real module.
- * options.createView(realExports) replaces the global-mode view when given.
+ * Gives liveFittingState (and only it) the view options.createView(realExports) of gmDogmaOverrides; every other
+ * parent gets the real module.
  * @returns {{ restore():void }}
  */
 function installLoadHook(options) {
@@ -112,8 +60,7 @@ function installLoadHook(options) {
       if (options.canonicalize(resolved) !== options.gmDogmaCanonical) return result;
       if (!result || typeof result.getAttributeOverrides !== "function") return result;
       if (viewOf !== result) {
-        view = typeof options.createView === "function" ? options.createView(result)
-          : createGmDogmaView(result, options.api);
+        view = options.createView(result);
         viewOf = result;
       }
       return view;
@@ -133,9 +80,6 @@ function installLoadHook(options) {
 
 module.exports = {
   OVERLAY_MARK,
-  createGmDogmaView,
   installCompileHook,
-  installEjectRuntimeOverlay,
   installLoadHook,
-  installShipBaseAttributeOverlay,
 };

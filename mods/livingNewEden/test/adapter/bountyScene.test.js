@@ -325,7 +325,8 @@ module.exports = ({ test }) => {
 
     assert.ok(bountyScene.SEAM_METHODS.includes("alignToGate"));
     const o = { landingMeters: 2000, jumpRangeMeters: 2500 };
-    assert.deepStrictEqual(seam.alignToGate(SYSTEM, BOSS, TO, o), { ok: true, gateId: 50000010, mode: "aligned" });
+    assert.deepStrictEqual(seam.alignToGate(SYSTEM, BOSS, TO, o), { ok: true, gateId: 50000010, mode: "aligned",
+      position: { x: 0, y: 0, z: 0 } });
     assert.deepStrictEqual(calls, [["order", BOSS, { type: "align", direction: { x: 1e7 - 7000, y: 0, z: 0 } }],
       ["wake", BOSS, 0]], "align only, no warp");
     assert.deepStrictEqual(seam.alignToGate(SYSTEM, BOSS, 30002600, o), { ok: false, reason: "NO_GATE" });
@@ -335,12 +336,42 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(seam.alignToGate(SYSTEM, BOSS, TO, o), { ok: true, gateId: 50000010, mode: "atGate" });
     assert.deepStrictEqual(calls, []);
 
+    const origin = { x: 0, y: 0, z: 0 };
+    boss.position = { x: 29000, y: 0, z: 0 };
+    assert.strictEqual(seam.alignToGate(SYSTEM, BOSS, TO, { ...o, origin, maxDriftMeters: 30000 }).mode, "aligned",
+      "under the drift limit the align is renewed");
+    assert.strictEqual(calls[0][2].type, "align");
+    calls.length = 0;
+    boss.position = { x: 31000, y: 0, z: 0 };
+    assert.deepStrictEqual(seam.alignToGate(SYSTEM, BOSS, TO, { ...o, origin, maxDriftMeters: 30000 }),
+      { ok: true, gateId: 50000010, mode: "held", position: { x: 31000, y: 0, z: 0 } });
+    assert.deepStrictEqual(calls, [["order", BOSS, { type: "stop" }], ["wake", BOSS, 0]], "past the limit: stop");
+    calls.length = 0;
+    assert.strictEqual(seam.alignToGate(SYSTEM, BOSS, TO, { ...o, origin, maxDriftMeters: 0 }).mode, "aligned",
+      "0 = no limit");
+    calls.length = 0;
+    const hold = { ...o, origin, maxDriftMeters: 30000, holdOnly: true };
+    assert.strictEqual(seam.alignToGate(SYSTEM, BOSS, TO, hold).mode, "held", "hold-only past the limit: stop");
+    calls.length = 0;
+    boss.position = { x: 29000, y: 0, z: 0 };
+    assert.deepStrictEqual(seam.alignToGate(SYSTEM, BOSS, TO, hold), { ok: true, gateId: null, mode: "free" });
+    assert.deepStrictEqual(calls, [], "hold-only under the limit: no order");
+    boss.position = { x: 31000, y: 0, z: 0 };
+    const issue = npc.issueManualOrder;
+    npc.issueManualOrder = () => ({ success: false, errorMsg: "NPC_NOT_FOUND" });
+    assert.deepStrictEqual(seam.alignToGate(SYSTEM, BOSS, TO, hold),
+      { ok: false, reason: "ORDER_FAILED", step: "stop", detail: "NPC_NOT_FOUND" });
+    npc.issueManualOrder = issue;
+    calls.length = 0;
+
     const loop = readSource("space/npc/npcBehaviorLoop.js");
     const fn = loop.slice(loop.indexOf("function isNpcTargetedByPlayer("));
     const body = fn.slice(0, fn.indexOf("\n}\n"));
     assert.ok(body.includes("scene.getTargetersForEntity(entity)") && body.includes("getSortedPendingTargetLocks"),
       "vendor lock check");
     assert.ok(readSource("space/runtime/scene/targeting.js").includes("getSortedPendingTargetLocks(entity) {"));
+    assert.ok(loop.includes("stop: \"stop\",") && loop.includes("manualOrder.type === \"stop\""),
+      "vendor stop order");
   });
 
   test("BTA10: a cloaked pilot ship (module cloak or stargate jump cloak) is no distance threat, its lock still "

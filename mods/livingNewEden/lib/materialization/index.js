@@ -159,8 +159,10 @@ function startMaterialization(deps) {
     };
     const hunt = config.playerHunt && typeof config.playerHunt === "object" ? {
       settings: config.playerHunt, lossTracker: huntLossTracker, getHuntScene,
+      invaderProfilesEnabled: M.invaderProfilesEnabled === true,
       getPlayerHunt: deps.getPlayerHunt, getFactionKind: deps.getFactionKind, getFleets: deps.getFleets,
       getGraph: deps.getGraph,
+      getWorld: deps.getWorld,
       getOccupation: deps.getOccupation,
       getNotices: deps.getNotices,
       getOfficerSpawns: deps.getOfficerSpawns,

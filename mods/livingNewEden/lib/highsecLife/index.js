@@ -777,6 +777,7 @@ function startHighsecLife(deps) {
       ...populationLiveOf(), ...mf, ...fleetVoiceOf(mf), getGovernor: deps.getGovernor, telemetry, logger, nowMs,
       ...(typeof deps.getAffiliation === "function" ? { getAffiliation: deps.getAffiliation } : {}),
       ...(typeof deps.getNpcHostility === "function" ? { getNpcHostility: deps.getNpcHostility } : {}),
+      ...(typeof deps.getHubs === "function" ? { getHubs: deps.getHubs } : {}),
       ...(gankLiveWanted ? { maxGankHolds: GK.maxLiveGanksGlobal,
         isGankShip: (id) => Boolean(gank && typeof gank.isGankShip === "function" && gank.isGankShip(id)) } : {}) });
     if (!made.ok) return refuse(`${made.reason}:${made.detail}`);
@@ -912,6 +913,7 @@ function startHighsecLife(deps) {
       ...(rhythmOn ? { getHourOf: rhythmHourOf } : {}),
       describeSystem: (id) => systems.get(Number(id)) || null, empireFactionOf, getWrecks: deps.getWrecks,
       getGovernor: deps.getGovernor, onRumour: onGankRumour, telemetry, logger, nowMs,
+      ...(typeof deps.getHubs === "function" ? { getHubs: deps.getHubs } : {}),
       ...(GK.v2Enabled === true ? gankV2Deps() : {}) });
     if (!made.ok) return refuse(`${made.reason}:${made.detail}`);
     gank = made.gank;

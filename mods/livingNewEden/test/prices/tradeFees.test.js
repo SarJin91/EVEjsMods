@@ -162,6 +162,44 @@ module.exports = ({ test, skip }) => {
     assert.ok(!both.warnings.some((w) => w.includes("(W398)")));
   });
 
+  test("SDP31 fees on, empty treasury, positive trade budget: two reviews plan no market order and note "
+    + "TRADE_BROKER_FEE_BROKE; a funded treasury plans them", () => {
+    const fees = reviewTradeParams({ EVEJS_LNE_TRADE_MARKET_FEES_ENABLED: "1",
+      EVEJS_LNE_TRADE_BUY_ORDERS_ENABLED: "1" });
+    assert.deepStrictEqual(fees.marketChannels, { buy: true, hull: false, commodity: false, sell: false });
+    assert.strictEqual(reviewTradeParams({}).marketChannels, undefined);
+    const P = WP.makeParams();
+    const params = { ...P, trade: { ...P.trade, marketFeesEnabled: true, brokerFeePermille: 30,
+      marketChannels: fees.marketChannels } };
+    const review = (balanceIsk) => planTrade({ ...WP.makeSnapshot(),
+      treasury: { mode: "ready", balanceIsk, accountMode: "AUSTERITY" } }, params, { intents: [] }, { intents: [] });
+    const offers = (r) => r.intents.filter((i) => i.type === "TRADE_OFFER");
+    const funded = review(1e12);
+    assert.ok(offers(funded).length > 0);
+    assert.ok(!funded.notes.some((n) => n.startsWith("TRADE_BROKER_FEE_BROKE")));
+    for (let round = 0; round < 2; round += 1) {
+      const broke = review(0);
+      assert.deepStrictEqual(offers(broke), [], `round ${round}`);
+      assert.ok(broke.notes.includes(`TRADE_BROKER_FEE_BROKE:${offers(funded).length}`), JSON.stringify(broke.notes));
+    }
+    const fee = feeOf(offers(funded)[0].iskTotal, 30);
+    const one = review(fee);
+    assert.strictEqual(offers(one).length, 1);
+    assert.strictEqual(offers(one)[0].iskTotal, offers(funded)[0].iskTotal);
+  });
+
+  test("SDP32 fees off: an empty treasury plans exactly as a funded one", () => {
+    const P = WP.makeParams();
+    const params = { ...P, trade: { ...P.trade, marketFeesEnabled: false, brokerFeePermille: 30,
+      marketChannels: { buy: true, hull: true, commodity: true, sell: true } } };
+    const review = (balanceIsk) => planTrade({ ...WP.makeSnapshot(),
+      treasury: { mode: "ready", balanceIsk, accountMode: "NORMAL" } }, params, { intents: [] }, { intents: [] });
+    const broke = review(0);
+    assert.ok(broke.intents.some((i) => i.type === "TRADE_OFFER"));
+    assert.deepStrictEqual(broke, review(1e12));
+    assert.ok(!broke.notes.some((n) => n.startsWith("TRADE_BROKER_FEE_BROKE")));
+  });
+
   needsDriver("SDP29 broker fee at ISSUING -> OPEN from the treasury, fee_isk in the flow day; no balance -> "
     + "CANCELLED BROKER_FEE_UNPAID without an order; the same key never charges twice; flag off charges nothing",
   () => H.withStore(driver, async (reopen) => {

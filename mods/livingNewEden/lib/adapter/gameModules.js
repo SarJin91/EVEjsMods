@@ -16,6 +16,7 @@ const ESS_COLLAPSE = "essCollapse";
 const FREE_CORPS_KILLMAILS = "freeCorpsKillmails";
 const FREE_CORPS_CONTRACTS = "freeCorpsContracts";
 const FREE_CORPS_COURIERS = "freeCorpsCouriers";
+const FREE_CORPS_MARKET = "freeCorpsMarket";
 const FREE_CORPS_RECYCLE = "freeCorpsRecycle";
 const FREE_SAGA_LEAN = "freeSagaLean";
 const SHIP_AI = "shipAi";
@@ -106,6 +107,7 @@ const HIGHSEC_TRAFFIC_MINING_SITES = "highsecTraffic.miningSites";
 const HIGHSEC_TRAFFIC_OWNER = "highsecTraffic.owner";
 const HIGHSEC_TRAFFIC_CARGO = "highsecTraffic.cargo";
 const HIGHSEC_TRAFFIC_WRECK_ORE = "highsecTraffic.wreckOre";
+const HIGHSEC_TRAFFIC_GATE_FX = "highsecTraffic.gateFx";
 const HS_CONCORD = "highsecLife.concord";
 const HS_GANK = "highsecLife.gank";
 const HS_GANK_LIVE = "highsecLife.gankLive";
@@ -324,6 +326,10 @@ const GAME_MODULES = Object.freeze([
   ], { factDir: "space/runtime/spaceRuntime" }),
   mod("space/runtime/systemSecurityBand", ["getSystemSecurityClass", "getSolarSystemPseudoSecurity"]
     .map((name) => sym(name, "export", ["graph"], "graph security band"))),
+  mod("space/runtime/staticSceneEntity", [
+    sym("buildObserverStargateJumpFxOptions", "export", [HIGHSEC_TRAFFIC_GATE_FX],
+      "highsec traffic JumpIn options at a gate"),
+  ]),
   mod("space/runtime/solarSystemScene", [
     sym("SolarSystemScene", "export", [TRIG_BRIDGE], "trig bridge look: the scene class"),
     sym("addStaticEntity", "classPrototypeMethod", [TRIG_BRIDGE], "trig bridge look (slimTypeID of a marked Ansiblex)",
@@ -810,6 +816,8 @@ const GAME_MODULES = Object.freeze([
   mod("services/sovereignty/sovCampaignState", [
     sym("bindDurableScheduler", "export", ["sovCampaignSpread"], "freeze wrap", { firstLoad: true, wrap: true }),
     sym("unbindDurableScheduler", "export", ["sovCampaignSpread"], "freeze wrap", { firstLoad: true, wrap: true }),
+    sym("handleDurableSovereigntyCampaignTick", "export", ["sovCampaignSpread.catchUp"], "catch-up wrap",
+      { firstLoad: true, wrap: true }),
   ]),
   mod("services/sovereignty/sovModernState", [
     sym("getHubUpgrades", "export", ["sitePolicyHubs"], "freeze wrap", { wrap: true }),
@@ -1016,23 +1024,25 @@ const GAME_MODULES = Object.freeze([
       { valueType: "object" }),
   ]),
   mod("services/inventory/marketItemCustody", [
-    sym("transferItem", "export", [TRADE_MARKET_SELL], "moon/PI sell escrow move"),
-    sym("getEscrowLocationID", "export", [TRADE_MARKET_SELL], "moon/PI escrow location of an order"),
-    sym("MARKET_ESCROW_LOCATION_BASE", "export", [TRADE_MARKET_SELL], "moon/PI escrow band (sweep limit check)",
+    sym("transferItem", "export", [TRADE_MARKET_SELL, FREE_CORPS_MARKET], "moon/PI sell escrow move"),
+    sym("getEscrowLocationID", "export", [TRADE_MARKET_SELL, FREE_CORPS_MARKET],
+      "moon/PI escrow location of an order"),
+    sym("MARKET_ESCROW_LOCATION_BASE", "export", [TRADE_MARKET_SELL, FREE_CORPS_MARKET],
+      "moon/PI escrow band (sweep limit check)",
       { valueType: "number" }),
   ]),
   mod("services/market/marketDaemonClient", [
-    sym("marketDaemonClient", "export", ["trade", SHIP_AI_DB], "market daemon; orders",
+    sym("marketDaemonClient", "export", ["trade", SHIP_AI_DB, FREE_CORPS_MARKET], "market daemon; orders",
       { valueType: "object" }),
   ]),
   mod("services/market/marketEscrowState", [
-    sym("getEscrowRecord", "export", [TRADE_MARKET], "escrow record"),
-    sym("putEscrowRecordDurable", "export", [TRADE_MARKET], "attach escrow"),
-    sym("removeEscrowRecordDurable", "export", [TRADE_MARKET], "detach escrow"),
-    sym("listEscrowRecords", "export", [TRADE_MARKET], "tagged escrow scan"),
+    sym("getEscrowRecord", "export", [TRADE_MARKET, FREE_CORPS_MARKET], "escrow record"),
+    sym("putEscrowRecordDurable", "export", [TRADE_MARKET, FREE_CORPS_MARKET], "attach escrow"),
+    sym("removeEscrowRecordDurable", "export", [TRADE_MARKET, FREE_CORPS_MARKET], "detach escrow"),
+    sym("listEscrowRecords", "export", [TRADE_MARKET, FREE_CORPS_MARKET], "tagged escrow scan"),
   ]),
   mod("services/market/marketRules", [
-    sym("isAllowedDuration", "export", [TRADE_MARKET], "buy order duration"),
+    sym("isAllowedDuration", "export", [TRADE_MARKET, FREE_CORPS_MARKET], "buy order duration"),
     sym("getMarketContext", "export", [FAME_MARKET], "sales tax modifier",
       { firstLoad: true, wrap: true }),
   ]),

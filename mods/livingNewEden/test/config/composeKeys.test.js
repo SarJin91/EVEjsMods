@@ -13,7 +13,7 @@ const ENTRY_RE = /^\s*(EVEJS_LNE_[A-Z0-9_]+)\s*:\s*(.*?)\s*$/;
 const DEFAULT_RE = /^\$\{(EVEJS_LNE_[A-Z0-9_]+):?-(.*)\}$/;
 const NO_DEFAULT_RE = /^\$\{EVEJS_LNE_[A-Z0-9_]+\}$/;
 const NOT_A_SETTING = Object.freeze({});
-const COMPOSE_ROW_LIMIT = 1800;
+const COMPOSE_ROW_LIMIT = 2000;
 
 function findCompose() {
   let dir = path.dirname(MOD_DIR);

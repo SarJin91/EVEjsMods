@@ -35,7 +35,7 @@ const ENV = (k) => `EVEJS_LNE_LOSS_REPLACEMENT_POPULATION_${k}`;
 const WALLET_ENV = ["WALLET_ENABLED", "PILOT_INCOME_PERMILLE", "PILOT_MINE_INCOME_PERMILLE", "PILOT_MAX_ISK"].map(ENV);
 const PRICED = "100000000,300000000,900000000,100000000,100000000,100000000,100000000,100000000,100000000,100000000,"
   + "100000000,100000000";
-const PRE_WALLET_DIGEST = "3fd33691ca04d3e80438b286a6a8dfa0acb73bdf536f1c708f71a50ec596291e";
+const PRE_WALLET_DIGEST = "bd238b0c094444cda824615d8e9d057a1673180d0167ffc47f6f033284bebdea";
 
 const corpsBase = (over) => ({ enabled: true, targetCorps: 0, foundPerPass: 0, foundingIntervalMs: 1000,
   maxCorpsPerPass: 16, reviewMs: MIN, scanPerReview: 64, recruitsPerReview: 0, leavePermille: 0, membersMin: 1,
@@ -258,8 +258,9 @@ module.exports = ({ test, skip }) => {
       assert.strictEqual(status.wallets, undefined);
       const c = status.counters;
       assert.ok(c["corps.econ.hullLost"] > 0 && c["corps.econ.reshipRookie"] > 0, JSON.stringify(c));
+      const nonZero = Object.fromEntries(Object.entries(c).filter(([, v]) => v !== 0));
       const digest = crypto.createHash("sha256")
-        .update(JSON.stringify({ ...snapshotOf(run.svc, 200), counters: c })).digest("hex");
+        .update(JSON.stringify({ ...snapshotOf(run.svc, 200), counters: nonZero })).digest("hex");
       assert.strictEqual(digest, PRE_WALLET_DIGEST, "population run drifted from the run recorded before pilot wallets");
       run.svc.stop();
       assert.strictEqual(sqlOne(store, "SELECT coalesce(sum(isk), 0) AS s FROM world_npc_pilots").s, 0);

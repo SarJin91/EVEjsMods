@@ -24,13 +24,13 @@ const LIVE_COUNTER_NAMES = Object.freeze(["live", "escaped", "killed", "despawne
   "liveSceneRefused",
   "liveWoken", "liveWakeFailed",
   "fleeGate", "fleeNoGate", "fleeRetry", "fleeApproach", "gateJump", "arrivalSpawn",
-  "gateArrivalEvents", "gateDepartureEvents", "preAlign", "threat",
-  "escortCover", "escortFlee", "escortJump", "escortTail", "escortTailKilled",
+  "gateArrivalEvents", "gateDepartureEvents", "preAlign", "preAlignDriftHold", "preAlignDriftHoldFailed",
+  "threat", "escortCover", "escortFlee", "escortJump", "escortTail", "escortTailKilled",
   "brawlerFlee", "kiterFlee", "ambushThreat", "ambushAtAggressor", "gateReapproach", "gateJumpHeld",
   "escapeAvoidFallback", "npcCountered", "npcSyncFailed", "lostToNpc"]);
 const LIVE_STATUS_COUNTERS = Object.freeze(["live", "escaped", "killed", "despawned", "lostScene", "spawnFailed",
   "fleeGate", "fleeRetry", "fleeNoGate", "fleeApproach", "gateJump", "gateReapproach", "gateJumpHeld", "brawlerFlee",
-  "kiterFlee", "ambush", "ambushThreat", "escortTail", "lostToNpc"]);
+  "kiterFlee", "ambush", "ambushThreat", "escortTail", "lostToNpc", "preAlignDriftHold"]);
 const HOSTILITY_READY = "ready";
 const FLEE_PHASES = Object.freeze(["warp", "gate", "jumping"]);
 const FLEE_FALLBACK_REASONS = Object.freeze(["NO_GATE", "SEAM_UNAVAILABLE", "INVALID_INPUT"]);
@@ -312,19 +312,31 @@ function createLiveStep(deps) {
       + ` via gate ${g.gateId}`);
   }
 
-  function preAlign(seam, g, row, now) {
+  function preAlign(seam, g, row, now, renew = true) {
     g.alignAt = now;
     if (P.preAlignEnabled !== true || P.escapeViaGate !== true || g.fleeMode === "warpOff"
       || typeof seam.alignToGate !== "function") return;
+    const limited = P.preAlignMaxDriftMeters > 0 && Boolean(g.alignOrigin);
+    if (!renew && !limited) return;
     if (g.escape === null) {
       const pick = safeCall(() => deps.pickEscape(row, now, g.avoidSystemId), null);
       if (!pick || pick.ok !== true) return;
       g.escape = { systemId: pick.systemId, nextMoveAt: pick.nextMoveAt, pickedAt: now };
     }
+    const drift = limited ? { origin: g.alignOrigin, maxDriftMeters: P.preAlignMaxDriftMeters } : {};
     const r = safeCall(() => seam.alignToGate(g.systemId, g.bossId, g.escape.systemId,
-      { landingMeters: P.gateLandingMeters, jumpRangeMeters: P.gateJumpRangeMeters }), null);
+      { landingMeters: P.gateLandingMeters, jumpRangeMeters: P.gateJumpRangeMeters, ...drift,
+        ...(renew ? {} : { holdOnly: true }) }), null);
+    if (r && r.ok === false && r.step === "stop") bump("preAlignDriftHoldFailed");
     if (!r || r.ok !== true || !isId(r.gateId)) return;
     g.gateId = r.gateId;
+    if (!g.alignOrigin && r.position && typeof r.position === "object") g.alignOrigin = r.position;
+    if (r.mode !== "held") {
+      g.alignHeld = false;
+    } else if (!g.alignHeld) {
+      g.alignHeld = true;
+      bump("preAlignDriftHold");
+    }
     if (g.phase !== "aligned") {
       g.phase = "aligned";
       g.phaseAt = now;
@@ -476,8 +488,8 @@ function createLiveStep(deps) {
       doFlee(seam, g, row, now);
     }
     if (FLEE_ARCHETYPES.includes(g.archetype) && isReady(g) && g.threatAt === null && g.firstAggressionAt === null
-      && now - g.alignAt >= P.fleeRetryMs && typeof boss.nearestPlayerMeters === "number") {
-      preAlign(seam, g, row, now);
+      && now - g.alignAt >= P.fleeRetryMs) {
+      preAlign(seam, g, row, now, typeof boss.nearestPlayerMeters === "number");
     }
     if (g.phase === "gate" && !boss.inWarp) {
       let reapproach = false;
@@ -742,8 +754,8 @@ function createLiveStep(deps) {
       warpOffAt: null, phase: "idle", phaseAt: now, ambushDone: archetype !== AMBUSH, lastPlayerSeenAt: now,
       killedAt: null,
       escape: null, gateId: null, gateMode: null, fleeAt: now, fleeCount: 0, jumpAt: null, fleeMode: null,
-      threatAt: null, alignAt: now, cover: null, coverAt: null, fleeTrigger: null, jumpHeld: false,
-      hostilitySynced: false, pass: null, npcHitAt: null, npcHitKey: null,
+      threatAt: null, alignAt: now, alignOrigin: null, alignHeld: false, cover: null, coverAt: null, fleeTrigger: null,
+      jumpHeld: false, hostilitySynced: false, pass: null, npcHitAt: null, npcHitKey: null,
       avoidSystemId: P.escapeAvoidSpawnGate === true && isId(r.anchorGateTo) ? r.anchorGateTo : null });
     bump("live");
     if (FLEE_ARCHETYPES.includes(archetype)) preAlign(seam, groups.get(live.wantedId), live, now);

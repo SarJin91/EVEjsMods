@@ -98,6 +98,7 @@ function buildEffectiveConfigView(deps) {
           services: callStatus(ctx.services),
           serviceNames: serviceNames(),
           originChars,
+          preset: configResult.preset,
         });
         return { available: true, ...described, retention: retentionInfo(ctx), database: databaseInfo(getStore(), fsApi) };
       } catch (err) {

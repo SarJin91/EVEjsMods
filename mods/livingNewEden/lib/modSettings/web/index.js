@@ -103,6 +103,7 @@ function startSettingsWeb(deps) {
   return Object.freeze({
     status: () => ({ routes: state.routes, chat: state.chat, ...sessions.status() }),
     handleChat: chat.handle,
+    canUseChat: (characterId) => state.chat === "active" && deps.isRunning() === true && chat.isAllowed(characterId),
     stop,
   });
 }

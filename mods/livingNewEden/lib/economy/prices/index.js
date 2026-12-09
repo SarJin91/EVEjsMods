@@ -6,14 +6,19 @@ const repository = require("./repository");
 const { BASE_PERMILLE } = require("./model");
 const { DAY_MS } = require("./schema");
 const { createPricesService, COUNTER_NAMES } = require("./service");
+const pricesView = require("./view");
+const { itemLabels } = require("./labels");
+const { sharedTexts } = require("../../i18n/content");
 
 const INT_KEYS = Object.freeze(["passMs", "maxPassMs", "windowDays", "minIndexPermille", "maxIndexPermille",
   "smoothingPermille", "maxStepPermille", "supplyWeightPermille", "demandWeightPermille", "demandRefUnits",
   "warWeightHullPermille", "warWeightAmmoPermille", "warWeightMineralPermille", "warRefIsk", "maxStockRows",
-  "maxRegionsPerPass", "maxIndexRows", "historyDays", "pruneBatch"]);
+  "maxRegionsPerPass", "maxIndexRows", "historyDays", "pruneBatch", "newsThresholdPermille", "newsCooldownDays",
+  "newsMaxPerPass"]);
 const POSITIVE_KEYS = Object.freeze(["passMs", "maxPassMs", "windowDays", "minIndexPermille", "maxIndexPermille",
   "smoothingPermille", "maxStepPermille", "demandRefUnits", "warRefIsk", "maxStockRows", "maxRegionsPerPass",
-  "maxIndexRows", "historyDays", "pruneBatch"]);
+  "maxIndexRows", "historyDays", "pruneBatch", "newsThresholdPermille", "newsMaxPerPass"]);
+const VIEW_KEYS = Object.freeze(["pageRows", "topMovers", "flowDays"]);
 
 const messageOf = (err) => String((err && err.message) || err).slice(0, 160);
 const isAmount = (v) => Number.isSafeInteger(v) && v >= 0;
@@ -24,7 +29,7 @@ const EMPTY_SNAPSHOT = Object.freeze({ get: () => undefined, has: () => false, s
 function settingsOf(config) {
   const C = config && config.prices;
   if (!C || typeof C !== "object") return { ok: false, detail: "prices missing" };
-  for (const key of ["enabled", "mineralDemandFromHulls"]) {
+  for (const key of ["enabled", "mineralDemandFromHulls", "newsEnabled"]) {
     if (typeof C[key] !== "boolean") return { ok: false, detail: `prices.${key}` };
   }
   for (const key of INT_KEYS) {
@@ -36,9 +41,23 @@ function settingsOf(config) {
   if (C.minIndexPermille > BASE_PERMILLE || C.maxIndexPermille < BASE_PERMILLE) {
     return { ok: false, detail: "prices.minIndexPermille/maxIndexPermille" };
   }
+  const V = C.view;
+  if (!V || typeof V !== "object") return { ok: false, detail: "prices.view" };
+  for (const key of VIEW_KEYS) {
+    if (!isPositiveInt(V[key])) return { ok: false, detail: `prices.view.${key}` };
+  }
   return { ok: true, settings: Object.freeze({ enabled: C.enabled, mineralDemandFromHulls: C.mineralDemandFromHulls,
-    ...Object.fromEntries(INT_KEYS.map((k) => [k, C[k]])) }) };
+    newsEnabled: C.newsEnabled, ...Object.fromEntries(INT_KEYS.map((k) => [k, C[k]])),
+    view: Object.freeze(Object.fromEntries(VIEW_KEYS.map((k) => [k, V[k]]))) }) };
 }
+
+const offLabels = () => {
+  try {
+    return pricesView.labelsOf(sharedTexts());
+  } catch (_err) {
+    return {};
+  }
+};
 
 function createUnavailablePrices(reason, detail) {
   const why = String(reason || "PRICES_UNAVAILABLE");
@@ -52,6 +71,9 @@ function createUnavailablePrices(reason, detail) {
     listRegion: () => off,
     topMovers: () => off,
     historyOf: () => off,
+    newsAfter: () => off,
+    viewData: () => pricesView.buildPricesView(null, { state: "off", reason: why, labels: offLabels() }),
+    viewCacheKey: () => "pxoff",
     getStatus: () => status,
     stop() {},
   });
@@ -104,6 +126,42 @@ function startPrices(deps) {
       if (!r || r.ok !== true) return { ok: false, reason: "PRICES_READ_FAILED", detail: String((r && r.reason) || "tx") };
       return r.value;
     };
+    const graphOf = () => {
+      try {
+        return typeof deps.getGraph === "function" ? deps.getGraph() : null;
+      } catch (_err) {
+        return null;
+      }
+    };
+    const viewData = () => {
+      const labels = offLabels();
+      if (!service.isOn()) {
+        return pricesView.buildPricesView(null, { state: "off", reason: "PRICES_STOPPED", labels });
+      }
+      const t0 = typeof deps.nowMs === "function" ? deps.nowMs() : performance.now();
+      try {
+        const snap = service.snapshot();
+        const cells = pricesView.pickCells(snap, S.view.pageRows);
+        const data = readTx("prices.view", (db) => pricesView.readViewInTx(db, { today: today(),
+          pageRows: S.view.pageRows, topMovers: S.view.topMovers, flowDays: S.view.flowDays, cells,
+          newsEnabled: S.newsEnabled }));
+        const graph = graphOf();
+        let items = {};
+        try {
+          items = itemLabels(sharedTexts(), pricesView.codesOf(data));
+        } catch (_err) {
+          items = {};
+        }
+        return pricesView.buildPricesView(data, { state: "on", labels, items, pageRows: S.view.pageRows,
+          regionName: (id) => (graph && typeof graph.getRegionName === "function" ? graph.getRegionName(id) : null),
+          snapshotRows: snap.size, truncated: service.getStatus().truncated });
+      } catch (err) {
+        return pricesView.buildPricesView({ ok: false, reason: messageOf(err) }, { state: "on", labels });
+      } finally {
+        const t1 = typeof deps.nowMs === "function" ? deps.nowMs() : performance.now();
+        service.observe("prices.viewMs", Math.max(0, t1 - t0));
+      }
+    };
     const facade = Object.freeze({
       indexOf: (regionId, commodity) => service.indexOf(regionId, commodity),
       snapshot: () => (service.isOn() ? service.snapshot() : EMPTY_SNAPSHOT),
@@ -135,6 +193,23 @@ function startPrices(deps) {
         return readTx("prices.history", (db) => repository.historyInTx(db, regionId, commodity,
           Math.max(0, today() - n + 1), n));
       },
+      newsAfter(afterSeq, limit, minAt) {
+        if (!service.isOn()) return off();
+        if (S.newsEnabled !== true) return { ok: false, reason: "PRICES_NEWS_OFF" };
+        const since = minAt === undefined ? 0 : minAt;
+        if (!isAmount(afterSeq)) return bad("afterSeq");
+        if (!isPositiveInt(limit)) return bad("limit");
+        if (!isAmount(since)) return bad("minAt");
+        const r = readTx("prices.news", (db) => repository.newsAfterInTx(db, afterSeq, since, limit));
+        if (!r || r.ok !== true) return r;
+        const events = r.rows.map((x) => Object.freeze({ key: x.factKey, seq: x.seq, kind: x.kind,
+          regionId: x.regionId, commodity: x.commodity, day: x.day, fromPermille: x.fromPermille,
+          toPermille: x.toPermille, deltaPermille: x.deltaPermille, at: x.at }));
+        return { ok: true, events, next: events.length > 0 ? events[events.length - 1].seq : afterSeq };
+      },
+      viewData,
+      viewCacheKey: () => (service.isOn() ? `px${service.getPasses()}:${Math.floor(clock.now() / S.passMs)}`
+        : "pxoff"),
       getStatus: () => service.getStatus(),
       runPass: () => service.runPass(),
       stop(reason) {

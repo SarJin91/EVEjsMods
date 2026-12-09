@@ -182,6 +182,9 @@ function createHuntRepository(deps) {
       lastEnded: db.prepare(`SELECT ended_at FROM ${T} WHERE character_id = ? AND faction_id = ?
         AND mode IN ('SWEEP','SCAN') AND end_reason NOT IN ('RESTART') AND ended_at IS NOT NULL
         ORDER BY ended_at DESC LIMIT 1`),
+      lastEndedWhy: db.prepare(`SELECT ended_at, end_reason FROM ${T} WHERE character_id = ? AND faction_id = ?
+        AND mode IN ('SWEEP','SCAN') AND end_reason NOT IN ('RESTART') AND ended_at IS NOT NULL
+        ORDER BY ended_at DESC LIMIT 1`),
       recentEnded: db.prepare(`SELECT end_reason, members_json FROM ${T} WHERE character_id = ? AND faction_id = ?
         AND mode IN ('SWEEP','SCAN') AND end_reason NOT IN ('RESTART') AND ended_at >= ?
         ORDER BY ended_at DESC LIMIT ?`),
@@ -207,8 +210,9 @@ function createHuntRepository(deps) {
     if (txMissing(tx)) return TX_REQUIRED;
     if (!isPlainObject(req)) return invalid("req");
     const extra = unknownKey(req, ["fleetId", "expectedVersion", "characterId", "systemId", "mode", "standing", "at",
-      "unstage", "maxMembers", "quarryClass"]);
+      "unstage", "maxMembers", "quarryClass", "originSystemId"]);
     if (extra !== undefined) return invalid(`req: field ${extra}`);
+    if (has(req, "originSystemId") && !isPositiveId(req.originSystemId)) return invalid("originSystemId");
     if (has(req, "unstage") && typeof req.unstage !== "boolean") return invalid("unstage");
     const unstage = req.unstage === true;
     if (has(req, "maxMembers") && (!Number.isSafeInteger(req.maxMembers) || req.maxMembers < 1)) {
@@ -227,7 +231,8 @@ function createHuntRepository(deps) {
     const payload = { fleetId: req.fleetId, expectedVersion: req.expectedVersion, characterId: req.characterId,
       systemId: req.systemId, mode: req.mode, standing: req.standing, at: req.at, ...(unstage ? { unstage } : {}),
       ...(has(req, "maxMembers") ? { maxMembers: req.maxMembers } : {}),
-      ...(has(req, "quarryClass") ? { quarryClass: req.quarryClass } : {}) };
+      ...(has(req, "quarryClass") ? { quarryClass: req.quarryClass } : {}),
+      ...(has(req, "originSystemId") ? { originSystemId: req.originSystemId } : {}) };
     const result = journal.applyOnce(tx, { key: S.claimKey(huntId), aggregate: { type: S.AGGREGATE, id: huntId },
       eventType: EVENT.CLAIM, payload }, (db) => {
       const got = fleetRepository.getFleet(db, req.fleetId);
@@ -244,7 +249,7 @@ function createHuntRepository(deps) {
       if (!staged && fleet.operationId !== null) {
         return { ok: false, reason: "FLEET_BUSY", operationId: fleet.operationId };
       }
-      if (fleet.currentSystemId !== req.systemId) {
+      if (fleet.currentSystemId !== (has(req, "originSystemId") ? req.originSystemId : req.systemId)) {
         return { ok: false, reason: "FLEET_NOT_IN_SYSTEM", systemId: fleet.currentSystemId };
       }
       const s = stmts(db);
@@ -425,6 +430,12 @@ function createHuntRepository(deps) {
     return row ? row.ended_at : null;
   }
 
+  function lastEndedInTx(tx, characterId, factionId) {
+    if (txMissing(tx) || !isPositiveId(characterId) || !isPositiveId(factionId)) return null;
+    const row = stmts(tx).lastEndedWhy.get(toBind(characterId), toBind(factionId));
+    return row ? { at: row.ended_at, reason: row.end_reason } : null;
+  }
+
   function recentEndedInTx(tx, characterId, factionId, since, limit) {
     if (txMissing(tx)) return TX_REQUIRED;
     if (!isPositiveId(characterId)) return invalid("characterId");
@@ -453,7 +464,7 @@ function createHuntRepository(deps) {
   }
 
   return Object.freeze({ claimInTx, markLiveInTx, markDestroyedInTx, endInTx, listOpenInTx, readInTx,
-    lastEndedAtInTx, recentEndedInTx, countOpenInTx });
+    lastEndedAtInTx, lastEndedInTx, recentEndedInTx, countOpenInTx });
 }
 
 module.exports = { createHuntRepository, membersOf, pickDetachment, pickMatchedDetachment, lossesOf, END_ROWS,

@@ -1,7 +1,30 @@
 # blueprintDrops
 
+## For players
+
+- **What you see:** NPC wrecks sometimes hold a blueprint: a copy, a T1 original or a T2 original. Salvaged wrecks keep blueprint copies.
+- **Where:** in the loot of NPC wrecks, in any system.
+- **What to turn on:** only the mod in the launcher. **Pirate NET Resonators** and **Faction loot tables** are extra switches in Configure, off by default; the resonators also need Custom Types and Custom Types client data.
+- **Check:** with Living New Eden on, `!mods setup` in Local chat shows what is missing.
+
+## Overview
+
 Loader mod for EveJS. Preload: `node --require /app/mods/blueprintDrops/loader.js .`
 No EveJS file is changed. The mod wraps `npcLoot.rollNpcLootEntries` (first-load hook).
+
+At startup the mod reads the EveJS files it hooks and checks the exports and code anchors it relies on
+(`lib/seamProbe.js`). If an EveJS update changed them, the log shows `DRIFT <what is missing> - <what is off>`
+and that part stays off (vanilla loot or vanilla salvage) instead of failing quietly. A hooked export that is
+missing at load time is logged as `DRIFT <file>.<export> missing` and is not wrapped; `hooked <file>` is
+logged only for an export that was really wrapped.
+
+The release zip ships `settings.example.json`: `settings.json` is created when you save the mod in the launcher's
+Configure, or copy the example to `settings.json`.
+
+Base numbers in `settings.json` are checked at startup: a value that is not a number falls back to the default,
+a value out of range is clamped (chances 0-1, shares >= 0, `copyMaxRuns` >= 1, ME 0-10, TE 0-20). Each fix
+is logged as `WARN`. If the blueprint pool cannot be read, the log says so once and blueprint drops stay off
+until restart.
 
 ## 1. Blueprint drops
 
@@ -293,4 +316,5 @@ The table covers the first 10 factions; run the command again for the other 7.
 | rogue_drones | officer | cruiser | 90.10% | 0.00% | 0.00% | 0.00 |
 | rogue_drones | officer | battleship | 100.00% | 0.00% | 0.00% | 0.00 |
 
-Tests: `node mods/blueprintDrops/test/run.js` (or `RunTests.bat`).
+Tests: `node mods/blueprintDrops/test/run.js` (or `RunTests.bat`), source repository only: the release zip has no
+`test/` folder or `RunTests.bat`.

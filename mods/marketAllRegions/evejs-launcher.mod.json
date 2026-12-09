@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "marketAllRegions",
   "displayName": "Market All Regions",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "The market window's order list shows buy and sell orders from every region, not only the current one. Trading itself stays regional.",
   "kind": "loader",
   "supportedBackends": [
@@ -24,6 +24,8 @@
     "asset": "marketAllRegions-{version}.zip",
     "channel": "stable",
     "tagPrefix": "marketAllRegions-v",
-    "preserveFiles": []
+    "preserveFiles": [
+      ".env"
+    ]
   }
 }

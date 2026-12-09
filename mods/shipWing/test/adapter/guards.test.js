@@ -3,6 +3,7 @@
 const assert = require("node:assert");
 const { installGuards, installGuardsFromGame, collectIds, plainTopLevelIds, createGuardErrorReporter, GUARDED,
   READ_ONLY } = require("../../lib/adapter/guards");
+const { createCargoExemption } = require("../../lib/adapter/guardCargo");
 
 const BLOCKED = 1000000501;
 const FREE = 1000000502;
@@ -36,6 +37,23 @@ function invBrokerFixture() {
     _getBoundContext(session) {
       if (!session || !session.currentBoundObjectID) return null;
       return this._boundContexts.get(session.currentBoundObjectID) || null;
+    }
+
+    _extractKwarg(kwargs, key) {
+      if (!kwargs || typeof kwargs !== "object") return undefined;
+      if (Object.prototype.hasOwnProperty.call(kwargs, key)) return kwargs[key];
+      if (kwargs.type === "dict" && Array.isArray(kwargs.entries)) {
+        for (const [k, v] of kwargs.entries) if (k === key) return v;
+      }
+      return undefined;
+    }
+
+    _normalizeItemIdList(value) {
+      const list = Array.isArray(value) ? value
+        : value && value.type === "list" && Array.isArray(value.items) ? value.items : null;
+      if (list) return list.map((entry) => Math.trunc(Number(entry))).filter((n) => Number.isFinite(n) && n > 0);
+      const n = Math.trunc(Number(value));
+      return Number.isFinite(n) && n > 0 ? [n] : [];
     }
 
     Handle_Add(args) {
@@ -78,6 +96,8 @@ function fakeWing(ids) {
     wing.blockedCalls += 1;
     return wing.set.has(id);
   };
+  wing.lost = new Set();
+  wing.hasLossRecord = (id) => wing.lost.has(id);
   return wing;
 }
 
@@ -87,14 +107,63 @@ function throwWrappedUserError(message, values) {
   throw err;
 }
 
-function setup(ids, config = {}) {
+function setup(ids, config = {}, extra = {}) {
   const InvBrokerService = invBrokerFixture();
   const wing = fakeWing(ids);
   const result = installGuards({
     ShipService: ShipServiceFixture, InvBrokerService, throwWrappedUserError, wing,
-    config: { guardMaxScannedIds: 256, chatTrigger: "!wing", ...config },
+    config: { guardMaxScannedIds: 256, chatTrigger: "!wing", ...config }, ...extra,
   });
   return { InvBrokerService, wing, result };
+}
+
+const HOST = 1000000400;
+const BLOCKED2 = 1000000503;
+const STACK_A = 1000000601;
+const STACK_B = 1000000602;
+const SHIP_ITEM = 1000000603;
+const BAY_STACK = 1000000604;
+const DRONE_STACK = 1000000605;
+const OTHER_STACK = 1000000606;
+const CARGO_HOLD = 5;
+const ORE_HOLD = 134;
+
+function cargoRig(options = {}) {
+  const items = new Map([
+    [FREE, { itemID: FREE, categoryID: 4, locationID: HOST, flagID: CARGO_HOLD }],
+    [STACK_A, { itemID: STACK_A, categoryID: 25, locationID: BLOCKED, flagID: CARGO_HOLD }],
+    [STACK_B, { itemID: STACK_B, categoryID: 25, locationID: BLOCKED, flagID: ORE_HOLD }],
+    [SHIP_ITEM, { itemID: SHIP_ITEM, categoryID: 6, locationID: HOST, flagID: CARGO_HOLD }],
+    [DRONE_STACK, { itemID: DRONE_STACK, categoryID: 18, locationID: HOST, flagID: 87 }],
+    [OTHER_STACK, { itemID: OTHER_STACK, categoryID: 4, locationID: BLOCKED2, flagID: CARGO_HOLD }],
+    [BAY_STACK, { itemID: BAY_STACK, categoryID: 4, locationID: BLOCKED, flagID: CARGO_HOLD }],
+  ]);
+  const findItemById = options.findItemById || ((id) => items.get(id) || null);
+  const counters = {};
+  const wingIds = options.wingIds || [BLOCKED];
+  const InvBrokerService = invBrokerFixture();
+  Object.defineProperty(InvBrokerService.prototype, "Handle_MultiAdd", {
+    value(args) {
+      return { args, from: "MultiAdd" };
+    },
+    writable: true, configurable: true,
+  });
+  const wing = fakeWing(wingIds);
+  const cargoExempt = options.noExempt ? undefined : createCargoExemption({
+    deps: { findItemById, hasLossRecord: (id) => wing.hasLossRecord(id), holdFlags: new Set([CARGO_HOLD, ORE_HOLD]) },
+    counters,
+  });
+  const result = installGuards({
+    ShipService: ShipServiceFixture, InvBrokerService, throwWrappedUserError, wing,
+    config: { guardMaxScannedIds: 256, chatTrigger: "!wing" }, counters, cargoExempt,
+  });
+  const inv = new InvBrokerService();
+  inv._boundContexts.set("hull", { inventoryID: BLOCKED, locationID: HOST, flagID: CARGO_HOLD, kind: "shipInventory" });
+  inv._boundContexts.set("host", { inventoryID: HOST, locationID: 30000142, flagID: CARGO_HOLD,
+    kind: "shipInventory" });
+  inv._boundContexts.set("can", { inventoryID: BLOCKED, locationID: HOST, flagID: null, kind: "container" });
+  return { inv, wing, result, counters, hull: { currentBoundObjectID: "hull" }, host: { currentBoundObjectID: "host" },
+    can: { currentBoundObjectID: "can" } };
 }
 
 function refused(fn) {
@@ -286,6 +355,154 @@ module.exports = ({ test }) => {
       assert.deepStrictEqual(lines[1], "guard error in Handle_Board - bug (3 more since the last line)");
       assert.deepStrictEqual(plainTopLevelIds([[1, 2], 3, "x", { type: "list" }], 10), [1, 2, 3]);
       assert.strictEqual(plainTopLevelIds([[1, 2, 3]], 2), null);
+    } finally {
+      unwrapShip(saved);
+    }
+  });
+
+  test("G6 guard refusals follow the session language: DE differs from EN, keeps the trigger and the limit", () => {
+    const saved = saveShip();
+    try {
+      const { InvBrokerService } = setup([BLOCKED], { guardMaxScannedIds: 3, chatTrigger: "!flotte" });
+      const ship = new ShipServiceFixture();
+      const en = refused(() => ship.Handle_Board([BLOCKED], { languageID: "EN" }, null));
+      const de = refused(() => ship.Handle_Board([BLOCKED], { languageID: "DE" }, null));
+      assert.strictEqual(en, "Ship is deployed as a wing copy. Use !flotte return first.");
+      assert.notStrictEqual(de, en);
+      assert.ok(de.includes("!flotte return") && !/\{[a-zA-Z]+\}/.test(de), de);
+      const inv = new InvBrokerService();
+      const overEn = refused(() => inv.Handle_TrashItems([[1, 2, 3, 4], HANGAR], { languageID: "EN" }, null));
+      const overDe = refused(() => inv.Handle_TrashItems([[1, 2, 3, 4], HANGAR], { languageID: "DE" }, null));
+      assert.ok(overEn.startsWith("Too many items") && overEn.includes("(limit 3)"), overEn);
+      assert.notStrictEqual(overDe, overEn);
+      assert.ok(overDe.includes("3") && !/\{[a-zA-Z]+\}/.test(overDe), overDe);
+    } finally {
+      unwrapShip(saved);
+    }
+  });
+
+  test("G7 cargo exemption on: Add from the host hold into the hull with a copy and MultiAdd from that hull to the "
+    + "host reach the original and count guard.cargo.allowed; without the exemption both are refused", () => {
+    const saved = saveShip();
+    try {
+      const rig = cargoRig();
+      assert.deepStrictEqual(rig.result.cargo, { on: true, reason: null });
+      assert.strictEqual(rig.inv.Handle_Add([FREE, HOST], rig.hull, null).from, "Add");
+      const multi = rig.inv.Handle_MultiAdd([{ type: "list", items: [STACK_A, STACK_B] }, BLOCKED], rig.host, null);
+      assert.strictEqual(multi.from, "MultiAdd");
+      assert.strictEqual(rig.inv.adds, 1);
+      assert.strictEqual(rig.counters["guard.cargo.allowed"], 2);
+      assert.strictEqual(rig.result.counters, rig.counters);
+    } finally {
+      unwrapShip(saved);
+    }
+    try {
+      const off = cargoRig({ noExempt: true });
+      assert.deepStrictEqual(off.result.cargo, { on: false, reason: "off" });
+      const notify = refused(() => off.inv.Handle_Add([FREE, HOST], off.hull, null));
+      assert.strictEqual(notify, "Ship is deployed as a wing copy. Use !wing return first.");
+      refused(() => off.inv.Handle_MultiAdd([[STACK_A, STACK_B], BLOCKED], off.host, null));
+      assert.strictEqual(off.inv.adds, 0);
+      assert.strictEqual(off.counters["guard.cargo.allowed"], undefined);
+    } finally {
+      unwrapShip(saved);
+    }
+  });
+
+  test("G8 cargo exemption refusals: ship item, slot or drone bay target, drone bay source, LOST record, item in "
+    + "another hull, a third blocked hull, container context, source 0; MultiMerge stays refused uncounted", () => {
+    const saved = saveShip();
+    try {
+      const rig = cargoRig({ wingIds: [BLOCKED, BLOCKED2] });
+      const { inv, hull, host, can } = rig;
+      refused(() => inv.Handle_Add([SHIP_ITEM, HOST], hull, null));
+      refused(() => inv.Handle_Add([FREE, HOST], hull, { flag: 27 }));
+      refused(() => inv.Handle_Add([FREE, HOST], hull, { type: "dict", entries: [["flag", 87]] }));
+      refused(() => inv.Handle_Add([DRONE_STACK, HOST], hull, null));
+      rig.wing.lost.add(BLOCKED);
+      refused(() => inv.Handle_Add([FREE, HOST], hull, null));
+      rig.wing.lost.clear();
+      refused(() => inv.Handle_MultiAdd([[STACK_A, OTHER_STACK], BLOCKED], host, null));
+      refused(() => inv.Handle_MultiAdd([[STACK_A, BLOCKED2], BLOCKED], host, null));
+      refused(() => inv.Handle_Add([BAY_STACK, BLOCKED], can, null));
+      refused(() => inv.Handle_Add([FREE, 0], hull, null));
+      const cargoKeys = () => Object.keys(rig.counters).filter((k) => k.startsWith("guard.cargo.")).sort();
+      const before = cargoKeys();
+      refused(() => inv.Handle_MultiMerge([[[FREE, BLOCKED, 1]]], hull, null));
+      assert.deepStrictEqual(cargoKeys(), before);
+      assert.deepStrictEqual(Object.fromEntries(before.map((k) => [k, rig.counters[k]])), {
+        "guard.cargo.refused.BLOCKED_OTHER": 1,
+        "guard.cargo.refused.CONTEXT": 1,
+        "guard.cargo.refused.ITEM_IS_SHIP": 1,
+        "guard.cargo.refused.LOST": 1,
+        "guard.cargo.refused.SOURCE_FLAG": 1,
+        "guard.cargo.refused.SOURCE_MISMATCH": 2,
+        "guard.cargo.refused.TARGET_FLAG": 2,
+      });
+      assert.strictEqual(inv.adds, 0);
+    } finally {
+      unwrapShip(saved);
+    }
+  });
+
+  test("G9 an error inside the cargo decision refuses the move and counts guard.cargo.error", () => {
+    const saved = saveShip();
+    try {
+      const rig = cargoRig({ findItemById: () => {
+        throw new Error("store bug");
+      } });
+      refused(() => rig.inv.Handle_Add([FREE, HOST], rig.hull, null));
+      assert.strictEqual(rig.counters["guard.cargo.error"], 1);
+      assert.strictEqual(rig.counters["guard.cargo.allowed"], undefined);
+      assert.strictEqual(rig.inv.adds, 0);
+    } finally {
+      unwrapShip(saved);
+    }
+  });
+
+  test("G10 installGuardsFromGame: flag off -> cargo off without loading item modules; flag on with the "
+    + "guardCargo probe down -> guards still installed, cargo off with the probe reason", () => {
+    function gameAdapter(available) {
+      const required = [];
+      const exportsOf = {
+        "services/ship/shipService": ShipServiceFixture,
+        "services/inventory/invBrokerService": invBrokerFixture(),
+        "common/machoErrors": { throwWrappedUserError },
+        "services/inventory/itemStore": { ITEM_FLAGS: { CARGO_HOLD }, findItemById: () => null },
+        "services/mining/miningInventory": { MINING_SHIP_BAY_FLAGS: [ORE_HOLD] },
+      };
+      return { required, isConsumerAvailable: (name) => available.includes(name),
+        requireGame: (rel) => {
+          required.push(rel);
+          return { ok: true, exports: exportsOf[rel] };
+        } };
+    }
+    const saved = saveShip();
+    const itemModules = ["services/inventory/itemStore", "services/mining/miningInventory"];
+    try {
+      const adapter = gameAdapter(["guards", "guardCargo"]);
+      const off = installGuardsFromGame(adapter, fakeWing([]), { guardMaxScannedIds: 256 });
+      assert.strictEqual(off.ok, true);
+      assert.deepStrictEqual(off.cargo, { on: false, reason: "off" });
+      assert.deepStrictEqual(adapter.required.filter((rel) => itemModules.includes(rel)), []);
+    } finally {
+      unwrapShip(saved);
+    }
+    try {
+      const adapter = gameAdapter(["guards"]);
+      const down = installGuardsFromGame(adapter, fakeWing([]),
+        { guardMaxScannedIds: 256, guardCargoMovesEnabled: true });
+      assert.strictEqual(down.ok, true);
+      assert.deepStrictEqual(down.cargo, { on: false, reason: "probe_guardCargo_unavailable" });
+    } finally {
+      unwrapShip(saved);
+    }
+    try {
+      const adapter = gameAdapter(["guards", "guardCargo"]);
+      const on = installGuardsFromGame(adapter, fakeWing([]),
+        { guardMaxScannedIds: 256, guardCargoMovesEnabled: true });
+      assert.deepStrictEqual([on.ok, on.cargo], [true, { on: true, reason: null }]);
+      assert.deepStrictEqual(adapter.required.filter((rel) => itemModules.includes(rel)), itemModules);
     } finally {
       unwrapShip(saved);
     }

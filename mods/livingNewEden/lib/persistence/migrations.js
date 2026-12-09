@@ -48,7 +48,7 @@ const { upSupplierStanding } = require("../economy/trade/supplierLedger");
 const { upFleetGridVisits } = require("../fleets/grid/schema");
 const { upFreeCorps, upFreeCorpVentures, upFreeCorpVenturesWh, upFreeCorpWars,
   upFreeCorpOutbox, upFreeCorpContracts, upFreeCorpMembers, upFreeCorpStructures,
-  upFreeCorpCeoReuse, upFreeCorpCouriers, upFreeCorpWhCorps } = require("../freeCorps/schema");
+  upFreeCorpCeoReuse, upFreeCorpCouriers, upFreeCorpWhCorps, upFreeCorpMarketOrders } = require("../freeCorps/schema");
 const { upShipAiPrefs, upShipAiTurns, upShipAiMemory, upShipAiEvents, upShipAiPrefsMail,
   upShipAiEventsWatchKinds, upShipAiPrefsPersona, upShipAiPrefsAlerts, upShipAiTriggers,
   upShipAiPrefsVoice, upShipAiPrefsAutostart } = require("../shipAi/schema");
@@ -84,13 +84,14 @@ const { upWorldBosses } = require("../worldBosses/schema");
 const { upVendorTags, upVendorWreckMarks } = require("./vendorTags");
 const { upCorpMemory, upCorpMemoryV2 } = require("../corpMemory/schema");
 const { upLossReplacement } = require("../lossReplacement/schema");
-const { upPrices } = require("../economy/prices/schema");
+const { upPrices, upPriceNews } = require("../economy/prices/schema");
 const { upMarket } = require("../economy/market/schema");
 const { upAffiliationRegistry } = require("../affiliation/schema");
 const { upCivilStructures } = require("../stations/civil/schema");
 const { upHighsecGank, upHighsecGankLive } = require("../highsecLife/gank/schema");
 const { upCustomsSystemOwners, CUSTOMS_SYSTEM_OWNERS_MIGRATION, upCustomsOfficeState,
   CUSTOMS_OFFICE_STATE_MIGRATION } = require("../customsOffices/schema");
+const { upPlayerWelcome, upClientDataNotice } = require("../playerSetup/schema");
 
 const MAX_UINT32 = 0xFFFFFFFF;
 const META_TABLE = "lne_meta";
@@ -890,6 +891,26 @@ const MIGRATIONS = Object.freeze([
     version: 151,
     name: "market-population-sales",
     up: upMarket,
+  }),
+  Object.freeze({
+    version: 152,
+    name: "free-corp-market-orders",
+    up: upFreeCorpMarketOrders,
+  }),
+  Object.freeze({
+    version: 153,
+    name: "price-news",
+    up: upPriceNews,
+  }),
+  Object.freeze({
+    version: 154,
+    name: "player-welcome",
+    up: upPlayerWelcome,
+  }),
+  Object.freeze({
+    version: 155,
+    name: "client-data-notice",
+    up: upClientDataNotice,
   }),
 ]);
 

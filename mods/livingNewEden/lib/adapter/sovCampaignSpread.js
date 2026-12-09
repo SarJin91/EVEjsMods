@@ -7,7 +7,8 @@ const OWNED_HUB_EPOCH = /^owned-hub:(\d+):(\d+):/;
 const WRAPPED_CAMPAIGN_SPREAD = Symbol.for("livingNewEden.sovCampaignSpread");
 const COUNTER_NAMES = Object.freeze(["SPREAD", "ZERO", "NOT_CAMPAIGN", "NOT_WINDOW", "NO_SYSTEM",
   "CLAIM_UNAVAILABLE", "NOT_LNE", "failed", "RETRY_SPREAD", "RETRY_SKIPPED", "RETRY_FAILED",
-  "PROVISIONAL", "RETRY_KEPT", "RETRY_RESTORED"]);
+  "PROVISIONAL", "RETRY_KEPT", "RETRY_RESTORED", "CATCHUP_DEFERRED", "CATCHUP_UNKNOWN", "CATCHUP_FAILED",
+  "CATCHUP_FULL", "CATCHUP_NO_SCHEDULER"]);
 const RETRYABLE = new Set(["CLAIM_UNAVAILABLE", "NOT_LNE"]);
 
 function fnv1a32(text) {
@@ -49,6 +50,93 @@ function spreadCampaignJob(job, deps) {
   const offset = spreadOffsetMs(payload.targetID, deps.spreadMs);
   if (offset === 0) return same(job, "ZERO");
   return { job: { ...job, dueAtMs: job.dueAtMs + offset }, spread: true, reason: "SPREAD" };
+}
+
+function keep(reason) {
+  return { defer: false, reason };
+}
+
+function allianceStatusOf(systemID, deps) {
+  let allianceID;
+  try {
+    allianceID = deps.allianceOfSystem(systemID);
+  } catch (_err) {
+    return "UNKNOWN";
+  }
+  if (!Number.isSafeInteger(allianceID) || allianceID <= 0) return "UNKNOWN";
+  try {
+    if (deps.isVirtualAlliance(allianceID) === true) return "LNE";
+  } catch (_err) {
+    return "UNKNOWN";
+  }
+  try {
+    return typeof deps.isVirtualCorpsReady === "function" && deps.isVirtualCorpsReady() === true ? "OTHER" : "UNKNOWN";
+  } catch (_err) {
+    return "UNKNOWN";
+  }
+}
+
+function catchUpEnabled(deps) {
+  return Number(deps.catchUpSpreadMs) >= 1 && Number(deps.catchUpMax) >= 1;
+}
+
+function decideCatchUp(job, nowMs, deps, deferred) {
+  if (!catchUpEnabled(deps)) return keep("OFF");
+  if (!job || typeof job !== "object" || job.type !== CAMPAIGN_TICK_JOB_TYPE || typeof job.jobID !== "string") {
+    return keep("NOT_CAMPAIGN");
+  }
+  const payload = job.payload && typeof job.payload === "object" ? job.payload : null;
+  if (!payload || !Number.isFinite(payload.windowEventMs)) return keep("NOT_WINDOW");
+  const match = typeof payload.captureEpoch === "string" ? OWNED_HUB_EPOCH.exec(payload.captureEpoch) : null;
+  if (!match) return keep("NO_SYSTEM");
+  if (deferred.has(job.jobID)) return keep("ALREADY_DEFERRED");
+  const intendedMs = payload.windowEventMs + spreadOffsetMs(payload.targetID, deps.spreadMs);
+  const graceMs = Number.isFinite(deps.catchUpGraceMs) && deps.catchUpGraceMs > 0 ? deps.catchUpGraceMs : 0;
+  if (!Number.isFinite(nowMs) || nowMs - intendedMs < graceMs) return keep("ON_TIME");
+  const status = allianceStatusOf(Number(match[1]), deps);
+  if (status === "OTHER" || (status === "UNKNOWN" && deps.catchUpUnknown !== true)) return keep("NOT_LNE");
+  if (deferred.size >= Math.trunc(Number(deps.catchUpMax))) return keep("FULL");
+  const offset = spreadOffsetMs(payload.targetID, deps.catchUpSpreadMs);
+  if (offset === 0) return keep("ZERO");
+  return { defer: true, dueAtMs: nowMs + offset, reason: status === "LNE" ? "CATCHUP_DEFERRED" : "CATCHUP_UNKNOWN" };
+}
+
+function makeCatchUpHandler(original, deps, deferred, boundOf) {
+  const now = typeof deps.now === "function" ? deps.now : () => Date.now();
+  return function handleDurableSovereigntyCampaignTickCatchUp(job, ...rest) {
+    let decision = null;
+    try {
+      const options = rest[0];
+      const nowMs = options && typeof options === "object" && Number.isFinite(options.nowMs) ? options.nowMs : now();
+      decision = decideCatchUp(job, nowMs, deps, deferred);
+    } catch (_err) {
+      decision = null;
+    }
+    if (!decision || decision.defer !== true) {
+      if (decision && decision.reason === "ALREADY_DEFERRED") deferred.delete(job.jobID);
+      if (decision && decision.reason === "FULL") noteOutcome(deps, "CATCHUP_FULL");
+      return original.call(this, job, ...rest);
+    }
+    const scheduler = boundOf();
+    if (!scheduler) {
+      noteOutcome(deps, "CATCHUP_NO_SCHEDULER");
+      return original.call(this, job, ...rest);
+    }
+    const { jobID, type, payload } = job;
+    const dueAtMs = decision.dueAtMs;
+    const self = this;
+    deferred.set(jobID, dueAtMs);
+    return Promise.resolve()
+      .then(() => scheduler.schedule({ jobID, type, dueAtMs, payload }))
+      .then(() => {
+        noteOutcome(deps, decision.reason);
+        return { success: true, data: { deferred: true, dueAtMs } };
+      }, () => {
+        deferred.delete(jobID);
+        noteOutcome(deps, "CATCHUP_FAILED");
+        return original.call(self, job, ...rest);
+      });
+  };
 }
 
 function noteOutcome(deps, reason) {
@@ -214,10 +302,13 @@ function wrapCampaignBinding(exports, deps) {
   const retryMax = Math.trunc(Number(deps.retryMax));
   const pending = createPending(retryMax);
   const provisional = deps.provisional === true && Number.isSafeInteger(retryMax) && retryMax > 0;
+  const deferred = new Map();
+  let bound = null;
 
   exports.bindDurableScheduler = function bindDurableSchedulerSpread(...args) {
     const scheduler = args[0];
-    if (scheduler && typeof scheduler === "object" && typeof scheduler.schedule === "function") {
+    const valid = Boolean(scheduler) && typeof scheduler === "object" && typeof scheduler.schedule === "function";
+    if (valid) {
       let proxy = proxies.get(scheduler);
       if (!proxy) {
         try {
@@ -230,16 +321,35 @@ function wrapCampaignBinding(exports, deps) {
       }
       if (proxy) args[0] = proxy;
     }
-    return originalBind.apply(this, args);
+    const result = originalBind.apply(this, args);
+    if (valid) bound = scheduler;
+    return result;
   };
   exports.unbindDurableScheduler = function unbindDurableSchedulerSpread(...args) {
     const scheduler = args[0];
     if (scheduler && typeof scheduler === "object" && proxies.has(scheduler)) args[0] = proxies.get(scheduler);
-    return originalUnbind.apply(this, args);
+    const result = originalUnbind.apply(this, args);
+    if (!scheduler || scheduler === bound || (bound && proxies.get(bound) === scheduler)) {
+      bound = null;
+      deferred.clear();
+    }
+    return result;
   };
+  let catchUp = "disabled";
+  if (catchUpEnabled(deps)) {
+    const originalHandler = exports.handleDurableSovereigntyCampaignTick;
+    if (typeof originalHandler !== "function") {
+      catchUp = "HANDLER_NOT_A_FUNCTION";
+    } else {
+      exports.handleDurableSovereigntyCampaignTick = makeCatchUpHandler(originalHandler, deps, deferred, () => bound);
+      catchUp = "wrapped";
+    }
+  }
   Object.defineProperty(exports, WRAPPED_CAMPAIGN_SPREAD, { value: true, enumerable: false });
   return {
     ok: true,
+    catchUp,
+    deferredSize: () => deferred.size,
     retry: {
       size: () => pending.size(),
       drain: (nowMs, limit, marginMs) => drainPending(pending, deps, nowMs, limit, marginMs),
@@ -309,6 +419,7 @@ async function restoreAll(retry, opts, wait) {
 
 module.exports = {
   runCampaignRetry,
+  decideCatchUp,
   spreadOffsetMs,
   spreadCampaignJob,
   wrapCampaignBinding,

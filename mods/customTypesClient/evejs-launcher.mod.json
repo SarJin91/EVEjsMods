@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 3,
+  "id": "customTypesClient",
+  "displayName": "Custom Types client data",
+  "version": "1.0.3",
+  "description": "Puts the custom items of Custom Types into your EVE client, so you can see and use them (new blueprints, drills, sentries, rigs) and, with SMB Rigs (Ship Maintenance Bay), a 1 m3 marker Ship Maintenance Bay on every ship (the real size comes from the SMB rig on the server). Close the EVE client before you turn it on. The first time can take several minutes: it may install the Python tools it needs and then builds the client data. Before each game start the launcher checks the data and applies it again by itself after a Custom Types update or when SMB Rigs is turned on or off. Turning it off restores the original client files. If your EVE client build is not supported yet, turn this off to play without custom items.",
+  "kind": "client-package",
+  "supportedBackends": [
+    "native",
+    "docker"
+  ],
+  "activation": {
+    "strategy": "client_package"
+  },
+  "restart": "client",
+  "requires": [
+    "customTypes"
+  ],
+  "launcherApi": {
+    "version": 1,
+    "minLauncherVersion": "1.0.61",
+    "helper": {
+      "runtime": "powershell",
+      "path": "helper.ps1"
+    },
+    "capabilities": [
+      "install",
+      "verify",
+      "prepare_profile",
+      "prepare_disable",
+      "prepare_remove",
+      "recover"
+    ]
+  },
+  "updates": {
+    "provider": "github",
+    "repository": "SarJin91/EVEjsMods",
+    "asset": "customTypesClient-{version}.zip",
+    "channel": "stable",
+    "tagPrefix": "customTypesClient-v",
+    "preserveFiles": []
+  },
+  "compatibility": {
+    "evejsVersions": [
+      "261130.2"
+    ]
+  }
+}

@@ -2,6 +2,8 @@
 
 const { surfaceDistance: vecSurfaceDistance } = require("../util/vec");
 const { normalizeLanguage } = require("../i18n");
+const { classifyWarpSite } = require("../core/warpSite");
+const { warpOrderKey } = require("./warpSyncHook");
 
 const LIVE_MODULES = Object.freeze({
   runtime: "space/runtime",
@@ -42,6 +44,13 @@ const BOARD_PURSUIT_REFUSAL = Object.freeze({
 const BOARD_SERVER_MODULE = "space/transitions";
 
 const BOARD_GHOST_MODULE = "space/destiny/stream/actions";
+
+const WARP_SITES_MODULE = "services/dungeon/dungeonRuntime";
+const WARP_SYNC_MODULES = Object.freeze({
+  "space/destiny/simulation/evolve": Object.freeze(["isAlignedForWarp", "setBallVelocity"]),
+  "space/destiny/stream/actions": Object.freeze(["buildSetBallVelocityPayload"]),
+});
+const WARP_CAPACITOR_MODULE = "space/runtime/driveCapacitor";
 
 const SHIP_CATEGORY_ID = 6;
 const LOSS_KEY_PREFIX = "wing-loss:";
@@ -405,7 +414,10 @@ function createWingAdapterCore(game, hooks = {}) {
       return movement.dispatchGotoPointEntity(scene, entity, copyVec(point), {}) === true;
     };
   }
-  if (game.warp === true) Object.assign(core, warpMethods());
+  if (game.warp === true) {
+    Object.assign(core, warpMethods(isObj(game.warpSites) ? game.warpSites : null));
+    if (isObj(game.warpSync)) Object.assign(core, warpSyncMethods(game.warpSync));
+  }
   return core;
 }
 
@@ -422,7 +434,122 @@ function warpResult(result) {
   return { ok: false, reason: String((isObj(result) && result.errorMsg) || "WARP_FAILED") };
 }
 
-function warpMethods() {
+function nearInstanceGate(scene, hostEntity, instanceId, rangeMeters) {
+  if (!isObj(scene) || !isObj(hostEntity) || !finiteVec(hostEntity.position)) return false;
+  const range = Number(rangeMeters);
+  if (!Number.isFinite(range) || range <= 0) return false;
+  const p = hostEntity.position;
+  const near = (e) => isObj(e) && e.dungeonMaterializedGate === true && toPosInt(e.dungeonSiteInstanceID) === instanceId
+    && finiteVec(e.position) && Math.hypot(e.position.x - p.x, e.position.y - p.y, e.position.z - p.z) <= range;
+  if (Array.isArray(scene.staticEntities) && scene.staticEntities.some(near)) return true;
+  if (scene.staticEntitiesByID instanceof Map) {
+    for (const e of scene.staticEntitiesByID.values()) if (near(e)) return true;
+  }
+  return false;
+}
+
+function siteInput(sites, scene, hostEntity, hw, gateRangeMeters) {
+  const h = isObj(hw) ? hw : {};
+  const hasDestinationKeys = h.hasDestinationKeys === true;
+  const instanceId = toPosInt(h.dungeonInstanceId) || null;
+  if (!hasDestinationKeys || !sites) return { hasDestinationKeys, instanceId: null, instance: null };
+  let instance = null;
+  if (instanceId !== null) {
+    try {
+      instance = sites.getInstanceReadOnly(instanceId) || null;
+    } catch (_err) {
+      instance = null;
+    }
+  }
+  return { hasDestinationKeys, instanceId, instance,
+    hostCurrentInstanceId: isObj(hostEntity) ? toPosInt(hostEntity.dungeonCurrentInstanceID) || null : null,
+    nearInstanceGate: instance !== null && nearInstanceGate(scene, hostEntity, instanceId, gateRangeMeters) };
+}
+
+function warpCapacitorMethods(planWarpCapacitorCost) {
+  if (typeof planWarpCapacitorCost !== "function") return {};
+  return {
+    warpCapacitorPlan(entity, rawDestination) {
+      if (!isObj(entity) || !finiteVec(rawDestination)) return { ok: false, reason: "BAD_INPUT" };
+      try {
+        const plan = planWarpCapacitorCost(entity, copyVec(rawDestination));
+        if (!isObj(plan) || typeof plan.partial !== "boolean") return { ok: false, reason: "NO_PLAN" };
+        return { ok: true, partial: plan.partial };
+      } catch (_err) {
+        return { ok: false, reason: "THREW" };
+      }
+    },
+  };
+}
+
+function warpSyncMethods(sync) {
+  const { isAlignedForWarp, setBallVelocity, buildSetBallVelocityPayload } = sync;
+  return {
+    ...warpCapacitorMethods(sync.planWarpCapacitorCost),
+    warpAlignedNow(entity) {
+      try {
+        return isObj(entity) && isAlignedForWarp(entity) === true;
+      } catch (_err) {
+        return false;
+      }
+    },
+    wouldAlignForWarp(entity, point) {
+      if (!isObj(entity) || !finiteVec(entity.position) || !finiteVec(entity.velocity) || !finiteVec(point)) {
+        return false;
+      }
+      try {
+        return isAlignedForWarp({ mode: "WARP", effectStamp: -1, position: copyVec(entity.position),
+          velocity: copyVec(entity.velocity), maxVelocity: entity.maxVelocity, targetPoint: copyVec(point) }) === true;
+      } catch (_err) {
+        return false;
+      }
+    },
+    hasQueuedMovement(scene, entity) {
+      try {
+        return scene.hasQueuedMovementChange(entity) === true;
+      } catch (_err) {
+        return false;
+      }
+    },
+    hasQueuedWarpOrder(scene, entity) {
+      try {
+        return isObj(entity) && scene.hasQueuedWarpOrder(entity) === true;
+      } catch (_err) {
+        return false;
+      }
+    },
+    destinyStampOf(scene) {
+      const n = isObj(scene) ? Number(scene.nextDestinyStamp) : NaN;
+      return Number.isSafeInteger(n) && n >= 0 ? n : null;
+    },
+    hostWarpStampOf(entity) {
+      if (!isObj(entity) || entity.mode !== "WARP") return null;
+      const n = Number(entity.effectStamp);
+      return Number.isSafeInteger(n) && n >= 0 ? n : null;
+    },
+    alignForWarp(scene, entity, point) {
+      if (!isObj(scene) || !isObj(entity) || !finiteVec(entity.position) || !finiteVec(point)) {
+        return { ok: false, reason: "BAD_INPUT" };
+      }
+      const dx = point.x - entity.position.x;
+      const dy = point.y - entity.position.y;
+      const dz = point.z - entity.position.z;
+      const length = Math.hypot(dx, dy, dz);
+      const speed = Number(entity.maxVelocity);
+      if (!(length > 0) || !Number.isFinite(speed) || speed <= 0) return { ok: false, reason: "NO_HEADING" };
+      const velocity = { x: (dx / length) * speed, y: (dy / length) * speed, z: (dz / length) * speed };
+      try {
+        scene.queueBubbleHistory([{ payload: buildSetBallVelocityPayload(entity.itemID, velocity) }]);
+        setBallVelocity(entity, velocity);
+        return { ok: true };
+      } catch (_err) {
+        return { ok: false, reason: "THREW" };
+      }
+    },
+  };
+}
+
+function warpMethods(sites) {
   return {
     warpStateOf(entity) {
       if (!isObj(entity)) return null;
@@ -434,10 +561,19 @@ function warpMethods() {
       const key = requestedAtMs !== null && targetPoint
         ? `${requestedAtMs}:${Math.round(targetPoint.x)}:${Math.round(targetPoint.y)}:${Math.round(targetPoint.z)}`
         : null;
-      return { warpish, aligning: warpish && !inWarp, inWarp, key, targetPoint,
+      const dungeonInstanceId = toPosInt(d.destinationStaticInstanceID) || null;
+      return { warpish, aligning: warpish && !inWarp, inWarp, key, orderKey: warpOrderKey(d), targetPoint,
         warpSpeedAU: finiteOrNull(d.warpSpeedAU), requestedAtMs, activatedAtMs: finiteOrNull(d.activatedAtMs),
-        dungeon: d.destinationStaticInstanceID != null || d.destinationDungeonSiteID != null
+        dungeonInstanceId,
+        hasDestinationKeys: d.destinationStaticInstanceID != null || d.destinationDungeonSiteID != null
           || Boolean(d.destinationDungeonRoomKey) };
+    },
+    warpSiteOf(scene, hostEntity, hw, { gateRangeMeters } = {}) {
+      try {
+        return classifyWarpSite(siteInput(sites, scene, hostEntity, hw, gateRangeMeters));
+      } catch (_err) {
+        return isObj(hw) && hw.hasDestinationKeys === true ? "UNKNOWN" : "NONE";
+      }
     },
     warpTwin(scene, entity, point, { warpSpeedAU } = {}) {
       if (!isObj(scene) || !isObj(entity) || !finiteVec(point)) return { ok: false, reason: "WARP_FAILED" };
@@ -533,6 +669,10 @@ function createLiveAdapter(adapter, hooks = {}) {
   let wingWarpReason = null;
   if (adapter.isConsumerAvailable("wingWarp")) game.warp = true;
   else wingWarpReason = "probe_wingWarp_unavailable";
+  const sites = game.warp === true ? warpSitesGameOf(adapter) : { reason: "wingWarp_unavailable" };
+  if (sites.game) game.warpSites = sites.game;
+  const sync = game.warp === true ? warpSyncGameOf(adapter) : { reason: "wingWarp_unavailable" };
+  if (sync.game) game.warpSync = sync.game;
   let boardReason = null;
   if (adapter.isConsumerAvailable("board")) {
     const loaded = {};
@@ -598,8 +738,39 @@ function createLiveAdapter(adapter, hooks = {}) {
   const scoopReturnReason = boardReason !== null ? "board_unavailable"
     : (adapter.isConsumerAvailable("scoopReturn") ? null : "probe_scoopReturn_unavailable");
   return { ok: true, adapter: createWingAdapterCore(game, hooks), lossReason, formationReason, wingWarpReason,
+    wingWarpSitesReason: sites.game ? null : sites.reason, wingWarpSyncReason: sync.game ? null : sync.reason,
     boardReason,
     boardServerReason, boardGhostReason, boardStowReason, scoopReturnReason };
+}
+
+function warpSitesGameOf(adapter) {
+  if (!adapter.isConsumerAvailable("wingWarpSites")) return { reason: "probe_wingWarpSites_unavailable" };
+  const loaded = adapter.requireGame(WARP_SITES_MODULE);
+  if (!loaded || !loaded.ok || !isObj(loaded.exports) || typeof loaded.exports.getInstanceReadOnly !== "function") {
+    return { reason: `require_failed:${WARP_SITES_MODULE}:${(loaded && loaded.reason) || "no_function"}` };
+  }
+  const { getInstanceReadOnly } = loaded.exports;
+  return { game: { getInstanceReadOnly: (id) => getInstanceReadOnly(id) } };
+}
+
+function warpSyncGameOf(adapter) {
+  if (!adapter.isConsumerAvailable("wingWarpSync")) return { reason: "probe_wingWarpSync_unavailable" };
+  const out = {};
+  for (const [rel, names] of Object.entries(WARP_SYNC_MODULES)) {
+    const loaded = adapter.requireGame(rel);
+    if (!loaded || !loaded.ok || !isObj(loaded.exports)) {
+      return { reason: `require_failed:${rel}:${(loaded && loaded.reason) || "no_exports"}` };
+    }
+    for (const name of names) {
+      if (typeof loaded.exports[name] !== "function") return { reason: `require_failed:${rel}:no_${name}` };
+      out[name] = loaded.exports[name];
+    }
+  }
+  const cap = adapter.requireGame(WARP_CAPACITOR_MODULE);
+  if (cap && cap.ok && isObj(cap.exports) && typeof cap.exports.planWarpCapacitorCost === "function") {
+    out.planWarpCapacitorCost = cap.exports.planWarpCapacitorCost;
+  }
+  return { game: out };
 }
 
 function boardGameOf(loaded) {
@@ -642,5 +813,5 @@ function registerShutdown(gameStoreExports, name, handler) {
 module.exports = {
   LIVE_MODULES, LOSS_MODULES, FORMATION_MODULE, characterIdOf, languageOf, createWingAdapterCore, createLiveAdapter, registerShutdown,
   slimModuleTuples, pinSlimModules, BOARD_MODULES, boardGameOf, BOARD_SERVER_MODULE, BOARD_GHOST_MODULE,
-  BOARD_SCOPE_MODULES, isBoardScopeGame,
+  BOARD_SCOPE_MODULES, isBoardScopeGame, WARP_SITES_MODULE, WARP_SYNC_MODULES, WARP_CAPACITOR_MODULE,
 };

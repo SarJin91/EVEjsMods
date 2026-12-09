@@ -2,6 +2,7 @@
 
 const { deriveSeed, deterministicUnit } = require("../util/rng");
 const { planRepel } = require("./repel");
+const { END_REASONS } = require("./schema");
 
 const PERMILLE = 1000;
 
@@ -283,7 +284,35 @@ function escalatedCap(cap, heat, permille, maxShips) {
   return Math.min(maxShips, Math.max(cap, Math.floor((cap * (PERMILLE + (h * pm))) / PERMILLE)));
 }
 
+const COOLDOWN_TABLE_MAX_MS = 86400000;
+
+function parseCooldownTable(text) {
+  if (typeof text !== "string") return null;
+  const table = new Map();
+  if (text.trim() === "") return table;
+  for (const part of text.split(",").map((p) => p.trim())) {
+    const [reason, ms, extra] = part.split(":").map((p) => p.trim());
+    if (extra !== undefined || !END_REASONS.includes(reason) || table.has(reason) || !/^[0-9]+$/.test(ms || "")) {
+      return null;
+    }
+    const n = Number(ms);
+    if (!Number.isSafeInteger(n) || n > COOLDOWN_TABLE_MAX_MS) return null;
+    table.set(reason, n);
+  }
+  return table;
+}
+
+function cooldownFor(reason, table, defaultMs) {
+  return table instanceof Map && typeof reason === "string" && table.has(reason) ? table.get(reason) : defaultMs;
+}
+
+function carryNotice(prev, now, p) {
+  if (!prev || !p || p.secClassOk !== true || !isNum(prev.lastAt) || !isNum(prev.firstSeenAt)) return null;
+  if (now - prev.lastAt > p.gapMs) return null;
+  return Math.max(prev.firstSeenAt, now - p.maxCarryMs);
+}
+
 module.exports = { classifyStanding, huntThresholds, isTarget, relationOf, hasScanner, sweepOrder, dscanOrder, placeAnomalies, retargetTowardQuarry, scanRoll,
   pickCandidate, compareHuntCandidates, pickClaimCandidates,buildGroupIndex, hullClassOf, huntSizeFor, currentObjectOf,
   HULL_WEIGHT, HULL_RANK, heavyScoreOf, compareHeavyCandidates, orderForQuarry, heatOf, escalatedApproachJumps,
-  escalatedCap };
+  escalatedCap, parseCooldownTable, cooldownFor, carryNotice };

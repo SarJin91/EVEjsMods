@@ -8,7 +8,7 @@ const { expectedYield, portionsFor, primaryOf } = require("../data/oreYield");
 const { pairTaken } = require("../data/tradePairs");
 const { convoyItemsOf } = require("../data/convoyItems");
 const { warQuoteAt } = require("../data/warPricePressure");
-const { quoteAt } = require("../data/tradePricing");
+const { quoteAt, marketFeeOf } = require("../data/tradePricing");
 const { hullCandidates, planHullOffers } = require("./tradeHulls");
 const { sellCandidates, planSellOffers, factionCapOf } = require("./tradeSell");
 const { planCommodityBuys, planCommoditySells } = require("./tradeCommodities");
@@ -20,6 +20,9 @@ const HULL_PREFIX = "hull/group:";
 const PURPOSE_MOBILIZATION = "mobilization";
 const PURPOSE_STOCKPILE = "stockpile";
 const ITEM_KIND_ORE = "ore";
+const MARKET_BUY_KINDS = Object.freeze({ mineral: "buy", hull: "hull", moon: "commodity", pi: "commodity" });
+const MARKET_SELL_KINDS = Object.freeze(["mineral", "moon", "pi"]);
+const MIN_MARKET_PRICE_MILLI = 10;
 
 const OPEN_OFFER_STATES = TRADE_STATES.OPEN_OFFER_STATES;
 
@@ -752,7 +755,41 @@ function planTrade(snapshot, params, production, logistics) {
       stationsData: snapshot.production?.stations || [], usedBuys });
   }
 
-  return { intents, notes };
+  return { intents: brokerFeeGate(snapshot, T, intents, notes), notes };
+}
+
+function marketBound(offer, channels, stations) {
+  if (offer.type !== "TRADE_OFFER" || Number.isSafeInteger(offer.assigneeCharacterId)
+    || Number.isSafeInteger(offer.issuerCharacterId)
+    || !Number.isSafeInteger(offer.unitPriceMilli) || offer.unitPriceMilli < MIN_MARKET_PRICE_MILLI) return false;
+  const station = stations.find((s) => s.stationId === offer.stationId);
+  if (!station || station.kind !== "npc") return false;
+  if (offer.side === TRADE_STATES.SIDE_SELL) return channels.sell === true && MARKET_SELL_KINDS.includes(offer.itemKind);
+  const flag = Object.prototype.hasOwnProperty.call(MARKET_BUY_KINDS, offer.itemKind) ? MARKET_BUY_KINDS[offer.itemKind] : null;
+  return channels.buy === true && flag !== null && (flag === "buy" || channels[flag] === true);
+}
+
+function brokerFeeGate(snapshot, T, intents, notes) {
+  const channels = T.marketFeesEnabled === true ? T.marketChannels : null;
+  const tr = snapshot.treasury;
+  if (!channels || !tr || tr.mode !== "ready" || !Number.isSafeInteger(tr.balanceIsk)) return intents;
+  const stations = Array.isArray(snapshot.trade.stations) ? snapshot.trade.stations : [];
+  let room = Math.max(0, tr.balanceIsk);
+  let skipped = 0;
+  const kept = [];
+  for (const intent of intents) {
+    if (marketBound(intent, channels, stations)) {
+      const fee = marketFeeOf(intent.iskTotal, T.brokerFeePermille);
+      if (fee > room) {
+        skipped += 1;
+        continue;
+      }
+      room -= fee;
+    }
+    kept.push(intent);
+  }
+  if (skipped > 0) notes.push(`TRADE_BROKER_FEE_BROKE:${skipped}`);
+  return kept;
 }
 
 function oreYieldOf(trade, itemKey) {

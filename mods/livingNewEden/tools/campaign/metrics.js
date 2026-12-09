@@ -13,8 +13,9 @@ const REACTIVE_COUNTERS = Object.freeze(["runs", "idle", "reacted", "skipped", "
   "defenses", "reliefs", "capped", "capScanTruncated", "intentRefused", "pruned", "sweeps", "rowCapped", "readFailed",
   "superseded", "fullReads"]);
 const REVIEW_ECON = Object.freeze(["launches", "mobilized", "produced", "mineDispatched"]);
-const OBSERVE_NAMES = Object.freeze(["strategy.reviewReadMs", "strategy.reactiveReadMs", "strategy.reactiveDecideMs"]);
-const OBSERVE_NULLABLE = new Set(["strategy.reactiveReadMs", "strategy.reactiveDecideMs"]);
+const OBSERVE_NAMES = Object.freeze(["strategy.reviewReadMs", "strategy.reactiveReadMs", "strategy.reactiveDecideMs",
+  "strategy.decideMs", "strategy.tributeReadMs"]);
+const OBSERVE_NULLABLE = new Set(["strategy.reactiveReadMs", "strategy.reactiveDecideMs", "strategy.tributeReadMs"]);
 const REACTIVE_KEY_PREFIX = "strategy:react:";
 const ROLL_CATEGORIES = Object.freeze(["free", "active", "other"]);
 const TRIBUTE_RECIPIENTS = Object.freeze([...new Set(FACTIONS_V1.map((f) => f.tributeTo)
@@ -528,4 +529,5 @@ function formatMd(report) {
   return `${lines.join("\n")}\n`;
 }
 
-module.exports = { sampleDay, formatMd, replayOccupation, tributeProbe, idleProbe, REVIEW_05B, OBSERVE_NAMES };
+module.exports = { sampleDay, formatMd, replayOccupation, tributeProbe, idleProbe, observeStat, REVIEW_05B,
+  OBSERVE_NAMES };

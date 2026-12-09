@@ -113,7 +113,7 @@ module.exports = ({ test }) => {
     const perPrefix = [...INVADER_ECONOMY_PARAM_KEYS, ...INVADER_HOME_POOL_KEYS, ...INVADER_CONDUIT_KEYS,
       ...INVADER_RAID_KEYS];
     const expected = ["invaderEconomy.enabled", "invaderEconomy.homePoolEnabled", "invaderEconomy.conduitEnabled",
-      "invaderEconomy.raidsEnabled",
+      "invaderEconomy.raidsEnabled", "invaderEconomy.deathlessEmpowered", "invaderEconomy.deathlessEmpoweredReachJumps",
       "invaderEconomy.sleepersEnabled", "invaderEconomy.sleepers.baseUnitsPerPeriod",
       ...Object.values(INVADER_ECONOMY_FACTIONS)
         .flatMap((prefix) => perPrefix.map((k) => `invaderEconomy.${prefix}.${k}`))];

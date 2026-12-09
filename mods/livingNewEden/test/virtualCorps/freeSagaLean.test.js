@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { openStore } = require("../../lib/persistence/store");
 const { MIGRATIONS } = require("../../lib/persistence/migrations");
+const { migratedMemoryDatabase } = require("../_support/memoryTemplate");
 const { resolveSqliteDriver } = require("../../lib/adapter/sqliteDriver");
 const { findServerSrcOnDisk, GAMESTORE_SEARCH_MAX_DEPTH } = require("../../lib/adapter/locator");
 const { createVirtualIdentitiesAdapter } = require("../../lib/adapter/virtualIdentities");
@@ -178,7 +179,7 @@ function mainAdapter(vendor, log, opts = {}) {
 }
 
 function openMemory(driver) {
-  const opened = openStore({ filePath: ":memory:", openDatabase: () => new driver.Database(":memory:"),
+  const opened = openStore({ filePath: ":memory:", openDatabase: () => migratedMemoryDatabase(driver, { seed: 1 }),
     exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5,
     randomSeed: () => 1, migrations: MIGRATIONS });
   assert.ok(opened.ok, JSON.stringify(opened));

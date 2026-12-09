@@ -17,6 +17,7 @@ const HOME_BAND = "highsec";
 const RETRY_STAGE = "tx";
 const MS_DECIMALS = 10;
 const MAX_DETAIL = 160;
+const PERMILLE = 1000;
 const HAULER_ROLE = "HAULER";
 const POPULATION_RUNNING = "running";
 const MAX_SEC_MILLI = 1000;
@@ -52,6 +53,11 @@ function createGank(deps) {
   let loggedBucket = null;
   let stopped = false;
   let lastPass = null;
+  const getHubs = typeof deps.getHubs === "function" ? deps.getHubs : null;
+  const routeOn = G.routeBonusEnabled === true;
+  let passFlow = new Map();
+  let routeRoutes = null;
+  let routeSystemIds = G.systemIds;
 
   function log(line) {
     if (!logger) return;
@@ -106,6 +112,75 @@ function createGank(deps) {
       if (deps.onRumour(event) === true) bump("rumoursAdded");
     } catch (_err) {
     }
+  }
+
+  function hubsOf() {
+    try {
+      return getHubs ? getHubs() : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function routeFlowOf(systemId) {
+    if (!routeOn) return 0;
+    const known = passFlow.get(systemId);
+    if (known !== undefined) return known;
+    let flow = 0;
+    try {
+      const hubs = hubsOf();
+      const r = hubs && typeof hubs.systemFlowIsk === "function" ? hubs.systemFlowIsk(systemId) : null;
+      flow = r && r.ok === true && Number.isFinite(r.flowIsk) && r.flowIsk > 0 ? r.flowIsk : 0;
+    } catch (_err) {
+      flow = 0;
+    }
+    passFlow.set(systemId, flow);
+    return flow;
+  }
+
+  function routePermille(bonusPermille, systemId) {
+    const flow = routeFlowOf(systemId);
+    if (!(flow > 0) || !(bonusPermille > 0)) return 0;
+    return Math.floor((bonusPermille * Math.min(flow, G.routeFlowRefIsk)) / G.routeFlowRefIsk);
+  }
+
+  function routeBonusOn(systemId) {
+    return routePermille(G.routeGankBonusPermille, systemId) > 0
+      || routePermille(G.routeValueBonusPermille, systemId) > 0;
+  }
+
+  function routeValueOf(systemId, valueIsk) {
+    const bonus = routePermille(G.routeValueBonusPermille, systemId);
+    if (bonus === 0) return valueIsk;
+    const v = Math.floor((valueIsk * (PERMILLE + bonus)) / PERMILLE);
+    return Number.isSafeInteger(v) ? v : valueIsk;
+  }
+
+  function passSystemIds() {
+    if (!routeOn || !(G.routeSystemsMax > 0)) return G.systemIds;
+    let listed = null;
+    try {
+      const hubs = hubsOf();
+      listed = hubs && typeof hubs.listRoutes === "function" ? hubs.listRoutes() : null;
+    } catch (_err) {
+      listed = null;
+    }
+    if (!listed || listed.ok !== true || !Array.isArray(listed.routes)) return G.systemIds;
+    if (listed.routes === routeRoutes) return routeSystemIds;
+    const flow = new Map();
+    for (const r of listed.routes) {
+      if (!r || !(r.flowIsk > 0) || !Array.isArray(r.systems)) continue;
+      for (const id of new Set(r.systems)) flow.set(id, (flow.get(id) || 0) + r.flowIsk);
+    }
+    const base = new Set(G.systemIds);
+    const extra = [...flow].filter(([id]) => {
+      if (base.has(id)) return false;
+      const desc = soft(deps.describeSystem, id);
+      return Boolean(desc && desc.secClass === HOME_BAND);
+    }).sort((a, b) => (b[1] - a[1]) || (a[0] - b[0])).slice(0, G.routeSystemsMax).map(([id]) => id);
+    routeRoutes = listed.routes;
+    routeSystemIds = Object.freeze([...G.systemIds, ...extra]);
+    return routeSystemIds;
   }
 
   function createV2() {
@@ -337,7 +412,8 @@ function createGank(deps) {
       const killed = resolved.outcome === OUTCOME.KILLED;
       const key = v2Key(systemId, bucket);
       const spec = { systemId, bucket, at: plan.at, now, factionId, key, pick, victim, gankers, killed, resolved,
-        valueIsk: Number.isSafeInteger(picked.valueIsk) && picked.valueIsk >= 0 ? picked.valueIsk : 0 };
+        valueIsk: routeValueOf(systemId,
+          Number.isSafeInteger(picked.valueIsk) && picked.valueIsk >= 0 ? picked.valueIsk : 0) };
       let r;
       try {
         r = wrecks.placeGankFieldWith({ key, payload: { systemId, bucket, at: plan.at, v: 2 }, systemId, bucket,
@@ -366,10 +442,14 @@ function createGank(deps) {
         return "next";
       }
       bump("created");
+      if (routeBonusOn(systemId)) bump("routeBonusApplied");
       budget.created += 1;
       metric("count", GANK_METRICS.fields, 1);
       const value = r.value || {};
-      if (value.gangCreated === true) bump("gangCreated");
+      if (value.gangCreated === true) {
+        bump("gangCreated");
+        if (live !== null) live.markGangsDirty();
+      }
       if (value.gangRetired === true) bump("gangRetired");
       if (killed) {
         bump("victimKilled");
@@ -415,7 +495,8 @@ function createGank(deps) {
       handled.set(systemId, bucket);
       return "next";
     }
-    const plan = planGank(systemId, bucket, worldSeed, curve, G, passHourOf);
+    const plan = planGank(systemId, bucket, worldSeed, curve, G, passHourOf,
+      routePermille(G.routeGankBonusPermille, systemId));
     if (plan.roll === ROLL.QUIET) {
       bump("quiet");
       handled.set(systemId, bucket);
@@ -466,6 +547,7 @@ function createGank(deps) {
       bump("duplicate");
     } else {
       bump("created");
+      if (routeBonusOn(systemId)) bump("routeBonusApplied");
       budget.created += 1;
       metric("count", GANK_METRICS.fields, 1);
     }
@@ -481,7 +563,8 @@ function createGank(deps) {
     try {
       const bucket = bucketOf(now, G.bucketMs);
       passHourOf = getHourOf ? soft(getHourOf) : null;
-      for (const systemId of G.systemIds) {
+      if (routeOn) passFlow = new Map();
+      for (const systemId of passSystemIds()) {
         if (step(systemId, bucket, now, budget) === "stop") break;
       }
       lastPass = { at: now, bucket, created: budget.created };

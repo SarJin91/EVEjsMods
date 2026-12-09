@@ -65,6 +65,9 @@ function createGankLive(input) {
   const gankShips = new Set();
   let stopped = false;
   let recovered = false;
+  let lastRecoverAt = -Infinity;
+  let lastEnsureAt = -Infinity;
+  let gangsDirty = true;
 
   const soft = (fn) => {
     try {
@@ -149,7 +152,7 @@ function createGankLive(input) {
 
   function ensureGangCorps(now) {
     const vc = vcOf();
-    if (!vc) return;
+    if (!vc) return null;
     const assigned = tx("highsecLife.gankLiveSlots", (t) => {
       const listed = repo.listUnslottedInTx(t, G.gankerCorpEnsurePerPass);
       if (!listed.ok) return listed;
@@ -160,11 +163,11 @@ function createGankLive(input) {
       }
       const slots = repo.listActiveSlotsInTx(t, MAX_SLOTS_READ);
       if (!slots.ok) return slots;
-      return { ok: true, results, slots: slots.slots };
+      return { ok: true, results, slots: slots.slots, listed: listed.gangs.length };
     });
     if (!assigned.ok) {
       bump("liveFailed");
-      return;
+      return null;
     }
     for (const r of assigned.results) {
       if (r.ok) bump("liveGangSlotAssigned");
@@ -203,6 +206,27 @@ function createGankLive(input) {
       if (r && r.ok === true) bump("liveGangCorpEnsured");
       else bump("liveFailed");
     }
+    return assigned.listed;
+  }
+
+  function slotPending() {
+    for (const c of identityCache.values()) {
+      if (c.state !== IDENTITY.LINKED && c.state !== IDENTITY.REFUSED) return true;
+    }
+    return false;
+  }
+
+  function recoverDue(now) {
+    return !recovered || G.liveRecoverIntervalMs === 0 || now - lastRecoverAt >= G.liveRecoverIntervalMs;
+  }
+
+  function ensureDue(now) {
+    return G.gankerCorpEnsureIntervalMs === 0 || gangsDirty || pending.size > 0 || active.size > 0 || slotPending()
+      || now - lastEnsureAt >= G.gankerCorpEnsureIntervalMs;
+  }
+
+  function markGangsDirty() {
+    gangsDirty = true;
   }
 
   function corporationOf(slot) {
@@ -623,9 +647,10 @@ function createGankLive(input) {
     });
     if (!r.ok) {
       bump("liveFailed");
-      return;
+      return false;
     }
     for (let i = 0; i < r.n; i += 1) bump("liveRecovered");
+    return true;
   }
 
   function runPass(now) {
@@ -633,9 +658,19 @@ function createGankLive(input) {
     const t0 = nowMs();
     bump("livePasses");
     try {
-      recover(now);
-      recovered = true;
-      ensureGangCorps(now);
+      if (recoverDue(now)) {
+        if (recover(now)) lastRecoverAt = now;
+        recovered = true;
+      } else {
+        bump("liveRecoverSkipped");
+      }
+      if (ensureDue(now)) {
+        const listed = ensureGangCorps(now);
+        lastEnsureAt = now;
+        if (listed !== null && listed < G.gankerCorpEnsurePerPass) gangsDirty = false;
+      } else {
+        bump("liveEnsureSkipped");
+      }
       const scene = sceneOf();
       const traffic = trafficOf();
       if (scene && traffic) {
@@ -671,7 +706,7 @@ function createGankLive(input) {
       corporations: identityCache.size, linked, recovered });
   }
 
-  return { ok: true, live: Object.freeze({ offer, runPass, isGankShip, stop, status }) };
+  return { ok: true, live: Object.freeze({ offer, runPass, isGankShip, stop, status, markGangsDirty }) };
 }
 
 module.exports = { createGankLive, liveSettleKey };

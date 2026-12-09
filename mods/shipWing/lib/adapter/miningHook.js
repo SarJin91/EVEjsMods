@@ -142,7 +142,7 @@ function createMiningHook(input) {
         fittedItems: Array.isArray(twinEntity.fittedItems) ? twinEntity.fittedItems : [],
         skillMap: twinEntity.skillMap instanceof Map ? twinEntity.skillMap : new Map(),
       });
-      sizeHold(rt.hold, resourceState);
+      sizeHold(rt.hold, resourceState, deps.CARGO_HOLD);
     }
     return rt.hold;
   }

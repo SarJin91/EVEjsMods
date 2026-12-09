@@ -135,7 +135,7 @@ function createReprocessingReceiptRetire(options) {
       if (!w.warned) {
         w.warned = true;
         log(`WARN reprocessingReceiptRetireDefer flush failed (reason=${reason} keys=${keys.length}): ${fit(detail)}` +
-          " — receipts left for the boot prune");
+          " - receipts left for the boot prune");
       }
     }
     return { success: ok, keys: keys.length };

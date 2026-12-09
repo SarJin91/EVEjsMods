@@ -199,7 +199,7 @@ module.exports = ({ test, skip }) => {
       hostility: { isFactionEnemy: (f, g) => g === ENEMY, readStanding: () => ({ ok: true, standing: -10 }),
         getFactionKind: () => "pirate", thresholds: huntThresholds(DEFAULTS.playerHunt),
         neutralPolicy: { pirate: "hostile" } },
-      getBattle: () => facade });
+      getBattle: () => facade, getOwnerOnline: () => ({ ownerOnline: () => ({ online: true }) }) });
     assert.ok(service.rebuildArmed().ok);
     const R = cfg.sentries.battle.roundMs;
     const k = Math.floor(clock.now() / R) + 1;
@@ -247,7 +247,7 @@ module.exports = ({ test, skip }) => {
         hostility: { isFactionEnemy: (f, g) => g === ENEMY, readStanding: () => ({ ok: true, standing: -10 }),
           getFactionKind: () => "pirate", thresholds: huntThresholds(DEFAULTS.playerHunt),
           neutralPolicy: { pirate: "hostile" } },
-        getBattle: () => facade });
+        getBattle: () => facade, getOwnerOnline: () => ({ ownerOnline: () => ({ online: true }) }) });
       assert.ok(service.rebuildArmed().ok);
       const k = Math.floor(clock.now() / R) + round;
       const r = service.onAttrition({ payload: { systemId: SYS, round: k }, dueAt: k * R }, { anchorAt: k * R });

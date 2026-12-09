@@ -84,7 +84,7 @@ function slotPoint(p) {
   const maxDistance = Number(cfg.formationMaxDistanceMeters);
   const leadS = Number(cfg.formationLeadMs) / MS_PER_S;
   if (![spacing, maxDistance, leadS].every(Number.isFinite) || spacing <= 0) return null;
-  const norm = maxOffsetNorm(name, count, cfg.formationWedgeAngleDeg);
+  const norm = Number.isFinite(p.norm) && p.norm >= 0 ? p.norm : maxOffsetNorm(name, count, cfg.formationWedgeAngleDeg);
   const k = norm > 0 ? Math.min(1, maxDistance / (spacing * norm)) : 1;
   const frame = hostFrame(host.direction, host.velocity);
   const local = add(add(scale(frame.r, offset.r), scale(frame.u, offset.u)), scale(frame.f, offset.f));

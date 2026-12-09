@@ -30,7 +30,9 @@ const { createPlayerActivityRepository } = require("./playerActivityRepository")
 const { createPlayerActivityService } = require("./playerActivity");
 const killObservation = require("../adapter/killObservation");
 const { createOperationKinds } = require("./kinds");
-const { createReviewService, EVENT_TYPE: REVIEW_EVENT, LIVE_FLEET_STATES } = require("./reviewService");
+const { createReviewService, EVENT_TYPE: REVIEW_EVENT, LIVE_FLEET_STATES, invaderEconomyParamsOf } =
+  require("./reviewService");
+const { invaderEmpoweredOverlay } = require("./ai/invaderEconomy");
 const { createReactiveService, EVENT_TYPE: SWEEP_EVENT, LEGACY_EVENT_TYPE: REACTIVE_EVENT } =
   require("./reactiveService");
 const { createTerritoryTrimService, TRIM_EVENT } = require("./territoryTrimService");
@@ -392,7 +394,8 @@ function startStrategy(deps) {
           getSiege: deps.getSiege, getPlayerSiege: deps.getPlayerSiege || null, graph: deps.graph || null, clock,
           worldSeed: persistence.worldSeed, config,
           params: service.params, liveFleetStates: LIVE_FLEET_STATES, telemetry, logger,
-          hostility, getBlockade: deps.getBlockade || null });
+          hostility, getBlockade: deps.getBlockade || null,
+          doctrineOverlay: (f, d) => invaderEmpoweredOverlay(d, invaderEconomyParamsOf(config, f)) });
         rr = scheduler.registerHandler(SWEEP_EVENT, reactive.handler, { maxPerPass: 1 });
         if (rr && rr.ok) {
           lr = scheduler.registerHandler(REACTIVE_EVENT, reactive.legacyHandler,

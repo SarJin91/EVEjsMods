@@ -47,4 +47,12 @@ function quoteAt(trade, stationId, itemKey, quotes) {
   return pricedQuote(q, indexAt(trade, stationId, itemKey), trade.priceIndex.capMilli);
 }
 
-module.exports = { commodityOfItemKey, pricedRef, indexAt, pricedQuote, quoteAt };
+const isPermille = (v) => Number.isSafeInteger(v) && v > 0 && v <= PERMILLE;
+
+function marketFeeOf(isk, permille) {
+  if (!Number.isSafeInteger(isk) || isk < 1 || !isPermille(permille)) return 0;
+  const fee = Math.floor(isk / PERMILLE) * permille + Math.round(((isk % PERMILLE) * permille) / PERMILLE);
+  return Math.min(isk, fee);
+}
+
+module.exports = { commodityOfItemKey, pricedRef, indexAt, pricedQuote, quoteAt, isPermille, marketFeeOf };

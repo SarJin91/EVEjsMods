@@ -6,10 +6,12 @@ const { buildTwinSpec, launchSlot } = require("./twinSpec");
 const { createWingTasks, TASK_VERBS } = require("./wingTasks");
 const { runningOf } = require("./twinRunning");
 const { LOSS_DEFAULTS } = require("../store/wingStore");
-const { FORMATIONS, normalizeFormation, slotPoint } = require("./formation");
+const { FORMATIONS, normalizeFormation, maxOffsetNorm, slotPoint } = require("./formation");
 const { distance: vecDistance } = require("../util/vec");
-const { WARP_COUNTER_NAMES, landingSlots, refusedCode, decide: decideWarp } = require("./wingWarp");
+const { WARP_COUNTER_NAMES, SYNC_PHASES, landingSlots, refusedCode, decide: decideWarp,
+  decideSync, decideQueued, queuedKey, adoptOrderKey } = require("./wingWarp");
 const { effectiveLimit, parseTypeMap } = require("./wingLimit");
+const { rotate } = require("./cycleSchedule");
 
 const FORMATION_RANGE = -1;
 const NO_FORMATION = "none";
@@ -41,7 +43,7 @@ function enabledVerbs(config, taskReady, tasks) {
 
 const FIXED_COUNTERS = Object.freeze([
   "lost", "badTransition", "tick.maxMs", "tick.overBudget", "tick.error", "end.removeRetry",
-  "end.storeWriteFailed", "listener.error",
+  "end.storeWriteFailed", "listener.error", "notify.task",
   "loss.destroyed", "loss.missing", "loss.settleFailed", "loss.settleStuck", "loss.hullInUse", "loss.hookError",
   "loss.storeWriteFailed", "loss.purged", "condition.written", "condition.writeFailed", "entity.error",
   "loss.strayRemoved", "loss.strayRetry",
@@ -95,6 +97,12 @@ function hpPermille(condition) {
 
 function refusal(reason) {
   return { ok: false, reason };
+}
+
+function spawnSystemIdOf(scene, systemId) {
+  const descriptor = scene && scene.sceneDescriptor;
+  if (!descriptor) return systemId;
+  return typeof descriptor === "object" && posInt(descriptor.locationID) ? descriptor.locationID : null;
 }
 
 function emptyPilot(pilotId) {
@@ -154,8 +162,7 @@ function createWingService(deps) {
     const base = config.maxWingPerPilot;
     if (!WING_RIGS_ON || !posInt(Number(hostShipId))) return base;
     const fitted = fittedWingRigs(Number(hostShipId));
-    return effectiveLimit({ base, enabled: true, bonusesByTypeId: wingRigBonuses, fittedTypeIds: fitted,
-      hardCap: config.maxWingPerPilotWithRigs });
+    return effectiveLimit({ base, enabled: true, bonusesByTypeId: wingRigBonuses, fittedTypeIds: fitted });
   }
   const clock = deps.clock && typeof deps.clock.now === "function" ? deps.clock : { now: () => Date.now() };
   const log = deps.log || { log() {}, debug() {}, logError() {} };
@@ -205,6 +212,15 @@ function createWingService(deps) {
   const warpPlans = new Map();
   let warpBudget = 0;
   let warpTickSeq = 0;
+  const WING_WARP_SITES_ON = WING_WARP_ON && typeof adapter.warpSiteOf === "function";
+  const WING_WARP_SYNC_CAPABLE = WING_WARP_ON && config.wingWarpSyncEnabled === true
+    && config.wingWarpSpeedMode === "host"
+    && ["warpAlignedNow", "wouldAlignForWarp", "hasQueuedMovement", "destinyStampOf", "hostWarpStampOf",
+      "alignForWarp"].every((k) => typeof adapter[k] === "function");
+  const WING_WARP_QUEUED_ON = WING_WARP_SYNC_CAPABLE && typeof adapter.hasQueuedWarpOrder === "function";
+  const warpSyncReady = typeof deps.warpSyncReady === "function" ? deps.warpSyncReady : () => false;
+  const syncByScene = new Map();
+  const queuedWarps = new Map();
 
   const counters = Object.fromEntries(COUNTER_NAMES.map((name) => [name, 0]));
   const listeners = new Set();
@@ -223,6 +239,10 @@ function createWingService(deps) {
   const lastCargoMove = new Map();
   const COLLECT_ON = CARGO_ON && config.cargoCollectAllEnabled === true && typeof cargo.collectToHost === "function";
   const lastCollect = new Map();
+  const wingSets = deps.wingSets && typeof deps.wingSets.annotate === "function"
+    && typeof deps.wingSets.edit === "function" ? deps.wingSets : null;
+  const WING_SETS_ON = config.wingSetsEnabled === true && wingSets !== null;
+  const wingSetCounters = {};
   const boardReadyDep = typeof deps.boardReady === "function" ? deps.boardReady : () => false;
   function orphanOn() {
     if (config.boardEnabled !== true || config.boardOrphanEnabled !== true) return false;
@@ -463,7 +483,8 @@ function createWingService(deps) {
     if (planActive) {
       let planned;
       try {
-        planned = planActive(built.spec, { ownerCharId: charId, systemID: ctx.space.systemId });
+        planned = planActive(built.spec, { ownerCharId: charId, systemID: ctx.space.systemId,
+          spawnSystemID: spawnSystemIdOf(ctx.scene, ctx.space.systemId) });
       } catch (err) {
         log.debug(`active plan of wing ${shipItemId} threw - ${(err && err.message) || err}`);
         planned = null;
@@ -581,7 +602,7 @@ function createWingService(deps) {
     let ordered;
     try {
       ordered = tasks.order(record, runtime, verb, { targetId: opts.targetId, twin, adapter, scene: runtime.scene,
-        record, mode: opts.mode, source: opts.source || "chat" });
+        record, mode: opts.mode, source: opts.source || "chat", origin: opts.origin || null });
     } catch (err) {
       log.debug(`task order of wing ${shipItemId} threw - ${(err && err.message) || err}`);
       ordered = null;
@@ -607,7 +628,9 @@ function createWingService(deps) {
     let out;
     if (verb === "launch") {
       if (!posInt(character) || !posInt(item)) return refuse(posInt(character) ? "NOT_IN_SMB" : "NOT_IN_SPACE");
+      const startedAt = perf ? perf.start() : 0;
       out = launch(character, item, options);
+      if (perf) perf.record("launch", startedAt, () => `live=${live.size} pending=${pending.size}`);
     } else {
       if (!posInt(character) || !posInt(item)) return refuse("NOT_DEPLOYED");
       out = TASK_VERBS.includes(verb) ? orderTask(character, item, verb, options) : recall(character, item);
@@ -913,6 +936,7 @@ function createWingService(deps) {
     });
     group.count = members.length;
     group.maxRadius = Number.isFinite(maxRadius) ? maxRadius : 0;
+    group.norm = maxOffsetNorm(formationOf(charId), group.count, config.formationWedgeAngleDeg);
     formationCache.set(charId, group);
     return group;
   }
@@ -923,7 +947,8 @@ function createWingService(deps) {
     const group = formationGroup(record.ownerCharacterId, checked.host);
     const index = group.order.get(record.shipItemId);
     if (!group.host || index === undefined || group.missing.has(record.shipItemId)) return null;
-    return slotPoint({ name, index, count: group.count, host: group.host, maxRadius: group.maxRadius, cfg: config });
+    return slotPoint({ name, index, count: group.count, host: group.host, maxRadius: group.maxRadius,
+      norm: group.norm, cfg: config });
   }
 
   function formationStep(record, runtime, checked, nowMs) {
@@ -1008,6 +1033,8 @@ function createWingService(deps) {
       entityId: record && record.twinEntityId > 0 ? record.twinEntityId : null, distanceM,
       targetId: task && task.targetId !== null ? task.targetId : NO_POSITION,
       task: task ? task.task : null, holdM3: task ? task.holdM3 : null,
+      holdCapM3: task && Number(task.holdCapM3) > 0 ? Number(task.holdCapM3) : 0,
+      holdKind: task && typeof task.holdKind === "string" ? task.holdKind : null,
       taskSub: task && task.sub ? task.sub : null,
       active,
       drones,
@@ -1032,7 +1059,7 @@ function createWingService(deps) {
     const host = listHost(ctx, character);
     const limit = wingLimit(host);
     const view = {
-      characterId: character, hostShipId: ctx.space ? ctx.space.shipId : null,
+      characterId: character, hostShipId: ctx.space ? ctx.space.shipId : null, bayHostShipId: host || null,
       limit, deployedCount: posInt(character) ? flyingCount(character) : 0,
       refusal: ctx.refusal || null, ships: [],
       formation: FORMATION_ON && posInt(character) ? formationOf(character) : null,
@@ -1055,7 +1082,46 @@ function createWingService(deps) {
           ctx));
       }
     }
+    if (WING_SETS_ON) annotateWingSets(view);
     return view;
+  }
+
+  function bumpWingSets(name) {
+    wingSetCounters[name] = (wingSetCounters[name] || 0) + 1;
+  }
+
+  function annotateWingSets(view) {
+    try {
+      wingSets.annotate(view);
+    } catch (err) {
+      bumpWingSets("wingSets.annotate.error");
+      log.debug(`wing sets annotate threw - ${(err && err.message) || err}`);
+      delete view.wingSets;
+      for (const ship of view.ships) delete ship.sets;
+    }
+  }
+
+  function editWingSets(charId, input) {
+    const character = Number(charId);
+    const op = input && typeof input.op === "string" ? input.op : "";
+    let result;
+    if (stopped || config.enabled !== true) {
+      result = { ok: false, reason: "DISABLED", op };
+    } else if (!WING_SETS_ON) {
+      result = { ok: false, reason: "WING_SETS_OFF", op };
+    } else {
+      const view = listWing(character);
+      if (!posInt(view.bayHostShipId) || !posInt(character)) {
+        result = { ok: false, reason: "NO_HOST", op };
+      } else {
+        result = wingSets.edit(character, input, view);
+      }
+    }
+    const ok = Boolean(result && result.ok === true);
+    if (ok) bumpWingSets(`wingSets.edit.ok.${result.op}`);
+    else bumpWingSets(`wingSets.edit.refused.${result ? result.reason : "BAD_OP"}`);
+    if (ok || (result && Number(result.changed) > 0)) notify(character);
+    return result;
   }
 
   function nearLeashAnchor(record, runtime, twin) {
@@ -1129,7 +1195,14 @@ function createWingService(deps) {
     return { twin, distance, host, orphan };
   }
 
-  function warpPlanOf(charId, host, hw) {
+  function warpSiteOf(scene, host, hw) {
+    if (!WING_WARP_SITES_ON) return hw.hasDestinationKeys === true ? "UNKNOWN" : "NONE";
+    const site = value("warpSiteOf", scene, host, hw, { gateRangeMeters: config.wingWarpSiteGateRangeMeters });
+    if (typeof site === "string") return site;
+    return hw.hasDestinationKeys === true ? "UNKNOWN" : "NONE";
+  }
+
+  function warpPlanOf(charId, scene, host, hw) {
     const kept = warpPlans.get(charId);
     if (kept && kept.key === hw.key) {
       kept.seenTick = warpTickSeq;
@@ -1139,9 +1212,53 @@ function createWingService(deps) {
     const slots = group.host ? landingSlots({ formation: formationOf(charId), order: group.order, count: group.count,
       maxRadius: group.maxRadius, hostPosition: group.host.position, targetPoint: hw.targetPoint, cfg: config })
       : new Map();
-    const plan = { key: hw.key, targetPoint: hw.targetPoint, warpSpeedAU: hw.warpSpeedAU, slots, seenTick: warpTickSeq };
+    const plan = { key: hw.key, targetPoint: hw.targetPoint, warpSpeedAU: hw.warpSpeedAU, slots, seenTick: warpTickSeq,
+      site: warpSiteOf(scene, host, hw) };
     warpPlans.set(charId, plan);
     return plan;
+  }
+
+  function syncOn() {
+    if (!WING_WARP_SYNC_CAPABLE || stopped) return false;
+    try {
+      return warpSyncReady() === true;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function syncForget(record) {
+    const pilots = syncByScene.get(record.sceneKey);
+    const entry = pilots ? pilots.get(record.ownerCharacterId) : null;
+    if (!entry) return;
+    entry.copies.delete(record.shipItemId);
+    if (entry.copies.size === 0) pilots.delete(record.ownerCharacterId);
+    if (pilots.size === 0) syncByScene.delete(record.sceneKey);
+  }
+
+  function syncRegister(record, plan) {
+    let pilots = syncByScene.get(record.sceneKey);
+    if (!pilots) {
+      pilots = new Map();
+      syncByScene.set(record.sceneKey, pilots);
+    }
+    let entry = pilots.get(record.ownerCharacterId);
+    if (!entry || entry.key !== plan.key) {
+      entry = { hostEntityId: record.hostShipId, key: plan.key, warpSpeedAU: plan.warpSpeedAU, copies: new Set() };
+      pilots.set(record.ownerCharacterId, entry);
+    }
+    entry.copies.add(record.shipItemId);
+  }
+
+  function syncTrack(record, runtime) {
+    const state = runtime.wingWarp;
+    const plan = warpPlans.get(record.ownerCharacterId);
+    if (state && SYNC_PHASES.includes(state.phase) && state.syncFailed !== true && plan && plan.key === state.key
+      && syncOn()) {
+      syncRegister(record, plan);
+    } else {
+      syncForget(record);
+    }
   }
 
   function pauseForWarp(record, runtime) {
@@ -1179,6 +1296,12 @@ function createWingService(deps) {
   }
 
   function wingWarpStep(record, runtime, host, nowMs) {
+    const out = wingWarpDecide(record, runtime, host, nowMs);
+    syncTrack(record, runtime);
+    return out;
+  }
+
+  function wingWarpDecide(record, runtime, host, nowMs) {
     const scene = runtime.scene;
     const hw = value("warpStateOf", host) || { warpish: false, aligning: false, inWarp: false, key: null };
     const looked = twinLookup(scene, record.twinEntityId);
@@ -1188,13 +1311,15 @@ function createWingService(deps) {
       runtime.wingWarp = null;
       return { pass: true };
     }
-    const state = runtime.wingWarp || null;
-    const plan = hw.key ? warpPlanOf(record.ownerCharacterId, host, hw) : null;
+    const state = adoptOrderKey(runtime.wingWarp || null, hw);
+    if (state !== runtime.wingWarp && state) runtime.wingWarp = state;
+    const plan = hw.key ? warpPlanOf(record.ownerCharacterId, scene, host, hw) : null;
     const distanceRaw = value("surfaceDistance", scene, twin, host);
     const distance = Number.isFinite(distanceRaw) ? distanceRaw : Infinity;
-    const mayRelease = hw.inWarp === true && (!state || state.phase === "ALIGN");
+    const mayRelease = hw.inWarp === true && (!state || SYNC_PHASES.includes(state.phase));
     const obs = {
-      host: hw,
+      host: plan ? { ...hw, site: plan.site } : hw,
+      sync: syncOn(),
       copy: value("warpStateOf", twin) || null,
       recordState: record.state,
       distanceM: distance,
@@ -1223,12 +1348,15 @@ function createWingService(deps) {
           return warpFallback(runtime, "REFUSED");
         }
         bump("wingWarp.align");
+        if (plan && plan.site === "OPEN") bump("wingWarp.site.OPEN");
         runtime.wingWarp = out.next;
         runtime.formationPoint = null;
         return held;
       }
       case "RELEASE": {
         warpBudget -= 1;
+        if (out.syncTimeout === true) bump("wingWarp.sync.timeout");
+        if (plan && plan.site === "OPEN" && !(state && state.alignSent === true)) bump("wingWarp.site.OPEN");
         const speed = config.wingWarpSpeedMode === "host" ? hw.warpSpeedAU : null;
         pauseForWarp(record, runtime);
         const sent = call("warpTwin", scene, twin, out.next.slot, { warpSpeedAU: speed });
@@ -1271,6 +1399,223 @@ function createWingService(deps) {
         runtime.wingWarp = null;
         return { pass: true };
     }
+  }
+
+  function syncRelease(runtime, state, syncMode, nowMs) {
+    runtime.wingWarp = { phase: "WARP", key: state.key, slot: { ...state.slot }, alignSent: true, releasedAtMs: nowMs,
+      sawWarp: false, sawInWarp: false, catchUpSent: true, hostActivatedAtMs: null,
+      joinAtStamp: Number.isSafeInteger(state.joinAtStamp) ? state.joinAtStamp : null, syncMode,
+      ...(typeof state.orderKey === "string" ? { orderKey: state.orderKey } : {}) };
+    runtime.formationPoint = null;
+    bump("wingWarp.release");
+  }
+
+  function syncWarp(scene, twin, state, entry) {
+    const sent = call("warpTwin", scene, twin, state.slot, { warpSpeedAU: entry.warpSpeedAU });
+    const result = sent.ok && sent.value && typeof sent.value === "object" ? sent.value : null;
+    return Boolean(result && result.ok === true);
+  }
+
+  function syncSnap(scene, twin, state) {
+    const snapped = call("alignForWarp", scene, twin, state.slot);
+    const ok = snapped.ok && snapped.value && snapped.value.ok === true;
+    if (ok) {
+      bump("wingWarp.sync.snap");
+    } else {
+      bump("wingWarp.sync.snapFailed");
+      log.debug(`wing ${twin.itemID} not turned onto its warp line - `
+        + `${(snapped.value && snapped.value.reason) || "THREW"}; it aligns at its own pace`);
+    }
+    return ok;
+  }
+
+  function syncCopy(scene, ctx, shipItemId, runtime, twin) {
+    const { entry, obs, nowMs } = ctx;
+    const state = runtime.wingWarp;
+    const copyAligned = state.phase === "ALIGN" && obs.hostStamp === null && obs.hostAligned && !obs.hostQueued
+      ? value("wouldAlignForWarp", twin, state.slot) === true : false;
+    const out = decideSync(state, { ...obs, copyAligned, budgetLeft: ctx.budget });
+    switch (out.action) {
+      case "SCHEDULE_JOIN":
+        runtime.wingWarp = { ...state, phase: "JOIN", joinAtStamp: out.joinAtStamp };
+        return;
+      case "TOGETHER":
+        if (!syncWarp(scene, twin, state, entry)) break;
+        if (out.snap) syncSnap(scene, twin, state);
+        bump("wingWarp.sync.together");
+        syncRelease(runtime, state, "TOGETHER", nowMs);
+        entry.copies.delete(shipItemId);
+        return;
+      case "JOIN": {
+        ctx.budget = Math.max(0, ctx.budget - 2);
+        if (!syncWarp(scene, twin, { ...state, joinAtStamp: out.joinAtStamp }, entry)) break;
+        const forced = call("forceStartWarp", scene, twin);
+        const joined = forced.ok && forced.value && forced.value.ok === true;
+        bump(joined ? "wingWarp.sync.join" : "wingWarp.sync.late");
+        syncRelease(runtime, { ...state, joinAtStamp: out.joinAtStamp }, joined ? "JOIN" : "LATE", nowMs);
+        entry.copies.delete(shipItemId);
+        return;
+      }
+      case "LATE":
+        ctx.budget -= 1;
+        if (!syncWarp(scene, twin, state, entry)) break;
+        syncSnap(scene, twin, state);
+        bump("wingWarp.sync.late");
+        syncRelease(runtime, state, "LATE", nowMs);
+        entry.copies.delete(shipItemId);
+        return;
+      default:
+        return;
+    }
+    runtime.wingWarp = { ...state, syncFailed: true };
+    entry.copies.delete(shipItemId);
+  }
+
+  function syncPilot(scene, entry, ctx) {
+    const host = value("entity", scene, entry.hostEntityId);
+    const hw = host ? value("warpStateOf", host) : null;
+    if (!hw || hw.warpish !== true || hw.key !== entry.key) return;
+    ctx.entry = entry;
+    ctx.obs = { stamp: ctx.stamp, hostAligned: value("warpAlignedNow", host) === true,
+      hostQueued: value("hasQueuedMovement", scene, host) === true, hostStamp: value("hostWarpStampOf", host) ?? null };
+    for (const shipItemId of [...entry.copies]) {
+      const runtime = live.get(shipItemId);
+      const state = runtime ? runtime.wingWarp : null;
+      if (!state || !SYNC_PHASES.includes(state.phase) || state.key !== entry.key || runtime.scene !== scene) {
+        entry.copies.delete(shipItemId);
+        continue;
+      }
+      const twin = value("entity", scene, runtime.twinEntityId);
+      if (!twin) {
+        entry.copies.delete(shipItemId);
+        continue;
+      }
+      if (value("isWarpScrambled", scene, twin) === true) continue;
+      syncCopy(scene, ctx, shipItemId, runtime, twin);
+    }
+  }
+
+  function onPilotWarpQueued(scene, order) {
+    if (!WING_WARP_QUEUED_ON || !scene || typeof scene !== "object" || !order || !syncOn()) return;
+    const charId = order.characterId;
+    if (![...(byOwner.get(charId) || [])].some((id) => live.has(id))) return;
+    let pilots = queuedWarps.get(scene.sceneKey);
+    if (!pilots) {
+      pilots = new Map();
+      queuedWarps.set(scene.sceneKey, pilots);
+    }
+    pilots.set(charId, { ...order, scene, stamp: value("destinyStampOf", scene) });
+  }
+
+  function queuedCopy(scene, order, ctx, item) {
+    const { record, runtime, twin, host, plan } = item;
+    const state = runtime.wingWarp || null;
+    const slot = plan.slots.get(record.shipItemId) || null;
+    const out = decideQueued(state, { hostQueuedWarp: true, hostAligned: true, recordState: record.state,
+      host: { site: plan.site, hasDestinationKeys: order.hasDestinationKeys },
+      distanceM: value("surfaceDistance", scene, twin, host),
+      scrambled: value("isWarpScrambled", scene, twin) === true, slot,
+      copyAligned: slot ? value("wouldAlignForWarp", twin, slot) === true : false }, config);
+    if (out.action !== "TOGETHER") return;
+    if (!(state && SYNC_PHASES.includes(state.phase))) pauseForWarp(record, runtime);
+    syncForget(record);
+    const next = { key: plan.key, slot: { ...slot }, joinAtStamp: null, orderKey: order.orderKey };
+    if (!syncWarp(scene, twin, next, { warpSpeedAU: order.warpSpeedAU })) {
+      runtime.wingWarp = { phase: "ALIGN", key: plan.key, slot: { ...slot }, alignSent: true, releasedAtMs: null,
+        sawWarp: false, sawInWarp: false, catchUpSent: false, hostActivatedAtMs: null, joinAtStamp: null,
+        syncMode: null, syncFailed: true, orderKey: order.orderKey };
+      runtime.formationPoint = null;
+      return;
+    }
+    if (out.snap) syncSnap(scene, twin, next);
+    bump("wingWarp.sync.together");
+    bump("wingWarp.sync.queued");
+    syncRelease(runtime, next, "TOGETHER", ctx.nowMs);
+  }
+
+  function syncQueuedPilot(scene, charId, order, ctx) {
+    if (order.scene !== scene) return;
+    const items = [];
+    let hostShipId = null;
+    let host = null;
+    for (const id of byOwner.get(charId) || []) {
+      const runtime = live.get(id);
+      const record = store.get(id);
+      if (!runtime || runtime.aborted === true || runtime.scene !== scene || !record || record.state !== "ACTIVE"
+        || (runtime.orphanSinceMs !== null && runtime.orphanSinceMs !== undefined)) continue;
+      if (hostShipId === null) {
+        hostShipId = record.hostShipId;
+        host = value("hostEntity", scene, hostShipId) || null;
+      }
+      if (!host || record.hostShipId !== hostShipId) continue;
+      const twin = value("entity", scene, record.twinEntityId);
+      if (twin) items.push({ record, runtime, twin, host });
+    }
+    if (items.length === 0 || value("hasQueuedWarpOrder", scene, host) !== true
+      || value("wouldAlignForWarp", host, order.targetPoint) !== true) return;
+    if (pilotWarpMayFallShort(scene, host, order)) {
+      bump("wingWarp.sync.queuedSkipped");
+      return;
+    }
+    const hw ={ key: queuedKey(order.orderKey), targetPoint: order.targetPoint, warpSpeedAU: order.warpSpeedAU,
+      hasDestinationKeys: order.hasDestinationKeys, dungeonInstanceId: order.dungeonInstanceId };
+    const group = formationGroup(charId, host);
+    const slots = group.host ? landingSlots({ formation: formationOf(charId), order: group.order, count: group.count,
+      maxRadius: group.maxRadius, hostPosition: group.host.position, targetPoint: order.targetPoint, cfg: config })
+      : new Map();
+    const plan = { key: hw.key, slots, site: warpSiteOf(scene, host, hw) };
+    for (const item of items) queuedCopy(scene, order, ctx, { ...item, plan });
+  }
+
+  function pilotWarpMayFallShort(scene, host, order) {
+    if (value("isWarpScrambled", scene, host) === true) return true;
+    if (typeof adapter.warpCapacitorPlan !== "function") return true;
+    const cap = value("warpCapacitorPlan", host, order.rawDestination);
+    return !cap || cap.ok !== true || cap.partial !== false;
+  }
+
+  function syncQueued(scene, ctx) {
+    const pilots = queuedWarps.get(scene.sceneKey);
+    if (!pilots) return;
+    queuedWarps.delete(scene.sceneKey);
+    for (const [charId, order] of pilots) syncQueuedPilot(scene, charId, order, ctx);
+  }
+
+  function pruneQueued() {
+    for (const [sceneKey, pilots] of queuedWarps) {
+      for (const [charId, order] of pilots) {
+        const stamp = value("destinyStampOf", order.scene);
+        if (!Number.isSafeInteger(stamp) || !Number.isSafeInteger(order.stamp) || stamp > order.stamp) {
+          pilots.delete(charId);
+        }
+      }
+      if (pilots.size === 0) queuedWarps.delete(sceneKey);
+    }
+  }
+
+  function onDestinyPreTick(scene) {
+    if ((syncByScene.size === 0 && queuedWarps.size === 0) || !scene || typeof scene !== "object") return;
+    const sceneKey = scene.sceneKey;
+    if (!syncOn()) {
+      syncByScene.delete(sceneKey);
+      queuedWarps.delete(sceneKey);
+      return;
+    }
+    const ctx = { stamp: value("destinyStampOf", scene), budget: config.wingWarpOrdersPerTick, nowMs: clock.now(),
+      entry: null, obs: null };
+    syncQueued(scene, ctx);
+    const pilots = syncByScene.get(sceneKey);
+    if (!pilots) return;
+    for (const [charId, entry] of [...pilots]) {
+      syncPilot(scene, entry, ctx);
+      if (entry.copies.size === 0) pilots.delete(charId);
+    }
+    if (pilots.size === 0) syncByScene.delete(sceneKey);
+  }
+
+  function noteWarpSyncError(err) {
+    bump("wingWarp.sync.error");
+    log.debug(`wing warp sync failed - ${(err && err.message) || err}`);
   }
 
   function prunePlans() {
@@ -1651,6 +1996,22 @@ function createWingService(deps) {
     return false;
   }
 
+  function pushOnViewChange(record, runtime) {
+    if (config.clientWindowTaskPushEnabled !== true || listeners.size === 0) return;
+    if (typeof tasks.signatureOf !== "function") return;
+    let sig;
+    try {
+      sig = tasks.signatureOf(record.shipItemId, config.clientHoldPushStepPct);
+    } catch (err) {
+      log.debug(`view signature of wing ${record.shipItemId} threw - ${(err && err.message) || err}`);
+      return;
+    }
+    if (sig === null || sig === undefined || sig === runtime.viewSig) return;
+    runtime.viewSig = sig;
+    bump("notify.task");
+    notify(record.ownerCharacterId);
+  }
+
   function stepTask(record, runtime, checked, nowMs) {
     runtime.leashAnchorId = null;
     try {
@@ -1660,6 +2021,7 @@ function createWingService(deps) {
       if (out && Number.isSafeInteger(out.leashAnchorId) && out.leashAnchorId > 0) {
         runtime.leashAnchorId = out.leashAnchorId;
       }
+      pushOnViewChange(record, runtime);
       return Boolean(out && out.controlsMovement === true);
     } catch (err) {
       bump("tick.error");
@@ -1836,7 +2198,7 @@ function createWingService(deps) {
     formationCache.clear();
     warpBudget = config.wingWarpOrdersPerTick;
     warpTickSeq += 1;
-    for (const [shipItemId, runtime] of [...live.entries()]) {
+    for (const [shipItemId, runtime] of rotate([...live.entries()], warpTickSeq)) {
       processed += 1;
       try {
         if (tickRecord(shipItemId, runtime, now)) ended += 1;
@@ -1846,6 +2208,7 @@ function createWingService(deps) {
       }
     }
     if (warpPlans.size > 0) prunePlans();
+    if (queuedWarps.size > 0) pruneQueued();
     if (perf) {
       perf.record("tick.twins", phase, detail);
       phase = perf.start();
@@ -1901,6 +2264,8 @@ function createWingService(deps) {
     live.clear();
     relaunch.clear();
     warpPlans.clear();
+    syncByScene.clear();
+    queuedWarps.clear();
     lossTwins.clear();
     rebuildIndex();
     return { ok: swept.ok, cleared: swept.cleared, keptLost: swept.keptLost, reason: swept.reason };
@@ -1925,10 +2290,16 @@ function createWingService(deps) {
       formationCounters = formations && typeof formations.stats === "function" ? formations.stats().counters || {} : {};
     } catch (_err) {
     }
+    let setCounters = {};
+    try {
+      setCounters = wingSets && typeof wingSets.stats === "function" ? wingSets.stats().counters || {} : {};
+    } catch (_err) {
+      bumpWingSets("wingSets.stats.error");
+    }
     return { records: blocked.size, live: live.size, listeners: listeners.size, storeReadOnly: store.isReadOnly(),
       pending: pending.size, tasks: taskStats.tasks, cooldowns: lastLaunch.size,
       relaunchPending: relaunch.size,
-      counters: { ...counters, ...taskStats.counters, ...formationCounters } };
+      counters: { ...counters, ...taskStats.counters, ...formationCounters, ...setCounters, ...wingSetCounters } };
   }
 
   function twinOf(entityOrId) {
@@ -2004,6 +2375,8 @@ function createWingService(deps) {
     listeners.clear();
     relaunch.clear();
     warpPlans.clear();
+    syncByScene.clear();
+    queuedWarps.clear();
     boardCooldownUntil.clear();
     cargoStore.clear();
     lastCargoMove.clear();
@@ -2028,10 +2401,19 @@ function createWingService(deps) {
     collectCargo,
     formationOn: FORMATION_ON,
     wingWarpOn: WING_WARP_ON,
+    wingWarpSitesOn: WING_WARP_SITES_ON,
+    wingWarpSyncCapable: WING_WARP_SYNC_CAPABLE,
+    onDestinyPreTick,
+    onPilotWarpQueued,
+    noteWarpSyncError,
+    syncPendingCount: () => [...syncByScene.values()].reduce((n, pilots) => n
+      + [...pilots.values()].reduce((m, e) => m + e.copies.size, 0), 0),
     setFormation,
     formationOf,
     flushFormations,
     FORMATIONS,
+    wingSetsOn: WING_SETS_ON,
+    editWingSets,
     listWing,
     onWingChanged,
     isBlocked: (itemId) => blocked.has(itemId),

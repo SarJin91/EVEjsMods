@@ -72,6 +72,10 @@ function createSettingsChat(deps) {
   const lineBreak = fc.lineBreak === "\\n" ? "\n" : String(fc.lineBreak ?? "\n");
   const baseOpts = Object.freeze({ maxReplyChars: settings.maxReplyChars, lineBreak });
 
+  function isAllowed(characterId) {
+    return allowed.has(characterId);
+  }
+
   function runCommand(command, rec, tx) {
     const replyOpts = Object.freeze({ ...baseOpts, tx });
     const ms = typeof deps.getModSettings === "function" ? deps.getModSettings() : null;
@@ -108,7 +112,7 @@ function createSettingsChat(deps) {
       if (!rec || !Number.isSafeInteger(rec.characterId) || rec.characterId <= 0) {
         return refuse("UNAVAILABLE", { detail: "NO_CHARACTER" });
       }
-      if (!allowed.has(rec.characterId)) {
+      if (!isAllowed(rec.characterId)) {
         bump("denied");
         log(`!settings denied for character ${rec.characterId}`);
         return refuse("NOT_ALLOWED");
@@ -139,7 +143,7 @@ function createSettingsChat(deps) {
     }
   }
 
-  return Object.freeze({ handle, failReply: failReplyOf(i18n) });
+  return Object.freeze({ handle, isAllowed, failReply: failReplyOf(i18n) });
 }
 
 module.exports = { COMMAND, COMMAND_RE, FAIL_REPLY, PAGE, matchSettingsCommand, allowedIdsOf, formatSettingsReply,

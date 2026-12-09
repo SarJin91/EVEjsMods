@@ -207,6 +207,19 @@ function fixture(opts = {}) {
 const WEAPON = Object.freeze({ moduleId: 1001, flagId: 27, family: "hybridTurret", needsAmmo: true });
 
 module.exports = ({ test }) => {
+  test("CB-TA the real access exposes targetAllowed: a rat in the scene near the host -> true; a player ship, "
+    + "a target outside the scene or a destroying rat -> false; no refusal counter", () => {
+    const f = fixture({ rat: { hp: 100 } });
+    assert.strictEqual(typeof f.access.targetAllowed, "function");
+    const host = { itemID: 1000000501 };
+    f.entities.set(9000009, { itemID: 9000009, kind: "ship", session: {}, pilotCharacterID: OTHER });
+    assert.deepStrictEqual([f.access.targetAllowed(f.scene, f.twin, host, f.rat),
+      f.access.targetAllowed(f.scene, f.twin, host, f.entities.get(9000009)),
+      f.access.targetAllowed(f.scene, f.twin, host, { ...f.rat, itemID: 1 }),
+      f.access.targetAllowed(f.scene, f.twin, host, { ...f.rat, destroying: true })], [true, false, false, false]);
+    assert.strictEqual(f.access.stats().counters["combat.target.refused.TARGET_NOT_NPC"], 0);
+  });
+
   test("CB2 reward gate: a killing volley -> applyWeaponDamageToTarget 1x, noteDamage 1x, "
     + "enqueueKillmailFromDestruction 1x (never record...), all with attackerEntity === twin (pilot = owner, "
     + "characterID 0, no nativeNpc); one bounty bucket, for the owner only; miss and no damageable health -> no "
@@ -844,9 +857,11 @@ module.exports = ({ test }) => {
       "broadcastVortonCycleSpecialFx:combatVorton", "buildGenericModuleSpecialFxGraphicInfo:combatArea",
       "dynamicEntities:mirror",
       "getEntitySurfaceDistance:mining", "getEntitySurfaceDistance:spawn",
-      "getEntitySurfaceDistance:twinControl", "getItemMutationVersion:cargo", "getShipChangePursuitError:board",
-      "getSkillMutationVersion:cargo", "getTargetersForEntity:combat",
-      "isBreacherPodTarget:combatBreacher", "listContainerItems:wingRigs"]);
+      "getEntitySurfaceDistance:twinControl", "getExpertSystemMutationVersion:drones", "getItemMutationVersion:cargo",
+      "getShipChangePursuitError:board", "getSkillMutationVersion:cargo", "getSkillMutationVersion:drones",
+      "getTargetersForEntity:combat", "isBreacherPodTarget:combatBreacher", "listContainerItems:wingRigs",
+      "listFittedItems:drones", "peekCharacterRecord:drones",
+      "planWarpCapacitorCost:wingWarpSyncCapacitor"]);
     const hardById = GAME_MODULES.flatMap((m) => m.symbols.filter((s) => s.name === "getEntityByID" && !s.optional)
       .map((s) => s.consumer)).sort();
     assert.deepStrictEqual(hardById, ["active", "combat", "ewar", "mining", "spawn", "twinControl"]);

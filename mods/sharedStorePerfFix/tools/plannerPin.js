@@ -13,20 +13,26 @@ const {
   writeStat,
 } = require("../lib/plannerPin");
 const { probeTriggerPlan, resolveTarget } = require("../lib/triggerProbe");
+const structureDelta = require("../lib/structureDelta");
+
+const MODES = Object.freeze(["--status", "--apply", "--remove", "--delta-status", "--delta-remove"]);
 
 const USAGE = [
-  "Usage: node tools/plannerPin.js --status|--apply|--remove <gamestore.sqlite> [--pin-rows N] [--runtime-root DIR]",
-  "  --status  read only: target index, current statistic, query plans with and without the pin",
-  "  --apply   pin the statistic now (refused while a persistence owner holds a live lease)",
-  "  --remove  delete the pinned statistic row (refused while a persistence owner holds a live lease)",
+  "Usage: node tools/plannerPin.js --status|--apply|--remove|--delta-status|--delta-remove <gamestore.sqlite>"
+    + " [--pin-rows N] [--runtime-root DIR]",
+  "  --status        read only: target index, current statistic, query plans with and without the pin",
+  "  --apply         pin the statistic now (refused while a persistence owner holds a live lease)",
+  "  --remove        delete the pinned statistic row (refused while a persistence owner holds a live lease)",
+  "  --delta-status  read only: structures save trigger state (VENDOR, DELTA, DELTA_STALE, FOREIGN, MISSING), prints and records",
+  "  --delta-remove  restore the EveJS structures save trigger and drop the mod tables (refused while a persistence owner holds a live lease)",
 ].join("\n");
 
 function parseArgs(argv) {
   const args = { mode: null, file: null, pinRows: DEFAULT_PIN_ROWS, runtimeRoot: path.resolve(__dirname, "../../..") };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === "--status" || arg === "--apply" || arg === "--remove") {
-      if (args.mode) return { error: "only one of --status, --apply, --remove" };
+    if (MODES.includes(arg)) {
+      if (args.mode) return { error: `only one of ${MODES.join(", ")}` };
       args.mode = arg.slice(2);
     } else if (arg === "--pin-rows") {
       args.pinRows = Number(argv[++i]);
@@ -100,7 +106,8 @@ function status(api, file, pinRows, print) {
     const leases = liveLeases(db);
     print(`live owner leases: ${leases.length === 0 ? "none" : leases.map((row) => row.owner_role).join(", ")}`);
     const probes = generatorProbes(api, target, pinRows);
-    const sameTrigger = probes.generated.ok && probes.generated.triggerSql === live.triggerSql;
+    const sameTrigger = probes.generated.ok && (probes.generated.triggerSql === live.triggerSql
+      || structureDelta.deltaTriggerFor(probes.generated.triggerSql) === live.triggerSql);
     print(`stored trigger equals vendor generator: ${sameTrigger}`);
     print(`plan now: ${probeText(probeTriggerPlan(db, live))}`);
     print(`plan of vendor generator without statistics: ${probeText(probes.plain)}`);
@@ -137,15 +144,77 @@ function write(api, mode, file, pinRows, print) {
   }
 }
 
-function main(argv = process.argv.slice(2), print = (line) => console.log(line)) {
+function vendorStructuresTrigger(api) {
+  return structureDelta.vendorTriggerOf({
+    vendorSchemaSql: api.structuresSchema,
+    openMemoryDb: () => new api.Database(":memory:"),
+    cache: {},
+  });
+}
+
+function deltaStatus(api, file, print) {
+  const db = new api.Database(file, { readonly: true, fileMustExist: true });
+  try {
+    print(`file: ${file}`);
+    const shared = db.pragma("application_id", { simple: true }) === api.applicationId;
+    print(`shared schema: ${shared}`);
+    if (!shared) return 1;
+    const generated = vendorStructuresTrigger(api);
+    if (typeof generated.vendorTriggerSql !== "string") {
+      print(`vendor generator: ${generated.detail}`);
+      return 1;
+    }
+    if (!generated.ok) print(`vendor generator: ${generated.detail} (the mod cannot build the variant)`);
+    const current = structureDelta.deltaStatus(db, generated.vendorTriggerSql);
+    print(`trigger: ${current.state}`);
+    print(`mod tables: ${current.sideTables ? "present" : "absent"}`);
+    if (current.counts) print(`prints: ${current.counts.prints} of ${current.counts.records} structure records`);
+    const leases = liveLeases(db);
+    print(`live owner leases: ${leases.length === 0 ? "none" : leases.map((row) => row.owner_role).join(", ")}`);
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function deltaRemove(api, file, print) {
+  const db = new api.Database(file, { fileMustExist: true });
+  try {
+    db.pragma("busy_timeout = 5000");
+    db.pragma("foreign_keys = ON");
+    const leases = liveLeases(db);
+    if (leases.length > 0) {
+      print(`refused: live persistence owner lease (${leases.map((row) => row.owner_role).join(", ")}); stop the server first`);
+      return 2;
+    }
+    if (db.pragma("application_id", { simple: true }) !== api.applicationId) {
+      print("delta-remove: NOT_SHARED");
+      return 1;
+    }
+    const generated = vendorStructuresTrigger(api);
+    if (typeof generated.vendorTriggerSql !== "string") {
+      print(`delta-remove: DRIFT (vendor generator: ${generated.detail}); nothing changed`);
+      return 1;
+    }
+    const result = structureDelta.removeStructureDelta(db, { vendorTriggerSql: generated.vendorTriggerSql });
+    print(`delta-remove: ${result.reason}${result.detail ? ` (${result.detail})` : ""}`);
+    return result.ok ? 0 : 1;
+  } finally {
+    db.close();
+  }
+}
+
+function main(argv = process.argv.slice(2), print = (line) => console.log(line), vendorApi = null) {
   const args = parseArgs(argv);
   if (args.error) {
     print(`error: ${args.error}`);
     print(USAGE);
     return 2;
   }
-  const api = vendor(args.runtimeRoot);
+  const api = vendorApi || vendor(args.runtimeRoot);
   const file = path.resolve(args.file);
+  if (args.mode === "delta-status") return deltaStatus(api, file, print);
+  if (args.mode === "delta-remove") return deltaRemove(api, file, print);
   return args.mode === "status" ? status(api, file, args.pinRows, print) : write(api, args.mode, file, args.pinRows, print);
 }
 

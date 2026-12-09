@@ -3,8 +3,9 @@
 const Module = require("node:module");
 const workerThreads = require("node:worker_threads");
 const defaultLogger = require("./lib/log");
+const { presetLine } = require("./lib/settingsPreset");
 
-const MOD_VERSION = "0.4.0";
+const MOD_VERSION = "0.7.0";
 const MOD_DIR = __dirname;
 
 const INSTALL_FLAG = "__livingNewEdenLoaderInstalled";
@@ -14,6 +15,10 @@ const NO_INSTALL_ENV = "EVEJS_LNE_NO_INSTALL";
 const ENV_ROLE_KEY = "EVEJS_GAMESTORE_OWNER_ROLE";
 
 const BOOTSTRAP_REQUEST = /[\\/]bootstrap(\.js)?$/;
+
+const MISSED_HOOK_RECHECK_MS = 60_000;
+
+const SOURCE_TRANSFORM_MODS = "autopilotjumpzero, moonoreanomalies, soloprogressionbalance";
 
 function exportHas(value, property, expectedType) {
   if (value === null || typeof value !== "object") return false;
@@ -85,6 +90,28 @@ function reportConfig(ctx, result) {
   ctx.state.configReported = true;
   for (const w of Array.isArray(result.warnings) ? result.warnings : []) ctx.logger.log(`config: warning - ${w}`);
   for (const e of Array.isArray(result.errors) ? result.errors : []) ctx.logger.log(`config: error - ${e}`);
+  const line = presetLine(result.preset);
+  if (line !== null) ctx.logger.log(line);
+}
+
+const SHIPS_IN_SPACE_KEYS = Object.freeze(["modules.materialization.enabled", "fleetExposure.enabled",
+  "fleetExposure.presence.enabled"]);
+
+function configFlag(config, key) {
+  let node = config;
+  for (const part of key.split(".")) node = node && typeof node === "object" ? node[part] : undefined;
+  return node === true;
+}
+
+function reportVirtualFleets(ctx, config) {
+  if (configFlag(config, "modules.materialization.enabled") && configFlag(config, "fleetExposure.presence.enabled")) {
+    return;
+  }
+  const missing = SHIPS_IN_SPACE_KEYS.filter((key) => !configFlag(config, key));
+  const partial = configFlag(config, "modules.materialization.enabled") && configFlag(config, "fleetExposure.enabled");
+  const head = partial ? "some fleets stay virtual (only convoys and staged miners in space)"
+    : "fleets stay virtual (no ships in space)";
+  ctx.logger.log(`${head}: turn on ${missing.join(", ")}`);
 }
 
 function getAdapter(ctx) {
@@ -188,6 +215,7 @@ function onBooted(ctx, world) {
     return;
   }
   ctx.config = cfg.config;
+  reportVirtualFleets(ctx, cfg.config);
   state.servicesStarted = true;
   state.bootGate = gate;
   ctx.bootWorld = world;
@@ -204,6 +232,14 @@ function onBooted(ctx, world) {
     reportEmpireBelts(ctx);
   } catch (err) {
     ctx.logger.logError("probe failed - continuing", err);
+  }
+  try {
+    if (Array.isArray(ctx.moduleHooks)) {
+      reportMissedHooks(ctx);
+      ctx.state.missedHookRecheck = scheduleMissedHookRecheck(ctx);
+    }
+  } catch (err) {
+    ctx.logger.logError("hook check failed - continuing", err);
   }
   try {
     reportBuildInputs(ctx);
@@ -816,12 +852,42 @@ function noteCampaignSpread(ctx, outcome, names) {
     ctx.state.sovCampaignSpreadFailureLogged = true;
     ctx.logger.log("sovCampaignSpread: spread failed - vendor due time used; further failures only counted");
   }
+  if ((outcome === "CATCHUP_DEFERRED" || outcome === "CATCHUP_UNKNOWN") && !ctx.state.sovCampaignCatchUpLogged) {
+    ctx.state.sovCampaignCatchUpLogged = true;
+    ctx.logger.log("sovCampaignSpread: catch-up deferred overdue window ticks (further only counted)");
+  }
+}
+
+const VIRTUAL_CORPS_OFF_REASONS = Object.freeze(["DISABLED", "VIRTUAL_CORPS_DISABLED"]);
+
+function virtualCorpsKnownOf(vc) {
+  const r = vc && typeof vc.countOwnerCharacters === "function" ? vc.countOwnerCharacters() : null;
+  if (!r) return false;
+  if (r.ok === true) return r.ready === true;
+  return VIRTUAL_CORPS_OFF_REASONS.includes(r.reason);
+}
+
+function campaignCatchUpOf(ctx) {
+  const cfg = getConfig(ctx);
+  const sov = cfg.ok && cfg.config.world ? cfg.config.world.sovProjection : null;
+  const int = (value) => (Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0);
+  if (!sov) return { spreadMs: 0, graceMs: 0, max: 0, unknown: false };
+  return { spreadMs: int(sov.campaignCatchUpSpreadMs), graceMs: int(sov.campaignCatchUpGraceMs),
+    max: int(sov.campaignCatchUpMax), unknown: sov.campaignCatchUpUnknownEnabled === true };
 }
 
 function reportCampaignSpread(ctx) {
-  if (campaignSpreadMsOf(ctx) <= 0 || ctx.state.sovCampaignSpread === "wrapped") return;
-  ctx.logger.log(`sovCampaignSpread: not wrapped at boot (${ctx.state.sovCampaignSpread || "hook_not_fired"}) `
-    + "- LNE sov hub window ticks are not spread");
+  if (campaignSpreadMsOf(ctx) <= 0) return;
+  if (ctx.state.sovCampaignSpread !== "wrapped") {
+    ctx.logger.log(`sovCampaignSpread: not wrapped at boot (${ctx.state.sovCampaignSpread || "hook_not_fired"}) `
+      + "- LNE sov hub window ticks are not spread");
+    return;
+  }
+  const knobs = campaignCatchUpOf(ctx);
+  if (knobs.spreadMs > 0 && knobs.max > 0 && ctx.state.sovCampaignCatchUp !== "wrapped") {
+    ctx.logger.log(`sovCampaignSpread: catch-up not wrapped at boot (${ctx.state.sovCampaignCatchUp || "hook_not_fired"}) `
+      + "- overdue LNE hub window ticks run at once");
+  }
 }
 
 function essRepositoryKnobsOf(ctx) {
@@ -1949,15 +2015,22 @@ function buildHooks(ctx) {
         }
         const { wrapCampaignBinding, COUNTER_NAMES } = require("./lib/adapter/sovCampaignSpread");
         const retryKnobs = campaignSpreadRetryOf(ctx);
+        const catchUpKnobs = campaignCatchUpOf(ctx);
         const wrap = wrapCampaignBinding(exports, {
           spreadMs,
           retryMax: retryKnobs.max,
           provisional: retryKnobs.provisional,
+          catchUpSpreadMs: catchUpKnobs.spreadMs,
+          catchUpGraceMs: catchUpKnobs.graceMs,
+          catchUpMax: catchUpKnobs.max,
+          catchUpUnknown: catchUpKnobs.unknown,
+          now: () => Date.now(),
           allianceOfSystem: allianceOfSystemVia(ctx),
           isVirtualAlliance: (allianceId) => {
             const vc = ctx.virtualCorps;
             return Boolean(vc) && typeof vc.isVirtualAlliance === "function" && vc.isVirtualAlliance(allianceId) === true;
           },
+          isVirtualCorpsReady: () => virtualCorpsKnownOf(ctx.virtualCorps),
           onOutcome: (outcome) => noteCampaignSpread(ctx, outcome, COUNTER_NAMES),
         });
         if (!wrap.ok) {
@@ -1966,7 +2039,9 @@ function buildHooks(ctx) {
           return;
         }
         ctx.state.sovCampaignSpread = "wrapped";
+        if (wrap.noop) return;
         ctx.state.sovCampaignSpreadRetry = wrap.retry || null;
+        ctx.state.sovCampaignCatchUp = wrap.catchUp || null;
       },
     },
     {
@@ -2626,6 +2701,51 @@ function installModuleHook(moduleApi, hooks, logger = defaultLogger) {
   return pending;
 }
 
+function missedHooks(moduleApi, entries) {
+  const open = (Array.isArray(entries) ? entries : []).filter((entry) => !entry.done && !entry.missed);
+  const cache = moduleApi && moduleApi._cache && typeof moduleApi._cache === "object" ? moduleApi._cache : {};
+  const out = [];
+  if (open.length === 0) return out;
+  for (const filename of Object.keys(cache)) {
+    const cached = cache[filename];
+    if (!cached || cached.loaded !== true) continue;
+    for (const entry of open) {
+      if (entry.missed) continue;
+      let hit = false;
+      try {
+        hit = entry.hook.match(filename, cached.exports) === true;
+      } catch (_err) {
+        hit = false;
+      }
+      if (!hit) continue;
+      entry.missed = filename;
+      out.push({ name: entry.hook.name, filename });
+    }
+  }
+  return out;
+}
+
+function reportMissedHooks(ctx) {
+  const missed = missedHooks(ctx.moduleApi, ctx.moduleHooks);
+  for (const miss of missed) {
+    const file = String(miss.filename).split(/[\\/]/).pop();
+    ctx.logger.log(`hook "${miss.name}" not installed: ${file} is loaded but never passed through this mod's `
+      + `loader hook (another mod compiled it) - that feature stays off; load livingNewEden after ${SOURCE_TRANSFORM_MODS}`);
+  }
+  return missed;
+}
+
+function scheduleMissedHookRecheck(ctx, setTimer) {
+  const timerOf = setTimer || require("./lib/presence/poller").defaultSetTimer;
+  return timerOf(() => {
+    try {
+      reportMissedHooks(ctx);
+    } catch (err) {
+      ctx.logger.logError("hook check failed - continuing", err);
+    }
+  }, MISSED_HOOK_RECHECK_MS);
+}
+
 function install(deps = {}) {
   const env = deps.env || process.env;
   const logger = deps.logger || defaultLogger;
@@ -2679,7 +2799,7 @@ function install(deps = {}) {
       projection: null, projectionFailureLogged: false,
       pirateFactionPolicy: null, siteProjection: null, siteProjectionFailureLogged: false,
       sovCampaignSpread: null, sovCampaignSpreadFailureLogged: false,
-      sovCampaignSpreadRetry: null,
+      sovCampaignSpreadRetry: null, sovCampaignCatchUp: null, sovCampaignCatchUpLogged: false,
       sitePolicyHubs: null, sitePolicyHubScope: null, sitePolicyHubScopeObject: null,
       empireBelts: null, empireBeltsFailureLogged: false, empireBeltsFallbackLogged: false,
       liveLossImport: null,
@@ -2706,12 +2826,14 @@ function install(deps = {}) {
     },
   };
   const pending = installModuleHook(moduleApi, buildHooks(ctx), logger);
+  ctx.moduleHooks = pending;
   logger.debug(`armed v${MOD_VERSION} - ${pending.length} hook(s), loaded from ${MOD_DIR}`);
   return { ok: true, reason: null };
 }
 
 module.exports = { MOD_VERSION, INSTALL_FLAG, NO_INSTALL_ENV, exportHas, buildHooks, installModuleHook, install,
-  essGameExportsOf };
+  missedHooks, reportMissedHooks, scheduleMissedHookRecheck,
+  essGameExportsOf, virtualCorpsKnownOf };
 
 if (process.env[NO_INSTALL_ENV] !== "1") {
   try {

@@ -1,17 +1,64 @@
 {
   "defaultSuffix": "Standaard: {value}.",
   "groups": {
+    "Start here": "Begin hier",
     "General": "Algemeen",
     "Modules": "Modules",
     "Danger": "Gevaarlijk",
     "Limits": "Limieten",
     "Load governor": "Belastingregelaar",
-    "Observer": "Observer"
+    "Observer": "Observer",
+    "NPC ships in space": "NPC-schepen in de ruimte",
+    "Recommended features": "Aanbevolen functies"
   },
   "fields": {
+    "preset": {
+      "label": "Voorinstelling",
+      "description": "Aanbevolen (de standaard) zet de geteste functies aan die je in het spel ziet: factievloten als schepen in de ruimte, gebeurtenissen en bergingssites, oorlogspost en nieuws, NPC-kooporders en oorlogscontracten. De schakelaars hieronder tonen de waarden van Aanbevolen; zet een functie uit met haar schakelaar. Geen zet de hele set uit, ook waar een schakelaar hieronder nog aan toont. Herstart de server na een wijziging.",
+      "choices": {
+        "none": "Geen (functies van Aanbevolen uit)",
+        "recommended": "Aanbevolen (standaard)"
+      }
+    },
     "debug": {
       "label": "Debug-logregels",
       "description": "Schrijft extra [debug]-regels in het consolevenster. Verandert niets in het spel."
+    },
+    "playerSetup.enabled": {
+      "label": "Controle van mod-instellingen",
+      "description": "Controleert welke mods aan of uit staan of een instelling nodig hebben en beantwoordt `!mods setup` in de Local-chat met hoe je ze aanzet. Leest alleen instellingen."
+    },
+    "playerSetup.logLineEnabled": {
+      "label": "Regel met mod-instellingen in het log",
+      "description": "Schrijft bij de serverstart één regel: hoeveel mods draaien en welke een instelling nodig hebben."
+    },
+    "playerSetup.logMaxItems": {
+      "label": "Mods genoemd in de instellingsregel",
+      "description": "Hoeveel mods die een instelling nodig hebben de regel noemt; de rest wordt geteld."
+    },
+    "playerSetup.welcomeMailEnabled": {
+      "label": "Welkomstmail",
+      "description": "Stuurt elk personage na de eerste login één EVE-mail: welke mods werken, welke een instelling nodig hebben en de chatcommando's. Nooit twee keer naar hetzelfde personage."
+    },
+    "playerSetup.welcomePollMs": {
+      "label": "Controle-interval van de welkomstmail (ms)",
+      "description": "Hoe vaak de server zoekt naar personages die de welkomstmail nog niet kregen."
+    },
+    "playerSetup.welcomeDelayMs": {
+      "label": "Vertraging van de welkomstmail (ms)",
+      "description": "Hoe lang na de login de welkomstmail wordt verstuurd."
+    },
+    "playerSetup.welcomeMaxPerPass": {
+      "label": "Welkomstmails per controle",
+      "description": "Hoeveel welkomstmails één controle hoogstens verstuurt; de rest wacht op de volgende controle."
+    },
+    "playerSetup.clientDataMailEnabled": {
+      "label": "Mail bij gewijzigde eigen items",
+      "description": "Stuurt elk personage één EVE-mail als de eigen items van de server veranderen: de nieuwe code en hoe je de clientgegevens bijwerkt. Eén keer per personage en code."
+    },
+    "playerSetup.clientDataMaxPerPass": {
+      "label": "Mails over eigen items per controle",
+      "description": "Hoeveel mails over gewijzigde eigen items één controle hoogstens verstuurt; de rest wacht op de volgende controle."
     },
     "modules.graph.enabled": {
       "label": "Module: universumgraaf",
@@ -39,15 +86,23 @@
     },
     "modules.events.enabled": {
       "label": "Module: gebeurtenissenregisseur",
-      "description": "Zet de wereldstatus van de mod om in gebeurtenissen in het spel bij spelers. Maakt objecten in de spelwereld die de speler kan zien. Standaard uit."
+      "description": "Zet de wereldstatus van de mod om in gebeurtenissen in het spel bij spelers. Maakt objecten in de spelwereld die de speler kan zien. Standaard aan met de voorinstelling Aanbevolen."
     },
     "modules.sites.enabled": {
       "label": "Module: site-generatie",
-      "description": "Spawnt gevechtssites in de ruimte op basis van factieactiviteit. Maakt objecten in de spelwereld die de speler kan zien. Standaard uit."
+      "description": "Spawnt gevechtssites in de ruimte op basis van factieactiviteit. Maakt objecten in de spelwereld die de speler kan zien. Standaard aan met de voorinstelling Aanbevolen."
     },
     "modules.materialization.enabled": {
       "label": "Module: live vloten",
-      "description": "Zet virtuele vloten bij een speler om in echte NPC-schepen in de ruimte. Maakt objecten in de spelwereld die de speler kan zien. Standaard uit."
+      "description": "Zet virtuele vloten bij een speler om in echte NPC-schepen in de ruimte. Maakt objecten in de spelwereld die de speler kan zien. Standaard aan met de voorinstelling Aanbevolen. Zet alle drie schakelaars van deze groep aan en herstart de server om factievloten als schepen in de ruimte en op de directionele scanner te zien; staat er een uit, dan blijft een deel van de vloten virtueel en staat het alleen op de webkaart."
+    },
+    "fleetExposure.enabled": {
+      "label": "Live konvooien en mijnwerkers",
+      "description": "Konvooien die het systeem van een speler doorkruisen en mijnbouwvloten die daar STAGED staan, worden schepen die je kunt zien en aanvallen (vrachtbuit, mijnbouwstralen). Zet alle drie schakelaars van deze groep aan en herstart de server om factievloten als schepen in de ruimte en op de directionele scanner te zien; staat er een uit, dan blijft een deel van de vloten virtueel en staat het alleen op de webkaart."
+    },
+    "fleetExposure.presence.enabled": {
+      "label": "Live vloten in rust of op doorreis",
+      "description": "Elke andere vloot in het systeem van een speler die wacht, verzamelt, herfit of doorvliegt (bijvoorbeeld een STAGED-mijnbouwvloot of een vloot in transit), wordt passieve schepen in de ruimte. Vereist battle.liveLossImport.enabled (standaard aan). Zet alle drie schakelaars van deze groep aan en herstart de server om factievloten als schepen in de ruimte en op de directionele scanner te zien; staat er een uit, dan blijft een deel van de vloten virtueel en staat het alleen op de webkaart."
     },
     "modules.persistence.enabled": {
       "label": "Module: opslag",

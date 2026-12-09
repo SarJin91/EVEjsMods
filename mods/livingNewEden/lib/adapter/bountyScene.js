@@ -40,6 +40,7 @@ const SEAM_METHODS = Object.freeze(["isSceneLoaded", "spawnGroup", "readAggressi
   "despawn", "listAlive", "markShips", "forgetShips", "fleeToGate", "jumpAtGate", "presentGateDeparture",
   "alignToGate", "readCoverTargets"]);
 const ALIGN_ORDER = "align";
+const STOP_ORDER = "stop";
 const JUMP_OUT_FX = "effects.JumpOut";
 const JUMP_IN_FX = "effects.JumpIn";
 const JUMP_IN_DURATION_MS = 5000;
@@ -677,11 +678,36 @@ function createBountyScene(deps) {
     return { ok: true, gateId, atGate: false, scene: sc.scene, entity, landing };
   };
 
+  const holdAtDrift = (systemId, entityId, toSystemId, o) => {
+    const origin = pointOf(o.origin);
+    const max = Number(o.maxDriftMeters);
+    if (!origin || !Number.isFinite(max) || max <= 0) return null;
+    const npc = moduleOf("npc");
+    const sc = sceneOf(systemId);
+    if (!npc || !sc.ok || !npc.getControllerByEntityID(entityId)) return null;
+    const ship = pointOf((sc.scene.getEntityByID(entityId) || {}).position);
+    if (!ship || distanceOf(ship, origin) <= max) return null;
+    const gate = gateToOf(sc.scene, toSystemId);
+    if (!gate) return null;
+    const issued = npc.issueManualOrder(entityId, { type: STOP_ORDER });
+    const woke = issued && issued.success === true ? npc.wakeNpcController(entityId, 0) : issued;
+    if (!woke || woke.success !== true) {
+      return { ok: false, reason: "ORDER_FAILED", step: "stop",
+        detail: String((woke && woke.errorMsg) || "STOP_FAILED").slice(0, MAX_DETAIL) };
+    }
+    return { ok: true, gateId: toPositiveInt(gate.itemID), mode: "held", position: ship };
+  };
+
   const alignToGate = (systemId, entityId, toSystemId, o) => {
     try {
+      const held = o && fleeOptsOf(o) && isPositiveInt(systemId) && isPositiveInt(entityId) && isPositiveInt(toSystemId)
+        ? holdAtDrift(systemId, entityId, toSystemId, o) : null;
+      if (held) return held;
+      if (o && o.holdOnly === true) return { ok: true, gateId: null, mode: "free" };
       const c = alignCourse(systemId, entityId, toSystemId, o, false);
       if (!c.ok) return c;
-      return { ok: true, gateId: c.gateId, mode: c.atGate ? "atGate" : "aligned" };
+      if (c.atGate) return { ok: true, gateId: c.gateId, mode: "atGate" };
+      return { ok: true, gateId: c.gateId, mode: "aligned", position: pointOf(c.entity.position) };
     } catch (err) {
       return { ok: false, reason: "ORDER_FAILED", detail: messageOf(err) };
     }

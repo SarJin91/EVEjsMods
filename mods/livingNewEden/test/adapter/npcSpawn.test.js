@@ -17,6 +17,9 @@ const { probeModules } = require("../../lib/adapter/probe");
 const { createAdapter } = require("../../lib/adapter");
 const { HULL_GROUPS, INDUSTRY_HULL_GROUPS } = require("../../lib/fleets/schema");
 const { FACTION_CATALOG } = require("../../lib/strategy/data/factionCatalog");
+const factionProfiles = require("../../lib/adapter/factionProfiles");
+const factionData = require("../../lib/adapter/data/factionLiveProfiles");
+const { DOCTRINES_V1 } = require("../../lib/strategy/data/doctrines");
 
 const SERVER_SRC = path.resolve(__dirname, "..", "..", "..", "..", "server", "src");
 const MOD_DIR = path.resolve(__dirname, "..", "..");
@@ -171,6 +174,30 @@ module.exports = ({ test }) => {
     for (const group of ["industrial", ...INDUSTRY_HULL_GROUPS]) {
       assert.ok(!Object.prototype.hasOwnProperty.call(liveProfiles.HULL_CLASS_BY_GROUP, group), group);
     }
+  });
+
+  test("DL1 resolveProfiles Deathless Circle 500029: every group of the doctrine templates and the hunter template "
+    + "-> lne_faction_500029_<class> with the faction table; empty table -> NO_PROFILE, request untouched", () => {
+    const requireGame = () => { throw new Error("no game in this test"); };
+    const spawnOf = (navyProfiles) => ns.createNpcSpawn({ requireGame, navyProfiles, data: liveProfiles });
+    const on = spawnOf(factionProfiles.navyTableOf(factionData));
+    factionProfiles._resetForTest();
+    const off = spawnOf(factionProfiles.installedNavyTable());
+    const doctrine = DOCTRINES_V1.find((d) => d.doctrineId === "deathless-invader-v1");
+    assert.ok(doctrine, "deathless doctrine");
+    const groups = new Set(["frigate", "tackle", "cruiser", "logistics", "battlecruiser", "destroyer", "battleship"]);
+    for (const list of [...Object.values(doctrine.templates), doctrine.hunterTemplate]) {
+      for (const entry of list) groups.add(entry.hullGroup);
+    }
+    for (const hullGroup of groups) {
+      const req = Object.freeze([Object.freeze({ memberKey: `d-${hullGroup}`, factionId: 500029, hullGroup })]);
+      assert.deepStrictEqual(on.resolveProfiles(req, { seedPrefix: "dl" }),
+        { ok: true, profiles: [`lne_faction_500029_${liveProfiles.HULL_CLASS_BY_GROUP[hullGroup]}`] }, hullGroup);
+      assert.deepStrictEqual(off.resolveProfiles(req, { seedPrefix: "dl" }),
+        { ok: false, reason: "NO_PROFILE", factionId: 500029, hullGroup }, hullGroup);
+      assert.deepStrictEqual(req, [{ memberKey: `d-${hullGroup}`, factionId: 500029, hullGroup }]);
+    }
+    assert.deepStrictEqual(factionProfiles.installedNavyTable(), {}, "flag off installs nothing");
   });
 
   test("AS1b resolveProfiles invaders: 500026 / 500024 only with invaders === true", () => {

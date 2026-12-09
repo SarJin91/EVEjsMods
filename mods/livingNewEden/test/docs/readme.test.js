@@ -15,6 +15,7 @@ const MODULES_SECTION = "## Modules";
 const HEADER = ["Key", "Env", "Default", "When off"];
 const PATH_RE = /(?:^|[\s`(])(?:\.\/)?(?:mods\/livingNewEden\/)?((?:tools|docs)\/[A-Za-z0-9_./-]+\.(?:js|md))/g;
 const ENV_RE = /\bEVEJS_LNE_[A-Z0-9_]+(\*)?/g;
+const PLAYER_FORBIDDEN_RE = /EVEJS_|HOTPATH_|\.env|settings\.json/;
 
 function readLines() {
   return fs.readFileSync(README, "utf8").split(/\r?\n/);
@@ -95,5 +96,32 @@ module.exports = ({ test }) => {
     const port = SCHEMA.find((row) => row.key === "observer.port");
     assert.ok(port, "observer.port in SCHEMA");
     assert.ok(fs.readFileSync(README, "utf8").includes(`http://127.0.0.1:${port.default}/`));
+  });
+
+  test("DOC6 player sections: For players first in every public mod README, at most 6 lines, no env or settings files", () => {
+    const publishDir = path.resolve(MOD_DIR, "..", "..", "tools", "publish");
+    const syncScript = path.join(publishDir, "sync-evejsmods.js");
+    const mods = fs.existsSync(syncScript) ? require(syncScript).PUBLIC_MODS : ["livingNewEden"];
+    assert.ok(mods.includes("livingNewEden"), "the public mod list includes this mod");
+    const problems = [];
+    for (const mod of mods) {
+      const lines = fs.readFileSync(path.join(MOD_DIR, "..", mod, "README.md"), "utf8").split(/\r?\n/);
+      const headings = lines.map((l, i) => [l, i]).filter(([l]) => /^#{1,6} /.test(l));
+      if (!headings[1] || headings[1][0] !== "## For players" || !headings[0][0].startsWith("# ")) {
+        problems.push(`${mod}: the first section after the title is not "## For players"`);
+        continue;
+      }
+      const end = headings[2] ? headings[2][1] : lines.length;
+      const body = lines.slice(headings[1][1] + 1, end).filter((l) => l.trim());
+      if (body.length === 0 || body.length > 6) problems.push(`${mod}: ${body.length} lines`);
+      if (body.some((l) => PLAYER_FORBIDDEN_RE.test(l))) problems.push(`${mod}: env or settings file named`);
+    }
+    const startHere = path.join(publishDir, "README-start-here.md");
+    if (fs.existsSync(syncScript)) {
+      const text = fs.readFileSync(startHere, "utf8");
+      if (!text.startsWith("## Start here (players)")) problems.push("start here: heading");
+      if (PLAYER_FORBIDDEN_RE.test(text)) problems.push("start here: env or settings file named");
+    }
+    assert.deepStrictEqual(problems, []);
   });
 };

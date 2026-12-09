@@ -1,9 +1,8 @@
 {
   "schema": 1,
   "smbForEveryShip": {
-    "enabled": true,
-    "volumeRatio": 0.75,
-    "excludedGroupIds": [29],
-    "maxCapacityM3": 0
+    "enabled": "auto",
+    "markerCapacityM3": 1,
+    "excludedGroupIds": [29]
   }
 }

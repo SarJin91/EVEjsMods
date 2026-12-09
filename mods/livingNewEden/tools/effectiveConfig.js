@@ -2,7 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { SCHEMA, MODULE_NAMES, resolveConfig } = require("../config");
+const { SCHEMA, MODULE_NAMES, PRESET_INSTALL_DEFAULT, resolveConfig } = require("../config");
 const { buildDefaultServiceDefs } = require("../lib/runtime/services");
 const { describeConfig } = require("../lib/observer/effectiveConfig");
 const { parseComposeEnv } = require("./liveSim/compose");
@@ -14,11 +14,12 @@ const ORIGIN_CHARS = 0;
 function buildReport(text) {
   const parsed = parseComposeEnv(String(text).replace(/^\u{FEFF}/u, ""));
   if (!parsed.ok) return { ok: false, reason: parsed.reason, detail: parsed.detail };
-  const resolved = resolveConfig({ env: parsed.values, settings: {}, envFile: {}, modDir: MOD_DIR });
+  const resolved = resolveConfig({ env: parsed.values, settings: {}, envFile: {}, modDir: MOD_DIR,
+    defaultPreset: PRESET_INSTALL_DEFAULT });
   const described = describeConfig({
     schema: SCHEMA, config: resolved.config, sources: resolved.sources, warnings: resolved.warnings,
     errors: resolved.errors, services: null, serviceNames: buildDefaultServiceDefs().map((d) => d.name),
-    moduleNames: MODULE_NAMES, originChars: ORIGIN_CHARS,
+    moduleNames: MODULE_NAMES, originChars: ORIGIN_CHARS, preset: resolved.preset,
   });
   const composeKeys = Object.keys(parsed.values).length;
   return { ok: true, service: parsed.service, composeKeys, emptyDefaults: parsed.keys - composeKeys,
@@ -37,6 +38,10 @@ function renderText(report, file) {
     + `(service ${report.service}, ${report.emptyDefaults} empty defaults)`);
   lines.push(`flags ${s.flags}: on ${s.on}, off ${s.off}, shadowed ${s.shadowed}, unknown ${s.unknown} `
     + `(unknown = flag of a service, no live registry); differs ${s.differs}, pinned ${s.pinned}, masked ${s.masked}`);
+  if (s.preset) {
+    lines.push(`preset: ${s.preset.name} (${s.preset.layer}), applied ${s.preset.applied.length}, `
+      + `overridden ${s.preset.overridden.length}`);
+  }
   lines.push("");
   lines.push("| flag | value | default | source | mark | state | by |");
   lines.push("|---|---|---|---|---|---|---|");

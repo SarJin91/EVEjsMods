@@ -325,4 +325,27 @@ module.exports = ({ test }) => {
     off.step(3000);
     assert.deepStrictEqual([off.rt.sub, off.rt.lastRefusal], ["SEEK", "NO_SALVAGER"]);
   });
+
+  test("ST-HC1 canRun with an explicit space target: a wreck in reach -> ok; not a wreck or beyond the leash from "
+    + "the host -> TARGET_INVALID; window and card targets never refuse", () => {
+    const w = world();
+    const FAR = 4100000000000003;
+    w.wrecks.set(FAR, { itemID: FAR, position: { x: 30000, y: 0, z: 0 }, done: false });
+    w.scene.entity = (_scene, id) => (id === HOST ? w.host : w.wrecks.get(id) || null);
+    const engine = engineOf(w);
+    const t = twin(7001, [11]);
+    const rt = runtime(7001);
+    const can = (targetId, origin = "space") => engine.canRun(t, null, { targetId, scene: {}, record: rt.record,
+      origin });
+    for (const origin of ["window", "card", null]) {
+      assert.deepStrictEqual([can(9999, origin), can(FAR, origin), can(W1, origin)],
+        [{ ok: true }, { ok: true }, { ok: true }], `origin ${origin}`);
+    }
+    assert.deepStrictEqual(can(W1), { ok: true });
+    assert.deepStrictEqual(can(W2), { ok: true });
+    assert.deepStrictEqual(can(9999), { ok: false, reason: "TARGET_INVALID" });
+    assert.deepStrictEqual(can(FAR), { ok: false, reason: "TARGET_INVALID" });
+    w.wrecks.get(W1).done = true;
+    assert.deepStrictEqual(can(W1), { ok: false, reason: "TARGET_INVALID" });
+  });
 };

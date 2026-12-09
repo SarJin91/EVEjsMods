@@ -174,6 +174,62 @@ function lossBankruptReader(log) {
     freeCorps: part("freeCorps", () => freeCorps(tx, limit)) });
 }
 
+function ensurePricesView(ctx, logger) {
+  if (!ctx || ctx.pricesView || !ctx.views || typeof ctx.views.registerView !== "function") return;
+  const log = (line) => {
+    try {
+      if (logger && typeof logger.log === "function") logger.log(line);
+    } catch (_err) {
+    }
+  };
+  try {
+    const { registerPricesView, LABEL_PREFIX } = require("../economy/prices/view");
+    const { sharedTexts } = require("../i18n/content");
+    const handle = registerPricesView({ views: ctx.views, getPrices: () => ctx.prices || null, log,
+      title: sharedTexts().t(`${LABEL_PREFIX}title`) });
+    if (handle) ctx.pricesView = handle;
+  } catch (err) {
+    log(`prices: view registration failed - ${messageOf(err)}`);
+  }
+}
+
+function ensureHubsView(ctx, logger) {
+  if (!ctx || ctx.hubsView || !ctx.views || typeof ctx.views.registerView !== "function") return;
+  const log = (line) => {
+    try {
+      if (logger && typeof logger.log === "function") logger.log(line);
+    } catch (_err) {
+    }
+  };
+  try {
+    const { registerHubsView, LABEL_PREFIX } = require("../economy/hubs/view");
+    const { sharedTexts } = require("../i18n/content");
+    const handle = registerHubsView({ views: ctx.views, getHubs: () => ctx.hubs || null, log,
+      title: sharedTexts().t(`${LABEL_PREFIX}title`) });
+    if (handle) ctx.hubsView = handle;
+  } catch (err) {
+    log(`hubs: view registration failed - ${messageOf(err)}`);
+  }
+  const H = ctx.config && ctx.config.hubs;
+  if (ctx.tradeRoutesLayer || !H || H.enabled !== true || !H.routes || H.routes.enabled !== true) return;
+  try {
+    const { LAYER_ID, buildTradeRoutesLayerView } = require("../observer/layers/layer-trade-routes");
+    const r = ctx.views.registerView(LAYER_ID, buildTradeRoutesLayerView({ getHubs: () => ctx.hubs || null }));
+    if (r && r.ok === true) ctx.tradeRoutesLayer = r;
+    else log(`hubs: view ${LAYER_ID} not registered - ${(r && r.reason) || "no result"}`);
+  } catch (err) {
+    log(`hubs: trade routes layer registration failed - ${messageOf(err)}`);
+  }
+}
+
+function tradeHubRoutingOf(ctx) {
+  const trade = ctx && ctx.trade;
+  if (!trade || typeof trade.getStatus !== "function") return null;
+  const status = trade.getStatus();
+  const executor = status && status.executor;
+  return executor && executor.hubRouting ? executor.hubRouting : null;
+}
+
 function refusalOf(result) {
   if (!result || typeof result !== "object") return { ok: false, reason: "no_result" };
   const reason = String(result.reason || "no_result");
@@ -1538,6 +1594,7 @@ function buildDefaultServiceDefs(starters = {}) {
           getGraph: () => ctx.graph || null,
           getExtraction: () => ctx.extraction || null,
           getCorpMemory: () => ctx.corpMemory || null,
+          getHubs: () => ctx.hubs || null,
           modDir: ctx.modDir });
         if (!started || !started.ok) return refusalOf(started);
         ctx.trade = started.trade;
@@ -2762,7 +2819,8 @@ function buildDefaultServiceDefs(starters = {}) {
       start(ctx, deps) {
         const startModsHelp = starters.startModsHelp || require("../modsHelp").startModsHelp;
         const started = startModsHelp({ config: ctx.config, adapter: ctx.adapter || null, clock: ctx.clock,
-          logger: deps.logger, liveConfig: ctx.liveConfig || null, i18n: ctx.i18n || null });
+          logger: deps.logger, liveConfig: ctx.liveConfig || null, i18n: ctx.i18n || null,
+          getPlayerSetup: () => ctx.playerSetup || null, getModSettings: () => ctx.modSettings || null });
         if (!started || !started.ok) return refusalOf(started);
         ctx.modsHelp = started.modsHelp;
         return { ok: true };
@@ -2840,6 +2898,29 @@ function buildDefaultServiceDefs(starters = {}) {
       },
       onUnavailable(ctx) {
         ctx.modSettings = null;
+      },
+    },
+    {
+      name: "playerSetup",
+      module: null,
+      requires: [],
+      start(ctx, deps) {
+        const startPlayerSetup = starters.startPlayerSetup || require("../playerSetup").startPlayerSetup;
+        const started = startPlayerSetup({ config: ctx.config, adapter: ctx.adapter || null, modDir: ctx.modDir,
+          env: ctx.env || process.env, logger: deps.logger, liveConfig: ctx.liveConfig || null,
+          store: ctx.persistence && ctx.persistence.ok ? ctx.persistence.store : null, clock: ctx.clock,
+          telemetry: ctx.telemetry || null, i18n: ctx.i18n || null, setTimer: deps.setTimer });
+        if (!started || !started.ok) return refusalOf(started);
+        ctx.playerSetup = started.playerSetup;
+        return { ok: true };
+      },
+      stop(ctx, reason) {
+        const playerSetup = ctx.playerSetup;
+        ctx.playerSetup = null;
+        if (playerSetup && typeof playerSetup.stop === "function") playerSetup.stop(reason);
+      },
+      onUnavailable(ctx) {
+        ctx.playerSetup = null;
       },
     },
     {
@@ -3183,6 +3264,7 @@ function buildDefaultServiceDefs(starters = {}) {
           getAffiliation: () => ctx.affiliation || null,
           getNpcHostility: () => ctx.npcHostility || null,
           getCorpMemory: () => ctx.corpMemory || null,
+          getHubs: () => ctx.hubs || null,
           readTypeLooks: (ids) => (ctx.adapter && typeof ctx.adapter.readTypeLooks === "function"
             ? ctx.adapter.readTypeLooks(ids) : { ok: false, reason: "ITEM_TYPES_UNAVAILABLE" }),
           populationSpawnBackoff: require("../materialization/spawnBackoff").createSpawnBackoff(
@@ -3338,6 +3420,7 @@ function buildDefaultServiceDefs(starters = {}) {
           getPresence: () => ctx.presence || null,
           getWormholes: () => ctx.wormholes || null,
           getPrices: () => ctx.prices || null,
+          getHubs: () => ctx.hubs || null,
           writeVirtualKillmail: (spec, eventId) => (ctx.adapter && typeof ctx.adapter.writeVirtualKillmail === "function"
             ? ctx.adapter.writeVirtualKillmail(spec, eventId) : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
           virtualKillmailSeams: () => (ctx.adapter && typeof ctx.adapter.virtualKillmailSeams === "function"
@@ -3368,6 +3451,8 @@ function buildDefaultServiceDefs(starters = {}) {
             ? ctx.adapter.freeCorpsContractSeams() : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
           freeCorpsCourierSeams: () => (ctx.adapter && typeof ctx.adapter.freeCorpsCourierSeams === "function"
             ? ctx.adapter.freeCorpsCourierSeams() : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
+          freeCorpsMarketSeams: () => (ctx.adapter && typeof ctx.adapter.freeCorpsMarketSeams === "function"
+            ? ctx.adapter.freeCorpsMarketSeams() : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
           addContractAcceptedListener: (spec) => (ctx.adapter
             && typeof ctx.adapter.addContractAcceptedListener === "function"
             ? ctx.adapter.addContractAcceptedListener(spec) : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
@@ -3996,7 +4081,7 @@ function buildDefaultServiceDefs(starters = {}) {
           activityIntents: require("../highsecLife/schema").trafficActivityIntentsOf(ctx.config),
           presentationOf: populationPresentationOf(ctx), getAffiliation: () => ctx.affiliation || null,
           getLiberation: () => ctx.liberation || null, getLossReplacement: () => ctx.lossReplacement || null,
-          getPrices: () => ctx.prices || null, ...populationIdentityDeps(ctx) });
+          getPrices: () => ctx.prices || null, getHubs: () => ctx.hubs || null, ...populationIdentityDeps(ctx) });
         if (!started || !started.ok) return refusalOf(started);
         ctx.population = started.population;
         attachPopulationMarket(ctx, deps);
@@ -4198,6 +4283,7 @@ function buildDefaultServiceDefs(starters = {}) {
           } });
         if (!started || !started.ok) return refusalOf(started);
         ctx.prices = started.prices;
+        ensurePricesView(ctx, deps.logger);
         return { ok: true };
       },
       stop(ctx, reason) {
@@ -4208,6 +4294,37 @@ function buildDefaultServiceDefs(starters = {}) {
       onUnavailable(ctx, reason) {
         ctx.prices = require("../economy/prices").createUnavailablePrices(
           reason === "disabled_by_config" ? "PRICES_DISABLED" : "PRICES_UNAVAILABLE", reason);
+        ensurePricesView(ctx, null);
+      },
+    },
+    {
+      name: "hubs",
+      module: "world",
+      requires: ["graph"],
+      start(ctx, deps) {
+        const startHubs = starters.startHubs || require("../economy/hubs").startHubs;
+        const started = startHubs({ config: ctx.config, telemetry: ctx.telemetry || null, logger: deps.logger,
+          getGraph: () => ctx.graph || null,
+          listStations: (systemId) => (ctx.adapter && typeof ctx.adapter.listNpcStationsInSystem === "function"
+            ? ctx.adapter.listNpcStationsInSystem(systemId) : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
+          getTradeRouting: () => tradeHubRoutingOf(ctx), clock: ctx.clock,
+          getPrices: () => ctx.prices || null, getLossReplacement: () => ctx.lossReplacement || null,
+          getHighsecLife: () => ctx.highsecLife || null,
+          getStore: () => (ctx.persistence && ctx.persistence.store) || null });
+        if (!started || !started.ok) return refusalOf(started);
+        ctx.hubs = started.hubs;
+        ensureHubsView(ctx, deps.logger);
+        return { ok: true };
+      },
+      stop(ctx, reason) {
+        const hubs = ctx.hubs;
+        ctx.hubs = require("../economy/hubs").createUnavailableHubs("HUBS_UNAVAILABLE", "stopped");
+        if (hubs && typeof hubs.stop === "function") hubs.stop(reason);
+      },
+      onUnavailable(ctx, reason) {
+        ctx.hubs = require("../economy/hubs").createUnavailableHubs(
+          reason === "disabled_by_config" ? "HUBS_DISABLED" : "HUBS_UNAVAILABLE", reason);
+        ensureHubsView(ctx, null);
       },
     },
     {
@@ -4663,4 +4780,4 @@ function populationStandingFactions() {
 }
 
 module.exports = { SERVICES_SHUTDOWN_HOOK_NAME, buildDefaultServiceDefs, createServiceRegistry, formatServicesLine,
-  canOccupyOf, footholdsOf, populationContextSources, populationStandingFactions };
+  canOccupyOf, footholdsOf, populationContextSources, populationStandingFactions, ensurePricesView };

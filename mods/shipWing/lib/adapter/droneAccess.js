@@ -44,6 +44,17 @@ const DRONE_ACCESS_COUNTER_NAMES = Object.freeze([
   "drone.recall.ok", "drone.recall.failed",
   "drone.cycle.fired", "drone.cycle.hit", "drone.cycle.miss", "drone.cycle.kill",
   "drone.reclaim.ok", ...RECLAIM_REFUSAL.map((r) => `drone.reclaim.skipped.${r}`),
+  "drone.limits.cache.hit", "drone.limits.cache.miss", "drone.limits.cache.expired", "drone.limits.cache.error",
+]);
+const DRONE_LIMITS_CACHE_MODULES = Object.freeze({
+  liveFittingState: "services/fitting/liveFittingState",
+  characterState: "services/character/characterState",
+  skillState: "services/skills/skillState",
+  expertSystemState: "services/skills/expertSystems/expertSystemState",
+});
+const DRONE_LIMITS_CACHE_DEPS = Object.freeze([
+  ["liveFittingState", "listFittedItems"], ["characterState", "peekCharacterRecord"],
+  ["skillState", "getSkillMutationVersion"], ["expertSystemState", "getExpertSystemMutationVersion"],
 ]);
 
 function toInt(value, fallback = 0) {
@@ -138,9 +149,52 @@ function createDroneAccess(input) {
   const deps = input.deps;
   const config = input.config || {};
   const counters = Object.fromEntries(DRONE_ACCESS_COUNTER_NAMES.map((name) => [name, 0]));
+  const now = typeof input.now === "function" ? input.now : Date.now;
+  const limitsCache = new Map();
+  const limitsCacheTtlMs = Math.max(0, toNum(config.droneLimitsCacheTtlMs, 0));
+  const limitsCacheMax = Math.max(1, toInt(config.droneLimitsCacheMax, 1));
+  const limitsCacheOn = limitsCacheReady();
 
   function count(name) {
     if (Object.prototype.hasOwnProperty.call(counters, name)) counters[name] += 1;
+  }
+
+  function limitsCacheReady() {
+    if (config.droneLimitsCache !== true) return false;
+    const missing = DRONE_LIMITS_CACHE_DEPS.find(([, name]) => typeof deps[name] !== "function");
+    if (!missing) return true;
+    if (typeof input.log === "function") input.log(`drone limits cache off - ${missing[1]} missing`);
+    return false;
+  }
+
+  function limitsKey(owner, ship, shipItem) {
+    const rec = deps.peekCharacterRecord(owner);
+    const parts = [deps.getSkillMutationVersion(), deps.getExpertSystemMutationVersion(),
+      JSON.stringify([rec && rec.implants, rec && rec.boosters]), toInt(shipItem.typeID, 0)];
+    for (const row of deps.listFittedItems(owner, ship) || []) {
+      parts.push(`${row && row.typeID}:${row && row.flagID}:${row && row.moduleState && row.moduleState.online}`);
+    }
+    return parts.join("|");
+  }
+
+  function cachedLimits(slot, key) {
+    const entry = limitsCache.get(slot);
+    if (!entry || entry.key !== key) {
+      count("drone.limits.cache.miss");
+      return null;
+    }
+    if (now() - entry.atMs >= limitsCacheTtlMs) {
+      count("drone.limits.cache.expired");
+      return null;
+    }
+    count("drone.limits.cache.hit");
+    return entry.value;
+  }
+
+  function rememberLimits(slot, key, value) {
+    limitsCache.delete(slot);
+    limitsCache.set(slot, { key, atMs: now(), value });
+    while (limitsCache.size > limitsCacheMax) limitsCache.delete(limitsCache.keys().next().value);
   }
 
   function droneBayFlag() {
@@ -323,14 +377,27 @@ function createDroneAccess(input) {
 
   function limits(ownerCharId, shipItemId) {
     try {
+      const owner = toInt(ownerCharId, 0);
       const ship = toInt(shipItemId, 0);
       const shipItem = deps.itemStore.findItemById(ship);
       if (!shipItem) return { ok: false, reason: "SHIP_NOT_FOUND" };
-      const snapshot = deps.getShipFittingSnapshot(toInt(ownerCharId, 0), ship, { shipItem,
-        reason: "shipWing.drones" });
+      const slot = `${owner}:${ship}`;
+      let key = null;
+      if (limitsCacheOn) {
+        try {
+          key = limitsKey(owner, ship, shipItem);
+        } catch (_err) {
+          count("drone.limits.cache.error");
+        }
+        const cached = key === null ? null : cachedLimits(slot, key);
+        if (cached) return { ok: true, maxActive: cached.maxActive, bandwidth: cached.bandwidth };
+      }
+      const snapshot = deps.getShipFittingSnapshot(owner, ship, { shipItem, reason: "shipWing.drones" });
       const attrs = isObj(snapshot) && isObj(snapshot.shipAttributes) ? snapshot.shipAttributes : {};
-      return { ok: true, maxActive: Math.max(0, toInt(attrs[ATTRIBUTE_MAX_ACTIVE_DRONES], 0)),
+      const value = { maxActive: Math.max(0, toInt(attrs[ATTRIBUTE_MAX_ACTIVE_DRONES], 0)),
         bandwidth: Math.max(0, toNum(attrs[ATTRIBUTE_DRONE_BANDWIDTH], 0)) };
+      if (key !== null && isObj(snapshot)) rememberLimits(slot, key, value);
+      return { ok: true, maxActive: value.maxActive, bandwidth: value.bandwidth };
     } catch (_err) {
       return { ok: false, reason: "ERROR" };
     }
@@ -691,9 +758,17 @@ function depsFromGame(g, opts = {}) {
     isSalvageableTarget: (...args) => s.salvagerRuntime.isSalvageableTarget(...args),
     buildSalvagerRuntimeCallbacks: (...args) => s.moduleRuntimeCallbacks.buildSalvagerRuntimeCallbacks(...args),
   } : {};
+  const cacheMods = isObj(opts.limitsCache) ? opts.limitsCache : null;
+  const limitsCache = {};
+  for (const [mod, name] of cacheMods ? DRONE_LIMITS_CACHE_DEPS : []) {
+    if (isObj(cacheMods[mod]) && typeof cacheMods[mod][name] === "function") {
+      limitsCache[name] = (...args) => cacheMods[mod][name](...args);
+    }
+  }
   return {
     ...mining,
     ...salvage,
+    ...limitsCache,
     isDroneItemRecord: late("fighterInventory", "isDroneItemRecord"),
     getDroneBandwidthLoad: late("droneRuntime", "getDroneBandwidthLoad"),
     resolveDroneOrbitDistance: late("droneRuntime", "resolveDroneOrbitDistance"),
@@ -729,9 +804,20 @@ function createDroneAccessFromGame(gameAdapter, input = {}) {
   const mining = Boolean(input.config && input.config.droneMiningEnabled === true)
     && gameAdapter.isConsumerAvailable("droneMining") === true;
   const salvage = salvageModulesOf(gameAdapter, input.config);
-  const deps = depsFromGame(game, { mining, salvage });
+  const limitsCache = limitsCacheModulesOf(gameAdapter, input.config);
+  const deps = depsFromGame(game, { mining, salvage, limitsCache });
   if (salvage && isObj(input.salvageCredit)) deps.salvageCredit = input.salvageCredit;
-  return { ok: true, access: createDroneAccess({ deps, config: input.config }) };
+  return { ok: true, access: createDroneAccess({ deps, config: input.config, log: input.log }) };
+}
+
+function limitsCacheModulesOf(gameAdapter, config) {
+  if (!config || config.droneLimitsCache !== true) return null;
+  const out = {};
+  for (const [key, rel] of Object.entries(DRONE_LIMITS_CACHE_MODULES)) {
+    const loaded = gameAdapter.requireGame(rel);
+    if (loaded && loaded.ok && isObj(loaded.exports)) out[key] = loaded.exports;
+  }
+  return out;
 }
 
 function salvageModulesOf(gameAdapter, config) {
@@ -748,7 +834,7 @@ function salvageModulesOf(gameAdapter, config) {
 
 module.exports = {
   DRONE_MODULES, TESTING_FUNCTIONS, WING_DRONE_COMMAND, LAUNCH_REFUSAL, RECLAIM_REFUSAL, DRONE_ACCESS_COUNTER_NAMES,
-  DRONE_SALVAGE_MODULES, SALVAGE_REFUSAL,
+  DRONE_SALVAGE_MODULES, SALVAGE_REFUSAL, DRONE_LIMITS_CACHE_MODULES,
   ranges, pseudoModuleItem, droneYieldKind,
   createDroneAccess, createDroneAccessFromGame,
 };

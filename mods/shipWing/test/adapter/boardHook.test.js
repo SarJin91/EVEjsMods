@@ -421,6 +421,7 @@ module.exports = ({ test }) => {
     again.present.add(TWIN);
     again.present.add(DRONE);
     again.known = "b2";
+    again.active = HOST;
     assert.strictEqual(again.installed.hook.serverBoard(CHAR, TWIN).ok, true);
     assert.strictEqual(again.counters()["board.back.expired"], 1, "pruned at the new board");
     again.known = "b3";
@@ -475,6 +476,43 @@ module.exports = ({ test }) => {
     back(lock);
     assert.deepStrictEqual([lock.of("unload")[0][1].isLocked(HOST), lock.counters()["board.back.cargo.skipped"],
       lock.of("stow").length, lock.of("notify").length], [false, 1, 1, 0]);
+  });
+
+  test("BH-AB1 a second board from the boarded hull is refused on the server and the native path", () => {
+    const already = "You are flying a ship from your wing's maintenance bay. Board the ship that launched it first, "
+      + "so this one goes back to the bay.";
+    const r = ghostRig();
+    assert.strictEqual(r.installed.hook.serverBoard(CHAR, TWIN).ok, true);
+    assert.strictEqual(r.active, SHIP);
+    r.present.add(TWIN);
+    assert.deepStrictEqual(r.installed.hook.serverBoard(CHAR, TWIN), { ok: false, reason: "ALREADY_BOARDED",
+      text: already });
+    assert.strictEqual(r.of("release").length, 1);
+    assert.strictEqual(r.counters()["board.refused.ALREADY_BOARDED"], 1);
+    assert.throws(() => r.svc.Handle_Board([TWIN, SHIP], r.session, null), /UserError:/);
+    assert.deepStrictEqual(r.notified, [already]);
+    assert.deepStrictEqual([r.of("release").length, r.of("original").length], [1, 0]);
+    assert.strictEqual(r.counters()["board.refused.ALREADY_BOARDED"], 2);
+  });
+
+  test("BH-BL1 board back that leaves the hull in space tells the player where and why", () => {
+    const back = (r) => {
+      assert.strictEqual(r.installed.hook.serverBoard(CHAR, TWIN).ok, true);
+      assert.strictEqual(r.svc.Handle_Board([HOST, SHIP], r.session, null), r.ret);
+    };
+    const far = ghostRig({ stow: { ok: false, reason: "TARGET_TOO_FAR" } });
+    back(far);
+    assert.deepStrictEqual(far.of("notify"), [["notify", "The ship stays in space where you left it, not in the "
+      + "maintenance bay: it was too far from this ship. Fly to it and use Scoop to Ship Maintenance Bay."]]);
+    assert.strictEqual(far.counters()["board.back.left"], 1);
+
+    const full = ghostRig({ cargoOn: true, unload: () => ({ ok: false, name: "Hulk", reason: "NO_ROOM",
+      neededM3: 9000, freeM3: 2500 }) });
+    back(full);
+    assert.strictEqual(full.of("notify").length, 1);
+    assert.match(full.of("notify")[0][1],
+      /^Hulk stays in space where you left it, not in the maintenance bay: Hulk has cargo .*needs 9000 m3/);
+    assert.strictEqual(full.counters()["board.back.left"], 1);
   });
 
   test("MS1 (board-malformed-scope) on the REAL vendor scope functions: a host tracked in a dungeon room "

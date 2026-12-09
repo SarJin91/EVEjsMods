@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const resonators = require("./lib/resonators");
 const factionLoot = require("./lib/factionLoot");
-const { DEFAULTS, NESTED_KEYS, mergeSettings } = require("./lib/settings");
+const { DEFAULTS, NESTED_KEYS, mergeSettings, validateBaseSettings } = require("./lib/settings");
 const { IGNORE_ENV, overridePathOf, readOverrideFile } = require("./lib/settingsOverride");
 
 const MOD_ID = "blueprintDrops";
@@ -60,7 +60,9 @@ function loadConfig({ env = process.env, modDir = __dirname, overrideValues, ove
   }
   const over = scalarOverride(values);
   const file = readSettingsFile(modDir);
-  const merged = mergeSettings({ ...(isPlainObject(file) ? file : {}), ...over });
+  const checked = validateBaseSettings(mergeSettings({ ...(isPlainObject(file) ? file : {}), ...over }));
+  const merged = checked.settings;
+  warnings.push(...checked.warnings);
   merged.resonatorsEnabled = hasOwn(over, RESONATOR_FLAG_KEY) ? over[RESONATOR_FLAG_KEY]
     : resonators.resolveResonatorFlag(merged, base);
   merged.factionLootEnabled = hasOwn(over, FACTION_LOOT_FLAG_KEY) ? over[FACTION_LOOT_FLAG_KEY]

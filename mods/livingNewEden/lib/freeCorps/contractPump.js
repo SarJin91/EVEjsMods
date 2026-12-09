@@ -5,6 +5,7 @@ const { createAbortSentinel } = require("../persistence/store");
 const { priceLot, contractTexts, entryOf, backoffMs } = require("./contracts");
 const { OUTBOX_KIND_CONTRACT_WTS, OUTBOX_KIND_CONTRACT_COURIER, CONTRACT_STATES, CONTRACT_TAG_PREFIX } = require("./schema");
 const { createCourierSteps } = require("./courierSteps");
+const { createMarketSteps } = require("./marketSteps");
 const { FEE_FUND_PERMANENT, sellFeeOf, createFeeLegs } = require("./contractFees");
 
 const CLAIM_CONFLICT = createAbortSentinel("freeCorps.contracts.claimConflict");
@@ -18,6 +19,7 @@ const CS = CONTRACT_STATES;
 const KIND = OUTBOX_KIND_CONTRACT_WTS;
 const COURIER_KIND = OUTBOX_KIND_CONTRACT_COURIER;
 const COURIER = "COURIER";
+const MARKET = "MARKET";
 
 function safe(fn, fallback) {
   try {
@@ -196,9 +198,12 @@ function createContractPump(deps) {
         out.wrote = true;
         return;
       }
+      const channel = market.enabled ? market.claimChannelInTx(tx, c, priced, out) : null;
       throwCas(contracts.freezeIssueInTx(tx, { contractKey: c.contract_key, expectedVersion: c.version,
-        quantity: priced.quantity, priceIsk: priced.priceIsk, now }), CLAIM_CONFLICT, "freeze");
-      c = { ...c, state: CS.ISSUING, quantity: priced.quantity, price_isk: priced.priceIsk, version: c.version + 1 };
+        quantity: priced.quantity, priceIsk: priced.priceIsk, now, ...(channel ? { channel } : {}) }), CLAIM_CONFLICT,
+      "freeze");
+      c = { ...c, state: CS.ISSUING, quantity: priced.quantity, price_isk: priced.priceIsk, version: c.version + 1,
+        ...(channel ? { channel } : {}) };
     }
     const cl = outbox.claimInTx(tx, { key: ob.key, expectedVersion: ob.version, now });
     throwCas(cl, CLAIM_CONFLICT, "claim");
@@ -212,6 +217,7 @@ function createContractPump(deps) {
 
   async function issueCall(a, issue) {
     if (issue.c.kind === COURIER) return courier.issueCall(a, issue);
+    if (issue.c.channel === MARKET) return market.issueCall(a, issue);
     const { ob, c, texts } = issue;
     const ceo = c.issuer_character_id;
     const minutesExpire = Math.ceil(ttlOf() / MINUTE_MS);
@@ -254,6 +260,7 @@ function createContractPump(deps) {
 
   function settleTx(tx, issue, outcome, now) {
     const { ob, c } = issue;
+    if (outcome.kind === "open" && outcome.market === true) return market.settleOpenInTx(tx, issue, outcome, now);
     if (outcome.kind === "open") {
       throwCas(outbox.completeInTx(tx, { key: ob.key, expectedVersion: ob.version, now, resultId: outcome.contractId }),
         SETTLE_CONFLICT, "complete");
@@ -291,12 +298,13 @@ function createContractPump(deps) {
     closeAttempts: closeAttempts === undefined ? c.close_attempts : closeAttempts, now }), SETTLE_CONFLICT,
   "reschedule");
 
-  function returnPlanOf(a, c, onlyIds) {
+  function returnPlanOf(a, c, onlyIds, limitQty) {
     const l = safe(() => a.tradeListDeliveredStacks({ ownerKind: "character", ownerId: c.issuer_character_id,
       npcStationId: c.station_id, typeId: c.type_id }), null);
     if (!l || l.ok !== true || !Array.isArray(l.stacks)) return null;
     const plan = [];
-    let rest = Number.isSafeInteger(c.quantity) && c.quantity > 0 ? c.quantity : Number.MAX_SAFE_INTEGER;
+    const cap = limitQty === undefined ? c.quantity : limitQty;
+    let rest = Number.isSafeInteger(cap) && cap > 0 ? cap : Number.MAX_SAFE_INTEGER;
     for (const st of l.stacks) {
       if (rest <= 0 || plan.length >= S.maxReturnStacks) break;
       if (onlyIds && !onlyIds.has(st.itemId)) continue;
@@ -426,10 +434,11 @@ function createContractPump(deps) {
       if (stopped) break;
       if (c.kind === COURIER) {
         if (!courierSeamOk()) {
+          bump("ctCourierSeamWait");
           write("freeCorps.contracts.check", rescheduleTx(c, now + S.pollMs, undefined, now));
           continue;
         }
-        if (c.state === CS.OPEN || c.state === CS.ACCEPTED) {
+        if (c.state === CS.OPEN || c.state === CS.ACCEPTED || c.state === CS.NPC_HAUL) {
           if (budget.polls <= 0) continue;
           budget.polls -= 1;
           await courier.check(a, c, now, budget);
@@ -439,6 +448,18 @@ function createContractPump(deps) {
           if (c.state === CS.ISSUING) await courier.abort(a, c, now);
           else await courier.ret(a, c, now);
         }
+        continue;
+      }
+      if (c.channel === MARKET && (c.state === CS.OPEN || c.state === CS.ISSUING)) {
+        if (!market.seamOk()) {
+          market.seamWait(a, c, now, budget);
+          continue;
+        }
+        const pool = c.state === CS.OPEN ? "polls" : "returns";
+        if (budget[pool] <= 0) continue;
+        budget[pool] -= 1;
+        if (c.state === CS.OPEN) await market.check(a, c, now, budget);
+        else await market.abort(a, c, now);
         continue;
       }
       if (c.state === CS.OPEN) {
@@ -507,6 +528,7 @@ function createContractPump(deps) {
     if (mode === MODE.RUN) ensureFacts(a);
     courierSeam = null;
     if (courierMode === MODE.RUN) courierSeamOk();
+    market.beginRun(a);
     const now = clock.now();
     const ids = [...nudged];
     nudged.clear();
@@ -527,6 +549,10 @@ function createContractPump(deps) {
     if (v.courierOpen !== undefined) courierOpen = v.courierOpen;
     openCount = v.open;
     metric("gauge", "freeCorps.contractsOpen", v.open);
+    if (v.marketOpen !== undefined) {
+      market.noteOpen(v.marketOpen);
+      metric("gauge", "freeCorps.marketOrdersOpen", v.marketOpen);
+    }
     let issued = null;
     if (v.issue) {
       const t0 = nowMs();
@@ -541,17 +567,20 @@ function createContractPump(deps) {
       } else {
         onWrite();
         issued = s.value;
-        if (s.value === "issued") {
+        if (s.value === "issued" && outcome.market === true) {
+          market.issued(outcome);
+        } else if (s.value === "issued") {
           bump(v.issue.c.kind === COURIER ? "ctCourierIssued" : "ctIssued");
           const charged = outcome.feeChargedIsk || 0;
           if (charged > 0) bump("ctBrokerFeeIsk", charged);
           if (charged < (outcome.feeIsk || 0)) bump("ctBrokerFeeShort");
         }
         else if (s.value === "failed") bump("ctIssueFailed");
-        else bump("ctIssueRetry");
+        else bump(v.issue.c.channel === MARKET ? "ctMarketIssueRetry" : "ctIssueRetry");
       }
     }
     await runChecks(a, v.checks, now);
+    if (!stopped) await market.scanOrphans(a, now);
     if (mode === MODE.CLEANUP && v.open === 0 && !stopped) {
       bump("ctCleanupDone");
       log("contract cleanup done - pump stopped");
@@ -595,9 +624,16 @@ function createContractPump(deps) {
     if (poller) poller.arm(0);
   }
 
+  const hubs = () => (typeof deps.getHubs === "function" ? safe(() => deps.getHubs(), null) : null);
+
   const courier = createCourierSteps({ S, outbox, contracts, corps, bump, safe, safeAsync, must, throwCas, write,
     rescheduleTx, reasonOf, grantKeyOf, voidKeyOf, backoffMs, CLAIM_CONFLICT, SETTLE_CONFLICT, MODE,
-    courierMode: () => courierMode, facts: () => facts, goods: () => safe(() => deps.goods(), null), ttlOf, fees });
+    courierMode: () => courierMode, facts: () => facts, goods: () => safe(() => deps.goods(), null), ttlOf, fees,
+    hubs });
+
+  const market = createMarketSteps({ S, store, contracts, corps, outbox, bump, safe, safeAsync, must, throwCas, write,
+    rescheduleTx, returnPlanOf, grantKeyOf, backoffMs, reasonOf, MODE, mode, SETTLE_CONFLICT, fees, ttlOf,
+    market: deps.market, marketSeams: deps.marketSeams, hubs });
 
   poller = createPoller({ runPass: () => { runNow(); }, intervalMs: S.pumpMs, now: () => clock.now(),
     setTimer: deps.setTimer, onError: (err) => log(`contract pump timer - ${detailOf(err)}`) });
@@ -622,7 +658,8 @@ function createContractPump(deps) {
     status:() => Object.freeze({ mode, seam: seamOk === false ? "UNAVAILABLE" : "OK", open: openCount,
       hook: hook !== null, lastIssueMs,
       ...(courierMode === MODE.RUN ? { courier: Object.freeze({ mode: courierMode,
-        seam: courierSeamLast === false ? "UNAVAILABLE" : "OK", open: courierOpen }) } : {}) }),
+        seam: courierSeamLast === false ? "UNAVAILABLE" : "OK", open: courierOpen }) } : {}),
+      ...(market.enabled ? { market: market.status() } : {}) }),
   });
 }
 

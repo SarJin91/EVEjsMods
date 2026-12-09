@@ -40,7 +40,6 @@ const T_NOTIFICATIONS = "notifications";
 const T_WRECKS = "npcWrecks";
 const RECEIPT_GROUP = "__evejsInventoryGrantReceipts";
 const OUTCOME_GROUPS = Object.freeze(["__evejsCareerCombatOutcomes", "__evejsIncursionCombatOutcomes"]);
-const MAIL_GROUPS = Object.freeze(["messages", "mailboxes", "mailingLists"]);
 const NPC_TABLES = Object.freeze(["npcEntities", "npcModules", "npcCargo", "npcRuntimeControllers", "npcWrecks",
   "npcWreckItems"]);
 const RECEIPT_CLASSES = Object.freeze(["lne:trade:", "lne:fc:", "lne:season:", "lne-sentry", "lne-hraid:", "lne:tbr:",

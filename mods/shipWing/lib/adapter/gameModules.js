@@ -86,6 +86,15 @@ const GAME_MODULES = Object.freeze([
   mod("services/inventory/invBrokerService", [
     ...INV_BROKER_GUARDED.map((name) => sym(name, "classPrototypeMethod", "guards", { wrap: true })),
     sym("_getBoundContext", "classPrototypeMethod", "guards"),
+    sym("_extractKwarg", "classPrototypeMethod", "guardCargo"),
+    sym("_normalizeItemIdList", "classPrototypeMethod", "guardCargo"),
+  ]),
+  mod("services/inventory/itemStore", [
+    sym("findItemById", "export", "guardCargo"),
+    sym("ITEM_FLAGS", "export", "guardCargo", { valueType: "object" }),
+  ]),
+  mod("services/mining/miningInventory", [
+    sym("MINING_SHIP_BAY_FLAGS", "export", "guardCargo", { valueType: "object" }),
   ]),
   mod("_secondary/chat/chatRuntime", [
     sym("broadcastLocalMessage", "export", "chat", { wrap: true }),
@@ -452,6 +461,18 @@ const GAME_MODULES = Object.freeze([
   mod("_secondary/fitting/fittingRuntime", [
     sym("getShipFittingSnapshot", "export", "drones"),
   ]),
+  mod("services/fitting/liveFittingState", [
+    sym("listFittedItems", "export", "drones", { optional: true }),
+  ]),
+  mod("services/character/characterState", [
+    sym("peekCharacterRecord", "export", "drones", { optional: true }),
+  ]),
+  mod("services/skills/skillState", [
+    sym("getSkillMutationVersion", "export", "drones", { optional: true }),
+  ]),
+  mod("services/skills/expertSystems/expertSystemState", [
+    sym("getExpertSystemMutationVersion", "export", "drones", { optional: true }),
+  ]),
   mod("space/runtime/solarSystemScene", [
     sym("broadcastAddBalls", "exportClassPrototypeMethod", "drones", { exportName: "SolarSystemScene" }),
   ]),
@@ -606,6 +627,22 @@ const GAME_MODULES = Object.freeze([
   mod("space/runtime/solarSystemScene", ["warpDynamicEntityToPoint", "forceStartPendingWarp", "isShipWarpScrambled",
     "getCurrentSimTimeMs"].map((name) => sym(name, "exportClassPrototypeMethod", "wingWarp",
     { exportName: "SolarSystemScene" }))),
+  mod("services/dungeon/dungeonRuntime", [sym("getInstanceReadOnly", "export", "wingWarpSites")]),
+  mod("space/destiny/simulation/evolve", [
+    sym("isAlignedForWarp", "export", "wingWarpSync"),
+    sym("setBallVelocity", "export", "wingWarpSync"),
+  ]),
+  mod("space/destiny/stream/actions", [sym("buildSetBallVelocityPayload", "export", "wingWarpSync")]),
+  mod("space/runtime/solarSystemScene", [
+    ...["gateAligningWarps", "warpToPoint"].map((name) => sym(name, "exportClassPrototypeMethod", "wingWarpSync",
+      { exportName: "SolarSystemScene", wrap: true })),
+    ...["hasQueuedMovementChange", "hasQueuedWarpOrder", "queueBubbleHistory"].map((name) => sym(name,
+      "exportClassPrototypeMethod",
+      "wingWarpSync", { exportName: "SolarSystemScene" })),
+  ]),
+  mod("space/runtime/driveCapacitor", [
+    sym("planWarpCapacitorCost", "export", "wingWarpSyncCapacitor", { optional: true }),
+  ]),
 ]);
 
 module.exports = { GAME_MODULES, SHIP_SERVICE_GUARDED, INV_BROKER_GUARDED };

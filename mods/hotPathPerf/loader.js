@@ -3,7 +3,7 @@
 const Module = require("module");
 const { isMainThread } = require("worker_threads");
 
-const MOD_VERSION = "0.31.2";
+const MOD_VERSION = "0.33.0";
 const LOG_PREFIX = "[hotPathPerf]";
 const INSTALL_FLAG = "__hotPathPerfLoaderInstalled";
 const NO_INSTALL_ENV = "HOTPATH_NO_INSTALL";
@@ -89,6 +89,11 @@ const INDEX_POINTS = Object.freeze([
 const INDEX_SYMBOLS = new Set(INDEX_POINTS.map((p) => p.symbol));
 const INDEX_REQUIRED = Object.freeze(["dungeonRuntimeState#deps", "dungeonRuntime.listInstancesByLifecycle#index"]);
 const MOON_OVERLAY_MARKER = Symbol.for("evejs.moonOreAnomalies.presentationOverlay");
+const MOON_ORDER_HINT = "load hotPathPerf before moonoreanomalies";
+
+function orderDetail(property, holder) {
+  return holder && holder[MOON_OVERLAY_MARKER] ? `${property}; ${MOON_ORDER_HINT}` : property;
+}
 
 const RETENTION_POINTS = Object.freeze([
   { symbol: "SpaceRuntime.collectEmptySolarSystems#retention", target: "spaceRuntime", property: "collectEmptySolarSystems", holder: "exportsPrototype", kind: "retention" },
@@ -857,7 +862,7 @@ function patchIndexPoint(point, exportsValue, index) {
     return true;
   }
   if (current.name !== point.property || holder[MOON_OVERLAY_MARKER]) {
-    index.disable("order", point.property);
+    index.disable("order", orderDetail(point.property, holder));
     return false;
   }
   holder[point.property] = point.kind === "reader" ? index.wrapLifecycleReader(current) : index.wrapTerminalReader(current);
@@ -1836,7 +1841,7 @@ function patchInstanceRefPoint(point, exportsValue, state, filename) {
   if (typeof current !== "function") return false;
   if (current.__hotPathPerfInstanceRef) return true;
   if (current.name !== point.property || holder[MOON_OVERLAY_MARKER]) {
-    ref.disable("order", point.property);
+    ref.disable("order", orderDetail(point.property, holder));
     return false;
   }
   holder[point.property] = ref.wrapGetInstance(current);
@@ -2030,7 +2035,7 @@ function probeMessage(state) {
     (instanceRefReason ? `; dungeonInstanceRef disabled: ${instanceRefReason}` : "") +
     careerReprocessingNote;
   if (missing.length > 0) {
-    return `DRIFT: ${missing.join(", ")} — these measurement points do not work (others: ${state.patched.size})${note}`;
+    return `DRIFT: ${missing.join(", ")} - these measurement points do not work (others: ${state.patched.size})${note}`;
   }
   return `probe: passed (${state.patched.size} measurement points)${note}`;
 }
@@ -2263,6 +2268,7 @@ function startStatsLog(state) {
       if (state.careerStandingMemo) for (const line of state.careerStandingMemo.drainStatsLines()) log(line);
       if (state.receiptRetire) for (const line of state.receiptRetire.drainStatsLines()) log(line);
       if (state.instanceRef) for (const line of state.instanceRef.drainStatsLines()) log(line);
+      if (state.sovStoreSingleCopy) for (const line of state.sovStoreSingleCopy.drainStatsLines()) log(line);
       if (state.stallWatch) {
         const s = state.stallWatch.stats();
         log(`stallWatch stalls=${s.stalls} maxGapMs=${s.maxGapMs} samples=${s.samples}`);
@@ -2298,6 +2304,7 @@ function startDriftProbe(state) {
       checkCareerReprocessingDrift(state);
       checkInstanceRefDrift(state);
       checkSovBootSkipDrift(state);
+      checkSovStoreSingleCopyDrift(state);
       const message = probeMessage(state);
       if (message) log(message);
     } catch (error) {
@@ -2459,6 +2466,90 @@ function installSovBootSkipHook(config, options = {}) {
     return result;
   };
   return skip;
+}
+
+const SOV_STORE_TARGET = "/services/sovereignty/sovStore.js";
+const SOV_STORE_REQUEST = /sovStore/;
+
+function isSovStoreFile(filename) {
+  const normalized = String(filename || "").replace(/\\/g, "/");
+  const at = normalized.lastIndexOf("/server/src/");
+  if (at < 0) return false;
+  return normalized.slice(at + "/server/src".length) === SOV_STORE_TARGET;
+}
+
+function sovStoreSingleCopyStateText(single) {
+  if (!single) return "off";
+  const s = single.status();
+  return s.disabledReason ? `disabled:${s.disabledReason}` : s.state;
+}
+
+function checkSovStoreSingleCopyDrift(state) {
+  const single = state.sovStoreSingleCopy;
+  if (!single || !state.gameSeen) return false;
+  const s = single.status();
+  if (s.disabledReason) return false;
+  if (s.patched) {
+    const n = single.noCopyStatus();
+    if (n.state !== "waiting") return false;
+    single.disableNoCopy("drift", "not hooked: sovState");
+    return true;
+  }
+  single.disable("drift", "not hooked: sovStore");
+  return true;
+}
+
+function sovStateWriteNoCopyStateText(single) {
+  if (!single) return "off";
+  const n = single.noCopyStatus();
+  return n.state === "disabled" ? `disabled:${n.disabledReason}` : n.state;
+}
+
+function installSovStoreSingleCopyHook(config, options = {}) {
+  const logFn = options.log || log;
+  if (config.sovStoreSingleCopy !== true) {
+    if (config.sovStateWriteNoCopy === true) logFn("WARN sovStateWriteNoCopy needs sovStoreSingleCopy");
+    return null;
+  }
+  const { createSovStoreSingleCopy } = require("./lib/sovStoreSingleCopy");
+  const cache = options.cache || Module._cache;
+  const single = createSovStoreSingleCopy({
+    config, log: logFn, resolveDeps: options.resolveDeps, readSource: options.readSource, clock: options.clock,
+  });
+  if (Object.keys(cache).some(isSovStoreFile)) {
+    single.disable("late_wrap", "sovStore already loaded");
+    return single;
+  }
+  const previousLoad = Module._load;
+  const resolved = new Map();
+  let done = false;
+  Module._load = function hotPathPerfSovStoreSingleCopyLoad(request, parent, isMain) {
+    const result = previousLoad.apply(this, arguments);
+    if (done) return result;
+    try {
+      if (typeof request !== "string" || !SOV_STORE_REQUEST.test(request)) return result;
+      const cacheKey = request + "\u0000" + (parent && parent.filename);
+      let filename = resolved.get(cacheKey);
+      if (filename === undefined) {
+        try {
+          filename = Module._resolveFilename(request, parent, isMain);
+        } catch (_error) {
+          filename = null;
+        }
+        resolved.set(cacheKey, filename);
+      }
+      if (!isSovStoreFile(filename)) return result;
+      single.patch(result, filename);
+      const variant = single.variantFor(result, parent && parent.filename);
+      done = single.hookDone();
+      if (variant) return variant;
+    } catch (error) {
+      single.disable("error", error && error.message || error);
+      done = true;
+    }
+    return result;
+  };
+  return single;
 }
 
 const AUTHORITY_CACHE_TARGETS = Object.freeze({
@@ -2810,7 +2901,12 @@ function install(options = {}) {
   if (env[NO_INSTALL_ENV] === "1" || !isMainThread) return null;
   try {
     const { loadConfig } = require("./config");
-    const config = options.config || loadConfig({ env });
+    const { presetLine } = require("./lib/settingsPreset");
+    const onPreset = (summary) => {
+      const line = presetLine(summary);
+      if (line !== null) log(line);
+    };
+    const config = options.config || loadConfig({ env, onPreset });
     if (!config.enabled) {
       log(`v${MOD_VERSION} disabled (enabled=false), wraps nothing`);
       return null;
@@ -2827,6 +2923,7 @@ function install(options = {}) {
     state.bootTimeline = null;
     const onBoundary = (name) => { if (state.bootTimeline) state.bootTimeline.mark(name); };
     state.sovBootSkip = installSovBootSkipHook(config);
+    state.sovStoreSingleCopy = installSovStoreSingleCopyHook(config);
     state.authorityCache = installAuthorityCacheHook(config, { env, onBoundary });
     state.preloadDiet = installPreloadDietHook(config, { env });
     state.bootTimeline = installBootTimelineHook(config);
@@ -2881,6 +2978,8 @@ function install(options = {}) {
         ` maxHoldHardMs=${config.schedulerDueGateMaxHoldHardMs}` : ""}` +
       `, sovCaptureOwnedEchoSkip=${sovEchoStateText(state)}, cynoBroadcastSessionFilter=${cynoStateText(state)}` +
       `, incursionTalesMemo=${incursionStateText(state)}, sovBootSkip=${sovBootSkipStateText(state.sovBootSkip)}` +
+      `, sovStoreSingleCopy=${sovStoreSingleCopyStateText(state.sovStoreSingleCopy)}` +
+      `, sovStateWriteNoCopy=${sovStateWriteNoCopyStateText(state.sovStoreSingleCopy)}` +
       `, authorityCache=${authorityCacheStateText(state.authorityCache)}` +
       `, dungeonReadCache=${preloadDietStateText(state.preloadDiet && state.preloadDiet.readCache)}` +
       `, preloadSkip=${preloadDietStateText(state.preloadDiet && state.preloadDiet.preloadSkip)}` +
@@ -2921,6 +3020,8 @@ module.exports = {
   probeMessage, install, installedState,
   SCHEDULER_QUEUE_TARGETS, schedulerQueueTargetOf, installSchedulerQueueHook, createDueGateOf, maybeStartStallWatch,
   SOV_BOOT_SKIP_TARGETS, sovBootSkipTargetOf, installSovBootSkipHook, sovBootSkipStateText, checkSovBootSkipDrift,
+  SOV_STORE_TARGET, isSovStoreFile, installSovStoreSingleCopyHook, sovStoreSingleCopyStateText, checkSovStoreSingleCopyDrift,
+  sovStateWriteNoCopyStateText,
   BOOT_TIMELINE_TARGETS, BOOT_TIMELINE_SPANS, bootTimelineTargetOf, installBootTimelineHook,
   AUTHORITY_CACHE_TARGETS, authorityCacheTargetOf, authorityCacheStateText, installAuthorityCacheHook,
   PRELOAD_DIET_TARGETS, preloadDietTargetOf, preloadDietStateText, installPreloadDietHook,

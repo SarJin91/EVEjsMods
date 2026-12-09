@@ -20,13 +20,30 @@ function rewardOf(jumps, CS) {
   return Math.max(1, capped);
 }
 
-function planCourier({ corp, venture, identity, goods, S, payout, now }) {
+function courierHubOf({ corp, venture, CS, hubOf, stationsOf }) {
+  if (!CS || CS.hubDestinationEnabled !== true || !corp || !venture || venture.kind !== "HAUL") return null;
+  const h = typeof hubOf === "function" ? hubOf(corp.home_system_id) : null;
+  if (!h || h.ok !== true || !isId(h.hubSystemId) || !Number.isSafeInteger(h.jumps) || h.jumps < 1
+    || h.jumps > CS.maxHubJumps) {
+    return null;
+  }
+  const listed = typeof stationsOf === "function" ? stationsOf(h.hubSystemId) : null;
+  const ids = (Array.isArray(listed) ? listed : []).map((st) => (st ? st.stationId : null))
+    .filter((id) => isId(id) && id !== corp.home_station_id).sort((a, b) => a - b);
+  if (ids.length === 0) return null;
+  const rng = createRng(deriveSeed(corp.seed, "fccrhub", venture.seq));
+  return Object.freeze({ stationId: rng.pick(ids), systemId: h.hubSystemId, jumps: h.jumps });
+}
+
+function planCourier({ corp, venture, identity, goods, S, payout, now, hub = null }) {
   if (!venture || venture.kind !== "HAUL") return refuse("NOT_ELIGIBLE");
   if (!identity || identity.state !== "LINKED" || !isId(identity.ceoCharacterId) || !isId(identity.corporationId)) {
     return refuse("NO_IDENTITY");
   }
-  if (!isId(venture.target_station_id) || !isId(venture.target_system_id)
-    || venture.target_station_id === corp.home_station_id) {
+  const toHub = Boolean(hub && isId(hub.stationId) && isId(hub.systemId) && Number.isSafeInteger(hub.jumps)
+    && hub.stationId !== corp.home_station_id);
+  if (!toHub && (!isId(venture.target_station_id) || !isId(venture.target_system_id)
+    || venture.target_station_id === corp.home_station_id)) {
     return refuse("NO_DESTINATION");
   }
   const CS = S.courier;
@@ -46,10 +63,11 @@ function planCourier({ corp, venture, identity, goods, S, payout, now }) {
     issuer_character_id: identity.ceoCharacterId, issuer_corporation_id: identity.corporationId, lot_isk: lotIsk,
     quantity: null, price_isk: null, vendor_contract_id: null, return_plan: null, revenue_isk: 0, close_attempts: 0,
     created_at: now, opened_at: null, expires_at: null, next_check_at: null, updated_at: now, ended_at: null,
-    end_reason: null, version: 1, dest_station_id: venture.target_station_id,
-    dest_system_id: venture.target_system_id, reward_isk: rewardOf(venture.jumps, CS), collateral_isk: null,
+    end_reason: null, version: 1, dest_station_id: toHub ? hub.stationId : venture.target_station_id,
+    dest_system_id: toHub ? hub.systemId : venture.target_system_id,
+    reward_isk: rewardOf(toHub ? hub.jumps : venture.jumps, CS), collateral_isk: null,
     deadline_at: null, refund_isk: null });
-  return { ok: true, row, outbox: { key: outboxKey, kind: OUTBOX_KIND_CONTRACT_COURIER,
+  return { ok: true, row, ...(toHub ? { toHub: true } : {}), outbox: { key: outboxKey, kind: OUTBOX_KIND_CONTRACT_COURIER,
     payload: { v: 1, contractKey } } };
 }
 
@@ -90,4 +108,4 @@ function courierTexts({ typeName, quantity, corpName, ticker, contractKey, destN
   return { title, description };
 }
 
-module.exports = { planCourier, rewardOf, priceCourier, courierTexts };
+module.exports = { planCourier, courierHubOf, rewardOf, priceCourier, courierTexts };

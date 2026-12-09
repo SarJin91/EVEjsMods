@@ -351,6 +351,40 @@ module.exports = ({ test }) => {
       on.c["active.cap.nosCredit"], on.c["active.module.unsupported.other"]], [1, "stable", 12, 1, 2]);
     assert.strictEqual(run(50).out.plan.summary.nosCreditGJs, 6);
   });
+
+  test("AA-PR1 passive reuse: no always-on module -> passiveResourceState is P0 and the passive state is built "
+    + "once; an owner other than the spec pilot, another spawn system or the flag off -> null", () => {
+    const plan = (cfg, s, ctx = {}) => {
+      const v = fakeVendor({ capacity: 10000 });
+      const build = v.deps.buildPassiveShipResourceState;
+      v.deps.buildPassiveShipResourceState = (...args) => {
+        v.p0 = build(...args);
+        return v.p0;
+      };
+      v.deps.buildRuntimeShipItemFromEntity = (e) => ({ itemID: e.itemID, typeID: e.typeID, groupID: e.groupID,
+        categoryID: e.categoryID, itemName: String(e.itemName || "Ship"), ownerID: e.ownerID,
+        radius: Number(e.radius) || 0, conditionState: {} });
+      const access = createActiveAccess({ deps: v.deps, config: config(cfg) });
+      const out = access.planActive(s, { ownerCharId: OWNER, systemID: WH_SYSTEM, spawnSystemID: WH_SYSTEM,
+        weapons: [], ...ctx });
+      return { v, out, counters: access.stats().counters };
+    };
+    const s = spec([fitModule(13, 3540, 13)], { radius: 50 });
+    const on = plan({ activePassiveReuse: true }, s);
+    assert.strictEqual(on.out.ok, true, JSON.stringify(on.out));
+    assert.strictEqual(on.v.passive.length, 1);
+    assert.strictEqual(on.out.passiveResourceState, on.v.p0);
+    assert.deepStrictEqual(on.out.passiveResourceState.attributes.tags, ["wh"]);
+    assert.strictEqual(on.counters["active.plan.passiveReused"], 1);
+
+    const other = plan({ activePassiveReuse: true }, spec(s.fittedItems, { radius: 50, pilotCharacterID: OWNER + 1 }));
+    assert.deepStrictEqual([other.out.passiveResourceState, other.counters["active.plan.passiveReuseSkipped.owner"]],
+      [null, 1]);
+    const moved = plan({ activePassiveReuse: true }, s, { spawnSystemID: WH_SYSTEM + 1 });
+    assert.deepStrictEqual([moved.out.passiveResourceState, moved.counters["active.plan.passiveReuseSkipped.system"]],
+      [null, 1]);
+    assert.strictEqual(plan({ activePassiveReuse: false }, s).out.passiveResourceState, null);
+  });
 };
 
 module.exports.fakes = { fakeVendor, config, fitModule, spec, EFFECT, TYPES, OWNER };

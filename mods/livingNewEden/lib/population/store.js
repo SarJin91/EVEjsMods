@@ -158,6 +158,7 @@ function createPilotStore(capacity) {
     flagsOf: (id) => (inRange(id) && present[id] ? cols.flags[id] : 0),
     homeOf: (id) => (inRange(id) && present[id] ? cols.homeId[id] : 0),
     systemOf: (id) => (inRange(id) && present[id] ? cols.systemId[id] : 0),
+    dueOf: (id) => (inRange(id) && present[id] ? cols.dueAt[id] : 0),
     corpOf: (id) => (inRange(id) && present[id] ? cols.corpId[id] : 0),
     archetypeOf: (id) => (inRange(id) && present[id] ? cols.archetype[id] : 0),
     shipOf: (id) => (inRange(id) && present[id] ? cols.shipTypeId[id] : 0),

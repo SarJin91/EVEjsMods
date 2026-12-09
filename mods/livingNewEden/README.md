@@ -1,5 +1,15 @@
 # Living New Eden
 
+## For players
+
+- **What you see:** NPC factions hold systems, fight wars and post buy orders and war contracts. Faction fleets fly in space near you, and you get events, salvage sites, war mail and news.
+- **Where:** in space and in Local chat: `!mods` lists the commands (for example `!front`, `!board`, `!map`). On the server PC you can open a status page in the browser at `http://127.0.0.1:26410/`.
+- **What to turn on:** the mod in the launcher, then restart the server. **Preset** in the group **Start here** (Configure) is **Recommended** by default; **None** turns those features off.
+- **Check:** type `!mods setup` in Local chat: one line per mod, what works and how to turn on what does not. You may also get a short welcome mail.
+- **Custom items:** with Custom Types on, `!mods setup` shows the custom items code of the server (for example `ct-1a2b3c4d`). When that code changes, every character gets one mail with the new code and how to update the client data.
+
+## Overview
+
 A living universe for EveJS. NPC factions hold territory, gain and lose
 influence, build stations, run an economy, move fleets and fight wars while
 you play. Most of this is simulated as records in the mod's own SQLite
@@ -7,10 +17,20 @@ database (a fleet far from players is a row, not a ship in space), and battles
 far from players are settled by the mod's own resolver. Some effects are
 visible in the game.
 
-Version 0.4.0, for EveJS 261130.2. Runs on Node 24 and newer.
+Version 0.7.0, for EveJS 261130.2. Runs on Node 24 and newer.
+
+## Changes
+
+- 0.7.0: Recommended is now the default preset: after the update a server
+  without an explicit preset turns on the Recommended features. To keep the
+  old behavior set Preset to None. The preset also turns on the empowered
+  Deathless Circle (`invaderEconomy.deathlessEmpowered`).
 
 ## What you see with the default settings
 
+- With the Recommended preset (the default): faction fleets as ships in space
+  near you, events and salvage sites, war mail and news, `!front` in Local,
+  NPC buy orders and war contracts (see Recommended preset).
 - Belt rats in a system held by a pirate faction belong to that faction.
 - In empire-held null-sec, empire navy fleets guard the belts. They attack
   pilots with negative standing; attacking them costs standing.
@@ -29,10 +49,11 @@ Network: by default the server reads Jita prices over HTTPS from
 
 ## Off by default
 
-- The **Danger** group of modules: `events`, `sites`, `materialization`,
-  `virtualCorps`, `sovProjection`, `structures` (see the table below). Without
-  `materialization`, mod fleets never appear in space as ships and there are no
-  hunts on players.
+- The **Danger** group of modules: `virtualCorps`, `sovProjection`,
+  `structures`. The modules `events`, `sites` and `materialization` default to
+  `false` in the table below, but the Recommended preset turns them on; with
+  Preset None they stay off. Without `materialization`, mod fleets never appear
+  in space as ships and there are no hunts on players.
 - Newer features (world bosses, galactic seasons, nemesis captains, NPC pilot
   population, wormhole corporations, faction and native incursions, Triglavian
   bridge, archaeology, in-game map and job board, online backups, webhook
@@ -49,6 +70,51 @@ Network: by default the server reads Jita prices over HTTPS from
   environment or `.env`**, never from `settings.json`; no key ships with the mod.
   The optional ship AI voice needs a separate Piper TTS HTTP service that is not
   included.
+
+## Recommended preset
+
+The launcher field **Preset** (group **Start here**; `preset` in
+`settings.json`, or `EVEJS_LNE_PRESET` in `.env`) is **Recommended** by
+default. It turns on 17 tested switches you can see in the game: faction
+fleets as ships in space (live fleets, convoys and miners, fleets at rest,
+garrison patrols, pursuit of players, standing colours), events and salvage
+sites, war mail, news and `!front`, NPC buy orders, war contracts, a faster
+start after a long downtime and the empowered Deathless Circle
+(`invaderEconomy.deathlessEmpowered`: raids and defense from its Zarzakh HQ;
+it acts only once `invaderEconomy.enabled` and the invasion home base switches
+are on, and stays quiet until then). The list with the reason for each switch is in
+`docs/guide.html` (Recommended settings). **None** (`EVEJS_LNE_PRESET=none`)
+turns the whole set off, also where a launcher switch still shows on.
+
+A value you set yourself, in the launcher, `.env` or the environment, always
+wins over the preset; the console line `preset recommended (...)` names the
+keys you set. The launcher form shows the Recommended values: turn a feature
+off with its own switch. Restart the server after a change. Use the
+`hotPathPerf` mod with its own preset `recommended` as well: live ships and
+sites load the server paths it speeds up.
+
+## Launcher-only install: what is on after install
+
+The Recommended preset is the default, so the three switches of the launcher
+group **NPC ships in space** are on after install and faction fleets near you
+become ships in space. Fleets far from players stay virtual: a record on the
+status page map, not a ship in the game or on the directional scanner. To stop
+the ships in space, switch one of these off (Configure) and restart the server:
+
+| Launcher field | Key | Env |
+|---|---|---|
+| Module: Live fleets | `modules.materialization.enabled` | `EVEJS_LNE_MATERIALIZATION_ENABLED` |
+| Live convoys and miners | `fleetExposure.enabled` | `EVEJS_LNE_FLEET_EXPOSURE_ENABLED` |
+| Live fleets at rest or passing through | `fleetExposure.presence.enabled` | `EVEJS_LNE_FLEET_EXPOSURE_PRESENCE_ENABLED` |
+
+Live convoys and miners covers convoys crossing your system and mining fleets
+STAGED there. Live fleets at rest or passing through covers every other fleet
+in your system, including fleets in transit, and also needs
+`battle.liveLossImport.enabled` (on by default). While
+`modules.materialization.enabled` or `fleetExposure.presence.enabled` is off,
+the console prints `fleets stay virtual (no ships in space): turn on ...`, or
+`some fleets stay virtual (...)` when only the presence switch is missing,
+with the missing keys.
 
 ## Modules
 
@@ -79,9 +145,10 @@ a disabled module stay off with the reason `dependency_disabled`.
 Layers, the higher one wins per key:
 
 1. defaults in `config.js`;
-2. `settings.json` next to the mod (written by the EveJS Launcher **Configure** dialog);
-3. `.env` next to the mod (copy `.env.example`; every key is documented there);
-4. environment variables `EVEJS_LNE_*`.
+2. the preset (see Recommended preset);
+3. `settings.json` next to the mod (written by the EveJS Launcher **Configure** dialog);
+4. `.env` next to the mod (copy `.env.example`; every key is documented there);
+5. environment variables `EVEJS_LNE_*`.
 
 A setting changes only after a server restart. A bad value logs a
 `config: warning` line and the lower layer applies. The status page shows the
@@ -108,8 +175,11 @@ prints it from the command line.
   See `docs/evejs-update.md` before updating EveJS.
 - Load `loader.js` **after** the other mods of this collection: with Docker
   or a manual `--require` setup, put its `--require` last. The launcher
-  manifest has no `loadAfter` entry, so the launcher does not enforce this
-  order.
+  manifest lists those mods (and autopilotjumpzero, moonoreanomalies,
+  soloprogressionbalance) in `loadAfter`, so the launcher loads it after them.
+  Some of those mods compile EveJS files themselves; a hook of this mod whose
+  file was compiled that way logs `hook "<name>" not installed` at boot or
+  60 s later. A launcher update keeps `mods/livingNewEden/.env`.
 - `clientHook.js` is a second, optional preload used only by the in-game job
   board and map windows. With Docker or a manual `--require` setup, add
   `--require <path>/mods/livingNewEden/clientHook.js` **before** `shipWing` and
@@ -179,6 +249,8 @@ window), `!settings` (mod settings panel, allowed characters only).
   there means a rebuild, or `EVEJS_LNE_NO_INSTALL=1` in the environment.
 
 ## Tests
+
+Source repository only: the release zip has no `test/` folder or `RunTests.bat`.
 
 `node mods/livingNewEden/test/run.js` (or `RunTests.bat`). Tests that use
 SQLite need `better-sqlite3`; without it, preload the `node:sqlite` shim:

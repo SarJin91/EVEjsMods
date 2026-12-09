@@ -3,7 +3,7 @@
 const Module = require("module");
 const { isMainThread } = require("worker_threads");
 
-const MOD_VERSION = "1.0.1";
+const MOD_VERSION = "1.0.2";
 const LOG_PREFIX = "[scenePerfFix]";
 const INSTALL_FLAG = "__scenePerfFixLoaderInstalled";
 const NO_INSTALL_ENV = "SCENEPERF_NO_INSTALL";
@@ -65,7 +65,7 @@ function patchExports(key, exportsObject, state) {
     if (isEngineWithoutPerEntityAdvance(exportsObject)) {
       state.obsolete.engine = true;
       log(
-        "inert wrecks: not needed — this EveJS version has no advanceEntityForActiveSceneTick " +
+        "inert wrecks: not needed - this EveJS version has no advanceEntityForActiveSceneTick " +
           "(Destiny Evolve computes movement once per tick for the whole scene), this part of the mod is inactive",
       );
       return true;
@@ -151,7 +151,7 @@ function probeMessage(state) {
   const missing = [...state.drift];
   if (state.config.skipInertWrecks && !state.patched.engine && !state.obsolete.engine) missing.push("destinyMovementEngine.advanceEntityForActiveSceneTick");
   if (state.config.cacheItemNameLookups && !state.patched.registry) missing.push("itemTypeRegistry.resolveItemByName");
-  if (missing.length > 0) return `DRIFT: not hooked ${missing.join(", ")} — this part of the mod does not work`;
+  if (missing.length > 0) return `DRIFT: not hooked ${missing.join(", ")} - this part of the mod does not work`;
   if (state.obsolete.engine) return "probe: passed (inert wrecks: inactive, not needed in this EveJS version)";
   return "probe: passed";
 }

@@ -225,4 +225,26 @@ module.exports = ({ test }) => {
     assert.strictEqual(P.retargetTowardQuarry(objs, 0, null, 250000, extra), null);
     assert.strictEqual(P.retargetTowardQuarry(objs, 0, at(1e9), 0, extra), null);
   });
+
+  test("CDT1 parseCooldownTable: empty = no row, rows of END_REASONS, unknown reason / out of range / duplicate "
+    + "-> null; cooldownFor falls back to the default; carryNotice keeps the trail only inside the gap", () => {
+    assert.deepStrictEqual([...P.parseCooldownTable("")], []);
+    assert.deepStrictEqual([...P.parseCooldownTable("NOT_FOUND:120000, WIPED:0")], [["NOT_FOUND", 120000],
+      ["WIPED", 0]]);
+    assert.deepStrictEqual([...P.parseCooldownTable("TIMEOUT:86400000")], [["TIMEOUT", 86400000]]);
+    for (const bad of ["LOST:1000", "NOT_FOUND:86400001", "NOT_FOUND:-1", "NOT_FOUND:1.5", "NOT_FOUND",
+      "NOT_FOUND:1,NOT_FOUND:2", "NOT_FOUND:1:2", "NOT_FOUND:1,", null]) {
+      assert.strictEqual(P.parseCooldownTable(bad), null, String(bad));
+    }
+    const table = P.parseCooldownTable("NOT_FOUND:120000");
+    assert.deepStrictEqual([P.cooldownFor("NOT_FOUND", table, 900000), P.cooldownFor("WIPED", table, 900000),
+      P.cooldownFor(null, table, 900000)], [120000, 900000, 900000]);
+    const p = { gapMs: 120000, maxCarryMs: 300000, secClassOk: true };
+    const prev = { systemId: 1, firstSeenAt: 1000, lastAt: 41000 };
+    assert.strictEqual(P.carryNotice(prev, 42000, p), 1000);
+    assert.strictEqual(P.carryNotice(prev, 1000000, { ...p, gapMs: 2000000 }), 1000000 - 300000);
+    assert.strictEqual(P.carryNotice(prev, 41000 + 120001, p), null, "past the gap");
+    assert.strictEqual(P.carryNotice(prev, 42000, { ...p, secClassOk: false }), null);
+    assert.strictEqual(P.carryNotice(null, 42000, p), null);
+  });
 };

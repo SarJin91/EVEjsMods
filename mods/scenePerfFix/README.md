@@ -1,5 +1,13 @@
 # scenePerfFix
 
+## For players
+
+- **What you see:** nothing new in the game. Systems full of wrecks run faster on older EveJS builds; on current EveJS the mod has little left to do.
+- **Where:** server side only.
+- **What to turn on:** only the mod in the launcher.
+
+## Overview
+
 An EveJS loader mod that speeds up crowded systems. It does not change gameplay.
 
 ## Problem (CPU profile, 2026-10-20)
@@ -12,19 +20,21 @@ In a system with 164 wrecks after salvaging, a scene tick took ~10 s (p95) and t
 ## What the mod does
 
 1. **Stationary wrecks out of the movement plan.** On the first object of a tick the mod removes from the plan every wreck in the STOP state with zero speed. It does this with the EveJS function `markEntityMovementAdvancedForActiveTick`, the same one the tractor beam uses. A moving wreck (tractored, pushed) is computed normally.
-2. **Cache of type lookups by name.** The same (name, options) returns the same result from the cache (entry limit in the config).
+2. **Cache of type lookups by name.** The same (name, options) returns the same result from the cache (entry limit in the config). On a miss, newer EveJS versions compute the spelling `suggestions` only when someone reads them. The cache keeps them lazy: storing or returning a cached miss never computes them, and a cached entry computes them at most once, on first read.
 
 It does not modify `server/**` files: a `Module._load` hook replaces the exports before `tick.js` and `wreckUtils.js` destructure them. After 60 s the log shows `probe: passed` or `DRIFT: …`. Every `statsLogMinutes` minutes it prints statistics. EveJS helper processes (chatEdge, redshiftEdge, walletAuthority, imageEdge, durableScheduler), which load nothing from `server/src/space/`, log neither the probe nor statistics.
 
 ## EveJS 261028.1 and newer
 
-Upstream removed both hot paths itself. Movement is computed by Destiny Evolve (`space/destiny/simulation/evolve.js`) in a few O(N) passes per tick. `advanceEntityForActiveSceneTick` and `nativeSubwarp.js` are gone. `wreckUtils.js` looks up the wreck type with `{ exactOnly: true }` and has its own cache. When `destinyMovementEngine` has neither of the two functions, the "stationary wrecks" part is inactive: the log then shows a "not needed" line for stationary wrecks and `probe: passed` with the stationary wrecks part marked inactive, not DRIFT. The name cache still works but gains little. On these EveJS versions the mod can be removed from the load order once you have confirmed the tick time without it.
+Upstream removed both hot paths itself. Movement is computed by Destiny Evolve (`space/destiny/simulation/evolve.js`) in a few O(N) passes per tick. `advanceEntityForActiveSceneTick` and `nativeSubwarp.js` are gone. `wreckUtils.js` looks up the wreck type with `{ exactOnly: true }` and has its own cache. Other callers still look up names without `exactOnly`, for example `wreckRadius.js` with `"<type> Wreckage"`, which misses for most wreck types. On a miss the registry returns `suggestions` as a lazy getter that scans the whole type catalogue when read; the callers read only `success` and `match`, so without the mod the scan never runs. Mod versions before 1.0.2 copied the result with a spread, which read the getter and ran that scan on every new miss; 1.0.2 copies the property without reading it. When `destinyMovementEngine` has neither of the two functions, the "stationary wrecks" part is inactive: the log then shows a "not needed" line for stationary wrecks and `probe: passed` with the stationary wrecks part marked inactive, not DRIFT. The registry already caches partial-name matches itself, so the name cache gains little on these versions. On these EveJS versions the mod can be removed from the load order once you have confirmed the tick time without it.
 
 ## Configuration
 
-`settings.json` or environment variables (they win), see `.env.example`: `skipInertWrecks`, `inertKinds`, `inertSpeedEpsilon`, `cacheItemNameLookups`, `itemNameCacheMax`, `statsLogMinutes`.
+`settings.json` or environment variables (they win), see `.env.example`: `skipInertWrecks`, `inertKinds`, `inertSpeedEpsilon`, `cacheItemNameLookups`, `itemNameCacheMax`, `statsLogMinutes`. The release zip ships `settings.example.json`: `settings.json` is created when you save the mod in the launcher's Configure, or copy the example to `settings.json`.
 
 ## Tests
+
+Source repository only: the release zip has no `test/` folder.
 
 ```
 node mods/scenePerfFix/test/run.js

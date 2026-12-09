@@ -1,6 +1,7 @@
 "use strict";
 
-const { eligibleTarget, targetWeight } = require("./rollPlanner");
+const { eligibleTarget, targetWeight, candidatePool } = require("./rollPlanner");
+const { bfs } = require("../../strategy/ai/bfs");
 
 const AUSTERITY = "AUSTERITY";
 const PERMILLE = 1000;
@@ -45,4 +46,19 @@ function planConduit(snapshot, C, rng) {
     poolFleetIds: pool.slice(0, need).map((x) => x.fleetId), iskCost: nat(C.conduitIskPerSpawn) + bonus * perBonus });
 }
 
-module.exports = { planConduit };
+function nearPool(graph, hq, reach, maxSystems) {
+  const near = bfs([hq], (id) => graph.getNeighbors(id), { maxJumps: reach, maxSystems });
+  return candidatePool(graph).filter((id) => id !== hq && near.has(id));
+}
+
+function conduitPoolOf(graph, spec) {
+  const { factionId, hq, empoweredFactionIds, reachJumps, maxSystems } = spec;
+  const reach = Number.isSafeInteger(reachJumps) ? reachJumps : 0;
+  if (empoweredFactionIds instanceof Set && empoweredFactionIds.has(factionId) && reach > 0
+    && Number.isSafeInteger(hq) && Number.isSafeInteger(maxSystems) && maxSystems > 0) {
+    return { pool: nearPool(graph, hq, reach, maxSystems), near: true };
+  }
+  return { pool: candidatePool(graph), near: false };
+}
+
+module.exports = { planConduit, nearPool, conduitPoolOf };

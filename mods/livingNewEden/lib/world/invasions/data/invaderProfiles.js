@@ -41,6 +41,7 @@ const PROFILES = Object.freeze([
     captureRangeJumps: null,
     withdrawAfterKey: "deathlessWithdrawAfterMs",
     keepsConquest: false,
+    empowered: Object.freeze({ keepsConquest: true }),
     consolidates: true,
     doctrineId: "deathless-invader-v1",
     package: Object.freeze([
@@ -91,6 +92,15 @@ for (const p of PROFILES) {
   if (typeof p.keepsConquest !== "boolean") {
     throw new Error(`INVADER_PROFILE_INVALID_KEEPS_CONQUEST: ${p.profileId} keepsConquest must be a boolean`);
   }
+  if (p.empowered !== undefined && (!p.empowered || typeof p.empowered.keepsConquest !== "boolean")) {
+    throw new Error(`INVADER_PROFILE_INVALID_EMPOWERED: ${p.profileId} empowered.keepsConquest must be a boolean`);
+  }
 }
- 
-module.exports = { INVADER_PROFILES_VERSION, PROFILES, tagOf };
+
+function effectiveProfileOf(profile, flags) {
+  const ids = flags && flags.empoweredFactionIds;
+  if (!profile || !profile.empowered || !(ids instanceof Set) || !ids.has(profile.factionId)) return profile;
+  return Object.freeze({ ...profile, ...profile.empowered });
+}
+
+module.exports = { INVADER_PROFILES_VERSION, PROFILES, tagOf, effectiveProfileOf };

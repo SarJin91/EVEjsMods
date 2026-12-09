@@ -2,8 +2,8 @@
   "schemaVersion": 3,
   "id": "livingNewEden",
   "displayName": "Living New Eden",
-  "version": "0.4.0",
-  "description": "A living universe for EveJS: NPC factions that hold territory, move fleets and fight wars while you play. Most of this runs as records in the mod's own database, but the mod changes the game: belt rats take the faction that holds the system, empire navy fleets guard belts in empire-held nullsec, killing pirates in pirate-held systems gives standing, and factions post buy contracts at their stations. Fleets as real ships in space, combat sites and sovereignty are in the Danger group and are off by default; newer features are off by default too. Trade prices are read over HTTPS from market.fuzzwork.co.uk unless you turn that off in the .env file. A read-only page in your browser at http://127.0.0.1:26410/ shows what the mod is doing. Settings saved here are overridden by the same setting in the mod's .env file or the environment, if set, and the console window says so.",
+  "version": "0.7.0",
+  "description": "A living universe for EveJS: NPC factions that hold territory, move fleets and fight wars while you play. Most of this runs as records in the mod's own database, but the mod changes the game: belt rats take the faction that holds the system, empire navy fleets guard belts in empire-held nullsec, killing pirates in pirate-held systems gives standing, and factions post buy contracts at their stations. Preset = Recommended (the default) turns on fleets as ships in space, events, salvage sites, war mail and news; None turns them off. Sovereignty and newer features are off by default. Trade prices are read over HTTPS from market.fuzzwork.co.uk unless you turn that off in the .env file. A read-only page in your browser at http://127.0.0.1:26410/ shows what the mod is doing. The same setting in the mod's .env file or the environment overrides the one saved here; the console says so.",
   "kind": "loader",
   "supportedBackends": [
     "native",
@@ -29,7 +29,12 @@
     "skyhookOrphanFix",
     "customTypes",
     "planetaryDrill",
-    "missionStructureRestore"
+    "missionStructureRestore",
+    "sharedStorePerfFix",
+    "smbForEveryShip",
+    "autopilotJumpZero",
+    "moonoreanomalies",
+    "soloprogressionbalance"
   ],
   "settings": {
     "schemaVersion": 1,
@@ -42,6 +47,79 @@
       }
     ],
     "fields": [
+      {
+        "id": "preset",
+        "label": {
+          "en": "Preset",
+          "pl": "Zestaw ustawień",
+          "de": "Voreinstellung",
+          "fr": "Préréglage",
+          "ru": "Набор настроек",
+          "zh_CN": "预设",
+          "ja": "プリセット",
+          "ko": "프리셋",
+          "nl": "Voorinstelling"
+        },
+        "description": {
+          "en": "Recommended (the default) turns on the tested features you can see in the game: faction fleets as ships in space, events and salvage sites, war mail and news, NPC buy orders and war contracts. The switches below show the Recommended values; turn a feature off with its switch. None turns the whole set off, also where a switch below still shows on. Restart the server after a change. Default: recommended.",
+          "pl": "Zalecany (domyślny) włącza sprawdzone funkcje, które widać w grze: floty frakcji jako statki w kosmosie, wydarzenia i miejsca z wrakami do salvage, pocztę i wiadomości wojenne, zlecenia kupna NPC i kontrakty wojenne. Przełączniki poniżej pokazują wartości zestawu Zalecany; funkcję wyłączasz jej przełącznikiem. Brak wyłącza cały zestaw, także tam, gdzie przełącznik poniżej nadal pokazuje włączenie. Po zmianie zrestartuj serwer. Domyślnie: recommended.",
+          "de": "Empfohlen (der Standard) schaltet die getesteten Funktionen ein, die du im Spiel siehst: Fraktionsflotten als Schiffe im All, Ereignisse und Bergungsorte, Kriegspost und Nachrichten, NPC-Kaufaufträge und Kriegsverträge. Die Schalter unten zeigen die Werte von Empfohlen; schalte eine Funktion mit ihrem Schalter aus. Keine schaltet die ganze Gruppe aus, auch wo ein Schalter unten noch an zeigt. Starte den Server nach einer Änderung neu. Standard: recommended.",
+          "fr": "Recommandé (par défaut) active les fonctions testées visibles en jeu : flottes des factions comme vaisseaux dans l'espace, événements et sites de récupération, courrier et nouvelles de guerre, ordres d'achat PNJ et contrats de guerre. Les interrupteurs ci-dessous affichent les valeurs de Recommandé ; désactivez une fonction avec son interrupteur. Aucun désactive tout l'ensemble, même là où un interrupteur ci-dessous reste activé. Redémarrez le serveur après un changement. Par défaut : recommended.",
+          "ru": "Рекомендуемый (по умолчанию) включает проверенные функции, которые видны в игре: флоты фракций как корабли в космосе, события и места для сбора обломков, военную почту и новости, NPC-заказы на покупку и военные контракты. Переключатели ниже показывают значения набора Рекомендуемый; выключайте функцию её переключателем. Нет выключает весь набор, даже там, где переключатель ниже всё ещё показывает включение. После изменения перезапустите сервер. По умолчанию: recommended.",
+          "zh_CN": "推荐（默认）会开启游戏中可见且经过测试的功能：势力舰队作为太空中的舰船、事件与打捞地点、战争邮件与新闻、NPC 买单和战争合同。下方开关显示推荐的值；用对应开关关闭某项功能。无会关闭整个集合，即使下方开关仍显示开启。更改后请重启服务器。 默认：recommended。",
+          "ja": "推奨 (デフォルト) は、ゲーム内で見えるテスト済みの機能をオンにします: 宇宙空間の艦船としての勢力艦隊、イベントとサルベージサイト、戦争メールとニュース、NPC の買い注文と戦争契約。下のスイッチは推奨の値を表示します。機能はそのスイッチでオフにしてください。なしはセット全体をオフにします。下のスイッチがオンのままでもオフになります。変更後はサーバーを再起動してください。 デフォルト: recommended。",
+          "ko": "권장(기본값)은 게임에서 볼 수 있는 검증된 기능을 켭니다: 우주의 함선으로 나타나는 세력 함대, 이벤트와 샐비지 사이트, 전쟁 메일과 뉴스, NPC 구매 주문과 전쟁 계약. 아래 스위치는 권장 값을 보여 줍니다. 기능은 해당 스위치로 끄세요. 없음은 세트 전체를 끕니다. 아래 스위치가 켜짐으로 보여도 꺼집니다. 변경 후 서버를 재시작하세요. 기본값: recommended.",
+          "nl": "Aanbevolen (de standaard) zet de geteste functies aan die je in het spel ziet: factievloten als schepen in de ruimte, gebeurtenissen en bergingssites, oorlogspost en nieuws, NPC-kooporders en oorlogscontracten. De schakelaars hieronder tonen de waarden van Aanbevolen; zet een functie uit met haar schakelaar. Geen zet de hele set uit, ook waar een schakelaar hieronder nog aan toont. Herstart de server na een wijziging. Standaard: recommended."
+        },
+        "group": {
+          "en": "Start here",
+          "pl": "Zacznij tutaj",
+          "de": "Hier starten",
+          "fr": "Commencer ici",
+          "ru": "Начните здесь",
+          "zh_CN": "从这里开始",
+          "ja": "ここから始める",
+          "ko": "여기서 시작",
+          "nl": "Begin hier"
+        },
+        "type": "choice",
+        "default": "recommended",
+        "choices": [
+          {
+            "value": "none",
+            "label": {
+              "en": "None (features of the Recommended set off)",
+              "pl": "Brak (funkcje zestawu Zalecany wyłączone)",
+              "de": "Keine (Funktionen von Empfohlen aus)",
+              "fr": "Aucun (fonctions de Recommandé désactivées)",
+              "ru": "Нет (функции набора Рекомендуемый выключены)",
+              "zh_CN": "无（推荐集合的功能关闭）",
+              "ja": "なし (推奨セットの機能はオフ)",
+              "ko": "없음 (권장 세트의 기능 끔)",
+              "nl": "Geen (functies van Aanbevolen uit)"
+            }
+          },
+          {
+            "value": "recommended",
+            "label": {
+              "en": "Recommended (default)",
+              "pl": "Zalecany (domyślny)",
+              "de": "Empfohlen (Standard)",
+              "fr": "Recommandé (par défaut)",
+              "ru": "Рекомендуемый (по умолчанию)",
+              "zh_CN": "推荐（默认）",
+              "ja": "推奨 (デフォルト)",
+              "ko": "권장 (기본값)",
+              "nl": "Aanbevolen (standaard)"
+            }
+          }
+        ],
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "preset"
+        ]
+      },
       {
         "id": "debug",
         "label": {
@@ -79,6 +157,7 @@
         },
         "type": "boolean",
         "default": false,
+        "advanced": true,
         "restart": "game_server",
         "file": "settings",
         "key": [
@@ -122,6 +201,7 @@
         },
         "type": "boolean",
         "default": true,
+        "advanced": true,
         "restart": "game_server",
         "file": "settings",
         "key": [
@@ -419,29 +499,29 @@
           "nl": "Module: gebeurtenissenregisseur"
         },
         "description": {
-          "en": "Turns the mod's world state into in-game events near players. Creates objects in the game world the player can see. Off by default. Default: false.",
-          "pl": "Zamienia stan świata moda na zdarzenia w grze blisko graczy. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie wyłączony. Domyślnie: false.",
-          "de": "Setzt den Weltzustand des Mods in Ereignisse im Spiel nahe bei Spielern um. Erzeugt für Spieler sichtbare Objekte in der Spielwelt. Standardmäßig aus. Standard: false.",
-          "fr": "Transforme l'état du monde du mod en événements en jeu près des joueurs. Crée dans le monde du jeu des objets visibles par le joueur. Désactivé par défaut. Par défaut : false.",
-          "ru": "Превращает состояние мира мода во внутриигровые события рядом с игроками. Создаёт в игровом мире объекты, видимые игроку. По умолчанию выключен. По умолчанию: false.",
-          "zh_CN": "将模组的世界状态转化为玩家附近的游戏内事件。会在游戏世界中创建玩家可见的物体。默认关闭。 默认：false。",
-          "ja": "MOD の世界状態をプレイヤー付近のゲーム内イベントに変換します。プレイヤーに見えるオブジェクトをゲーム世界に作成します。デフォルトでオフ。 デフォルト: false。",
-          "ko": "모드의 세계 상태를 플레이어 근처의 게임 내 이벤트로 바꿉니다. 플레이어가 볼 수 있는 오브젝트를 게임 세계에 생성합니다. 기본적으로 꺼져 있습니다. 기본값: false.",
-          "nl": "Zet de wereldstatus van de mod om in gebeurtenissen in het spel bij spelers. Maakt objecten in de spelwereld die de speler kan zien. Standaard uit. Standaard: false."
+          "en": "Turns the mod's world state into in-game events near players. Creates objects in the game world the player can see. On by default with the Recommended preset. Default: true.",
+          "pl": "Zamienia stan świata moda na zdarzenia w grze blisko graczy. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie włączony przez zestaw Zalecany. Domyślnie: true.",
+          "de": "Setzt den Weltzustand des Mods in Ereignisse im Spiel nahe bei Spielern um. Erzeugt für Spieler sichtbare Objekte in der Spielwelt. Standardmäßig an mit der Voreinstellung Empfohlen. Standard: true.",
+          "fr": "Transforme l'état du monde du mod en événements en jeu près des joueurs. Crée dans le monde du jeu des objets visibles par le joueur. Activé par défaut avec le préréglage Recommandé. Par défaut : true.",
+          "ru": "Превращает состояние мира мода во внутриигровые события рядом с игроками. Создаёт в игровом мире объекты, видимые игроку. По умолчанию включён в наборе Рекомендуемый. По умолчанию: true.",
+          "zh_CN": "将模组的世界状态转化为玩家附近的游戏内事件。会在游戏世界中创建玩家可见的物体。推荐预设下默认开启。 默认：true。",
+          "ja": "MOD の世界状態をプレイヤー付近のゲーム内イベントに変換します。プレイヤーに見えるオブジェクトをゲーム世界に作成します。推奨プリセットではデフォルトでオン。 デフォルト: true。",
+          "ko": "모드의 세계 상태를 플레이어 근처의 게임 내 이벤트로 바꿉니다. 플레이어가 볼 수 있는 오브젝트를 게임 세계에 생성합니다. 권장 프리셋에서는 기본적으로 켜져 있습니다. 기본값: true.",
+          "nl": "Zet de wereldstatus van de mod om in gebeurtenissen in het spel bij spelers. Maakt objecten in de spelwereld die de speler kan zien. Standaard aan met de voorinstelling Aanbevolen. Standaard: true."
         },
         "group": {
-          "en": "Danger",
-          "pl": "Niebezpieczne",
-          "de": "Gefährlich",
-          "fr": "Danger",
-          "ru": "Опасные",
-          "zh_CN": "危险",
-          "ja": "危険",
-          "ko": "위험",
-          "nl": "Gevaarlijk"
+          "en": "Recommended features",
+          "pl": "Funkcje zalecane",
+          "de": "Empfohlene Funktionen",
+          "fr": "Fonctions recommandées",
+          "ru": "Рекомендуемые функции",
+          "zh_CN": "推荐功能",
+          "ja": "推奨機能",
+          "ko": "권장 기능",
+          "nl": "Aanbevolen functies"
         },
         "type": "boolean",
-        "default": false,
+        "default": true,
         "advanced": true,
         "restart": "game_server",
         "file": "settings",
@@ -465,81 +545,35 @@
           "nl": "Module: site-generatie"
         },
         "description": {
-          "en": "Spawns combat sites in space from faction activity. Creates objects in the game world the player can see. Off by default. Default: false.",
-          "pl": "Tworzy w kosmosie miejscówki bojowe na podstawie aktywności frakcji. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie wyłączony. Domyślnie: false.",
-          "de": "Spawnt Kampf-Sites im All anhand der Fraktionsaktivität. Erzeugt für Spieler sichtbare Objekte in der Spielwelt. Standardmäßig aus. Standard: false.",
-          "fr": "Fait apparaître des sites de combat dans l'espace selon l'activité des factions. Crée dans le monde du jeu des objets visibles par le joueur. Désactivé par défaut. Par défaut : false.",
-          "ru": "Создаёт боевые сайты в космосе на основе активности фракций. Создаёт в игровом мире объекты, видимые игроку. По умолчанию выключен. По умолчанию: false.",
-          "zh_CN": "根据势力活动在太空中生成战斗站点。会在游戏世界中创建玩家可见的物体。默认关闭。 默认：false。",
-          "ja": "勢力の活動に応じて宇宙に戦闘サイトを生成します。プレイヤーに見えるオブジェクトをゲーム世界に作成します。デフォルトでオフ。 デフォルト: false。",
-          "ko": "팩션 활동에 따라 우주에 전투 사이트를 생성합니다. 플레이어가 볼 수 있는 오브젝트를 게임 세계에 생성합니다. 기본적으로 꺼져 있습니다. 기본값: false.",
-          "nl": "Spawnt gevechtssites in de ruimte op basis van factieactiviteit. Maakt objecten in de spelwereld die de speler kan zien. Standaard uit. Standaard: false."
+          "en": "Spawns combat sites in space from faction activity. Creates objects in the game world the player can see. On by default with the Recommended preset. Default: true.",
+          "pl": "Tworzy w kosmosie miejscówki bojowe na podstawie aktywności frakcji. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie włączony przez zestaw Zalecany. Domyślnie: true.",
+          "de": "Spawnt Kampf-Sites im All anhand der Fraktionsaktivität. Erzeugt für Spieler sichtbare Objekte in der Spielwelt. Standardmäßig an mit der Voreinstellung Empfohlen. Standard: true.",
+          "fr": "Fait apparaître des sites de combat dans l'espace selon l'activité des factions. Crée dans le monde du jeu des objets visibles par le joueur. Activé par défaut avec le préréglage Recommandé. Par défaut : true.",
+          "ru": "Создаёт боевые сайты в космосе на основе активности фракций. Создаёт в игровом мире объекты, видимые игроку. По умолчанию включён в наборе Рекомендуемый. По умолчанию: true.",
+          "zh_CN": "根据势力活动在太空中生成战斗站点。会在游戏世界中创建玩家可见的物体。推荐预设下默认开启。 默认：true。",
+          "ja": "勢力の活動に応じて宇宙に戦闘サイトを生成します。プレイヤーに見えるオブジェクトをゲーム世界に作成します。推奨プリセットではデフォルトでオン。 デフォルト: true。",
+          "ko": "팩션 활동에 따라 우주에 전투 사이트를 생성합니다. 플레이어가 볼 수 있는 오브젝트를 게임 세계에 생성합니다. 권장 프리셋에서는 기본적으로 켜져 있습니다. 기본값: true.",
+          "nl": "Spawnt gevechtssites in de ruimte op basis van factieactiviteit. Maakt objecten in de spelwereld die de speler kan zien. Standaard aan met de voorinstelling Aanbevolen. Standaard: true."
         },
         "group": {
-          "en": "Danger",
-          "pl": "Niebezpieczne",
-          "de": "Gefährlich",
-          "fr": "Danger",
-          "ru": "Опасные",
-          "zh_CN": "危险",
-          "ja": "危険",
-          "ko": "위험",
-          "nl": "Gevaarlijk"
+          "en": "Recommended features",
+          "pl": "Funkcje zalecane",
+          "de": "Empfohlene Funktionen",
+          "fr": "Fonctions recommandées",
+          "ru": "Рекомендуемые функции",
+          "zh_CN": "推荐功能",
+          "ja": "推奨機能",
+          "ko": "권장 기능",
+          "nl": "Aanbevolen functies"
         },
         "type": "boolean",
-        "default": false,
+        "default": true,
         "advanced": true,
         "restart": "game_server",
         "file": "settings",
         "key": [
           "modules",
           "sites",
-          "enabled"
-        ]
-      },
-      {
-        "id": "modules.materialization.enabled",
-        "label": {
-          "en": "Module: Live fleets",
-          "pl": "Moduł: floty na żywo",
-          "de": "Modul: Live-Flotten",
-          "fr": "Module : flottes en direct",
-          "ru": "Модуль: живые флоты",
-          "zh_CN": "模块：实时舰队",
-          "ja": "モジュール: ライブフリート",
-          "ko": "모듈: 실시간 함대",
-          "nl": "Module: live vloten"
-        },
-        "description": {
-          "en": "Turns virtual fleets near a player into real NPC ships in space. Creates objects in the game world the player can see. Off by default. Default: false.",
-          "pl": "Zamienia floty wirtualne blisko gracza w prawdziwe okręty NPC w kosmosie. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie wyłączony. Domyślnie: false.",
-          "de": "Macht virtuelle Flotten nahe einem Spieler zu echten NPC-Schiffen im All. Erzeugt für Spieler sichtbare Objekte in der Spielwelt. Standardmäßig aus. Standard: false.",
-          "fr": "Transforme les flottes virtuelles proches d'un joueur en vrais vaisseaux PNJ dans l'espace. Crée dans le monde du jeu des objets visibles par le joueur. Désactivé par défaut. Par défaut : false.",
-          "ru": "Превращает виртуальные флоты рядом с игроком в настоящие корабли NPC в космосе. Создаёт в игровом мире объекты, видимые игроку. По умолчанию выключен. По умолчанию: false.",
-          "zh_CN": "将玩家附近的虚拟舰队转化为太空中真实的 NPC 舰船。会在游戏世界中创建玩家可见的物体。默认关闭。 默认：false。",
-          "ja": "プレイヤー付近の仮想フリートを宇宙空間の実際の NPC 艦船に変換します。プレイヤーに見えるオブジェクトをゲーム世界に作成します。デフォルトでオフ。 デフォルト: false。",
-          "ko": "플레이어 근처의 가상 함대를 우주의 실제 NPC 함선으로 바꿉니다. 플레이어가 볼 수 있는 오브젝트를 게임 세계에 생성합니다. 기본적으로 꺼져 있습니다. 기본값: false.",
-          "nl": "Zet virtuele vloten bij een speler om in echte NPC-schepen in de ruimte. Maakt objecten in de spelwereld die de speler kan zien. Standaard uit. Standaard: false."
-        },
-        "group": {
-          "en": "Danger",
-          "pl": "Niebezpieczne",
-          "de": "Gefährlich",
-          "fr": "Danger",
-          "ru": "Опасные",
-          "zh_CN": "危险",
-          "ja": "危険",
-          "ko": "위험",
-          "nl": "Gevaarlijk"
-        },
-        "type": "boolean",
-        "default": false,
-        "advanced": true,
-        "restart": "game_server",
-        "file": "settings",
-        "key": [
-          "modules",
-          "materialization",
           "enabled"
         ]
       },
@@ -678,6 +712,140 @@
         "key": [
           "modules",
           "structures",
+          "enabled"
+        ]
+      },
+      {
+        "id": "modules.materialization.enabled",
+        "label": {
+          "en": "Module: Live fleets",
+          "pl": "Moduł: floty na żywo",
+          "de": "Modul: Live-Flotten",
+          "fr": "Module : flottes en direct",
+          "ru": "Модуль: живые флоты",
+          "zh_CN": "模块：实时舰队",
+          "ja": "モジュール: ライブフリート",
+          "ko": "모듈: 실시간 함대",
+          "nl": "Module: live vloten"
+        },
+        "description": {
+          "en": "Turns virtual fleets near a player into real NPC ships in space. Creates objects in the game world the player can see. On by default with the Recommended preset. Turn on all three switches of this group and restart the server to see faction fleets as ships in space and on the directional scanner; with any of them off, part of the fleets stays virtual and shows only on the web map. Default: true.",
+          "pl": "Zamienia floty wirtualne blisko gracza w prawdziwe okręty NPC w kosmosie. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie włączony przez zestaw Zalecany. Włącz wszystkie trzy przełączniki tej grupy i zrestartuj serwer, aby widzieć floty frakcji jako statki w kosmosie i na skanerze kierunkowym; gdy któryś jest wyłączony, część flot zostaje wirtualna i widać ją tylko na mapie web. Domyślnie: true.",
+          "de": "Macht virtuelle Flotten nahe einem Spieler zu echten NPC-Schiffen im All. Erzeugt für Spieler sichtbare Objekte in der Spielwelt. Standardmäßig an mit der Voreinstellung Empfohlen. Schalte alle drei Schalter dieser Gruppe ein und starte den Server neu, um Fraktionsflotten als Schiffe im All und auf dem Richtungsscanner zu sehen; ist einer davon aus, bleibt ein Teil der Flotten virtuell und erscheint nur auf der Webkarte. Standard: true.",
+          "fr": "Transforme les flottes virtuelles proches d'un joueur en vrais vaisseaux PNJ dans l'espace. Crée dans le monde du jeu des objets visibles par le joueur. Activé par défaut avec le préréglage Recommandé. Activez les trois interrupteurs de ce groupe et redémarrez le serveur pour voir les flottes de faction comme des vaisseaux dans l'espace et au scanner directionnel ; si l'un d'eux est désactivé, une partie des flottes reste virtuelle et n'apparaît que sur la carte web. Par défaut : true.",
+          "ru": "Превращает виртуальные флоты рядом с игроком в настоящие корабли NPC в космосе. Создаёт в игровом мире объекты, видимые игроку. По умолчанию включён в наборе Рекомендуемый. Включите все три переключателя этой группы и перезапустите сервер, чтобы видеть флоты фракций как корабли в космосе и на направленном сканере; если какой-то из них выключен, часть флотов остаётся виртуальной и видна только на веб-карте. По умолчанию: true.",
+          "zh_CN": "将玩家附近的虚拟舰队转化为太空中真实的 NPC 舰船。会在游戏世界中创建玩家可见的物体。推荐预设下默认开启。打开本组全部三个开关并重启服务器，即可在太空中和定向扫描器上看到势力舰队的舰船；任一开关关闭时，部分舰队保持虚拟，只显示在网页地图上。 默认：true。",
+          "ja": "プレイヤー付近の仮想フリートを宇宙空間の実際の NPC 艦船に変換します。プレイヤーに見えるオブジェクトをゲーム世界に作成します。推奨プリセットではデフォルトでオン。このグループの 3 つのスイッチをすべてオンにしてサーバーを再起動すると、勢力フリートが宇宙空間と指向性スキャナーで艦船として見えます。どれかがオフだと、一部のフリートは仮想のままで、Web マップにのみ表示されます。 デフォルト: true。",
+          "ko": "플레이어 근처의 가상 함대를 우주의 실제 NPC 함선으로 바꿉니다. 플레이어가 볼 수 있는 오브젝트를 게임 세계에 생성합니다. 권장 프리셋에서는 기본적으로 켜져 있습니다. 이 그룹의 세 스위치를 모두 켜고 서버를 재시작하면 세력 함대가 우주와 방향 스캐너에서 함선으로 보입니다. 하나라도 꺼져 있으면 일부 함대는 가상으로 남고 웹 지도에만 표시됩니다. 기본값: true.",
+          "nl": "Zet virtuele vloten bij een speler om in echte NPC-schepen in de ruimte. Maakt objecten in de spelwereld die de speler kan zien. Standaard aan met de voorinstelling Aanbevolen. Zet alle drie schakelaars van deze groep aan en herstart de server om factievloten als schepen in de ruimte en op de directionele scanner te zien; staat er een uit, dan blijft een deel van de vloten virtueel en staat het alleen op de webkaart. Standaard: true."
+        },
+        "group": {
+          "en": "NPC ships in space",
+          "pl": "Statki NPC w kosmosie",
+          "de": "NPC-Schiffe im All",
+          "fr": "Vaisseaux PNJ dans l'espace",
+          "ru": "Корабли NPC в космосе",
+          "zh_CN": "太空中的 NPC 舰船",
+          "ja": "宇宙空間の NPC 艦船",
+          "ko": "우주의 NPC 함선",
+          "nl": "NPC-schepen in de ruimte"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "modules",
+          "materialization",
+          "enabled"
+        ]
+      },
+      {
+        "id": "fleetExposure.enabled",
+        "label": {
+          "en": "Live convoys and miners",
+          "pl": "Konwoje i górnicy na żywo",
+          "de": "Live-Konvois und Miner",
+          "fr": "Convois et mineurs en direct",
+          "ru": "Живые конвои и шахтёры",
+          "zh_CN": "实时运输队和采矿船",
+          "ja": "ライブ輸送船団と採掘船",
+          "ko": "실시간 수송대와 채굴선",
+          "nl": "Live konvooien en mijnwerkers"
+        },
+        "description": {
+          "en": "Convoys crossing the system of a player and mining fleets STAGED there become ships you can see and attack (cargo loot, mining beams). Turn on all three switches of this group and restart the server to see faction fleets as ships in space and on the directional scanner; with any of them off, part of the fleets stays virtual and shows only on the web map. Default: true.",
+          "pl": "Konwoje przelatujące przez system gracza i floty górnicze STAGED w tym systemie stają się statkami, które można zobaczyć i zaatakować (łup z ładowni, wiązki wydobywcze). Włącz wszystkie trzy przełączniki tej grupy i zrestartuj serwer, aby widzieć floty frakcji jako statki w kosmosie i na skanerze kierunkowym; gdy któryś jest wyłączony, część flot zostaje wirtualna i widać ją tylko na mapie web. Domyślnie: true.",
+          "de": "Konvois, die das System eines Spielers durchqueren, und dort STAGED stehende Bergbauflotten werden zu Schiffen, die du sehen und angreifen kannst (Frachtbeute, Bergbaustrahlen). Schalte alle drei Schalter dieser Gruppe ein und starte den Server neu, um Fraktionsflotten als Schiffe im All und auf dem Richtungsscanner zu sehen; ist einer davon aus, bleibt ein Teil der Flotten virtuell und erscheint nur auf der Webkarte. Standard: true.",
+          "fr": "Les convois qui traversent le système d'un joueur et les flottes de minage STAGED dans ce système deviennent des vaisseaux que vous pouvez voir et attaquer (butin de cargaison, rayons de minage). Activez les trois interrupteurs de ce groupe et redémarrez le serveur pour voir les flottes de faction comme des vaisseaux dans l'espace et au scanner directionnel ; si l'un d'eux est désactivé, une partie des flottes reste virtuelle et n'apparaît que sur la carte web. Par défaut : true.",
+          "ru": "Конвои, проходящие через систему игрока, и шахтёрские флоты в состоянии STAGED в этой системе становятся кораблями, которые можно увидеть и атаковать (добыча из трюма, лучи бурения). Включите все три переключателя этой группы и перезапустите сервер, чтобы видеть флоты фракций как корабли в космосе и на направленном сканере; если какой-то из них выключен, часть флотов остаётся виртуальной и видна только на веб-карте. По умолчанию: true.",
+          "zh_CN": "途经玩家所在星系的运输队以及在该星系处于 STAGED 状态的采矿舰队会成为你可以看到并攻击的舰船（货舱战利品、采矿光束）。打开本组全部三个开关并重启服务器，即可在太空中和定向扫描器上看到势力舰队的舰船；任一开关关闭时，部分舰队保持虚拟，只显示在网页地图上。 默认：true。",
+          "ja": "プレイヤーのいるシステムを通過する輸送船団と、そこで STAGED 状態の採掘フリートが、見て攻撃できる艦船になります（積荷の戦利品、採掘ビーム）。このグループの 3 つのスイッチをすべてオンにしてサーバーを再起動すると、勢力フリートが宇宙空間と指向性スキャナーで艦船として見えます。どれかがオフだと、一部のフリートは仮想のままで、Web マップにのみ表示されます。 デフォルト: true。",
+          "ko": "플레이어가 있는 성계를 지나가는 수송대와 그곳에서 STAGED 상태인 채굴 함대가 보고 공격할 수 있는 함선이 됩니다(화물 전리품, 채굴 빔). 이 그룹의 세 스위치를 모두 켜고 서버를 재시작하면 세력 함대가 우주와 방향 스캐너에서 함선으로 보입니다. 하나라도 꺼져 있으면 일부 함대는 가상으로 남고 웹 지도에만 표시됩니다. 기본값: true.",
+          "nl": "Konvooien die het systeem van een speler doorkruisen en mijnbouwvloten die daar STAGED staan, worden schepen die je kunt zien en aanvallen (vrachtbuit, mijnbouwstralen). Zet alle drie schakelaars van deze groep aan en herstart de server om factievloten als schepen in de ruimte en op de directionele scanner te zien; staat er een uit, dan blijft een deel van de vloten virtueel en staat het alleen op de webkaart. Standaard: true."
+        },
+        "group": {
+          "en": "NPC ships in space",
+          "pl": "Statki NPC w kosmosie",
+          "de": "NPC-Schiffe im All",
+          "fr": "Vaisseaux PNJ dans l'espace",
+          "ru": "Корабли NPC в космосе",
+          "zh_CN": "太空中的 NPC 舰船",
+          "ja": "宇宙空間の NPC 艦船",
+          "ko": "우주의 NPC 함선",
+          "nl": "NPC-schepen in de ruimte"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fleetExposure",
+          "enabled"
+        ]
+      },
+      {
+        "id": "fleetExposure.presence.enabled",
+        "label": {
+          "en": "Live fleets at rest or passing through",
+          "pl": "Floty w spoczynku i w przelocie na żywo",
+          "de": "Live-Flotten in Ruhe oder auf der Durchreise",
+          "fr": "Flottes au repos ou de passage en direct",
+          "ru": "Живые флоты на стоянке и в пролёте",
+          "zh_CN": "实时驻留和过境舰队",
+          "ja": "ライブ待機・通過フリート",
+          "ko": "실시간 대기 및 통과 함대",
+          "nl": "Live vloten in rust of op doorreis"
+        },
+        "description": {
+          "en": "Every other fleet in the system of a player, waiting, gathering, refitting or passing through (for example a STAGED mining fleet or a fleet in transit), becomes passive ships in space. Needs battle.liveLossImport.enabled (on by default). Turn on all three switches of this group and restart the server to see faction fleets as ships in space and on the directional scanner; with any of them off, part of the fleets stays virtual and shows only on the web map. Default: true.",
+          "pl": "Każda inna flota w systemie gracza, która czeka, zbiera się, przezbraja albo przelatuje (np. flota górnicza STAGED albo flota w tranzycie), staje się pasywnymi statkami w kosmosie. Wymaga battle.liveLossImport.enabled (domyślnie włączone). Włącz wszystkie trzy przełączniki tej grupy i zrestartuj serwer, aby widzieć floty frakcji jako statki w kosmosie i na skanerze kierunkowym; gdy któryś jest wyłączony, część flot zostaje wirtualna i widać ją tylko na mapie web. Domyślnie: true.",
+          "de": "Jede andere Flotte im System eines Spielers, die wartet, sich sammelt, umrüstet oder durchfliegt (zum Beispiel eine STAGED-Bergbauflotte oder eine Flotte im Transit), wird zu passiven Schiffen im All. Braucht battle.liveLossImport.enabled (standardmäßig an). Schalte alle drei Schalter dieser Gruppe ein und starte den Server neu, um Fraktionsflotten als Schiffe im All und auf dem Richtungsscanner zu sehen; ist einer davon aus, bleibt ein Teil der Flotten virtuell und erscheint nur auf der Webkarte. Standard: true.",
+          "fr": "Toute autre flotte dans le système d'un joueur, qui attend, se rassemble, se rééquipe ou passe (par exemple une flotte de minage STAGED ou une flotte en transit), devient des vaisseaux passifs dans l'espace. Nécessite battle.liveLossImport.enabled (activé par défaut). Activez les trois interrupteurs de ce groupe et redémarrez le serveur pour voir les flottes de faction comme des vaisseaux dans l'espace et au scanner directionnel ; si l'un d'eux est désactivé, une partie des flottes reste virtuelle et n'apparaît que sur la carte web. Par défaut : true.",
+          "ru": "Любой другой флот в системе игрока, который ждёт, собирается, переоснащается или пролетает через неё (например, шахтёрский флот STAGED или флот в пути), становится пассивными кораблями в космосе. Нужен battle.liveLossImport.enabled (по умолчанию включён). Включите все три переключателя этой группы и перезапустите сервер, чтобы видеть флоты фракций как корабли в космосе и на направленном сканере; если какой-то из них выключен, часть флотов остаётся виртуальной и видна только на веб-карте. По умолчанию: true.",
+          "zh_CN": "玩家所在星系中的其他舰队，无论是在等待、集结、改装还是途经（例如 STAGED 状态的采矿舰队或过境舰队），都会成为太空中的被动舰船。需要 battle.liveLossImport.enabled（默认开启）。打开本组全部三个开关并重启服务器，即可在太空中和定向扫描器上看到势力舰队的舰船；任一开关关闭时，部分舰队保持虚拟，只显示在网页地图上。 默认：true。",
+          "ja": "プレイヤーのいるシステムで待機、集結、改装中、または通過中のその他のフリート（例: STAGED の採掘フリートや移動中のフリート）が宇宙空間の受動的な艦船になります。battle.liveLossImport.enabled が必要です（デフォルトでオン）。このグループの 3 つのスイッチをすべてオンにしてサーバーを再起動すると、勢力フリートが宇宙空間と指向性スキャナーで艦船として見えます。どれかがオフだと、一部のフリートは仮想のままで、Web マップにのみ表示されます。 デフォルト: true。",
+          "ko": "플레이어가 있는 성계에서 대기, 집결, 재장착 중이거나 지나가는 그 밖의 함대(예: STAGED 채굴 함대나 이동 중인 함대)가 우주의 수동 함선이 됩니다. battle.liveLossImport.enabled가 필요합니다(기본값 켜짐). 이 그룹의 세 스위치를 모두 켜고 서버를 재시작하면 세력 함대가 우주와 방향 스캐너에서 함선으로 보입니다. 하나라도 꺼져 있으면 일부 함대는 가상으로 남고 웹 지도에만 표시됩니다. 기본값: true.",
+          "nl": "Elke andere vloot in het systeem van een speler die wacht, verzamelt, herfit of doorvliegt (bijvoorbeeld een STAGED-mijnbouwvloot of een vloot in transit), wordt passieve schepen in de ruimte. Vereist battle.liveLossImport.enabled (standaard aan). Zet alle drie schakelaars van deze groep aan en herstart de server om factievloten als schepen in de ruimte en op de directionele scanner te zien; staat er een uit, dan blijft een deel van de vloten virtueel en staat het alleen op de webkaart. Standaard: true."
+        },
+        "group": {
+          "en": "NPC ships in space",
+          "pl": "Statki NPC w kosmosie",
+          "de": "NPC-Schiffe im All",
+          "fr": "Vaisseaux PNJ dans l'espace",
+          "ru": "Корабли NPC в космосе",
+          "zh_CN": "太空中的 NPC 舰船",
+          "ja": "宇宙空間の NPC 艦船",
+          "ko": "우주의 NPC 함선",
+          "nl": "NPC-schepen in de ruimte"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fleetExposure",
+          "presence",
           "enabled"
         ]
       },
@@ -1630,6 +1798,426 @@
         ]
       },
       {
+        "id": "playerSetup.enabled",
+        "label": {
+          "en": "Mods setup check",
+          "pl": "Sprawdzanie konfiguracji modów",
+          "de": "Prüfung der Mod-Einrichtung",
+          "fr": "Vérification de la configuration des mods",
+          "ru": "Проверка настройки модов",
+          "zh_CN": "模组设置检查",
+          "ja": "MOD 設定チェック",
+          "ko": "모드 설정 점검",
+          "nl": "Controle van mod-instellingen"
+        },
+        "description": {
+          "en": "Checks which of the mods are on, off or need a setting and answers `!mods setup` in Local chat with how to turn them on. Reads settings only. Default: true.",
+          "pl": "Sprawdza, które mody są włączone, wyłączone albo wymagają ustawienia, i odpowiada na `!mods setup` w czacie Local, jak je włączyć. Tylko odczytuje ustawienia. Domyślnie: true.",
+          "de": "Prüft, welche Mods an, aus sind oder eine Einstellung brauchen, und beantwortet `!mods setup` im Local-Chat mit dem Weg zum Einschalten. Liest nur Einstellungen. Standard: true.",
+          "fr": "Vérifie quels mods sont actifs, coupés ou demandent un réglage, et répond à `!mods setup` dans le chat Local avec la façon de les activer. Lit seulement les réglages. Par défaut : true.",
+          "ru": "Проверяет, какие моды включены, выключены или требуют настройки, и отвечает на `!mods setup` в чате Local, как их включить. Только читает настройки. По умолчанию: true.",
+          "zh_CN": "检查哪些模组已开启、已关闭或需要设置，并在 Local 聊天中回复 `!mods setup`，说明如何开启。只读取设置。 默认：true。",
+          "ja": "どの MOD がオン、オフ、または設定が必要かを調べ、Local チャットの `!mods setup` に有効にする方法を返します。設定を読むだけです。 デフォルト: true。",
+          "ko": "어떤 모드가 켜짐, 꺼짐, 설정 필요인지 확인하고 Local 채팅의 `!mods setup`에 켜는 방법을 답합니다. 설정만 읽습니다. 기본값: true.",
+          "nl": "Controleert welke mods aan of uit staan of een instelling nodig hebben en beantwoordt `!mods setup` in de Local-chat met hoe je ze aanzet. Leest alleen instellingen. Standaard: true."
+        },
+        "group": {
+          "en": "General",
+          "pl": "Ogólne",
+          "de": "Allgemein",
+          "fr": "Général",
+          "ru": "Общие",
+          "zh_CN": "常规",
+          "ja": "一般",
+          "ko": "일반",
+          "nl": "Algemeen"
+        },
+        "type": "boolean",
+        "default": true,
+        "advanced": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "playerSetup",
+          "enabled"
+        ]
+      },
+      {
+        "id": "playerSetup.logLineEnabled",
+        "label": {
+          "en": "Mods setup line in the log",
+          "pl": "Linia konfiguracji modów w logu",
+          "de": "Mod-Einrichtungszeile im Log",
+          "fr": "Ligne de configuration des mods dans le journal",
+          "ru": "Строка настройки модов в логе",
+          "zh_CN": "日志中的模组设置行",
+          "ja": "ログの MOD 設定行",
+          "ko": "로그의 모드 설정 줄",
+          "nl": "Regel met mod-instellingen in het log"
+        },
+        "description": {
+          "en": "Prints one line at server start: how many mods are on and which need a setting. Default: true.",
+          "pl": "Przy starcie serwera wypisuje jedną linię: ile modów działa i które wymagają ustawienia. Domyślnie: true.",
+          "de": "Schreibt beim Serverstart eine Zeile: wie viele Mods laufen und welche eine Einstellung brauchen. Standard: true.",
+          "fr": "Écrit une ligne au démarrage du serveur : combien de mods tournent et lesquels demandent un réglage. Par défaut : true.",
+          "ru": "При запуске сервера пишет одну строку: сколько модов работает и каким нужна настройка. По умолчанию: true.",
+          "zh_CN": "服务器启动时写一行：多少模组在运行，哪些需要设置。 默认：true。",
+          "ja": "サーバー起動時に 1 行出力します: 動作中の MOD の数と設定が必要な MOD。 デフォルト: true。",
+          "ko": "서버 시작 시 한 줄을 씁니다: 작동 중인 모드 수와 설정이 필요한 모드. 기본값: true.",
+          "nl": "Schrijft bij de serverstart één regel: hoeveel mods draaien en welke een instelling nodig hebben. Standaard: true."
+        },
+        "group": {
+          "en": "General",
+          "pl": "Ogólne",
+          "de": "Allgemein",
+          "fr": "Général",
+          "ru": "Общие",
+          "zh_CN": "常规",
+          "ja": "一般",
+          "ko": "일반",
+          "nl": "Algemeen"
+        },
+        "type": "boolean",
+        "default": true,
+        "advanced": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "playerSetup",
+          "logLineEnabled"
+        ]
+      },
+      {
+        "id": "playerSetup.logMaxItems",
+        "label": {
+          "en": "Mods named in the setup line",
+          "pl": "Mody wymienione w linii konfiguracji",
+          "de": "In der Einrichtungszeile genannte Mods",
+          "fr": "Mods cités dans la ligne de configuration",
+          "ru": "Моды в строке настройки",
+          "zh_CN": "设置行中列出的模组数",
+          "ja": "設定行に載せる MOD 数",
+          "ko": "설정 줄에 나오는 모드 수",
+          "nl": "Mods genoemd in de instellingsregel"
+        },
+        "description": {
+          "en": "How many mods that need a setting the setup line names; the rest are counted. Default: 5.",
+          "pl": "Ile modów wymagających ustawienia wymienia linia konfiguracji; resztę tylko liczy. Domyślnie: 5.",
+          "de": "Wie viele Mods, die eine Einstellung brauchen, die Einrichtungszeile nennt; der Rest wird gezählt. Standard: 5.",
+          "fr": "Combien de mods demandant un réglage la ligne cite ; les autres sont comptés. Par défaut : 5.",
+          "ru": "Сколько модов, которым нужна настройка, называет строка; остальные только считаются. По умолчанию: 5.",
+          "zh_CN": "设置行列出多少个需要设置的模组；其余只计数。 默认：5。",
+          "ja": "設定が必要な MOD を設定行にいくつ載せるか。残りは数だけ数えます。 デフォルト: 5。",
+          "ko": "설정이 필요한 모드를 설정 줄에 몇 개까지 적을지 정합니다. 나머지는 개수만 셉니다. 기본값: 5.",
+          "nl": "Hoeveel mods die een instelling nodig hebben de regel noemt; de rest wordt geteld. Standaard: 5."
+        },
+        "group": {
+          "en": "General",
+          "pl": "Ogólne",
+          "de": "Allgemein",
+          "fr": "Général",
+          "ru": "Общие",
+          "zh_CN": "常规",
+          "ja": "一般",
+          "ko": "일반",
+          "nl": "Algemeen"
+        },
+        "type": "integer",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 20,
+        "step": 1,
+        "advanced": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "playerSetup",
+          "logMaxItems"
+        ]
+      },
+      {
+        "id": "playerSetup.welcomeMailEnabled",
+        "label": {
+          "en": "Welcome mail",
+          "pl": "Mail powitalny",
+          "de": "Willkommensmail",
+          "fr": "Mail de bienvenue",
+          "ru": "Приветственное письмо",
+          "zh_CN": "欢迎邮件",
+          "ja": "ウェルカムメール",
+          "ko": "환영 메일",
+          "nl": "Welkomstmail"
+        },
+        "description": {
+          "en": "Sends each character one EVE mail after its first login: which mods work, which need a setting and the chat commands. Never sent twice to the same character. Default: true.",
+          "pl": "Wysyła każdej postaci jeden mail EVE po jej pierwszym logowaniu: które mody działają, które wymagają ustawienia i komendy czatu. Nigdy dwa razy do tej samej postaci. Domyślnie: true.",
+          "de": "Schickt jedem Charakter nach seinem ersten Login eine EVE-Mail: welche Mods laufen, welche eine Einstellung brauchen und die Chatbefehle. Nie zweimal an denselben Charakter. Standard: true.",
+          "fr": "Envoie à chaque personnage un mail EVE après sa première connexion : quels mods fonctionnent, lesquels demandent un réglage et les commandes de chat. Jamais deux fois au même personnage. Par défaut : true.",
+          "ru": "Отправляет каждому персонажу одно письмо EVE после первого входа: какие моды работают, каким нужна настройка, и команды чата. Никогда не отправляется одному персонажу дважды. По умолчанию: true.",
+          "zh_CN": "每个角色首次登录后发送一封 EVE 邮件：哪些模组在运行、哪些需要设置以及聊天命令。同一角色绝不会收到两次。 默认：true。",
+          "ja": "各キャラクターの最初のログイン後に EVE メールを 1 通送ります: 動いている MOD、設定が必要な MOD、チャットコマンド。同じキャラクターに 2 回は送りません。 デフォルト: true。",
+          "ko": "각 캐릭터의 첫 로그인 후 EVE 메일을 한 통 보냅니다: 작동하는 모드, 설정이 필요한 모드, 채팅 명령. 같은 캐릭터에게 두 번 보내지 않습니다. 기본값: true.",
+          "nl": "Stuurt elk personage na de eerste login één EVE-mail: welke mods werken, welke een instelling nodig hebben en de chatcommando's. Nooit twee keer naar hetzelfde personage. Standaard: true."
+        },
+        "group": {
+          "en": "General",
+          "pl": "Ogólne",
+          "de": "Allgemein",
+          "fr": "Général",
+          "ru": "Общие",
+          "zh_CN": "常规",
+          "ja": "一般",
+          "ko": "일반",
+          "nl": "Algemeen"
+        },
+        "type": "boolean",
+        "default": true,
+        "advanced": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "playerSetup",
+          "welcomeMailEnabled"
+        ]
+      },
+      {
+        "id": "playerSetup.welcomePollMs",
+        "label": {
+          "en": "Welcome mail check interval (ms)",
+          "pl": "Odstęp sprawdzania maila powitalnego (ms)",
+          "de": "Prüfintervall der Willkommensmail (ms)",
+          "fr": "Intervalle de vérification du mail de bienvenue (ms)",
+          "ru": "Интервал проверки приветственного письма (мс)",
+          "zh_CN": "欢迎邮件检查间隔（毫秒）",
+          "ja": "ウェルカムメールの確認間隔 (ms)",
+          "ko": "환영 메일 확인 간격 (ms)",
+          "nl": "Controle-interval van de welkomstmail (ms)"
+        },
+        "description": {
+          "en": "How often the server looks for characters who did not get the welcome mail yet. Default: 30000.",
+          "pl": "Jak często serwer szuka postaci, które jeszcze nie dostały maila powitalnego. Domyślnie: 30000.",
+          "de": "Wie oft der Server nach Charakteren sucht, die die Willkommensmail noch nicht bekommen haben. Standard: 30000.",
+          "fr": "À quelle fréquence le serveur cherche les personnages qui n'ont pas encore reçu le mail de bienvenue. Par défaut : 30000.",
+          "ru": "Как часто сервер ищет персонажей, которые ещё не получили приветственное письмо. По умолчанию: 30000.",
+          "zh_CN": "服务器查找尚未收到欢迎邮件的角色的频率。 默认：30000。",
+          "ja": "まだウェルカムメールを受け取っていないキャラクターをサーバーが探す頻度。 デフォルト: 30000。",
+          "ko": "아직 환영 메일을 받지 않은 캐릭터를 서버가 찾는 주기입니다. 기본값: 30000.",
+          "nl": "Hoe vaak de server zoekt naar personages die de welkomstmail nog niet kregen. Standaard: 30000."
+        },
+        "group": {
+          "en": "General",
+          "pl": "Ogólne",
+          "de": "Allgemein",
+          "fr": "Général",
+          "ru": "Общие",
+          "zh_CN": "常规",
+          "ja": "一般",
+          "ko": "일반",
+          "nl": "Algemeen"
+        },
+        "type": "integer",
+        "default": 30000,
+        "minimum": 5000,
+        "maximum": 600000,
+        "step": 1,
+        "advanced": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "playerSetup",
+          "welcomePollMs"
+        ]
+      },
+      {
+        "id": "playerSetup.welcomeDelayMs",
+        "label": {
+          "en": "Welcome mail delay (ms)",
+          "pl": "Opóźnienie maila powitalnego (ms)",
+          "de": "Verzögerung der Willkommensmail (ms)",
+          "fr": "Délai du mail de bienvenue (ms)",
+          "ru": "Задержка приветственного письма (мс)",
+          "zh_CN": "欢迎邮件延迟（毫秒）",
+          "ja": "ウェルカムメールの遅延 (ms)",
+          "ko": "환영 메일 지연 (ms)",
+          "nl": "Vertraging van de welkomstmail (ms)"
+        },
+        "description": {
+          "en": "How long after login the welcome mail is sent. Default: 60000.",
+          "pl": "Po jakim czasie od logowania wysyłany jest mail powitalny. Domyślnie: 60000.",
+          "de": "Wie lange nach dem Login die Willkommensmail verschickt wird. Standard: 60000.",
+          "fr": "Combien de temps après la connexion le mail de bienvenue est envoyé. Par défaut : 60000.",
+          "ru": "Через сколько времени после входа отправляется приветственное письмо. По умолчанию: 60000.",
+          "zh_CN": "登录后多久发送欢迎邮件。 默认：60000。",
+          "ja": "ログインからウェルカムメールを送るまでの時間。 デフォルト: 60000。",
+          "ko": "로그인 후 환영 메일을 보내기까지의 시간입니다. 기본값: 60000.",
+          "nl": "Hoe lang na de login de welkomstmail wordt verstuurd. Standaard: 60000."
+        },
+        "group": {
+          "en": "General",
+          "pl": "Ogólne",
+          "de": "Allgemein",
+          "fr": "Général",
+          "ru": "Общие",
+          "zh_CN": "常规",
+          "ja": "一般",
+          "ko": "일반",
+          "nl": "Algemeen"
+        },
+        "type": "integer",
+        "default": 60000,
+        "minimum": 0,
+        "maximum": 600000,
+        "step": 1,
+        "advanced": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "playerSetup",
+          "welcomeDelayMs"
+        ]
+      },
+      {
+        "id": "playerSetup.welcomeMaxPerPass",
+        "label": {
+          "en": "Welcome mails per check",
+          "pl": "Maile powitalne na sprawdzenie",
+          "de": "Willkommensmails pro Prüfung",
+          "fr": "Mails de bienvenue par vérification",
+          "ru": "Приветственных писем за проверку",
+          "zh_CN": "每次检查的欢迎邮件数",
+          "ja": "1 回の確認で送るウェルカムメール数",
+          "ko": "확인당 환영 메일 수",
+          "nl": "Welkomstmails per controle"
+        },
+        "description": {
+          "en": "How many welcome mails one check sends at most; the rest wait for the next check. Default: 20.",
+          "pl": "Ile maili powitalnych najwyżej wysyła jedno sprawdzenie; reszta czeka na następne. Domyślnie: 20.",
+          "de": "Wie viele Willkommensmails eine Prüfung höchstens verschickt; der Rest wartet auf die nächste Prüfung. Standard: 20.",
+          "fr": "Nombre maximal de mails de bienvenue envoyés par vérification ; les autres attendent la suivante. Par défaut : 20.",
+          "ru": "Сколько приветственных писем отправляет одна проверка максимум; остальные ждут следующей проверки. По умолчанию: 20.",
+          "zh_CN": "每次检查最多发送的欢迎邮件数；其余等待下一次检查。 默认：20。",
+          "ja": "1 回の確認で送るウェルカムメールの上限。残りは次の確認を待ちます。 デフォルト: 20。",
+          "ko": "한 번의 확인에서 보내는 환영 메일의 최대 개수입니다. 나머지는 다음 확인을 기다립니다. 기본값: 20.",
+          "nl": "Hoeveel welkomstmails één controle hoogstens verstuurt; de rest wacht op de volgende controle. Standaard: 20."
+        },
+        "group": {
+          "en": "General",
+          "pl": "Ogólne",
+          "de": "Allgemein",
+          "fr": "Général",
+          "ru": "Общие",
+          "zh_CN": "常规",
+          "ja": "一般",
+          "ko": "일반",
+          "nl": "Algemeen"
+        },
+        "type": "integer",
+        "default": 20,
+        "minimum": 1,
+        "maximum": 200,
+        "step": 1,
+        "advanced": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "playerSetup",
+          "welcomeMaxPerPass"
+        ]
+      },
+      {
+        "id": "playerSetup.clientDataMailEnabled",
+        "label": {
+          "en": "Custom items change mail",
+          "pl": "Mail o zmianie własnych przedmiotów",
+          "de": "Mail bei geänderten eigenen Items",
+          "fr": "Mail de changement des objets personnalisés",
+          "ru": "Письмо об изменении своих предметов",
+          "zh_CN": "自定义物品变更邮件",
+          "ja": "カスタムアイテム変更メール",
+          "ko": "커스텀 아이템 변경 메일",
+          "nl": "Mail bij gewijzigde eigen items"
+        },
+        "description": {
+          "en": "Sends each character one EVE mail when the custom items of the server change: the new code and how to update the client data. Once per character and code. Default: true.",
+          "pl": "Wysyła każdej postaci jeden mail EVE, gdy własne przedmioty serwera się zmienią: nowy kod i jak zaktualizować dane klienta. Raz na postać i kod. Domyślnie: true.",
+          "de": "Schickt jedem Charakter eine EVE-Mail, wenn sich die eigenen Items des Servers ändern: der neue Code und wie man die Client-Daten aktualisiert. Einmal pro Charakter und Code. Standard: true.",
+          "fr": "Envoie à chaque personnage un mail EVE quand les objets personnalisés du serveur changent : le nouveau code et comment mettre à jour les données client. Une fois par personnage et par code. Par défaut : true.",
+          "ru": "Отправляет каждому персонажу одно письмо EVE, когда свои предметы сервера меняются: новый код и как обновить данные клиента. Один раз на персонажа и код. По умолчанию: true.",
+          "zh_CN": "服务器的自定义物品变更时，向每个角色发送一封 EVE 邮件：新代码以及如何更新客户端数据。每个角色每个代码一次。 默认：true。",
+          "ja": "サーバーのカスタムアイテムが変わったとき、各キャラクターに EVE メールを 1 通送ります: 新しいコードとクライアントデータの更新方法。キャラクターとコードごとに 1 回です。 デフォルト: true。",
+          "ko": "서버의 커스텀 아이템이 바뀌면 각 캐릭터에게 EVE 메일을 한 통 보냅니다: 새 코드와 클라이언트 데이터 업데이트 방법. 캐릭터와 코드마다 한 번입니다. 기본값: true.",
+          "nl": "Stuurt elk personage één EVE-mail als de eigen items van de server veranderen: de nieuwe code en hoe je de clientgegevens bijwerkt. Eén keer per personage en code. Standaard: true."
+        },
+        "group": {
+          "en": "General",
+          "pl": "Ogólne",
+          "de": "Allgemein",
+          "fr": "Général",
+          "ru": "Общие",
+          "zh_CN": "常规",
+          "ja": "一般",
+          "ko": "일반",
+          "nl": "Algemeen"
+        },
+        "type": "boolean",
+        "default": true,
+        "advanced": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "playerSetup",
+          "clientDataMailEnabled"
+        ]
+      },
+      {
+        "id": "playerSetup.clientDataMaxPerPass",
+        "label": {
+          "en": "Custom items change mails per check",
+          "pl": "Maile o własnych przedmiotach na sprawdzenie",
+          "de": "Mails zu eigenen Items pro Prüfung",
+          "fr": "Mails d'objets personnalisés par vérification",
+          "ru": "Писем о своих предметах за проверку",
+          "zh_CN": "每次检查的自定义物品变更邮件数",
+          "ja": "1 回の確認で送るカスタムアイテム変更メール数",
+          "ko": "확인당 커스텀 아이템 변경 메일 수",
+          "nl": "Mails over eigen items per controle"
+        },
+        "description": {
+          "en": "How many custom items change mails one check sends at most; the rest wait for the next check. Default: 20.",
+          "pl": "Ile maili o zmianie własnych przedmiotów najwyżej wysyła jedno sprawdzenie; reszta czeka na następne. Domyślnie: 20.",
+          "de": "Wie viele Mails zu geänderten eigenen Items eine Prüfung höchstens verschickt; der Rest wartet auf die nächste Prüfung. Standard: 20.",
+          "fr": "Nombre maximal de mails de changement des objets personnalisés envoyés par vérification ; les autres attendent la suivante. Par défaut : 20.",
+          "ru": "Сколько писем об изменении своих предметов отправляет одна проверка максимум; остальные ждут следующей проверки. По умолчанию: 20.",
+          "zh_CN": "每次检查最多发送的自定义物品变更邮件数；其余等待下一次检查。 默认：20。",
+          "ja": "1 回の確認で送るカスタムアイテム変更メールの上限。残りは次の確認を待ちます。 デフォルト: 20。",
+          "ko": "한 번의 확인에서 보내는 커스텀 아이템 변경 메일의 최대 개수입니다. 나머지는 다음 확인을 기다립니다. 기본값: 20.",
+          "nl": "Hoeveel mails over gewijzigde eigen items één controle hoogstens verstuurt; de rest wacht op de volgende controle. Standaard: 20."
+        },
+        "group": {
+          "en": "General",
+          "pl": "Ogólne",
+          "de": "Allgemein",
+          "fr": "Général",
+          "ru": "Общие",
+          "zh_CN": "常规",
+          "ja": "一般",
+          "ko": "일반",
+          "nl": "Algemeen"
+        },
+        "type": "integer",
+        "default": 20,
+        "minimum": 1,
+        "maximum": 200,
+        "step": 1,
+        "advanced": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "playerSetup",
+          "clientDataMaxPerPass"
+        ]
+      },
+      {
         "id": "governor.warningP95Ms",
         "label": {
           "en": "Tick p95 warning (ms)",
@@ -2286,6 +2874,7 @@
         },
         "type": "boolean",
         "default": true,
+        "advanced": true,
         "restart": "game_server",
         "file": "settings",
         "key": [
@@ -2378,6 +2967,7 @@
         },
         "type": "boolean",
         "default": true,
+        "advanced": true,
         "restart": "game_server",
         "file": "settings",
         "key": [
@@ -2470,6 +3060,7 @@
         },
         "type": "boolean",
         "default": true,
+        "advanced": true,
         "restart": "game_server",
         "file": "settings",
         "key": [
@@ -2485,6 +3076,8 @@
     "asset": "livingNewEden-{version}.zip",
     "channel": "stable",
     "tagPrefix": "livingNewEden-v",
-    "preserveFiles": []
+    "preserveFiles": [
+      ".env"
+    ]
   }
 }

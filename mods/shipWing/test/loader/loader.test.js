@@ -75,7 +75,31 @@ function lneLikeWrap(exportsObject, seen) {
 }
 
 module.exports = ({ test }) => {
-  test("L1 enabled=false (default) -> no Module._load hook, no INSTALL_FLAG, bootWorld not wrapped", () => {
+  test("L0 manifest: valid JSON, version equals MOD_VERSION, requires smbForEveryShip", () => {
+    const text = fs.readFileSync(path.join(__dirname, "..", "..", "evejs-launcher.mod.json"), "utf8");
+    const manifest = JSON.parse(text);
+    assert.strictEqual(manifest.id, "shipWing");
+    assert.strictEqual(manifest.version, loader.MOD_VERSION);
+    assert.deepStrictEqual(manifest.requires, ["smbForEveryShip"]);
+    assert.deepStrictEqual(manifest.loadBefore, ["moonoreanomalies", "droneclassbalance"]);
+    assert.deepStrictEqual(manifest.updates.preserveFiles, [".env"]);
+    const fieldIds = manifest.settings.fields.map((field) => field.id);
+    assert.ok(fieldIds.includes("clientWindowEnabled"));
+    const window = manifest.settings.fields.find((field) => field.id === "clientWindowEnabled");
+    assert.deepStrictEqual([window.type, window.default, window.key], ["boolean", true, ["clientWindowEnabled"]]);
+  });
+
+  test("L0b loadBefore targets are the ids of the mods whose handshake tails shipWing must precede", () => {
+    for (const folder of ["moonOreAnomalies", "droneClassBalance"]) {
+      const file = path.join(__dirname, "..", "..", "..", folder, "evejs-launcher.mod.json");
+      if (!fs.existsSync(file)) continue;
+      const id = JSON.parse(fs.readFileSync(file, "utf8")).id;
+      const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "evejs-launcher.mod.json"), "utf8"));
+      assert.ok(manifest.loadBefore.some((target) => target.toLowerCase() === String(id).toLowerCase()), folder);
+    }
+  });
+
+  test("L1 enabled=false -> no Module._load hook, no INSTALL_FLAG, bootWorld not wrapped", () => {
     const modDir = emptyModDir();
     try {
       const calls = [];
@@ -85,7 +109,7 @@ module.exports = ({ test }) => {
       const globalObj = {};
       const result = loader.install({
         env: {}, moduleApi, globalObj, isMainThread: true, logger: fakeLogger(),
-        loadConfig: () => loadConfig({ env: {}, modDir }),
+        loadConfig: () => loadConfig({ env: { EVEJS_SHIPWING_ENABLED: "0" }, modDir }),
       });
       assert.deepStrictEqual(result, { ok: false, reason: "disabled_by_config" });
       assert.strictEqual(moduleApi._load, originalLoad, "Module._load untouched");
@@ -212,6 +236,7 @@ module.exports = ({ test }) => {
       const dir = emptyModDir();
       try {
         const env = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_GAMESTORE_OWNER_ROLE: "world", EVEJS_DATA_ROOT: dir,
+          EVEJS_SHIPWING_PRESET: "none", EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED: "0",
           EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED: windowOn ? "1" : "0",
           EVEJS_SHIPWING_WING_WARP_ENABLED: windowOn ? "1" : "0",
           EVEJS_SHIPWING_CLIENT_WINDOW_HANDSHAKE_HASHES: FAKE_HANDSHAKE_HASH };
@@ -354,7 +379,8 @@ module.exports = ({ test }) => {
     const dir = emptyModDir();
     try {
       const env = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_GAMESTORE_OWNER_ROLE: "world", EVEJS_DATA_ROOT: dir,
-        EVEJS_SHIPWING_MINING_ENABLED: "1", EVEJS_SHIPWING_COMBAT_ENABLED: "1",
+        EVEJS_SHIPWING_MINING_ENABLED: "1", EVEJS_SHIPWING_COMBAT_ENABLED: "1", EVEJS_SHIPWING_PRESET: "none",
+        EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED: "0",
         EVEJS_SHIPWING_COMMAND_MIRROR_ENABLED: "1", EVEJS_SHIPWING_ACTIVE_MODULES_ENABLED: "1",
         EVEJS_SHIPWING_SAFE_LOGOFF_ABORT_ON_ORDER: "1", EVEJS_SHIPWING_LOGI_ENABLED: "1",
         EVEJS_SHIPWING_ACTIVE_PROP_ENABLED: "1", EVEJS_SHIPWING_BURST_ENABLED: "1",
@@ -418,7 +444,8 @@ module.exports = ({ test }) => {
           chatHook.installChatFromGame = variant === "guards+chat" ? boom : saved[1];
           tickDriver.createTickDriver = variant === "tick" ? boom : saved[2];
           vendor.createLiveAdapter = variant === "tick" ? () => ({ ok: true, adapter: {} }) : saved[3];
-          const env = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_GAMESTORE_OWNER_ROLE: "world", EVEJS_DATA_ROOT: dir };
+          const env = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED: "0",
+            EVEJS_GAMESTORE_OWNER_ROLE: "world", EVEJS_DATA_ROOT: dir };
           let hooks = 0;
           const world = { database: { _processRole: "world", registerShutdownHook: () => {
             hooks += 1;
@@ -574,11 +601,12 @@ module.exports = ({ test }) => {
     const { WRAPPED: AGGRO_WRAPPED } = require("../../lib/adapter/npcAggro");
     const dir = emptyModDir();
     try {
-      assert.strictEqual(loadConfig({ env: {}, modDir: dir }).config.npcAggroEnabled, false);
-      const alone = loadConfig({ env: { EVEJS_SHIPWING_NPC_AGGRO_ENABLED: "1" }, modDir: dir });
+      assert.strictEqual(loadConfig({ env: { EVEJS_SHIPWING_PRESET: "none" }, modDir: dir }).config.npcAggroEnabled,
+        false);
+      const alone = loadConfig({ env: { EVEJS_SHIPWING_ENABLED: "0", EVEJS_SHIPWING_NPC_AGGRO_ENABLED: "1" }, modDir: dir });
       assert.strictEqual(alone.config.npcAggroEnabled, true);
       assert.ok(alone.warnings.includes("npcAggroEnabled has no effect while enabled is off"), alone.warnings);
-      const on = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_NPC_AGGRO_ENABLED: "1" };
+      const on = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_PRESET: "none", EVEJS_SHIPWING_NPC_AGGRO_ENABLED: "1" };
       assert.ok(loadConfig({ env: on, modDir: dir }).warnings
         .includes("npcAggroEnabled without combatEnabled - twins cannot fire back"));
 
@@ -590,7 +618,8 @@ module.exports = ({ test }) => {
 
       for (const flag of [false, true]) {
         const env = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_GAMESTORE_OWNER_ROLE: "world", EVEJS_DATA_ROOT: dir,
-          EVEJS_SHIPWING_NPC_AGGRO_ENABLED: flag ? "1" : "0" };
+          EVEJS_SHIPWING_PRESET: "none", EVEJS_SHIPWING_NPC_AGGRO_ENABLED: flag ? "1" : "0",
+          EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED: "0" };
         const npcPath = path.join(path.sep, "srv", "server", "src", "space", "npc", "npcBehaviorLoop");
         const behavior = { tickScene: () => "scene", tickControllersByEntityID: () => "ids",
           __testing: { resolveCombatActorClass: () => null } };
@@ -624,7 +653,8 @@ module.exports = ({ test }) => {
     const dir = emptyModDir();
     try {
       const env = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_GAMESTORE_OWNER_ROLE: "world", EVEJS_DATA_ROOT: dir,
-        EVEJS_SHIPWING_SALVAGE_ENABLED: "1" };
+        EVEJS_SHIPWING_PRESET: "none", EVEJS_SHIPWING_SALVAGE_ENABLED: "1",
+        EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED: "0" };
       const moduleApi = fakeModuleApi({ [BOOTSTRAP]: bootstrapFixture([]).exports });
       const logger = fakeLogger();
       const result = loader.install({ env, moduleApi, globalObj: {}, isMainThread: true, logger,
@@ -757,7 +787,8 @@ module.exports = ({ test }) => {
       const dir = emptyModDir();
       try {
         const env = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_GAMESTORE_OWNER_ROLE: "world", EVEJS_DATA_ROOT: dir,
-          EVEJS_SHIPWING_BOARD_ENABLED: flag ? "1" : "0", EVEJS_SHIPWING_BOARD_ORPHAN_ENABLED: orphan ? "1" : "0" };
+          EVEJS_SHIPWING_BOARD_ENABLED: flag ? "1" : "0", EVEJS_SHIPWING_BOARD_ORPHAN_ENABLED: orphan ? "1" : "0",
+          EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED: "0", EVEJS_SHIPWING_PRESET: "none" };
         const moduleApi = fakeModuleApi({ [BOOTSTRAP]: bootstrapFixture([]).exports });
         const logger = fakeLogger();
         const result = loader.install({ env, moduleApi, globalObj: {}, isMainThread: true, logger,
@@ -874,7 +905,8 @@ module.exports = ({ test }) => {
       try {
         const env = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_GAMESTORE_OWNER_ROLE: "world", EVEJS_DATA_ROOT: dir,
           EVEJS_SHIPWING_ACTIVE_MODULES_ENABLED: "1", EVEJS_SHIPWING_COMBAT_ENABLED: "1",
-          EVEJS_SHIPWING_EWAR_ENABLED: flag ? "1" : "0" };
+          EVEJS_SHIPWING_EWAR_ENABLED: flag ? "1" : "0", EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED: "0",
+          EVEJS_SHIPWING_PRESET: "none" };
         const moduleApi = fakeModuleApi({ [BOOTSTRAP]: bootstrapFixture([]).exports });
         const logger = fakeLogger();
         const result = loader.install({ env, moduleApi, globalObj: {}, isMainThread: true, logger,
@@ -905,5 +937,114 @@ module.exports = ({ test }) => {
     assert.ok(drift.lines.includes("EWAR NOT available - probe_ewar_unavailable; twins use no EWAR"),
       drift.lines.join("\n"));
     assert.deepStrictEqual([drift.sidecars, "ewarFamilyOf" in drift.activeInput], [["active"], false]);
+  });
+
+  test("ET5-REAL ewarEnabled with the real combat access (not a fake) -> ` ewar=ok` and the `ewar` sidecar, no "
+    + "combat_unavailable line; combatEnabled=false -> ` ewar=combat_off`, one NOT available line, no sidecar",
+  async () => {
+    const adapterIndex = require("../../lib/adapter/index");
+    const combatAccess = require("../../lib/adapter/combatAccess");
+    const activeAccess = require("../../lib/adapter/activeAccess");
+    const ewarAccess = require("../../lib/adapter/ewarAccess");
+    const wingService = require("../../lib/core/wingService");
+    const { createTwinScene } = require("../../lib/adapter/twinScene");
+    const saved = [adapterIndex.createAdapter, combatAccess.createCombatAccessFromGame,
+      activeAccess.createActiveAccessFromGame, ewarAccess.createEwarAccessFromGame, wingService.createWingService];
+    const run = async (combat) => {
+      const seen = { sidecars: null };
+      const probes = ["active", "twinControl", "combat", "ewar"];
+      adapterIndex.createAdapter = (deps) => {
+        const adapter = saved[0](deps);
+        const base = adapter.isConsumerAvailable;
+        adapter.isConsumerAvailable = (name) => probes.includes(name) || base(name);
+        return adapter;
+      };
+      combatAccess.createCombatAccessFromGame = (_adapter, input) => ({ ok: true,
+        access: combatAccess.createCombatAccess({ deps: {}, scene: createTwinScene(), config: input.config }) });
+      activeAccess.createActiveAccessFromGame = () => ({ ok: true,
+        access: { planActive: () => ({ ok: false, reason: "ERROR" }), stats: () => ({}) } });
+      ewarAccess.createEwarAccessFromGame = () => ({ ok: true, access: { familyOf: () => null,
+        stats: () => ({ counters: {} }) } });
+      wingService.createWingService = (deps) => {
+        seen.sidecars = (deps.taskSidecars || []).map((s) => s.name);
+        return saved[4](deps);
+      };
+      const dir = emptyModDir();
+      try {
+        const env = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_GAMESTORE_OWNER_ROLE: "world", EVEJS_DATA_ROOT: dir,
+          EVEJS_SHIPWING_ACTIVE_MODULES_ENABLED: "1", EVEJS_SHIPWING_COMBAT_ENABLED: combat ? "1" : "0",
+          EVEJS_SHIPWING_EWAR_ENABLED: "1", EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED: "0" };
+        const moduleApi = fakeModuleApi({ [BOOTSTRAP]: bootstrapFixture([]).exports });
+        const logger = fakeLogger();
+        const result = loader.install({ env, moduleApi, globalObj: {}, isMainThread: true, logger,
+          timers: { setInterval: () => ({ unref() {} }), clearInterval() {} },
+          loadConfig: () => loadConfig({ env, modDir: dir }) });
+        await moduleApi._load(BOOTSTRAP, INDEX).bootWorld({});
+        await new Promise((resolve) => setImmediate(resolve));
+        const ready = logger.lines.find((l) => l.startsWith("ready v")) || "";
+        result.ctx.stop("test");
+        return { ...seen, ready, ewarLines: logger.lines.filter((l) => l.startsWith("EWAR NOT available")) };
+      } finally {
+        [adapterIndex.createAdapter, combatAccess.createCombatAccessFromGame, activeAccess.createActiveAccessFromGame,
+          ewarAccess.createEwarAccessFromGame, wingService.createWingService] = saved;
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const on = await run(true);
+    assert.ok(on.ready.includes(" ewar=ok "), on.ready);
+    assert.deepStrictEqual([on.sidecars, on.ewarLines], [["active", "ewar"], []]);
+    const off = await run(false);
+    assert.ok(off.ready.includes(" ewar=combat_off "), off.ready);
+    assert.deepStrictEqual([off.sidecars, off.ewarLines],
+      [["active"], ["EWAR NOT available - combat_off; twins use no EWAR"]]);
+  });
+
+  test("L-WS1 openWingSets: off -> one 'off' line and no file access; on with a corrupt file -> exactly one "
+    + "unreadable line, then 'on (0 pilots)'; an over-limit file -> one dropped line naming the copy or the "
+    + "read-only fallback", () => {
+    const run = (enabled, text = "{", copyFails = false) => {
+      const calls = [];
+      const files = new Map([[path.join("/data", "wingSets.json"), text]]);
+      const fsApi = {
+        readFileSync(file) {
+          calls.push(["read", file]);
+          if (!files.has(file)) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+          return files.get(file);
+        },
+        renameSync(from, to) {
+          if (copyFails && to.includes(".dropped-")) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+          calls.push(["rename", from, to]);
+          files.set(to, files.get(from));
+          files.delete(from);
+        },
+      };
+      for (const name of ["mkdirSync", "openSync", "writeFileSync", "fsyncSync", "closeSync"]) {
+        fsApi[name] = (...args) => calls.push([name, ...args]);
+      }
+      const logger = fakeLogger();
+      const ctx = { logger, storeDeps: { fs: fsApi, now: () => 4242 },
+        config: { wingSetsEnabled: enabled, dataDir: "/data", wingSetsMaxPilots: 10, wingSetsMaxHostsPerPilot: 2,
+          wingSetsMaxPerHost: 3, wingSetMaxShips: 5, wingSetNameMaxChars: 12 } };
+      const service = loader.openWingSets(ctx);
+      return { service, calls, lines: logger.lines, store: ctx.wingSetStore };
+    };
+    const off = run(false);
+    assert.deepStrictEqual([off.service, off.calls, off.lines, off.store], [null, [], ["wing sets: off"], undefined]);
+    const on = run(true);
+    const file = path.join("/data", "wingSets.json");
+    assert.notStrictEqual(on.service, null);
+    assert.deepStrictEqual(on.lines, [`wing sets file unreadable (bad_json) - moved to ${file}.corrupt-4242; `
+      + "starting empty", "wing sets: on (0 pilots)"]);
+    assert.deepStrictEqual(on.calls, [["read", file], ["rename", file, `${file}.corrupt-4242`]]);
+
+    const over = JSON.stringify({ schemaVersion: 1, pilots: { 90000001: { 1000000400: { active: null, nextId: 9,
+      usedAtMs: 5, sets: ["A", "B", "C", "D"].map((name, i) => ({ id: `w${i + 1}`, name, ships: [] })) } } } });
+    const kept = run(true, over);
+    assert.deepStrictEqual(kept.lines, ["wing sets file: 1 broken or over-limit entr(y/ies) dropped; original kept in "
+      + `${file}.dropped-4242`, "wing sets: on (1 pilots)"]);
+    const locked = run(true, over, true);
+    assert.deepStrictEqual(locked.lines, ["wing sets file: 1 broken or over-limit entr(y/ies) dropped; original kept in "
+      + "(backup failed, file read-only)", "wing sets: on (1 pilots)"]);
+    assert.strictEqual(locked.store.isReadOnly(), true);
   });
 };

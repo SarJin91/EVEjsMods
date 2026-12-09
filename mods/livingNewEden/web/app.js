@@ -2,6 +2,7 @@
 
 (function main() {
   const DEFAULT_REFRESH_MS = 5000;
+  const PERMILLE_PER_PERCENT = 10;
   const state = { refreshMs: DEFAULT_REFRESH_MS, cards: new Map(), prevNewestId: null, telemetryAgeMs: null,
     activeTab: null, panes: new Map(), tabButtons: new Map(), timer: null, running: false, again: false,
     lastFactionId: null };
@@ -597,11 +598,129 @@
     return out;
   }
 
+  function renderPrices(data) {
+    const labels = data.labels && typeof data.labels === "object" ? data.labels : {};
+    const L = (key) => (typeof labels[key] === "string" ? labels[key] : key);
+    if (data.available !== true) {
+      return [el("div", { cls: data.state === "off" ? "note" : "card-error",
+        text: data.state === "off" ? L("off") : `${L("error")}: ${data.reason || "error"}` })];
+    }
+    const pct = (v) => (typeof v === "number" ? `${fmtNum(v / PERMILLE_PER_PERCENT, 1)}%` : "-");
+    const where = (r) => r.region || (r.regionId > 0 ? `#${r.regionId}` : "-");
+    const section = (title, rows, columns) => {
+      out.push(el("h4", { text: title }));
+      out.push(rows.length === 0 ? el("div", { cls: "note", text: L("empty") }) : table(columns, rows));
+    };
+    const out = [];
+    section(L("cells"), data.cells || [], [
+      { label: L("col.region"), get: where },
+      { label: L("col.item"), get: (r) => r.item },
+      { label: L("col.index"), num: true, get: (r) => r.indexPermille },
+      { label: L("col.target"), num: true, get: (r) => r.targetPermille },
+      { label: L("col.supply"), num: true, get: (r) => r.supplyPermille },
+      { label: L("col.demand"), num: true, get: (r) => r.demandPermille },
+      { label: L("col.war"), num: true, get: (r) => r.warPermille },
+      { label: L("col.change24h"), num: true, get: (r) => pct(r.change24hPermille) },
+      { label: L("col.change7d"), num: true, get: (r) => pct(r.change7dPermille) }]);
+    const moverColumns = [
+      { label: L("col.region"), get: where },
+      { label: L("col.item"), get: (r) => r.item },
+      { label: L("col.from"), num: true, get: (r) => r.fromPermille },
+      { label: L("col.to"), num: true, get: (r) => r.toPermille },
+      { label: L("col.change"), num: true, get: (r) => pct(r.changePermille) }];
+    section(L("movers24h"), data.movers24h || [], moverColumns);
+    section(L("movers7d"), data.movers7d || [], moverColumns);
+    const flow = data.flow || {};
+    const flowRows = [];
+    for (const d of flow.days || []) {
+      const day = new Date(d.at).toISOString().slice(0, 10);
+      flowRows.push({ day, item: L("total"), ...d.total });
+      for (const r of d.rows || []) flowRows.push({ day: "", ...r });
+    }
+    section(L("flow"), flowRows, [
+      { label: L("col.day"), get: (r) => r.day },
+      { label: L("col.item"), get: (r) => r.item },
+      { label: L("col.sold"), num: true, get: (r) => r.soldUnits },
+      { label: L("col.soldIsk"), num: true, get: (r) => r.soldIsk },
+      { label: L("col.tax"), num: true, get: (r) => r.taxIsk },
+      { label: L("col.short"), num: true, get: (r) => r.shortUnits },
+      { label: L("col.import"), num: true, get: (r) => r.importIsk },
+      { label: L("col.bought"), num: true, get: (r) => r.boughtUnits },
+      { label: L("col.boughtIsk"), num: true, get: (r) => r.boughtIsk },
+      { label: L("col.fee"), num: true, get: (r) => r.feeIsk }]);
+    if (flow.truncated === true) out.push(el("div", { cls: "note", text: L("truncated") }));
+    section(L("news"), data.news || [], [
+      { label: L("col.day"), get: (r) => new Date(r.at).toISOString().slice(0, 16).replace("T", " ") },
+      { label: L("col.kind"), get: (r) => L(`kind.${r.kind}`) },
+      { label: L("col.region"), get: where },
+      { label: L("col.item"), get: (r) => r.item },
+      { label: L("col.from"), num: true, get: (r) => r.fromPermille },
+      { label: L("col.to"), num: true, get: (r) => r.toPermille },
+      { label: L("col.change"), num: true, get: (r) => pct(r.deltaPermille) }]);
+    return out;
+  }
+
+  function renderHubs(data) {
+    const labels = data.labels && typeof data.labels === "object" ? data.labels : {};
+    const L = (key) => (typeof labels[key] === "string" ? labels[key] : key);
+    if (data.state === "off" || !data.summary) {
+      return [el("div", { cls: "note", text: L("off") })];
+    }
+    if (data.state === "loading") return [el("div", { cls: "note", text: L("loading") })];
+    if (data.available !== true) {
+      return [el("div", { cls: "card-error", text: `${L("failed")}: ${data.reason || data.state || "error"}` })];
+    }
+    const out = [];
+    const where = (name, id) => name || (id > 0 ? `#${id}` : "-");
+    const s = data.summary;
+    out.push(el("h4", { text: L("summary") }), kvTable([[L("hubs"), s.hubs], [L("tier.PRIMARY"), s.primary],
+      [L("tier.REGIONAL"), s.regional], [L("dropped"), s.dropped]]));
+    const hubs = data.hubs || [];
+    out.push(el("h4", { text: L("hubs") }));
+    out.push(hubs.length === 0 ? el("div", { cls: "note", text: L("empty") }) : table([
+      { label: L("col.system"), get: (r) => where(r.system, r.systemId) },
+      { label: L("col.region"), get: (r) => where(r.region, r.regionId) },
+      { label: L("col.tier"), get: (r) => L(`tier.${r.tier}`) },
+      { label: L("col.stations"), num: true, get: (r) => r.stations }], hubs));
+    if (data.truncated === true) out.push(el("div", { cls: "note", text: L("truncated") }));
+    const dropped = data.dropped || [];
+    if (dropped.length > 0) {
+      out.push(el("h4", { text: L("dropped") }), table([
+        { label: L("col.system"), get: (r) => where(r.system, r.systemId) },
+        { label: L("col.region"), get: (r) => where(r.region, r.regionId) },
+        { label: L("col.reason"), get: (r) => r.reason }], dropped));
+    }
+    if (data.routing) {
+      const r = data.routing;
+      out.push(el("h4", { text: L("routing") }), kvTable([[L("routing.market"), r.market],
+        [L("routing.contract"), r.contract], [L("routing.deferred"), r.deferred],
+        [L("routing.unavailable"), r.unavailable]]));
+    }
+    const routes = data.routes;
+    if (routes && routes.state !== "off") {
+      out.push(el("h4", { text: L("routes") }));
+      if (routes.state !== "ready") out.push(el("div", { cls: "note", text: L("routes.pending") }));
+      else {
+        out.push(kvTable([[L("col.flow"), fmtNum(routes.flowIskTotal)], [L("routes.unreachable"), routes.unreachable]]));
+        out.push(routes.rows.length === 0 ? el("div", { cls: "note", text: L("empty") }) : table([
+          { label: L("col.from"), get: (r) => where(r.from, r.fromId) },
+          { label: L("col.to"), get: (r) => where(r.to, r.toId) },
+          { label: L("col.tier"), get: (r) => L(`tier.${r.tier}`) },
+          { label: L("col.jumps"), num: true, get: (r) => r.jumps },
+          { label: L("col.risk"), num: true, get: (r) => r.riskPermille },
+          { label: L("col.flow"), num: true, get: (r) => fmtNum(r.flowIsk) },
+          { label: L("col.goods"), get: (r) => (r.goods.length > 0 ? r.goods.join(", ") : "-") }], routes.rows));
+        if (routes.truncated === true) out.push(el("div", { cls: "note", text: L("truncated") }));
+      }
+    } else if (routes) out.push(el("div", { cls: "note", text: L("routes.off") }));
+    return out;
+  }
+
   const RENDERERS = { status: renderStatus, telemetry: renderTelemetry, journal: renderJournal,
     activity: renderActivity, news: renderNews, "module-cost": renderModuleCost,
-    "loss-replacement": renderLossReplacement };
+    "loss-replacement": renderLossReplacement, prices: renderPrices, hubs: renderHubs };
   const STATEFUL = { control: createControlPanel };
-  const WIDE = ["journal", "control", "galaxy", "activity", "faction-overview", "news", "module-cost"];
+  const WIDE = ["journal", "control", "galaxy", "activity", "faction-overview", "news", "module-cost", "prices"];
   if (window.LneGalaxy) STATEFUL.galaxy = () => window.LneGalaxy.createPanel({ el, clear, fmtNum, getJson });
   if (window.LneFactions) {
     STATEFUL["faction-overview"] = () => window.LneFactions.createPanel({ el, clear, badge, fmtNum, table, kvTable,

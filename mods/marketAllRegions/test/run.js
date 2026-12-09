@@ -101,7 +101,7 @@ function apply(fixture, configOverrides = {}, extra = {}) {
 const SESSION = Object.freeze({ regionid: 1, solarsystemid2: 30000001 });
 const TYPE = 34;
 
-test("T1 vendor facts: seams in server/src v0.12.9 + viability ok", () => {
+test("T1 vendor facts: seams in server/src + viability ok", () => {
   const read = (relative) => fs.readFileSync(path.join(runtimeRoot, ...relative.split("/")), "utf8");
   const proxy = read("server/src/services/market/marketProxyService.js");
   const daemon = read("server/src/services/market/marketDaemonClient.js");

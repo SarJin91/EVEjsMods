@@ -345,6 +345,11 @@ function createSalvageEngine(deps) {
       if (hookReady() !== true || !twin) return { ok: false, reason: "TASK_UNAVAILABLE" };
       const modules = access.salvagerModules(twin);
       if (modules.length === 0 && !dronesOnly(twin, ctx, modules)) return { ok: false, reason: "NO_SALVAGER" };
+      if (ctx && ctx.targetId > 0 && ctx.origin === "space") {
+        if (!access.isSalvageable(ctx.scene, ctx.targetId)) return { ok: false, reason: "TARGET_INVALID" };
+        const host = ts.entity(ctx.scene, ctx.record && ctx.record.hostShipId);
+        if (!hostNear(ctx.scene, host, ctx.targetId)) return { ok: false, reason: "TARGET_INVALID" };
+      }
       return { ok: true };
     },
 

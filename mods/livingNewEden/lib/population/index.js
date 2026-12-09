@@ -110,7 +110,7 @@ function startPopulation(deps) {
       liveMaxOwned: deps.liveMaxOwned, contextSources: deps.contextSources, standingFactions: deps.standingFactions,
       generateName: deps.generateName, orgNameTaken: deps.orgNameTaken, activityIntents: deps.activityIntents, presentationOf: deps.presentationOf,
       getVirtualCorps: deps.getVirtualCorps, bloodlinesOf: deps.bloodlinesOf, noteOrgNameTaken: deps.noteOrgNameTaken,
-      ownerCharacterBudget: deps.ownerCharacterBudget,
+      ownerCharacterBudget: deps.ownerCharacterBudget, getHubs: deps.getHubs, setTimer: deps.setTimer,
       allianceFactions: config.strategy && config.strategy.allianceFactions,
       getAffiliation: deps.getAffiliation, getLiberation: deps.getLiberation,
       lossCover: populationLossSettingsOf(config), getLossReplacement: deps.getLossReplacement,

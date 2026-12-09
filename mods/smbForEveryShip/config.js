@@ -9,21 +9,21 @@ const { DEFAULT_RIG_RATIOS_PERMILLE } = require("./lib/rigCapacity");
 const MOD_ID = "smbForEveryShip";
 const KEYS = Object.freeze({
   enabled: "EVEJS_SMB_ENABLED",
-  volumeRatio: "EVEJS_SMB_VOLUME_RATIO",
   excludedGroupIds: "EVEJS_SMB_EXCLUDED_GROUP_IDS",
   maxCapacityM3: "EVEJS_SMB_MAX_CAPACITY_M3",
   fittingService: "EVEJS_SMB_FITTING_SERVICE",
   verbose: "EVEJS_SMB_VERBOSE",
-  mode: "EVEJS_SMB_MODE",
   rigRatios: "EVEJS_SMB_RIG_RATIOS",
 });
-const MODES = Object.freeze(["global", "rig"]);
 const LEGACY_KEYS = Object.freeze({
   enabled: "EVEJS_SOLO_SMB_FOR_EVERY_SHIP",
-  volumeRatio: "EVEJS_SOLO_SMB_RATIO_PERMILLE",
   excludedGroupIds: "EVEJS_SOLO_SMB_EXCLUDED_GROUP_IDS",
   maxCapacityM3: "EVEJS_SOLO_SMB_MAX_CAPACITY_M3",
   fittingService: "EVEJS_SOLO_SMB_FITTING_SERVICE",
+});
+const REMOVED_KEYS = Object.freeze({
+  settings: Object.freeze(["mode", "volumeRatio"]),
+  env: Object.freeze(["EVEJS_SMB_MODE", "EVEJS_SMB_VOLUME_RATIO", "EVEJS_SOLO_SMB_RATIO_PERMILLE"]),
 });
 const VOLUME_RATIO_RANGE = Object.freeze({ min: 0.001, max: 10 });
 const RATIO_DECIMALS = 3;
@@ -36,16 +36,13 @@ function rigRatiosText(pairs) {
 }
 
 const DEFAULTS = Object.freeze({
-  enabled: false,
-  volumeRatio: 0.75,
+  enabled: true,
   excludedGroupIds: Object.freeze([29]),
   maxCapacityM3: 0,
   fittingService: false,
   verbose: false,
-  mode: "global",
   rigRatios: rigRatiosText(DEFAULT_RIG_RATIOS_PERMILLE),
 });
-const LEGACY_PERMILLE_RANGE = Object.freeze({ min: 1, max: 10000 });
 const ID_LIST_FIELD = "excludedGroupIds";
 const TRUE_WORDS = Object.freeze(["1", "true", "yes", "on", "enabled"]);
 const FALSE_WORDS = Object.freeze(["0", "false", "no", "off", "disabled"]);
@@ -124,7 +121,7 @@ function parseRigRatios(value) {
   return Object.freeze(pairs.sort((a, b) => a[0] - b[0]));
 }
 
-function readSettings(modDir, problems) {
+function readSettings(modDir, problems, noteRemoved) {
   const file = path.join(modDir, "settings.json");
   let text;
   try {
@@ -146,6 +143,7 @@ function readSettings(modDir, problems) {
   const out = {};
   for (const key of Object.keys(value)) {
     if (hasOwn(DEFAULTS, key)) out[key] = value[key];
+    else if (REMOVED_KEYS.settings.includes(key)) noteRemoved(key, value[key], "settings.json");
     else problems.push(`settings.json: unknown setting ${key}`);
   }
   return out;
@@ -160,12 +158,15 @@ function resolveDataDir(env, modDir) {
 }
 
 /** field -> an override value of the JSON type of the default ({} without a file). */
-function overrideValuesOf(modDir, env, options) {
+function overrideValuesOf(modDir, env, options, noteRemoved) {
   const opts = options !== null && typeof options === "object" ? options : {};
   const preview = opts.overrideValues !== null && typeof opts.overrideValues === "object"
     && !Array.isArray(opts.overrideValues) && env[OVERRIDE_IGNORE_ENV] !== "1";
   const values = preview ? opts.overrideValues
     : readOverrideFile(opts.overrideFilePath || overridePathOf(resolveDataDir(env, modDir)), env).values;
+  for (const key of REMOVED_KEYS.settings) {
+    if (hasOwn(values, key)) noteRemoved(key, values[key], "settings.override.json");
+  }
   const out = {};
   for (const field of Object.keys(DEFAULTS)) {
     if (!hasOwn(values, field)) continue;
@@ -182,15 +183,24 @@ function overrideValuesOf(modDir, env, options) {
 /**
  * Layers (the higher wins per field): DEFAULTS < settings.json < .env of the mod < process env < panel override.
  * In both env layers a non-blank new key wins; otherwise the legacy key of the field is read.
+ * A non-blank REMOVED_KEYS entry in any layer is ignored and listed in removedKeysUsed, not in problems.
  * Never throws and never logs.
  */
 function load(modDir, environment = process.env, options = {}) {
   const env = environment || {};
   const problems = [];
   const legacyKeysUsed = [];
+  const removedKeysUsed = [];
+  const noteRemoved = (key, value, source) => {
+    const entry = `${key} (${source})`;
+    if (!isBlank(value) && !removedKeysUsed.includes(entry)) removedKeysUsed.push(entry);
+  };
   const fileValues = readEnvFile(path.join(modDir, ".env"));
-  const settings = readSettings(modDir, problems);
-  const over = overrideValuesOf(modDir, env, options);
+  const settings = readSettings(modDir, problems, noteRemoved);
+  const over = overrideValuesOf(modDir, env, options, noteRemoved);
+  for (const [layer, source] of [[env, "environment"], [fileValues, ".env"]]) {
+    for (const key of REMOVED_KEYS.env) noteRemoved(key, layer[key], source);
+  }
 
   const pick = (field) => {
     if (hasOwn(over, field)) return { raw: over[field], legacy: false, from: "settings.override.json" };
@@ -217,28 +227,6 @@ function load(modDir, environment = process.env, options = {}) {
       return DEFAULTS[field];
     }
     return value;
-  };
-
-  const readRatio = () => {
-    const picked = pick("volumeRatio");
-    noteLegacy(picked);
-    if (!picked || isBlank(picked.raw)) return DEFAULTS.volumeRatio;
-    if (picked.legacy) {
-      const permille = Number(picked.raw);
-      if (!Number.isInteger(permille) || permille < LEGACY_PERMILLE_RANGE.min || permille > LEGACY_PERMILLE_RANGE.max) {
-        problems.push(`${picked.from} must be an integer from ${LEGACY_PERMILLE_RANGE.min} to `
-          + `${LEGACY_PERMILLE_RANGE.max} (per mille of the hull volume)`);
-        return DEFAULTS.volumeRatio;
-      }
-      return permille / RATIO_SCALE;
-    }
-    const ratio = parseVolumeRatio(picked.raw);
-    if (ratio === null) {
-      problems.push(`volumeRatio must be a number from ${VOLUME_RATIO_RANGE.min} to ${VOLUME_RATIO_RANGE.max} `
-        + `with at most ${RATIO_DECIMALS} decimals, e.g. 0.75 (got ${JSON.stringify(picked.raw)} from ${picked.from})`);
-      return DEFAULTS.volumeRatio;
-    }
-    return ratio;
   };
 
   const readNonNegative = (field) => {
@@ -270,17 +258,6 @@ function load(modDir, environment = process.env, options = {}) {
     return Object.freeze(values);
   };
 
-  const readMode = () => {
-    const picked = pick("mode");
-    if (!picked || isBlank(picked.raw)) return DEFAULTS.mode;
-    const mode = typeof picked.raw === "string" ? picked.raw.trim().toLowerCase() : null;
-    if (!MODES.includes(mode)) {
-      problems.push(`mode must be one of ${MODES.join(", ")} (got ${JSON.stringify(picked.raw)} from ${picked.from})`);
-      return DEFAULTS.mode;
-    }
-    return mode;
-  };
-
   const readRigRatios = () => {
     const picked = pick("rigRatios");
     const fallback = parseRigRatios(DEFAULTS.rigRatios);
@@ -296,25 +273,21 @@ function load(modDir, environment = process.env, options = {}) {
   };
 
   const enabled = readFlag("enabled");
-  const volumeRatio = readRatio();
   const excludedGroupIds = readIdList("excludedGroupIds");
   const maxCapacityM3 = readNonNegative("maxCapacityM3");
   const fittingService = readFlag("fittingService");
   const verbose = readFlag("verbose");
-  const mode = readMode();
   const rigRatiosPermille = readRigRatios();
   return Object.freeze({
     enabled,
-    volumeRatio,
-    ratioPermille: Math.round(volumeRatio * RATIO_SCALE),
     excludedGroupIds,
     maxCapacityM3,
     fittingService,
     verbose,
-    mode,
     rigRatios: rigRatiosText(rigRatiosPermille),
     rigRatiosPermille,
     legacyKeysUsed: Object.freeze(legacyKeysUsed),
+    removedKeysUsed: Object.freeze(removedKeysUsed),
     problems: Object.freeze(problems),
   });
 }
@@ -323,10 +296,9 @@ module.exports = {
   DEFAULTS,
   KEYS,
   LEGACY_KEYS,
-  LEGACY_PERMILLE_RANGE,
-  MODES,
   MOD_ID,
   RATIO_DECIMALS,
+  REMOVED_KEYS,
   VOLUME_RATIO_RANGE,
   load,
   parseRigRatios,

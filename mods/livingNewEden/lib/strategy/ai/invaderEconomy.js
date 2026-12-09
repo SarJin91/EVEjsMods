@@ -82,11 +82,32 @@ function planInvaderHomePool({ snapshot, E, params, slots, budget }) {
 }
 
 const raidsOf = (E) => (E && E.raids ? E.raids : null);
+const empoweredOf = (E) => (E && E.empowered && E.empowered.overlay ? E.empowered.overlay : null);
 
 function invaderRaidAnchorsOf(footholds, E) {
   if (!raidsOf(E) || !Array.isArray(footholds)) return [];
-  return [...new Set(footholds.filter((fh) => fh && fh.home !== true && Number.isSafeInteger(fh.systemId))
+  const O = empoweredOf(E);
+  const withHome = Boolean(O) && O.raidFromHome === true;
+  return [...new Set(footholds
+    .filter((fh) => fh && (withHome || fh.home !== true) && Number.isSafeInteger(fh.systemId))
     .map((fh) => fh.systemId))].sort((a, b) => a - b);
+}
+
+function invaderEmpoweredOverlay(doctrine, E) {
+  const O = empoweredOf(E);
+  if (!doctrine || !O) return doctrine;
+  const types = Array.isArray(doctrine.operationTypes) ? doctrine.operationTypes : [];
+  const added = (O.operationTypesAdd || []).filter((x, i, all) => !types.includes(x) && all.indexOf(x) === i);
+  return Object.freeze({ ...doctrine, operationTypes: Object.freeze([...types, ...added]),
+    fieldsHunters: O.fieldsHunters === true,
+    hunterTemplate: Object.freeze([...(O.hunterTemplate || [])]),
+    hunterComposition: Object.freeze([...(O.hunterComposition || [])]),
+    raidsBeyondTheatre: true, huntFromHome: true });
+}
+
+function invaderEmpoweredNotes(snapshot, E) {
+  return empoweredOf(E) && snapshot && snapshot.doctrine && snapshot.doctrine.huntFromHome === true
+    ? ["INVADER_EMPOWERED"] : [];
 }
 
 function invaderDoctrineOverlay(doctrine, E) {
@@ -107,4 +128,4 @@ function invaderRaidNotes(snapshot, E) {
 }
 
 module.exports = { homeYieldOf, markHomePool, planInvaderHomePool, HOME_POOL, invaderRaidAnchorsOf,
-  invaderDoctrineOverlay, invaderEntryFronts, invaderRaidNotes };
+  invaderDoctrineOverlay, invaderEntryFronts, invaderRaidNotes, invaderEmpoweredOverlay, invaderEmpoweredNotes };

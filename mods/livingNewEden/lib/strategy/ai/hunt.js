@@ -28,12 +28,14 @@ function planHunts({ snapshot, params, budget, ledger, war }) {
   }
   const home = snapshot.faction.homeSystemId;
   const stations = [...(snapshot.stations || [])].sort(byStation(home));
+  const fromHome = stations.length === 0 && snapshot.doctrine.huntFromHome === true && Number.isSafeInteger(home);
+  const anchors = fromHome ? [{ systemId: home, stationId: null }] : stations;
   const hunters = (snapshot.fleets || []).filter((f) => f.fleetRole === HUNTER_ROLE);
   let slot = 0;
   const own = new Set((snapshot.systems || []).filter((s) => s.controllerFactionId === snapshot.factionId)
     .map((s) => s.systemId));
   const core = new Set(snapshot.coreOwners instanceof Map ? [...snapshot.coreOwners.keys()] : []);
-  const reach = stations.length > 0 ? bfs(stations.map((s) => s.systemId), snapshot.neighbors,
+  const reach = anchors.length > 0 ? bfs(anchors.map((s) => s.systemId), snapshot.neighbors,
     { maxJumps: P.strikeMaxJumps, maxSystems: P.maxBfsSystems }) : new Map();
   const candidates = [...reach.keys()].filter((id) => own.has(id) && id !== home && !core.has(id))
     .sort((a, b) => a - b);
@@ -52,8 +54,10 @@ function planHunts({ snapshot, params, budget, ledger, war }) {
       notes.push("HUNT_INSUFFICIENT_RESOURCES");
     } else if (isk !== null && fit > isk) {
       notes.push("HUNT_WAR_CHEST_SHORT");
-    } else if (stations.length === 0) {
+    } else if (anchors.length === 0) {
       notes.push("HUNT_NO_STATION");
+    } else if (fromHome) {
+      st = anchors[0];
     } else if (ledger && ledger.needs(HUNTER_ROLE)) {
       const inProduction = (snapshot.production && snapshot.production.inProduction) || {};
       const r = ledger.pickWithNote(template, stations, inProduction);

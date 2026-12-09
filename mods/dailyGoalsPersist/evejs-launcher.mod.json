@@ -2,8 +2,8 @@
   "schemaVersion": 3,
   "id": "dailyGoalsPersist",
   "displayName": "Daily Goals Persist",
-  "version": "1.0.2",
-  "description": "Daily goal progress, claimed rewards and the Monthly Reward Track survive a server restart. Logs the goal UUID and error codes when claiming a daily goal fails with 404.",
+  "version": "1.0.3",
+  "description": "Not needed on EveJS 261130.2 and newer, which save daily goals to disk themselves; kept as a safety net for older builds, where it makes daily goal progress, claimed rewards and the Monthly Reward Track survive a server restart. Logs the goal UUID and error codes when claiming a daily goal fails with 404.",
   "kind": "loader",
   "supportedBackends": [
     "native",
@@ -24,6 +24,8 @@
     "asset": "dailyGoalsPersist-{version}.zip",
     "channel": "stable",
     "tagPrefix": "dailyGoalsPersist-v",
-    "preserveFiles": []
+    "preserveFiles": [
+      ".env"
+    ]
   }
 }

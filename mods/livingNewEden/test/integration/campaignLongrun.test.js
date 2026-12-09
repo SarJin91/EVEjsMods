@@ -473,6 +473,8 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
         "strategy.reviewReadMs": { n: 2, p50: 2, p95: 4, max: 4 },
         "strategy.reactiveReadMs": { n: 20, p50: 10, p95: 19, max: 20 },
         "strategy.reactiveDecideMs": null,
+        "strategy.decideMs": { n: 0, p50: 0, p95: 0, max: 0 },
+        "strategy.tributeReadMs": null,
       });
       assert.strictEqual(g.schedulerRows, 3);
       assert.strictEqual(g.openSchedulerEvents, 1);

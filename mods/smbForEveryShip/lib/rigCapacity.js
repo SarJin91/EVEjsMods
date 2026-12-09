@@ -8,6 +8,7 @@ const { CATEGORY_SHIP, computeSmbCapacity, normalizeSmbConfig } = require("./cap
 const RIG_FLAG_MIN = 92;
 const RIG_FLAG_MAX = 99;
 const SHIP_HANGAR_FLAG = 90;
+const CAPACITY_EPSILON = 0.0001;
 
 // Size-major layout: Small, Medium, Large, Capital; each T1, T2, Elite.
 const DEFAULT_RIG_RATIOS_PERMILLE = Object.freeze([
@@ -44,10 +45,11 @@ function normalizeRatios(source) {
  *   ratiosByTypeId: Map<number, number>,                    rig typeID -> bay ratio in permille of hull volume
  *   smb: { excludedGroupIds?: number[]|Set<number>, maxCapacityM3?: number },
  *   resolveType: (typeID:number) => object|null,            static type record (categoryID, groupID, volume)
- *   listFittedRigs: (shipItemId:number) => Array<{ itemID?:number, typeID:number, flagID:number }>,
+ *   listShipContents: (shipItemId:number) => Array<{ itemID?:number, typeID:number, flagID:number }>,
+ *                                                           every item located in the hull, all flags
  *   itemVersion: () => number,                              global item mutation version
  *   typeBayCapacity?: (typeID:number) => number,            vanilla bay of the ship type (default 0)
- *   listBayItems?: (shipItemId:number) => Array<object>,    items stored in the ship's bay (flag 90)
+ *   unitVolume?: (item:object) => number|null,              unit volume as the inventory broker counts it
  * }} deps
  * @returns {{
  *   capacityForShip(shipItem):number|null, hasRig(shipItem):boolean,
@@ -59,23 +61,45 @@ function createRigCapacity(deps = {}) {
   const ratios = normalizeRatios(deps.ratiosByTypeId);
   const cfg = normalizeSmbConfig(deps.smb || {});
   const resolveType = typeof deps.resolveType === "function" ? deps.resolveType : () => null;
-  const listFittedRigs = typeof deps.listFittedRigs === "function" ? deps.listFittedRigs : () => [];
+  const listShipContents = typeof deps.listShipContents === "function" ? deps.listShipContents : () => [];
   const itemVersion = typeof deps.itemVersion === "function" ? deps.itemVersion : () => 0;
   const typeBayCapacity = typeof deps.typeBayCapacity === "function" ? deps.typeBayCapacity : () => 0;
-  const listBayItems = typeof deps.listBayItems === "function" ? deps.listBayItems : () => [];
+  const unitVolume = typeof deps.unitVolume === "function" ? deps.unitVolume : () => null;
 
   function shipIdOf(shipItem) {
     return Math.trunc(toFiniteNumber(shipItem && shipItem.itemID, 0));
   }
 
-  function smbRigsOf(shipItem, excludedItemId = 0) {
+  function contentsOf(shipItem) {
     const shipId = shipIdOf(shipItem);
     if (shipId <= 0) return [];
-    const rows = listFittedRigs(shipId) || [];
-    return rows.filter((row) => row
+    return listShipContents(shipId) || [];
+  }
+
+  function smbRigsIn(contents, excludedItemId = 0) {
+    return contents.filter((row) => row
       && isRigFlag(row.flagID)
       && ratios.has(Math.trunc(toFiniteNumber(row.typeID, 0)))
       && (excludedItemId <= 0 || Math.trunc(toFiniteNumber(row.itemID, 0)) !== excludedItemId));
+  }
+
+  function itemUnitVolume(item) {
+    const reported = unitVolume(item);
+    if (reported != null && Number.isFinite(Number(reported))) return Math.max(0, Number(reported));
+    const typeVolume = toFiniteNumber((resolveType(item.typeID) || {}).volume, 0);
+    return Math.max(0, typeVolume > 0 ? typeVolume : toFiniteNumber(item.volume, 0));
+  }
+
+  function bayVolumeIn(contents) {
+    let used = 0;
+    for (const item of contents) {
+      if (!item || Math.trunc(toFiniteNumber(item.flagID, -1)) !== SHIP_HANGAR_FLAG) continue;
+      const units = Number(item.singleton) === 1
+        ? 1
+        : Math.max(0, toFiniteNumber(item.stacksize ?? item.quantity ?? 0, 0));
+      used += itemUnitVolume(item) * units;
+    }
+    return used;
   }
 
   function typeRecordOf(shipItem) {
@@ -92,41 +116,40 @@ function createRigCapacity(deps = {}) {
     return Math.max(0, toFiniteNumber(typeBayCapacity(typeID), 0));
   }
 
-  function capacityFromRigs(shipItem, rigs) {
-    if (rigs.length === 0) return null;
-    const typeRecord = typeRecordOf(shipItem);
-    if (!typeRecord) return null;
+  function capacityFromRigs(shipItem, typeRecord, rigs) {
+    if (!typeRecord || rigs.length === 0) return null;
     let best = 0;
     for (const row of rigs) best = Math.max(best, ratios.get(Math.trunc(toFiniteNumber(row.typeID, 0))));
     return computeSmbCapacity(typeRecord, typeCapacity(shipItem), { ...cfg, ratioPermille: best });
   }
 
+  // Without this a ship whose stored ships exceed its bay is not a bay source and its ships cannot leave.
+  function drainCapacity(shipItem, contents) {
+    const used = bayVolumeIn(contents);
+    return used > typeCapacity(shipItem) + CAPACITY_EPSILON ? used : null;
+  }
+
   function capacityForShip(shipItem) {
-    return capacityFromRigs(shipItem, smbRigsOf(shipItem));
+    const typeRecord = typeRecordOf(shipItem);
+    if (!typeRecord) return null;
+    const contents = contentsOf(shipItem);
+    const fromRigs = capacityFromRigs(shipItem, typeRecord, smbRigsIn(contents));
+    return fromRigs != null ? fromRigs : drainCapacity(shipItem, contents);
   }
 
   function capacityWithout(shipItem, rigItemId) {
-    return capacityFromRigs(shipItem, smbRigsOf(shipItem, Math.trunc(toFiniteNumber(rigItemId, 0))));
+    const typeRecord = typeRecordOf(shipItem);
+    if (!typeRecord) return null;
+    return capacityFromRigs(shipItem, typeRecord,
+      smbRigsIn(contentsOf(shipItem), Math.trunc(toFiniteNumber(rigItemId, 0))));
   }
 
   function hasRig(shipItem) {
-    return smbRigsOf(shipItem).length > 0;
+    return smbRigsIn(contentsOf(shipItem)).length > 0;
   }
 
   function usedVolume(shipItem) {
-    const shipId = shipIdOf(shipItem);
-    if (shipId <= 0) return 0;
-    let used = 0;
-    for (const item of listBayItems(shipId) || []) {
-      if (!item) continue;
-      const metadata = resolveType(item.typeID) || {};
-      const volume = Math.max(0, toFiniteNumber(item.volume, toFiniteNumber(metadata.volume, 0)));
-      const stack = Math.trunc(toFiniteNumber(item.singleton, 0)) === 1
-        ? 1
-        : Math.max(1, Math.trunc(toFiniteNumber(item.stacksize ?? item.quantity, 1)));
-      used += volume * stack;
-    }
-    return used;
+    return bayVolumeIn(contentsOf(shipItem));
   }
 
   return Object.freeze({

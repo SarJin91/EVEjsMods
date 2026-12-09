@@ -420,6 +420,87 @@ test("R2 request memo: a target loaded after many non-targets is applied, a pend
   }
 });
 
+function installOuterTransform(fixture, relative) {
+  const targetFile = path.join(fixture.root, ...relative.split("/"));
+  const inner = Module._load;
+  Module._load = function outerTransform(request, parent, isMain) {
+    const resolved = Module._resolveFilename(request, parent, isMain);
+    if (resolved !== targetFile) return inner.apply(this, arguments);
+    if (Module._cache[resolved]) return Module._cache[resolved].exports;
+    const instance = new Module(resolved, parent);
+    instance.filename = resolved;
+    instance.paths = Module._nodeModulePaths(path.dirname(resolved));
+    Module._cache[resolved] = instance;
+    instance._compile(fs.readFileSync(resolved, "utf8"), resolved);
+    instance.loaded = true;
+    return instance.exports;
+  };
+}
+
+test("R3 outer transform: a target compiled by an outer hook is wrapped on the next require", () => {
+  const fixture = createMemoFixture();
+  const target = loader.TARGETS.service;
+  fixture.write("plain.js", "module.exports = { plain: true };\n");
+  fixture.write(target, "require(\"../../../../plain.js\");\nmodule.exports = { target: true };\n");
+  const runtime = createMemoRuntime();
+  runtime.answer = { ok: true };
+  const savedLoad = Module._load;
+  try {
+    const hookState = loader._testing.installModuleHook(runtime, fixture.root, () => {});
+    installOuterTransform(fixture, target);
+    assert.deepStrictEqual(fixture.parent.require(`./${target}`), { target: true });
+    fixture.parent.require("./plain");
+    assert.deepStrictEqual(runtime.calls, ["service"]);
+    assert.strictEqual(hookState.pending.size, 0);
+    const result = hookState.probe();
+    assert.deepStrictEqual(result, { ok: true, pending: [], unpatched: [] });
+  } finally {
+    Module._load = savedLoad;
+    fixture.cleanup();
+  }
+});
+
+test("R4 outer transform: a loaded but unwrapped target is reported as not patched, never as active", () => {
+  const fixture = createMemoFixture();
+  const target = loader.TARGETS.service;
+  fixture.write("plain.js", "module.exports = { plain: true };\n");
+  fixture.write(target, "module.exports = { target: true };\n");
+  const runtime = createMemoRuntime();
+  const savedLoad = Module._load;
+  try {
+    const hookState = loader._testing.installModuleHook(runtime, fixture.root, () => {});
+    const before = hookState.probe();
+    assert.deepStrictEqual(before, { ok: true, pending: ["service"], unpatched: [] });
+    const quiet = [];
+    assert.strictEqual(loader._testing.reportProbe(before, (m) => quiet.push(m), (m) => quiet.push(m)), "waiting");
+    assert.ok(quiet.every((line) => !/active/.test(line)));
+    installOuterTransform(fixture, target);
+    fixture.parent.require(`./${target}`);
+    fixture.parent.require("./plain");
+    fixture.parent.require("./plain");
+    assert.deepStrictEqual(runtime.calls, ["service"]);
+    const result = hookState.probe();
+    assert.deepStrictEqual(result, { ok: false, pending: ["service"], unpatched: ["service"] });
+    const logs = [];
+    const errors = [];
+    assert.strictEqual(loader._testing.reportProbe(result, (m) => logs.push(m), (m) => errors.push(m)), "unpatched");
+    assert.deepStrictEqual(logs, []);
+    assert.strictEqual(errors.length, 1);
+    assert.match(errors[0], /^NOT PATCHED: server\/src\/services\/dungeon\/dungeonUniverseSiteService\.js was loaded but not wrapped/);
+    assert.match(errors[0], /after moonoreanomalies$/);
+  } finally {
+    Module._load = savedLoad;
+    fixture.cleanup();
+  }
+});
+
+test("R5 manifest: loads after the mod that compiles the target itself, preserves .env on update", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(modDir, "evejs-launcher.mod.json"), "utf8"));
+  assert.deepStrictEqual(manifest.loadAfter, ["moonoreanomalies"]);
+  assert.deepStrictEqual(manifest.updates.preserveFiles, [".env"]);
+  assert.strictEqual(manifest.version, loader.MOD_VERSION);
+});
+
 let passed = 0;
 let failed = 0;
 const selected = tests.filter((entry) => !only || only.some((fragment) => entry.name.includes(fragment)));

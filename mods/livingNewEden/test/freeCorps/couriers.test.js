@@ -255,7 +255,9 @@ module.exports = ({ test, skip }) => {
     const def = resolve({});
     assert.deepStrictEqual(def.config.freeCorps.contracts.courier, { enabled: false, maxOpen: 10,
       issueChancePermille: 500, rewardBaseIsk: 300000, rewardPerJumpIsk: 150000, rewardMaxIsk: 3000000,
-      collateralPermille: 1000, days: 3, failGraceMs: 600000, maxVolumeM3: 60000 });
+      collateralPermille: 1000, days: 3, failGraceMs: 600000, maxVolumeM3: 60000, hubDestinationEnabled: false,
+      maxHubJumps: 15, npcHaulEnabled: false, npcTakeAfterMs: 21600000, npcTransitMsPerJump: 600000,
+      npcLossMaxPermille: 300 });
     const W = (r) => r.warnings.filter((w) => w.startsWith("freeCorps.contracts.courier."));
     assert.deepStrictEqual(W(def), []);
     assert.strictEqual(W(resolve({ EVEJS_LNE_FREE_CORPS_CONTRACTS_COURIER_ENABLED: "1" })).length, 1, "W47");
@@ -501,3 +503,6 @@ module.exports = ({ test, skip }) => {
     });
   });
 };
+
+module.exports.harness = { GOODS, HOME, DEST, CEO3, courierVendor, cfgCr, seedVenture, plannedCr, ctRows, rowOf,
+  corpOf, runs };

@@ -101,7 +101,7 @@ function createSchedulerQueue(options = {}) {
   function checkDrift() {
     if (!active || stats.wrapped || stats.driftLogged) return null;
     stats.driftLogged = true;
-    const line = "DRIFT: orderedProcessClient.createOrderedProcessClient not wrapped before durableScheduler.js — " +
+    const line = "DRIFT: orderedProcessClient.createOrderedProcessClient not wrapped before durableScheduler.js - " +
       `scheduler maxPending/requestTimeoutMs keep the vendor values (limit ${limit}, requestTimeoutMs ${requestTimeoutMs} have no effect)`;
     log(line);
     return line;
@@ -152,7 +152,7 @@ function createSchedulerQueue(options = {}) {
     }
     if (!stats.schedulerWrapped && !stats.schedulerDriftLogged) {
       stats.schedulerDriftLogged = true;
-      log("DRIFT: durableScheduler.createDurableScheduler not wrapped — " +
+      log("DRIFT: durableScheduler.createDurableScheduler not wrapped - " +
         `scheduler command start deadline keeps the vendor value (requestTimeoutMs ${requestTimeoutMs} has no effect on it)`);
     }
     return stats.schedulerWrapped;
@@ -189,7 +189,7 @@ function createSchedulerQueue(options = {}) {
     }
     if (!stats.runtimeWrapped && !stats.runtimeDriftLogged) {
       stats.runtimeDriftLogged = true;
-      log("DRIFT: productionSchedulerRuntime.createProductionSchedulerRuntime not wrapped — " +
+      log("DRIFT: productionSchedulerRuntime.createProductionSchedulerRuntime not wrapped - " +
         "due gate inactive (vendor dispatch)");
     }
     return stats.runtimeWrapped;

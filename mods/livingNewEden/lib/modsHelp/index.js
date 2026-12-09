@@ -3,10 +3,14 @@
 const { createLiveRateLimiter } = require("../frontChat/rateLimit");
 const { resolveCatalog, findMod, modKeys } = require("./catalog");
 const { textsFor, textsOfLang } = require("../i18n/index");
+const { diagnose } = require("../playerSetup/diagnose");
+const { setupLines } = require("../playerSetup/format");
 
 const COMMAND_RE = /^!\s*mods(?:\s[\s\S]*)?$/i;
 const COMMAND_PREFIX_RE = /^!\s*mods/i;
 const COMMAND_NAME = "mods";
+const SETUP_WORD = "setup";
+const SETUP_CMD = "!mods setup";
 const EN = textsOfLang(null, "en");
 const PAGE_RE = /^[1-9]\d{0,2}$/;
 const MAX_KEY_ECHO = 32;
@@ -27,8 +31,8 @@ function argsOf(text) {
   const words = String(text ?? "").trim().replace(COMMAND_PREFIX_RE, "").trim().split(/\s+/).filter(Boolean)
     .map((w) => w.toLowerCase());
   const pageOf = (w) => (w && PAGE_RE.test(w) ? Number(w) : null);
-  if (words.length > 0 && pageOf(words[0]) !== null) return { filter: "", page: pageOf(words[0]) };
-  return { filter: words[0] || "", page: pageOf(words[1]) || 1 };
+  if (words.length > 0 && pageOf(words[0]) !== null) return { filter: "", page: pageOf(words[0]), setup: false };
+  return { filter: words[0] || "", page: pageOf(words[1]) || 1, setup: words[0] === SETUP_WORD };
 }
 
 function flagOf(row, tx) {
@@ -95,6 +99,7 @@ function formatModsReply(rows, opts) {
   const body = picked.flatMap((r) => rowLines(r, Boolean(filter), tx));
   const tail = [];
   if (picked.some((r) => r.entry.owner === "external")) tail.push(tx.t("chat.mods.footerExternal"));
+  if (!filter && opts && opts.setupLine === true) tail.push(tx.t("chat.mods.setupLine"));
   tail.push(tx.t("chat.mods.cliLine"));
   const all = [tx.t("chat.mods.header"), ...body, ...tail];
   if (page === 1 && joinedLength(all, lineBreak) <= maxChars) return all.join(lineBreak);
@@ -104,6 +109,21 @@ function formatModsReply(rows, opts) {
   if (page > pages.length) {
     return tx.tn("chat.mods.noPage", pages.length, { page, cmd });
   }
+  return pages[page - 1];
+}
+
+function formatSetupReply(diagnosis, opts) {
+  const tx = opts && opts.tx && typeof opts.tx.t === "function" ? opts.tx : EN;
+  const lineBreak = String(opts && opts.lineBreak != null ? opts.lineBreak : "\n");
+  const maxChars = Number.isSafeInteger(opts && opts.maxReplyChars) && opts.maxReplyChars > 0
+    ? opts.maxReplyChars : Number.MAX_SAFE_INTEGER;
+  const page = Number.isSafeInteger(opts && opts.page) && opts.page > 0 ? opts.page : 1;
+  const all = [tx.t("chat.setup.header"), ...setupLines(diagnosis, tx,
+    { canUseSettingsChat: opts && opts.canUseSettingsChat })];
+  if (page === 1 && joinedLength(all, lineBreak) <= maxChars) return all.join(lineBreak);
+  const pages = paginate(all, lineBreak, maxChars, (k) => tx.t("chat.mods.more", { cmd: SETUP_CMD, page: k }),
+    (k) => tx.t("chat.setup.headerPage", { page: k }));
+  if (page > pages.length) return tx.tn("chat.mods.noPage", pages.length, { page, cmd: SETUP_CMD });
   return pages[page - 1];
 }
 
@@ -154,6 +174,30 @@ function startModsHelp(deps) {
   }
 
   const i18n = deps.i18n || null;
+  const getPlayerSetup = typeof deps.getPlayerSetup === "function" ? deps.getPlayerSetup : () => null;
+  const getModSettings = typeof deps.getModSettings === "function" ? deps.getModSettings : () => null;
+
+  function playerSetupOf() {
+    try {
+      const ps = getPlayerSetup();
+      if (!ps || typeof ps.snapshot !== "function") return null;
+      return typeof ps.isRunning === "function" && ps.isRunning() !== true ? null : ps;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function settingsChatFor(rec) {
+    const characterId = rec ? rec.characterId : null;
+    return (modId) => {
+      try {
+        const ms = getModSettings();
+        return Boolean(ms) && typeof ms.canUseChat === "function" && ms.canUseChat(characterId, modId) === true;
+      } catch (_err) {
+        return false;
+      }
+    };
+  }
 
   function handle(rec, text, ctx) {
     const tx = textsFor(i18n, ctx);
@@ -164,9 +208,17 @@ function startModsHelp(deps) {
         counters.rateLimited += 1;
         return tx.t("chat.mods.rateLimited", { seconds: Math.max(1, Math.ceil(taken.waitMs / MS_PER_SECOND)) });
       }
-      const rows = resolveCatalog({ registered: adapter.listChatCommands(), loadedDirs });
-      const { filter, page } = argsOf(text);
-      const reply = formatModsReply(rows, { filter, page, lineBreak, maxReplyChars: live().maxReplyChars, tx });
+      const { filter, page, setup } = argsOf(text);
+      const playerSetup = playerSetupOf();
+      let reply;
+      if (setup && playerSetup) {
+        reply = formatSetupReply(diagnose(playerSetup.snapshot()), { page, lineBreak,
+          maxReplyChars: live().maxReplyChars, tx, canUseSettingsChat: settingsChatFor(rec) });
+      } else {
+        const rows = resolveCatalog({ registered: adapter.listChatCommands(), loadedDirs });
+        reply = formatModsReply(rows, { filter, page, lineBreak, maxReplyChars: live().maxReplyChars, tx,
+          setupLine: playerSetup !== null });
+      }
       counters.replies += 1;
       return reply;
     } catch (err) {
@@ -207,4 +259,4 @@ function startModsHelp(deps) {
   }) };
 }
 
-module.exports = { COMMAND_RE, COMMAND_NAME, matchModsCommand, formatModsReply, startModsHelp };
+module.exports = { COMMAND_RE, COMMAND_NAME, matchModsCommand, formatModsReply, formatSetupReply, startModsHelp };

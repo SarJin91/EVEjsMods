@@ -161,7 +161,7 @@ function fakeWorld() {
 
 function sentryConfig(over = {}) {
   const se = DEFAULTS.sentries;
-  return { ...DEFAULTS, sentries: { ...se, enabled: true, battle: { ...se.battle, enabled: true },
+  return { ...DEFAULTS, sentries: { ...se, enabled: true, battle: { ...se.battle, enabled: true, ...(over.battle || {}) },
     liveHold: { ...se.liveHold, enabled: true, ...(over.liveHold || {}) }, live: { ...se.live, ...(over.live || {}) } } };
 }
 
@@ -405,7 +405,7 @@ module.exports = ({ test, skip }) => {
 
   needsDriver("FD-SV3 the player leaves -> NO_PLAYER after exitGraceMs, STAGED, zero losses; the virtual battle "
     + "round of the sentry service (unobserved) then takes this fleet", () => H.withStore(driver, async (reopen) => {
-    const t = setup(reopen);
+    const t = setup(reopen, { battle: { protectOfflineOwners: false } });
     const f = stagedSiege(t, "sv3");
     t.w.player(SYS);
     t.pass(0);

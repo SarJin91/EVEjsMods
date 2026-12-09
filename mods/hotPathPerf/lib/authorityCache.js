@@ -586,7 +586,8 @@ function createAuthorityCache(options = {}) {
       return false;
     }
     if (exportsValue[MOON_OVERLAY_MARKER]) {
-      disable("drift", "DRIFT: moonOreAnomalies overlay installed before the cache wrap");
+      disable("drift", "DRIFT: moonOreAnomalies overlay installed before the cache wrap; "
+        + "load hotPathPerf before moonoreanomalies");
       return false;
     }
     const missing = [];

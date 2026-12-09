@@ -15,6 +15,12 @@ function positiveInteger(value) {
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
+function mainThreadRenewalIsInert(gameStoreSource) {
+  const source = typeof gameStoreSource === "string" ? gameStoreSource : "";
+  return /if\s*\(\s*productionOwner\s*\)\s*return\s+requirePersistenceOwnerFence\s*\(\s*\)/u.test(source)
+    && /productionOwner\s*\?\s*monitorPersistenceOwnerLease\b/u.test(source);
+}
+
 function createLeaseGuard({
   config,
   nowFn = Date.now,
@@ -24,8 +30,9 @@ function createLeaseGuard({
   logEveryMs = DEFAULT_LOG_EVERY_MS,
   mainThread = isMainThread,
   version = "",
+  obsolete = false,
 } = {}) {
-  const stats = { skipped: 0, covered: 0, rethrown: 0, passed: 0, drift: 0 };
+  const stats = { skipped: 0, covered: 0, rethrown: 0, passed: 0, drift: 0, obsolete: false };
   const log = { lastAt: null, covered: 0 };
 
   function reportCovered(role, durable) {
@@ -91,6 +98,10 @@ function createLeaseGuard({
   function wrapExports(exports) {
     if (config.leaseGuard !== true) return { ok: false, reason: "disabled" };
     if (!mainThread) return { ok: false, reason: "worker" };
+    if (obsolete) {
+      stats.obsolete = true;
+      return { ok: false, reason: "obsolete" };
+    }
     if (!exports || typeof exports.renewPersistenceOwner !== "function" || typeof exports.assertPersistenceOwner !== "function") {
       stats.drift += 1;
       logErrorFn("DRIFT sqliteStore.renewPersistenceOwner or assertPersistenceOwner - owner lease renewal stays as vanilla");
@@ -104,4 +115,4 @@ function createLeaseGuard({
   return { stats, wrapExports };
 }
 
-module.exports = { GUARDED, PRODUCTION_ROLES, createLeaseGuard, isBusy };
+module.exports = { GUARDED, PRODUCTION_ROLES, createLeaseGuard, isBusy, mainThreadRenewalIsInert };

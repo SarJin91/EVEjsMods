@@ -1,5 +1,6 @@
 "use strict";
 
+const { createHash } = require("node:crypto");
 const path = require("node:path");
 
 const { POSITIVE_FIELDS, checkDogmaOverride, checkFieldOverride } = require("./limits");
@@ -127,7 +128,10 @@ function loadPackFiles(dataDir, fsImpl = require("node:fs")) {
   }
   for (const name of names) {
     try {
-      entries.push({ file: name, pack: JSON.parse(fsImpl.readFileSync(path.join(dataDir, name), "utf8")) });
+      const raw = fsImpl.readFileSync(path.join(dataDir, name));
+      const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw), "utf8");
+      const pack = JSON.parse(bytes.toString("utf8"));
+      entries.push({ file: name, pack, sha256: createHash("sha256").update(bytes).digest("hex") });
     } catch (error) {
       problems.push(`pack file ${name} unreadable (${error.message})`);
     }

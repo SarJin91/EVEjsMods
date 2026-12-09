@@ -8,7 +8,7 @@
     { id: "factions", label: "Factions", views: ["faction-overview", "activity"] },
     { id: "map", label: "Map", views: ["galaxy"] },
     { id: "economy", label: "Economy", views: ["production", "mining", "logistics", "trade", "stations",
-      "construction", "structures", "loss-replacement"] },
+      "construction", "structures", "loss-replacement", "prices", "hubs"] },
     { id: "war", label: "War and territory", views: ["fleets", "battles", "occupation", "liberation", "control",
       "invasions", "native-incursions", "sieges", "hunts", "expeditions", "capsuleers", "materialization",
       "salvage"] },

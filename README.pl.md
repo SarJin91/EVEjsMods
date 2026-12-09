@@ -6,24 +6,70 @@ się pod EveJS przy starcie i nie zmieniają żadnego pliku EveJS.
 
 [English version](README.md)
 
+## Zacznij tutaj (gracze)
+
+Grasz przez launcher EveJS i chcesz zobaczyć mody w grze. Nie musisz edytować
+plików ani używać konsoli.
+
+1. **Zainstaluj mody.** Na liście modów w launcherze dodaj i włącz mody, które
+   chcesz. Te widać w grze:
+   - **Living New Eden**: frakcje NPC trzymają przestrzeń, przesuwają floty,
+     prowadzą wojny, publikują zlecenia i wiadomości.
+   - **Custom Types** i **Custom Types client data**: dodatkowe przedmioty i
+     blueprinty. Drugi z nich wgrywa ich dane do twojego klienta EVE.
+   - **SMB Rigs (Ship Maintenance Bay)**: statek z zamontowanym rigiem SMB
+     dostaje Ship Maintenance Bay. Blueprinty rigów pochodzą z Custom Types
+     (rynek w hubach handlowych); rig wyznacza rozmiar bay.
+   - **Ship Wing**: zafitowane statki z tego bay lecą z tobą jako twoje
+     skrzydło.
+
+   Ship Wing wymaga SMB Rigs, a SMB Rigs wymaga Custom Types. Launcher mówi,
+   kiedy potrzebny mod jest brakujący albo wyłączony. Pozostałe mody działają
+   od razu po włączeniu i w większości nie mają nic do pokazania: naprawiają
+   błędy albo przyspieszają serwer.
+2. **Wybierz preset.** Kliknij **Configure** przy **Living New Eden**. W
+   grupie **Start here** ustaw **Preset** na **Recommended** i zapisz. Ship
+   Wing i Hot Path Performance mają takie samo pole **Preset**. Wartość
+   zmieniona przez ciebie zawsze wygrywa z presetem.
+3. **Restart.** Zamknij klienta EVE i uruchom ponownie serwer gry. Pierwsze
+   włączenie **Custom Types client data** trwa kilka minut, bo może pobrać
+   potrzebne narzędzia Pythona.
+4. **Sprawdź w grze.** Przy włączonym Living New Eden wpisz `!mods setup` na
+   czacie Local. Dostaniesz jedną linię na mod: co działa i jak włączyć to,
+   co nie działa. `!mods` wypisuje komendy czatu, np. `!front`, `!board`,
+   `!map` i `!wing`. Możesz też dostać krótki mail powitalny.
+5. **Nic nie widać?** Najczęstsze przyczyny:
+
+| Co widzisz | Co zrobić |
+|---|---|
+| Mod ma status "not loaded" w `!mods setup` | Włącz mod na liście modów w launcherze i zrestartuj serwer. |
+| Living New Eden działa, ale w pobliżu nie ma flot NPC | Configure przy **Living New Eden**, grupa **Start here**: ustaw **Preset** na **Recommended**, zapisz, zrestartuj serwer. |
+| Brak Ship Maintenance Bay na statku albo własne przedmioty są widoczne jako nieznane | Zamknij klienta EVE i włącz **Custom Types client data**. Wymaga EVE Launchera 1.0.61 lub nowszego. Jeśli launcher mówi, że twój build klienta nie jest jeszcze obsługiwany, wyłącz go, żeby grać bez własnych przedmiotów. |
+| Mod jest włączony na liście, ale "turned off in its settings" | Kliknij **Configure** przy tym modzie i włącz jego główny przełącznik: **Custom types and blueprints on the server**, **Ship Maintenance Bay from SMB rigs**, **Turn Ship Wing on (test build)** albo **Drills mine P0 at high-sec and low-sec planets**. Zapisz i zrestartuj serwer. |
+| `!wing` odpowiada, ale nie ma okna Ship Wing | Configure przy **Ship Wing**: włącz **Client window**, zapisz, zrestartuj serwer. Potem wpisz `!wing ui`. |
+
+Jeśli serwer prowadzi ktoś inny, poproś go o kroki 1-3. **Custom Types client
+data** i tak działa na twoim PC, obok klienta EVE.
+
 ## Mody
 
 | Mod | Wersja | Co robi |
 |---|---|---|
-| [livingNewEden](mods/livingNewEden/README.md) | 0.4.0 | Żywy wszechświat: frakcje NPC trzymają terytorium, przesuwają floty, prowadzą gospodarkę i wojny, kiedy grasz; ruch cywilny, górnicy, ratterzy i eksploratorzy wypełniają systemy wokół ciebie. |
-| [shipWing](mods/shipWing/README.md) | 0.3.1 | Kopie zafitowanych statków z Ship Maintenance Bay twojego obecnego statku (dowolny kadłub) lecą za tobą jako skrzydło; w doku pokazuje zawartość SMB tylko do odczytu. Wersja testowa, domyślnie wyłączona. |
-| [smbForEveryShip](mods/smbForEveryShip/README.md) | 1.0.0 | Każdy statek dostaje Ship Maintenance Bay o rozmiarze zależnym od objętości kadłuba. Domyślnie wyłączony; klient potrzebuje danych z customTypes. |
-| [hotPathPerf](mods/hotPathPerf/README.md) | 0.31.2 | Mierzy wolne wywołania EveJS; opcjonalne poprawki długich zawieszeń serwera. |
-| [sharedStorePerfFix](mods/sharedStorePerfFix/README.md) | 1.3.3 | Zapis tabeli struktur przy starcie zostaje liniowy (jedna statystyka planera SQLite), a zapisy lustra suwerenności bez zmian są pomijane. Obejście błędów EveJS, nie zmienia danych. |
-| [scenePerfFix](mods/scenePerfFix/README.md) | 1.0.1 | Szybsze zatłoczone systemy na starszych wersjach EveJS (stojące wraki, wyszukiwanie po nazwie). Na obecnym EveJS w większości nieaktywny. |
-| [planetaryDrill](mods/planetaryDrill/README.md) | 1.2.0 | Orbital Skyhook poza sov null-sec wydobywa surowiec P0 planety. Wymaga skyhookOrphanFix i customTypes. |
-| [customTypes](mods/customTypes/README.md) | 1.2.0 | Własne typy przedmiotów i blueprinty z paczek danych, z narzędziem do danych klienta. |
+| [livingNewEden](mods/livingNewEden/README.md) | 0.7.0 | Żywy wszechświat: frakcje NPC trzymają terytorium, przesuwają floty, prowadzą gospodarkę i wojny, kiedy grasz; ruch cywilny, górnicy, ratterzy i eksploratorzy wypełniają systemy wokół ciebie. Preset Recommended (domyślny) pokazuje floty frakcji jako statki w kosmosie, zdarzenia, wiadomości i maile wojenne; `!mods setup` na Local sprawdza każdy zainstalowany mod. |
+| [shipWing](mods/shipWing/README.md) | 0.6.0 | Zafitowane statki z Ship Maintenance Bay twojego obecnego statku (bay z rigu SMB) lecą z tobą jako skrzydło: 10 kopii na pilota plus bonusy rigów Hangar Wing Coordinator, karty na HUD i nazwane skrzydła. Wersja testowa, działa od razu po włączeniu w launcherze; wymaga smbForEveryShip i customTypes. |
+| [smbForEveryShip](mods/smbForEveryShip/README.md) | 2.0.0 | Nazwa w launcherze: "SMB Rigs (Ship Maintenance Bay)". Statek z zamontowanym rigiem SMB dostaje Ship Maintenance Bay o rozmiarze zależnym od objętości kadłuba i rigu; blueprinty rigów pochodzą z customTypes (rynek w hubach handlowych). Tryb "każdy statek" z wersji 1.x został usunięty. Wymaga customTypes oraz customTypesClient na PC każdego gracza. |
+| [hotPathPerf](mods/hotPathPerf/README.md) | 0.33.0 | Mierzy wolne wywołania EveJS; poprawki długich zawieszeń serwera, przetestowany zestaw domyślnie włączony (preset Recommended). |
+| [sharedStorePerfFix](mods/sharedStorePerfFix/README.md) | 1.4.2 | Zapis tabeli struktur przy starcie zostaje liniowy (jedna statystyka planera SQLite), każdy zapis obejmuje tylko zmienione struktury, a zapisy lustra suwerenności bez zmian są pomijane. Obejście błędów EveJS. |
+| [scenePerfFix](mods/scenePerfFix/README.md) | 1.0.2 | Szybsze zatłoczone systemy na starszych wersjach EveJS (stojące wraki, wyszukiwanie po nazwie). Na obecnym EveJS w większości nieaktywny. |
+| [planetaryDrill](mods/planetaryDrill/README.md) | 1.3.1 | Orbital Skyhook poza sov null-sec wydobywa surowiec P0 planety. Wymaga skyhookOrphanFix i customTypes oraz customTypesClient na PC każdego gracza. |
+| [customTypes](mods/customTypes/README.md) | 1.4.0 | Własne typy przedmiotów i blueprinty z paczek danych, w tym rigi SMB i Hangar Wing Coordinator (T1, T2, Elite); blueprinty rigów są sprzedawane na rynku w hubach handlowych. Wypisuje kod danych klienta, żeby gracze wiedzieli, kiedy je zaktualizować. |
+| [customTypesClient](mods/customTypesClient/README.md) | 1.0.3 | Paczka launchera, która wgrywa dane Custom Types do klienta EVE gracza i utrzymuje je w zgodzie z serwerem. Działa na PC gracza; wymaga EVE Launchera 1.0.61 lub nowszego. |
 | [blueprintDrops](mods/blueprintDrops/README.md) | 1.0.2 | Wraki NPC mogą zawierać blueprinty; opcjonalnie rezonatory piratów i łupy frakcji. |
-| [dailyGoalsPersist](mods/dailyGoalsPersist/README.md) | 1.0.2 | Postęp i odebrane nagrody celów dziennych przetrwają restart serwera. |
-| [industryOrphanCleanup](mods/industryOrphanCleanup/README.md) | 1.0.2 | Usuwa osierocone rekordy stanu blueprintów po usunięciu postaci. |
-| [marketAllRegions](mods/marketAllRegions/README.md) | 1.0.2 | Okno rynku pokazuje zlecenia ze wszystkich regionów (handel zostaje regionalny). |
-| [missionStructureRestore](mods/missionStructureRestore/README.md) | 1.0.2 | Przywraca struktury-cele misji utracone po restarcie serwera. |
-| [skyhookOrphanFix](mods/skyhookOrphanFix/README.md) | 1.0.2 | Skyhooki poza sov null-sec otwierają okno zamiast błędu 404. |
+| [dailyGoalsPersist](mods/dailyGoalsPersist/README.md) | 1.0.3 | Postęp i odebrane nagrody celów dziennych przetrwają restart serwera. Na EveJS 261130.2 i nowszym nieaktywny, bo EveJS zapisuje je sam. |
+| [industryOrphanCleanup](mods/industryOrphanCleanup/README.md) | 1.0.3 | Usuwa osierocone rekordy stanu blueprintów po usunięciu postaci. |
+| [marketAllRegions](mods/marketAllRegions/README.md) | 1.0.3 | Okno rynku pokazuje zlecenia ze wszystkich regionów (handel zostaje regionalny). |
+| [missionStructureRestore](mods/missionStructureRestore/README.md) | 1.0.3 | Przywraca struktury-cele misji utracone po restarcie serwera. |
+| [skyhookOrphanFix](mods/skyhookOrphanFix/README.md) | 1.0.3 | Skyhooki poza sov null-sec otwierają okno zamiast błędu 404. |
 
 Opisy poszczególnych modów (README w folderach) są po angielsku.
 
@@ -72,7 +118,10 @@ folderze moda: zrób jego kopię przed aktualizacją albo użyj zmiennych
    scenePerfFix, hotPathPerf, shipWing, smbForEveryShip, blueprintDrops, marketAllRegions,
    dailyGoalsPersist, industryOrphanCleanup, skyhookOrphanFix, customTypes,
    planetaryDrill, missionStructureRestore, livingNewEden (jego `loader.js`
-   na końcu).
+   na końcu). customTypesClient nie ma `loader.js`: to paczka launchera
+   działająca na PC każdego gracza, obok klienta EVE, więc nie ma jej na tej
+   liście. Bez launchera gracze wgrywają dane klienta przez
+   `ApplyClientData.bat` z customTypes.
 3. Przebuduj obraz i uruchom ponownie: `docker compose build`, potem
    `docker compose up -d`.
 
@@ -117,7 +166,8 @@ są czytane tylko z `.env` albo ze środowiska; mody nie zawierają żadnych klu
 
 - **customTypes:** na obecnym EveJS trzymaj sklep z blueprintami wyłączony
   (`EVEJS_CUSTOMTYPES_SHOP_ENABLED=0`) do czasu poprawki. Własne typy i
-  blueprinty działają bez niego.
+  blueprinty działają bez niego, a blueprinty rigów są sprzedawane na rynku
+  w hubach handlowych także bez sklepu.
 - **livingNewEden:** okna tablicy zleceń i mapy w grze wymagają drugiego
   preloadu, `mods/livingNewEden/clientHook.js`, przed shipWing. Launcher
   ładuje tylko `loader.js`, więc te dwa okna działają tylko przy instalacji

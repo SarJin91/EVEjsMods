@@ -4,12 +4,10 @@ const { MOD_LOCKS } = require("../lockSpec");
 const { flatRow, createFlatProvider, ROW_TYPES } = require("./flatKit");
 
 const MOD_ID = "smbForEveryShip";
-const NEED = Object.freeze({ DEFAULTS: "object", KEYS: "object", LEGACY_KEYS: "object", VOLUME_RATIO_RANGE: "object",
-  load: "function", resolveDataDir: "function" });
+const NEED = Object.freeze({ DEFAULTS: "object", KEYS: "object", LEGACY_KEYS: "object", load: "function",
+  resolveDataDir: "function" });
 const ID_LIST_FIELD = "excludedGroupIds";
-const RATIO_FIELD = "volumeRatio";
 const NON_NEGATIVE_FIELD = "maxCapacityM3";
-const MODE_FIELD = "mode";
 const RIG_RATIOS_FIELD = "rigRatios";
 const ID_LIST_RE = /^\s*\d+(\s*,\s*\d+)*\s*$/;
 
@@ -22,10 +20,7 @@ function rowsOf(cfg, manifestFields) {
     const spec = { key, default: def, env };
     if (typeof def === "boolean") spec.type = "boolean";
     else if (key === ID_LIST_FIELD) Object.assign(spec, { type: "string", default: listText(def) });
-    else if (key === RATIO_FIELD) {
-      Object.assign(spec, { type: "number", min: cfg.VOLUME_RATIO_RANGE.min, max: cfg.VOLUME_RATIO_RANGE.max });
-    } else if (key === NON_NEGATIVE_FIELD) Object.assign(spec, { type: "number", min: 0 });
-    else if (key === MODE_FIELD && Array.isArray(cfg.MODES)) Object.assign(spec, { type: "enum", values: [...cfg.MODES] });
+    else if (key === NON_NEGATIVE_FIELD) Object.assign(spec, { type: "number", min: 0 });
     else if (key === RIG_RATIOS_FIELD && typeof cfg.parseRigRatios === "function") spec.type = "string";
     else continue;
     rows.push(flatRow(spec, manifestFields));
@@ -34,12 +29,7 @@ function rowsOf(cfg, manifestFields) {
 }
 
 function createExtraValidate(cfg) {
-  const scale = Number.isInteger(cfg.RATIO_DECIMALS) ? 10 ** cfg.RATIO_DECIMALS : null;
   return function extraValidate(key, value) {
-    if (key === RATIO_FIELD) {
-      if (scale === null) return null;
-      return Math.abs(value * scale - Math.round(value * scale)) <= 1e-9 ? null : "BAD_VALUE";
-    }
     if (key === RIG_RATIOS_FIELD) return cfg.parseRigRatios(value) === null ? "BAD_VALUE" : null;
     if (key !== ID_LIST_FIELD) return null;
     if (!ID_LIST_RE.test(value)) return "BAD_VALUE";

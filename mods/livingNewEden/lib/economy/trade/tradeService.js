@@ -261,7 +261,8 @@ function createTradeService(deps) {
 
     const wts = wtsOn() ? sellPricesOf(open.offers, hulls, opts.at) : null;
 
-    const privateOffersEnabled = T.privateOffersEnabled === true && standingTiersResult.ok && readStanding && typeof readStanding === "function";
+    const privateOffersEnabled = T.privateOffersEnabled === true && T.privateContractsEnabled !== false
+      && standingTiersResult.ok && readStanding && typeof readStanding === "function";
     let suppliers = [];
     let privateQuotes = {};
 

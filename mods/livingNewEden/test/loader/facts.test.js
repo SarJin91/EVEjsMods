@@ -237,12 +237,22 @@ module.exports = ({ test, skip, bench }) => {
     assert.deepStrictEqual(manifest.activation, { strategy: "loader_rename" });
     assert.strictEqual(manifest.restart, "game_server");
     const allowed = ["schemaVersion", "id", "displayName", "version", "description", "kind",
-      "supportedBackends", "compatibility", "activation", "restart", "loadAfter", "settings"];
+      "supportedBackends", "compatibility", "activation", "restart", "loadAfter", "settings", "updates"];
     assert.deepStrictEqual(Object.keys(manifest).filter((k) => !allowed.includes(k)), []);
     assert.ok(Array.isArray(manifest.loadAfter) && manifest.loadAfter.length > 0, "loadAfter lists mods");
+    const modIds = new Set();
+    for (const dir of fs.readdirSync(path.resolve(MOD_DIR, ".."))) {
+      modIds.add(dir.toLowerCase());
+      const file = path.resolve(MOD_DIR, "..", dir, "evejs-launcher.mod.json");
+      if (fs.existsSync(file)) modIds.add(String(JSON.parse(fs.readFileSync(file, "utf8")).id).toLowerCase());
+    }
     assert.deepStrictEqual(manifest.loadAfter.filter((id) => id === manifest.id
-      || !fs.existsSync(path.resolve(MOD_DIR, "..", id))), [], "loadAfter names mods of the collection");
-    assert.strictEqual(new Set(manifest.loadAfter).size, manifest.loadAfter.length, "loadAfter has no duplicates");
+      || !modIds.has(id.toLowerCase())), [], "loadAfter names installed mod ids");
+    assert.strictEqual(new Set(manifest.loadAfter.map((id) => id.toLowerCase())).size, manifest.loadAfter.length,
+      "loadAfter has no duplicates");
+    for (const id of ["autopilotJumpZero", "moonoreanomalies", "soloprogressionbalance", "sharedStorePerfFix",
+      "smbForEveryShip"]) assert.ok(manifest.loadAfter.includes(id), `loadAfter ${id}`);
+    assert.deepStrictEqual(manifest.updates.preserveFiles, [".env"]);
     assert.deepStrictEqual(Object.keys(manifest.compatibility), ["evejsVersions"]);
     const serverPackage = path.resolve(MOD_DIR, "..", "..", "server", "package.json");
     if (fs.existsSync(serverPackage)) {
@@ -252,7 +262,7 @@ module.exports = ({ test, skip, bench }) => {
   });
 
   test("C4 config facts: key lists, env names, .env.example, manifest settings match SCHEMA", () => {
-    const { SCHEMA, LIMIT_KEYS, MODULE_NAMES, ENV_PREFIX } = require("../../config");
+    const { SCHEMA, LIMIT_KEYS, MODULE_NAMES, ENV_PREFIX, installDefaultOf } = require("../../config");
     assert.deepStrictEqual([...LIMIT_KEYS], ["maxVirtualFleets", "maxDueEventsPerPass", "maxSchedulerWorkMs",
       "maxBattleResolutionsPerPass", "maxLiveMaterializationsPerSystem", "maxLiveMaterializationsGlobal",
       "maxNewSitesPerSystemPerWindow", "maxActiveFrontsPerFaction", "maxCatchUpEventsPerPass",
@@ -283,7 +293,8 @@ module.exports = ({ test, skip, bench }) => {
       if (!row) { problems.push(`${where}: not in SCHEMA`); continue; }
       if (!row.launcher) problems.push(`${where}: SCHEMA row has no launcher entry`);
       if (field.key.join(".") !== field.id) problems.push(`${where}: key`);
-      if (field.type !== row.type || field.default !== row.default) problems.push(`${where}: type/default`);
+      const fieldType = row.launcher && Array.isArray(row.launcher.choices) ? "choice" : row.type;
+      if (field.type !== fieldType || field.default !== installDefaultOf(row)) problems.push(`${where}: type/default`);
       if (field.minimum !== row.min || field.maximum !== row.max) problems.push(`${where}: minimum/maximum`);
       if (field.restart !== "game_server") problems.push(`${where}: restart`);
       const file = files.get(field.file);
@@ -296,7 +307,9 @@ module.exports = ({ test, skip, bench }) => {
       }
       const l = row.launcher || {};
       if (en(field.label) !== l.label) problems.push(`${where}: label`);
-      if (en(field.description) !== `${l.description} Default: ${row.default}.`) problems.push(`${where}: description`);
+      if (en(field.description) !== `${l.description} Default: ${installDefaultOf(row)}.`) {
+        problems.push(`${where}: description`);
+      }
       if (en(field.group) !== l.group) problems.push(`${where}: group`);
       if (field.advanced !== (l.advanced === true ? true : undefined)) problems.push(`${where}: advanced`);
       const step = l.step !== undefined ? l.step : (row.type === "integer" ? 1 : undefined);
@@ -417,7 +430,7 @@ module.exports = ({ test, skip, bench }) => {
     for (const dead of ["getLastRuntimeTickSummary", "_lastTickSummary", "_recentTickSummaries"]) {
       assert.ok(!all.includes(dead), `${dead} is dead on the export`);
     }
-    assert.strictEqual(new Set(GAME_MODULES.map((e) => e.path)).size, 166, "166 paths");
+    assert.strictEqual(new Set(GAME_MODULES.map((e) => e.path)).size, 167, "167 paths");
   });
 
   const P2_FAST_SCAN_DIRS = ["space", path.join("services", "character"), path.join("services", "contracts"),
@@ -473,6 +486,7 @@ module.exports = ({ test, skip, bench }) => {
         "services/sovereignty/sovPlayerDeployment.deployStructureFromInventoryItem",
         "services/sovereignty/sovCampaignState.bindDurableScheduler",
         "services/sovereignty/sovCampaignState.unbindDurableScheduler",
+        "services/sovereignty/sovCampaignState.handleDurableSovereigntyCampaignTick",
         "services/sovereignty/sovModernState.getHubUpgrades",
         "services/dynamic/essRepository.read",
         "services/dynamic/essRepository.write",

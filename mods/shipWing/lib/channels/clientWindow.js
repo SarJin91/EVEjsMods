@@ -15,11 +15,30 @@ const MAX_REPORT_ITEM_CHARS = 96;
 const MAX_REPORT_LINE_CHARS = 2048;
 const REPORT_ITEM_RE = /^[A-Za-z0-9_.:=-]+$/;
 const EVENT_PREFIX = "ui.";
+const INTRO_PREFIX = "ix.";
+const MAX_INTRO_LINES = 4;
+const INTRO_SEPARATOR = ";";
+const ORIGINS = Object.freeze(["window", "card", "space"]);
+const ARC_MODES = Object.freeze(["auto", "trace", "gauge", "arc", "segments", "text"]);
+const CARD_INT_FIELDS = Object.freeze([
+  ["cardsPollMs", "clientCardsPollMs"], ["cardsRefreshMs", "clientCardsRefreshMs"], ["cardsPerRow", "clientCardsPerRow"],
+  ["cardW", "clientCardWidthPx"], ["cardH", "clientCardHeightPx"], ["cardGap", "clientCardGapPx"],
+  ["gaugePx", "clientCardGaugePx"], ["arcWidthPx", "clientCardArcWidthPx"],
+  ["arcSegments", "clientCardArcSegments"], ["arcSweepDeg", "clientCardArcSweepDeg"],
+  ["holdWarnPct", "clientCardHoldWarnPct"], ["orderCellW", "clientCardOrderCellPx"],
+]);
+const BUTTON_SIDES = Object.freeze(["right", "left"]);
+const UI_FLAG_FIELDS = Object.freeze([
+  ["spaceMenu", "clientSpaceMenuEnabled"], ["neocom", "clientNeocomEnabled"],
+  ["introspect", "clientProbeIntrospectEnabled"],
+]);
 const VERB_RE = /^[\x21-\x7e]+$/;
 const HP_MAX = 1000;
 const FORMATION_NAME_RE = /^[a-z]{1,16}$/;
 const BOARD_VERB = "board";
 const BOARD_ROW_STATES = Object.freeze(["ACTIVE", "RETURNING"]);
+const SET_ID_RE = /^w[0-9]{1,6}$/;
+const SET_OPS = Object.freeze(["use", "create", "rename", "delete", "add", "remove"]);
 
 function intOrNull(value) {
   if (value === null || value === undefined) return null;
@@ -85,6 +104,44 @@ function rowActive(ship) {
   return codes.length > 0 ? codes : undefined;
 }
 
+function cardsOf(c) {
+  if (c.clientCardsEnabled !== true) return {};
+  const out = { cards: true };
+  for (const [field, key] of CARD_INT_FIELDS) out[field] = intOrNull(c[key]) || 0;
+  out.arcMode = ARC_MODES.includes(c.clientCardArcMode) ? c.clientCardArcMode : ARC_MODES[0];
+  if (c.clientCardMenuEnabled === true) out.cardMenu = true;
+  if (c.clientCardOrdersEnabled === true) out.cardOrders = true;
+  out.buttonsSide = BUTTON_SIDES.includes(c.clientCardButtonsSide) ? c.clientCardButtonsSide : BUTTON_SIDES[0];
+  return out;
+}
+
+function menuNamesOf(menu, names) {
+  return menu ? { menuMaxNames: Math.max(0, intOrNull(names) || 0) } : {};
+}
+
+function flagsOf(c) {
+  const out = {};
+  for (const [field, key] of UI_FLAG_FIELDS) if (c[key] === true) out[field] = true;
+  return out;
+}
+
+function cardFieldsOf(u) {
+  if (u.cards !== true) return {};
+  const out = { cards: true };
+  for (const [field] of CARD_INT_FIELDS) out[field] = intOrNull(u[field]) || 0;
+  out.arcMode = ARC_MODES.includes(u.arcMode) ? u.arcMode : ARC_MODES[0];
+  if (u.cardMenu === true) out.cardMenu = true;
+  if (u.cardOrders === true) out.cardOrders = true;
+  out.buttonsSide = BUTTON_SIDES.includes(u.buttonsSide) ? u.buttonsSide : BUTTON_SIDES[0];
+  return out;
+}
+
+function flagFieldsOf(u) {
+  const out = {};
+  for (const [field] of UI_FLAG_FIELDS) if (u[field] === true) out[field] = true;
+  return out;
+}
+
 /**
  * Window settings sent in the state. cargoPollMs is present only when above 0, so the default
  * state stays byte-identical for clients that predate it.
@@ -104,7 +161,19 @@ function uiOf(config) {
     buttonColors: c.clientWindowButtonColors !== false,
     activeChars: intOrNull(c.clientWindowActiveChars) || 0,
     ...(cargoPollMs > 0 ? { cargoPollMs } : {}),
+    ...cardsOf(c),
+    ...menuNamesOf(c.clientCardsEnabled === true || c.clientSpaceMenuEnabled === true, c.clientSpaceMenuMaxNames),
+    ...flagsOf(c),
+    ...(c.clientCargoMenuEnabled === false ? { cargoMenu: false } : {}),
   };
+}
+
+function rowHold(ship) {
+  if (!ship || ship.state !== "ACTIVE") return undefined;
+  const capM3 = intOrNull(ship.holdCapM3);
+  if (capM3 === null || capM3 <= 0) return undefined;
+  return { kind: ship.holdKind === "mining" ? "mining" : "cargo", usedM3: Math.max(0, intOrNull(ship.holdM3) || 0),
+    capM3 };
 }
 
 function toSnapshot(view, verbs, ui, formations, board = null) {
@@ -112,13 +181,20 @@ function toSnapshot(view, verbs, ui, formations, board = null) {
   const u = ui && typeof ui === "object" ? ui : {};
   const all = (Array.isArray(v.ships) ? v.ships : []).filter((s) => s && typeof s === "object");
   const maxRows = posSafeInt(u.maxRows) ? u.maxRows : Infinity;
-  let room = Math.max(0, maxRows - all.filter((s) => FLYING_STATES.includes(s.state)).length);
-  const ships = all.filter((s) => {
-    if (FLYING_STATES.includes(s.state)) return true;
-    if (room <= 0) return false;
-    room -= 1;
-    return true;
-  });
+  const keep = new Set(all.filter((s) => FLYING_STATES.includes(s.state)));
+  let room = Math.max(0, maxRows - keep.size);
+  const wingSets = v.wingSets && typeof v.wingSets === "object" ? v.wingSets : null;
+  const activeSet = wingSets && typeof wingSets.active === "string" ? wingSets.active : null;
+  const member = (s) => activeSet !== null && Array.isArray(s.sets) && s.sets.includes(activeSet);
+  for (const wanted of [member, () => true]) {
+    for (const s of all) {
+      if (room <= 0) break;
+      if (keep.has(s) || !wanted(s)) continue;
+      keep.add(s);
+      room -= 1;
+    }
+  }
+  const ships = all.filter((s) => keep.has(s));
   const activeChars = Math.max(0, intOrNull(u.activeChars) || 0);
   const cargoPollMs = intOrNull(u.cargoPollMs) || 0;
   const snapshot = {
@@ -139,6 +215,10 @@ function toSnapshot(view, verbs, ui, formations, board = null) {
       buttonColors: u.buttonColors !== false,
       activeChars,
       ...(cargoPollMs > 0 ? { cargoPollMs } : {}),
+      ...cardFieldsOf(u),
+      ...menuNamesOf(u.cards === true || u.spaceMenu === true, u.menuMaxNames),
+      ...flagFieldsOf(u),
+      ...(u.cargoMenu === false ? { cargoMenu: false } : {}),
     },
     ships: ships.map((s) => {
       const row = {
@@ -163,11 +243,23 @@ function toSnapshot(view, verbs, ui, formations, board = null) {
       if (engage) row.engage = engage;
       const active = activeChars > 0 ? rowActive(s) : undefined;
       if (active) row.active = active;
+      const hold = rowHold(s);
+      if (hold) row.hold = hold;
+      const sets = Array.isArray(s.sets) ? s.sets.filter((id) => typeof id === "string" && SET_ID_RE.test(id)) : [];
+      if (sets.length > 0) row.sets = sets;
       return row;
     }),
   };
   if (typeof v.formation === "string" && Array.isArray(formations)) {
     snapshot.formation = { current: v.formation, options: formations.filter((name) => typeof name === "string") };
+  }
+  if (wingSets) {
+    snapshot.wingSets = {
+      active: activeSet !== null && SET_ID_RE.test(activeSet) ? activeSet : null,
+      sets: (Array.isArray(wingSets.sets) ? wingSets.sets : [])
+        .filter((set) => set && typeof set.id === "string" && SET_ID_RE.test(set.id))
+        .map((set) => ({ id: set.id, name: shortText(set.name), n: Math.max(0, intOrNull(set.inBay) || 0) })),
+    };
   }
   return snapshot;
 }
@@ -204,6 +296,8 @@ function createClientWindowChannel(deps) {
   const uiPrefs = deps.uiPrefs && typeof deps.uiPrefs.get === "function" ? deps.uiPrefs : null;
   const loginOpenOn = uiPrefs !== null && config.clientWindowOpenAtLoginEnabled === true;
   const loginOpenDelayMs = Math.max(0, Number(config.clientWindowLoginOpenDelayMs) || 0);
+  const setsOn = core.wingSetsOn === true && typeof core.editWingSets === "function";
+  const maxSetShips = posSafeInt(config.wingSetMaxShips) ? config.wingSetMaxShips : Infinity;
   const autoOpened = new WeakMap();
   const loginTimers = new Set();
 
@@ -212,6 +306,7 @@ function createClientWindowChannel(deps) {
   const lastSentAtMs = new Map();
   const rate = new Map();
   const lastReportAtMs = new Map();
+  const lastIntroAtMs = new Map();
   const lastOpenAtMs = new Map();
   const lastEventAtMs = new Map();
   const counters = {};
@@ -244,8 +339,10 @@ function createClientWindowChannel(deps) {
     for (const [charId, entry] of rate) {
       if (now - entry.windowStartMs >= RATE_WINDOW_MS * SWEEP_WINDOWS) rate.delete(charId);
     }
-    for (const [charId, at] of lastReportAtMs) {
-      if (now - at >= config.clientWindowReportMinIntervalMs) lastReportAtMs.delete(charId);
+    for (const map of [lastReportAtMs, lastIntroAtMs]) {
+      for (const [charId, at] of map) {
+        if (now - at >= config.clientWindowReportMinIntervalMs) map.delete(charId);
+      }
     }
     for (const [map, interval] of [[lastOpenAtMs, config.clientWindowOpenMinIntervalMs],
       [lastEventAtMs, config.clientWindowEventMinIntervalMs]]) {
@@ -441,9 +538,10 @@ function createClientWindowChannel(deps) {
   }
 
   function boardCommand(charId, ids) {
+    if (ids.length !== 1) return refuse("BOARD_ONE");
     seq += 1;
     const commandId = `ui-${seq}`;
-    const [first, ...rest] = ids;
+    const [first] = ids;
     let out;
     try {
       const row = core.listWing(charId).ships.find((s) => s && s.shipItemId === first) || null;
@@ -456,10 +554,6 @@ function createClientWindowChannel(deps) {
     const ok = Boolean(out && out.ok === true);
     const reason = ok ? null : (out && typeof out.reason === "string" && out.reason !== "" ? out.reason : "INTERNAL");
     const results = [{ shipItemID: first, ok, reason, state: null }];
-    for (const id of rest) {
-      bump("refused.SKIPPED");
-      results.push({ shipItemID: id, ok: false, reason: "SKIPPED", state: null });
-    }
     return { ok: true, result: { v: WIRE_VERSION, ok, reason, commandID: commandId, results } };
   }
 
@@ -467,7 +561,14 @@ function createClientWindowChannel(deps) {
     const refused = gate("Command", charId);
     if (refused) return refused;
     const args = input && typeof input === "object" ? input : {};
-    if (!validIds(args.ids) || !validVerb(args.verb) || !validTarget(args.targetId)) return refuse("BAD_ARGS");
+    if (!validIds(args.ids) || !validVerb(args.verb) || !validTarget(args.targetId)) {
+      return refuse("BAD_ARGS");
+    }
+    const absent = args.origin === null || args.origin === undefined;
+    const known = !absent && ORIGINS.includes(args.origin);
+    if (!absent && !known) bump("ui.command.badOrigin");
+    const origin = known ? args.origin : ORIGINS[0];
+    bump(`ui.command.${origin}`);
     const ids = [...new Set(args.ids)];
     if (ids.length > config.clientWindowMaxShipsPerCommand) return refuse("TOO_MANY_SHIPS");
     if (args.verb === BOARD_VERB && serverBoard) return boardCommand(charId, ids);
@@ -486,7 +587,7 @@ function createClientWindowChannel(deps) {
       }
       let out;
       try {
-        out = core.orderCopy(charId, id, args.verb, { commandId, targetId, source: "window" });
+        out = core.orderCopy(charId, id, args.verb, { commandId, targetId, source: "window", origin });
       } catch (err) {
         debug(`client window: orderCopy failed - ${(err && err.message) || err}`);
         out = null;
@@ -607,6 +708,35 @@ function createClientWindowChannel(deps) {
       persisted: ok ? out.persisted === true : null } };
   }
 
+  function editWingSets(charId, input) {
+    const refused = gate("EditWingSets", charId);
+    if (refused) return refused;
+    const args = input && typeof input === "object" ? input : {};
+    const setId = args.setId === undefined ? null : args.setId;
+    const name = args.name === undefined ? null : args.name;
+    const ids = args.ids === undefined || args.ids === null ? [] : args.ids;
+    if (!SET_OPS.includes(args.op) || !(setId === null || (typeof setId === "string" && SET_ID_RE.test(setId)))
+      || !(name === null || (typeof name === "string" && Array.from(name).length <= MAX_NAME_CHARS))
+      || !Array.isArray(ids) || (ids.length > 0 && !validIds(ids)) || ids.length > maxSetShips) {
+      return refuse("BAD_ARGS");
+    }
+    let out;
+    try {
+      out = core.editWingSets(charId, { op: args.op, setId, name, ids: [...new Set(ids)] });
+    } catch (err) {
+      debug(`client window: editWingSets failed - ${(err && err.message) || err}`);
+      out = null;
+    }
+    const ok = Boolean(out && out.ok === true);
+    const reason = ok ? null : (out && typeof out.reason === "string" && out.reason !== "" ? out.reason : "INTERNAL");
+    bump(ok ? "editWingSets.ok" : `editWingSets.refused.${reason}`);
+    const o = out || {};
+    return { ok: true, result: { v: WIRE_VERSION, ok, reason, op: args.op, id: textOrNull(o.id),
+      name: shortTextOrNull(o.name), active: textOrNull(o.active), changed: Math.max(0, intOrNull(o.changed) || 0),
+      skipped: Math.max(0, intOrNull(o.skipped) || 0), persisted: ok ? o.persisted !== false : null,
+      flyingOther: Math.max(0, intOrNull(o.flyingOther) || 0) } };
+  }
+
   function getCargo(charId) {
     const refused = gate("GetCargo", charId);
     if (refused) return refused;
@@ -641,6 +771,7 @@ function createClientWindowChannel(deps) {
       result.collect = true;
       result.collectConfirmMs = intOrNull(config.cargoCollectConfirmMs) || 0;
     }
+    if (config.cargoOpenButtonEnabled === true) result.open = true;
     return { ok: true, result };
   }
 
@@ -712,12 +843,62 @@ function createClientWindowChannel(deps) {
       movedM3: intOrNull(out && out.movedM3) || 0, skipped: intOrNull(out && out.skipped) || 0, results } };
   }
 
+  function logLine(text) {
+    try {
+      if (log && typeof log.log === "function") log.log(text);
+    } catch (_err) {
+    }
+  }
+
+  function introLines(head, items) {
+    const room = MAX_REPORT_LINE_CHARS - head.length - " part=0/0 items=".length;
+    const chunks = [];
+    let current = [];
+    let size = 0;
+    for (const item of items) {
+      const extra = (current.length > 0 ? INTRO_SEPARATOR.length : 0) + item.length;
+      if (current.length > 0 && size + extra > room) {
+        chunks.push(current);
+        current = [];
+        size = 0;
+      }
+      size += (current.length > 0 ? INTRO_SEPARATOR.length : 0) + item.length;
+      current.push(item);
+    }
+    chunks.push(current);
+    const kept = chunks.slice(0, MAX_INTRO_LINES);
+    if (kept.length === 1) return [`${head} items=${kept[0].join(INTRO_SEPARATOR)}`];
+    return kept.map((chunk, i) => `${head} part=${i + 1}/${kept.length} items=${chunk.join(INTRO_SEPARATOR)}`);
+  }
+
+  function introReport(charId, args, now) {
+    const last = lastIntroAtMs.get(charId);
+    if (last !== undefined && now - last < config.clientWindowReportMinIntervalMs) {
+      bump("report.introSuppressed");
+      return { ok: true };
+    }
+    const items = [];
+    for (const item of args.items.slice(0, MAX_REPORT_ITEMS)) {
+      if (item.length > MAX_REPORT_ITEM_CHARS || !REPORT_ITEM_RE.test(item) || item.indexOf("=") <= 0) continue;
+      items.push(item);
+    }
+    const build = Number.isSafeInteger(args.clientBuild) && args.clientBuild >= 0 ? args.clientBuild : 0;
+    lastIntroAtMs.set(charId, now);
+    bump("report.intro");
+    const head = `SHIPWING_UI:INTRO char=${charId} build=${build} proto=${REPORT_PROTO}`;
+    for (const line of introLines(head, items)) logLine(line.slice(0, MAX_REPORT_LINE_CHARS));
+    return { ok: true };
+  }
+
   function report(charId, input) {
     const refused = gate("Report", charId);
     if (refused) return refused;
     const args = input && typeof input === "object" ? input : {};
     if (args.proto !== REPORT_PROTO || !Array.isArray(args.items)) return refuse("BAD_ARGS");
     const now = clock.now();
+    if (args.items.length > 0 && args.items.every((item) => typeof item === "string" && item.startsWith(INTRO_PREFIX))) {
+      return introReport(charId, args, now);
+    }
     const ok = [];
     const missing = [];
     let dropped = Math.max(0, args.items.length - MAX_REPORT_ITEMS);
@@ -793,6 +974,7 @@ function createClientWindowChannel(deps) {
     lastSentAtMs.clear();
     rate.clear();
     lastReportAtMs.clear();
+    lastIntroAtMs.clear();
     lastOpenAtMs.clear();
     lastEventAtMs.clear();
   }
@@ -801,11 +983,12 @@ function createClientWindowChannel(deps) {
 
   return Object.freeze({ getState, command, setDrones, setEngage, setFormation, report, open, onWingChanged, stats,
     stop, commandCount: () => seq, isListening: () => typeof unsubscribe === "function",
-    ...(cargoOn ? { getCargo, moveCargo } : {}), ...(collectOn ? { collectCargo } : {}) });
+    ...(cargoOn ? { getCargo, moveCargo } : {}), ...(collectOn ? { collectCargo } : {}),
+    ...(setsOn ? { editWingSets } : {}) });
 }
 
 module.exports = {
   WIRE_VERSION, REPORT_PROTO, RATE_WINDOW_MS, MAX_NAME_CHARS, MAX_VERB_CHARS, MAX_REPORT_ITEMS, MAX_REPORT_ITEM_CHARS,
-  MAX_REPORT_LINE_CHARS, EVENT_PREFIX, HP_MAX,
-  toSnapshot, rowVerbs, rowDrones, rowEngage, rowActive, uiOf, parseReportItem, createClientWindowChannel,
+  MAX_REPORT_LINE_CHARS, EVENT_PREFIX, INTRO_PREFIX, MAX_INTRO_LINES, ORIGINS, ARC_MODES, HP_MAX,
+  toSnapshot, rowVerbs, rowDrones, rowEngage, rowActive, rowHold, uiOf, parseReportItem, createClientWindowChannel,
 };

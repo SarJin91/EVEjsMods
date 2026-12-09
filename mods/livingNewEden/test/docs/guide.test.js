@@ -45,6 +45,7 @@ module.exports = ({ test }) => {
   test("GUIDE3 no decision, warning or task refs and no Polish in the page", () => {
     const text = html();
     assert.deepStrictEqual(text.match(/\bD\d{2,}\b/g), null);
+    assert.deepStrictEqual(text.match(/\bD-\d+\b|\bbrief step\b/g), null);
     assert.deepStrictEqual(text.match(/\bW\d{2,}\b/g), null);
     assert.deepStrictEqual(text.match(/\b(?:BUG|FEATURE|TASK|RESEARCH|EPIC|DOCS)-\d/g), null);
     assert.deepStrictEqual(text.match(POLISH_LETTERS), null);
@@ -70,7 +71,18 @@ module.exports = ({ test }) => {
     assert.strictEqual(rows.length, SCHEMA.length);
     assert.deepStrictEqual(rows.filter((r) => BROKEN.test(r.plain)).map((r) => `${r.key}: ${r.plain}`), []);
     assert.deepStrictEqual(rows.filter((r) => r.html.includes("`")).map((r) => r.key), []);
+    assert.deepStrictEqual(rows.filter((r) => /^[\s\d)(.,-]*$/.test(r.plain)).map((r) => `${r.key}: ${r.plain}`), []);
     assert.strictEqual(sanitize("Fleet flag (read by W12)."), "Fleet flag (read).");
+  });
+
+  test("GUIDE7 the .env.example Default of every boolean key equals the SCHEMA default", () => {
+    const entries = parseEnvExample(fs.readFileSync(`${__dirname}/../../.env.example`, "utf8"), SCHEMA);
+    const bad = [];
+    for (const row of SCHEMA.filter((r) => r.type === "boolean")) {
+      const m = /\bDefault:\s*(true|false|1|0)\b/.exec(entries.get(row.env) || "");
+      if (m && (m[1] === "true" || m[1] === "1") !== (row.default === true)) bad.push(`${row.key}: ${m[1]}`);
+    }
+    assert.deepStrictEqual(bad, []);
   });
 
   test("GUIDE4 page has <html lang=\"en\"> and a <title>", () => {

@@ -11,6 +11,7 @@ const S = require("../../lib/sentries/schema");
 const { GROUPS: STRENGTH_GROUPS } = require("../../lib/battle/data/strengthCatalog");
 const { expandStrengthGroups } = require("../../lib/battle/strength");
 const { capitalPowerOverlayOf } = require("../../lib/battle/data/capitalStrengthRows");
+const { huntThresholds } = require("../../lib/playerHunt/policy");
 const { harness: H } = require("../battle/settlement.test");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
@@ -21,6 +22,8 @@ const OWNER = 500020;
 const ENEMY = 500010;
 const ENEMY2 = 500011;
 const NEUTRAL = 500012;
+const CORP = 98000001;
+const CHAR = 90000001;
 const SETTINGS = Object.freeze({ maxFleetsPerSide: 1, maxSentriesPerBattle: 1, damageTakenPermille: 300,
   attackerRetreatLossPermille: 300 });
 
@@ -133,5 +136,114 @@ module.exports = ({ test, skip }) => {
     facade.state = "unavailable";
     assert.strictEqual(service.onAttrition(ev(round + 2), { anchorAt: (round + 2) * R }).outcome, "BATTLE_OFF");
     service.stop();
+  }));
+
+  const playerSentry = { sentryId: "sg-7002", itemId: 7002, typeId: 340501, ownerKind: "player", factionId: null,
+    ownerCorpId: CORP, characterId: CHAR, systemId: SYS, state: S.ACTIVE, armedAt: 0 };
+  const factionSentry = { ...sentry(1), ownerCorpId: 1000125, state: S.ACTIVE, armedAt: 0 };
+  const offSceneRig = (opened, clock, battleOver, rows) => {
+    const journal = createJournal({ clock, maxPayloadBytes: 16384, maxRows: 500 });
+    const reads = [];
+    const damage = [];
+    const enqueued = [];
+    const calls = [];
+    const owner = { online: false, reads: 0, throws: false };
+    const seam = { readSentryItem: (id) => {
+      reads.push(id);
+      return { ok: true, item: { hp: 500000, destroyed: false, incapacitated: false } };
+    },
+    readSentryCombat: () => ({ ok: true, dps: 67.7, signature: 6000, designSig: 125 }),
+    readAmmo: () => ({ ok: true, units: 50, capacityUnits: 100 }),
+    applySentryDamage: (id, delta) => {
+      damage.push([id, delta]);
+      return { ok: true, destroyed: false };
+    } };
+    const facade = { getStatus: () => ({ state: "ready" }), createFixedDefenseBattleInTx(tx, spec, key) {
+      calls.push({ spec, key });
+      return { ok: true, duplicate: false, battleId: `b-${calls.length}` };
+    } };
+    const cfg = { ...DEFAULTS, sentries: { ...DEFAULTS.sentries, enabled: true,
+      battle: { ...DEFAULTS.sentries.battle, enabled: true, maxSentriesPerBattle: 8, ...battleOver } } };
+    const service = createSentryService({ store: opened.store, config: cfg, clock, seam, journal,
+      repository: { listActive: () => ({ ok: true, sentries: rows, truncated: false }) },
+      scheduler: { enqueue: (...a) => {
+        enqueued.push(a);
+        return { ok: true };
+      } },
+      fleetRepository: { listFleetsInSystem: () => ({ ok: true, nextAfterFleetId: null,
+        fleets: [fleet("f-big", ENEMY, 10)] }) },
+      getPresence: () => ({ distanceToObserved: () => ({ ok: true, distance: null }) }), groups: GROUPS,
+      hostility: { isFactionEnemy: (f, g) => g === ENEMY, readStanding: () => ({ ok: true, standing: -10 }),
+        getFactionKind: () => "pirate", thresholds: huntThresholds(DEFAULTS.playerHunt),
+        neutralPolicy: { pirate: "hostile" } },
+      getBattle: () => facade,
+      getOwnerOnline: () => ({ ownerOnline: (corpId) => {
+        owner.reads += 1;
+        if (owner.throws) throw new Error("presence down");
+        return { online: corpId === CORP && owner.online, reason: null };
+      } }) });
+    assert.ok(service.rebuildArmed().ok);
+    const R = cfg.sentries.battle.roundMs;
+    const base = Math.floor(clock.now() / R) + 1;
+    const attrition = (k) => service.onAttrition({ payload: { systemId: SYS, round: base + k }, dueAt: (base + k) * R },
+      { anchorAt: (base + k) * R });
+    const round = (k) => {
+      const r = attrition(k);
+      assert.strictEqual(r.outcome, "BATTLE", JSON.stringify(r));
+      const tx = opened.store.transaction("test", (db) => r.effect(db));
+      assert.ok(tx.ok, JSON.stringify(tx));
+      r.onCommitted(tx.value);
+      return calls[calls.length - 1].spec.fixedDefenses.entries.map((e) => e.sentryId);
+    };
+    return { service, reads, damage, enqueued, calls, owner, attrition, round };
+  };
+
+  needsDriver("FD-P3 off-scene battle round: a player sentry of an offline corporation is left out "
+    + "(playerOwnerOffline, no item read), online -> fights, presence error -> left out, protectOfflineOwners off -> "
+    + "fights without a presence read", () => H.withStore(driver, async (reopen) => {
+    const opened = reopen();
+    const { clock } = H.sharedOf();
+    const rig = offSceneRig(opened, clock, {}, [factionSentry, playerSentry]);
+    assert.deepStrictEqual([rig.round(0), rig.service.getStatus().counters.playerOwnerOffline, rig.reads.includes(7002)],
+      [["sf-1"], 1, false]);
+    rig.owner.online = true;
+    assert.deepStrictEqual([rig.round(1), rig.service.getStatus().counters.playerOwnerOffline], [["sf-1", "sg-7002"], 1]);
+    rig.owner.throws = true;
+    assert.deepStrictEqual([rig.round(2), rig.service.getStatus().counters.playerOwnerOffline], [["sf-1"], 2]);
+    rig.service.stop();
+
+    const hard = offSceneRig(opened, clock, { protectOfflineOwners: false }, [factionSentry, playerSentry]);
+    assert.deepStrictEqual([hard.round(10), hard.owner.reads, hard.service.getStatus().counters.playerOwnerOffline],
+      [["sf-1", "sg-7002"], 0, 0]);
+    hard.service.stop();
+  }));
+
+  needsDriver("FD-P4 off-scene battle round: only player sentries of an offline corporation -> NO_SENTRY, no battle, "
+    + "no reschedule", () => H.withStore(driver, async (reopen) => {
+    const opened = reopen();
+    const { clock } = H.sharedOf();
+    const rig = offSceneRig(opened, clock, {}, [playerSentry]);
+    const r = rig.attrition(0);
+    assert.deepStrictEqual([r.outcome, r.reschedule, rig.calls.length, rig.reads.length],
+      ["NO_SENTRY", undefined, 0, 0]);
+    rig.service.stop();
+  }));
+
+  needsDriver("FD-P5 battle disabled: attrition BATTLE_OFF, kick enqueues nothing, a queued damage event writes "
+    + "nothing to the vendor", () => H.withStore(driver, async (reopen) => {
+    const opened = reopen();
+    const { clock } = H.sharedOf();
+    const rig = offSceneRig(opened, clock, { enabled: false }, [factionSentry, playerSentry]);
+    const kicked = rig.service.kickBattle(clock.now());
+    const off = rig.attrition(0);
+    const dmg = rig.service.onBattleDamage({ payload: { battleId: "b-old", systemId: SYS,
+      hits: [{ sentryId: "sg-7002", itemId: 7002, targetHp: 0 }] }, dueAt: clock.now() }, { now: clock.now() });
+    assert.deepStrictEqual([off.outcome, off.effect, kicked.ok, kicked.enqueued, dmg.ok, dmg.outcome, dmg.effect],
+      ["BATTLE_OFF", undefined, true, 0, true, "BATTLE_OFF", undefined]);
+    assert.deepStrictEqual([rig.reads, rig.damage, rig.owner.reads, rig.calls.length, rig.enqueued.length],
+      [[], [], 0, 0, 0]);
+    const status = rig.service.getStatus();
+    assert.deepStrictEqual([status.counters.battleDamageOff, status.lastRefusal], [1, "battleDamage:BATTLE_OFF"]);
+    rig.service.stop();
   }));
 };

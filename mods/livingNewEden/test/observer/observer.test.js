@@ -320,6 +320,7 @@ module.exports = ({ test }) => {
         + "inGameMap=disabled:disabled_by_config "
         + "playerValue=disabled:disabled_by_config "
         + "modSettings=disabled:disabled_by_config "
+        + "playerSetup=disabled:disabled_by_config "
         + "loyalty=running "
         + "fame=disabled:disabled_by_config "
         + "trigBridge=disabled:disabled_by_config "
@@ -355,7 +356,7 @@ module.exports = ({ test }) => {
         + "nativeIncursions=disabled:disabled_by_config "
         + "factionIncursions=disabled:disabled_by_config "
         + "lossReplacement=disabled:disabled_by_config "
-        + "prices=disabled:disabled_by_config "
+        + "prices=disabled:disabled_by_config hubs=disabled:disabled_by_config "
         + "alerts=disabled:disabled_by_config observer=running"),
       lines.join("\n"));
     assert.ok(lines.includes("telemetry: running (status line failed: status boom)"), lines.join("\n"));

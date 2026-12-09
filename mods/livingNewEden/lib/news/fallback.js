@@ -3,7 +3,10 @@
 const { MS_PER_HOUR, LANGUAGES } = require("./schema");
 const { KIND_DATA, HULL_LABELS, UNKNOWN } = require("./data/kinds");
 
-const PLACEHOLDER_RE = /\{(system|region|a|b|hull|n|m)\}/g;
+const { itemLabelIn } = require("../economy/prices/labels");
+
+const PLACEHOLDER_RE = /\{(system|region|a|b|hull|n|m|item|pct)\}/g;
+const PERMILLE_PER_PERCENT = 10;
 const ELLIPSIS = "...";
 const DEFAULT_MAX_TITLE = 100;
 const TEXT = Object.freeze({
@@ -34,7 +37,10 @@ function sentenceOf(fact, lang) {
   const hull = HULL_LABELS[d.hullClass] ? HULL_LABELS[d.hullClass][lang] : clean(d.hullName);
   const values = { system: clean(d.systemName), region: clean(d.regionName), a: clean(d.factionA),
     b: clean(d.factionB), hull, n: Number.isSafeInteger(d.destroyed) ? String(d.destroyed) : "",
-    m: Number.isSafeInteger(d.lost) ? String(d.lost) : "" };
+    m: Number.isSafeInteger(d.lost) ? String(d.lost) : "",
+    item: typeof d.commodity === "string" && d.commodity !== "" ? clean(itemLabelIn(lang, d.commodity)) : "",
+    pct: Number.isSafeInteger(d.deltaPermille)
+      ? `${Math.round(Math.abs(d.deltaPermille) / PERMILLE_PER_PERCENT)}%` : "" };
   const template = k ? k.template[lang] : "{system} ({region}).";
   return template.replace(PLACEHOLDER_RE, (_m, name) => values[name] || UNKNOWN[name][lang]);
 }

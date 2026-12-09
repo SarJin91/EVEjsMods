@@ -181,7 +181,7 @@ function createDungeonInstanceRef(options) {
         priv.sourcesOk = true;
         if (!priv.anchorsObsolete) {
           priv.anchorsObsolete = true;
-          log(`WARN dungeonInstanceRef anchors disabled: obsolete (EveJS reads it itself: ${TICK_FUNCTION}InPass → getInstanceReadOnly)`);
+          log(`WARN dungeonInstanceRef anchors disabled: obsolete (EveJS reads it itself: ${TICK_FUNCTION}InPass -> getInstanceReadOnly)`);
         }
         return { ok: true, obsolete: ["anchors"] };
       }

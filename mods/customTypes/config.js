@@ -9,11 +9,48 @@ const KEYS = Object.freeze({
 });
 
 const DEFAULTS = Object.freeze({
-  enabled: false,
+  enabled: true,
   cleanup: false,
 });
 
 const BOOLEAN_FIELDS = Object.freeze(["enabled", "cleanup"]);
+
+const SETTINGS_FILE_NAME = "settings.json";
+const SETTINGS_KEYS = Object.freeze({
+  enabled: "EVEJS_CUSTOMTYPES_ENABLED",
+  shopEnabled: "EVEJS_CUSTOMTYPES_SHOP_ENABLED",
+  shopMarketEnabled: "EVEJS_CUSTOMTYPES_SHOP_MARKET_ENABLED",
+});
+const MARKET_SETTINGS_FIELDS = Object.freeze(["shopMarketEnabled"]);
+
+function readSettingsFile(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (_error) {
+    return { values: {}, problems: [], marketProblems: [] };
+  }
+  let document;
+  try {
+    document = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch (_error) {
+    return { values: {}, problems: [`${SETTINGS_FILE_NAME} is not valid JSON`], marketProblems: [] };
+  }
+  if (!document || typeof document !== "object" || Array.isArray(document)) {
+    return { values: {}, problems: [`${SETTINGS_FILE_NAME} must contain an object`], marketProblems: [] };
+  }
+  const values = {};
+  const problems = [];
+  const marketProblems = [];
+  for (const [field, key] of Object.entries(SETTINGS_KEYS)) {
+    if (!Object.prototype.hasOwnProperty.call(document, field)) continue;
+    const value = document[field];
+    const sink = MARKET_SETTINGS_FIELDS.includes(field) ? marketProblems : problems;
+    if (typeof value === "boolean") values[key] = String(value);
+    else sink.push(`${SETTINGS_FILE_NAME}: ${field} must be true or false, got ${JSON.stringify(value)}`);
+  }
+  return { values, problems, marketProblems };
+}
 
 function readEnvFile(file) {
   let text = "";
@@ -81,9 +118,15 @@ function overrideEnvOf(modDir, env, options) {
 function load(modDir, environment = process.env, options = {}) {
   const env = environment || {};
   const fileValues = readEnvFile(path.join(modDir, ".env"));
+  const settings = readSettingsFile(path.join(modDir, SETTINGS_FILE_NAME));
   const overEnv = overrideEnvOf(modDir, env, options);
-  const pick = (key) => (!isBlank(overEnv[key]) ? overEnv[key] : !isBlank(env[key]) ? env[key] : fileValues[key]);
-  const problems = [];
+  const pick = (key) => {
+    for (const layer of [overEnv, env, fileValues, settings.values]) {
+      if (!isBlank(layer[key])) return layer[key];
+    }
+    return undefined;
+  };
+  const problems = [...settings.problems];
   const values = {};
 
   for (const field of BOOLEAN_FIELDS) {
@@ -102,7 +145,7 @@ function load(modDir, environment = process.env, options = {}) {
     values[field] = parsed.value;
   }
 
-  const shopLoaded = loadShop(pick, values.enabled);
+  const shopLoaded = loadShop(pick, values.enabled, settings.marketProblems);
   const traceLoaded = loadTrace(pick);
   return Object.freeze({
     ...values,
@@ -198,6 +241,24 @@ const SHOP_PRICE_FIELDS = Object.freeze({
 
 const MAX_SHOP_STATIONS = 20;
 
+const MARKET_DEFAULTS = Object.freeze({
+  enabled: true,
+  quantity: 5,
+  passSeconds: 120,
+  maxActionsPerPass: 20,
+});
+
+const MARKET_INT_FIELDS = Object.freeze({
+  quantity: ["MARKET_QUANTITY", 1, 1000],
+  passSeconds: ["MARKET_PASS_SECONDS", 30, 3600],
+  maxActionsPerPass: ["MARKET_MAX_ACTIONS_PER_PASS", 1, 500],
+});
+
+const MARKET_SHARED_SUFFIXES = Object.freeze([
+  "STATIONS", "OFFICER_STATIONS", "ISSUER_CORPORATION_ID", "BLUEPRINT_KIND", "PRICE_OVERRIDES",
+  ...Object.values(SHOP_PRICE_FIELDS),
+]);
+
 function parseIntInRange(value, min, max) {
   const text = String(value).trim();
   if (!/^\d+$/u.test(text)) return { ok: false };
@@ -232,8 +293,33 @@ function parsePriceOverrides(value) {
   return { ok: true, value: map };
 }
 
-function loadShop(pick, modEnabled) {
+function loadMarket(read, key, badSuffixes, settingsProblems) {
+  const problems = [...(Array.isArray(settingsProblems) ? settingsProblems : [])];
+  const market = { ...MARKET_DEFAULTS };
+  const raw = read("MARKET_ENABLED");
+  if (raw !== null) {
+    const parsed = parseBoolean(raw);
+    if (parsed.ok) market.enabled = parsed.value;
+    else problems.push(`${key("MARKET_ENABLED")} must be a boolean (1/0, true/false, on/off), got ${JSON.stringify(String(raw))}`);
+  }
+  for (const [field, [suffix, min, max]] of Object.entries(MARKET_INT_FIELDS)) {
+    const value = read(suffix);
+    if (value === null) continue;
+    const parsed = parseIntInRange(value, min, max);
+    if (parsed.ok) market[field] = parsed.value;
+    else problems.push(`${key(suffix)} must be an integer ${min}-${max}, got ${JSON.stringify(String(value))}`);
+  }
+  for (const suffix of MARKET_SHARED_SUFFIXES) {
+    if (badSuffixes.has(suffix)) problems.push(`${key(suffix)} is invalid and the market mode uses it`);
+  }
+  if (problems.length > 0) market.enabled = false;
+  market.problems = Object.freeze(problems);
+  return Object.freeze(market);
+}
+
+function loadShop(pick, modEnabled, marketSettingsProblems = []) {
   const problems = [];
+  const badSuffixes = new Set();
   const shop = {
     ...SHOP_DEFAULTS,
     price: { ...SHOP_DEFAULTS.price },
@@ -244,6 +330,7 @@ function loadShop(pick, modEnabled) {
     return isBlank(raw) ? null : raw;
   };
   const bad = (suffix, raw, expected) => {
+    badSuffixes.add(suffix);
     problems.push(`${key(suffix)} must be ${expected}, got ${JSON.stringify(String(raw))}`);
   };
 
@@ -296,6 +383,7 @@ function loadShop(pick, modEnabled) {
     problems.push(`${key("ENABLED")}=1 needs ${KEYS.enabled}=1`);
   }
   shop.price = Object.freeze(shop.price);
+  shop.market = loadMarket(read, key, badSuffixes, marketSettingsProblems);
   return { shop: Object.freeze(shop), problems: Object.freeze(problems) };
 }
 
@@ -303,7 +391,11 @@ module.exports = {
   BOOLEAN_FIELDS,
   DEFAULTS,
   KEYS,
+  MARKET_DEFAULTS,
+  MARKET_SETTINGS_FIELDS,
   SHOP_DEFAULTS,
+  SETTINGS_FILE_NAME,
+  SETTINGS_KEYS,
   SHOP_PREFIX,
   TRACE_DEFAULTS,
   TRACE_KEYS,

@@ -38,12 +38,6 @@ function call(fn, fallback) {
   }
 }
 
-function sumOf(bag) {
-  let n = 0;
-  for (const v of Object.values(bag)) n += v;
-  return n;
-}
-
 function createExtractionService(deps) {
   const { journal, scheduler, clock, config, catalog } = deps;
   const X = config.extraction;

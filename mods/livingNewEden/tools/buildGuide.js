@@ -3,6 +3,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { PRESETS, PRESET_NOTES, EXTRA_FEATURES } = require("../lib/presetTable");
 
 const MOD_DIR = path.resolve(__dirname, "..");
 const OUT_FILE = path.join(MOD_DIR, "docs", "guide.html");
@@ -112,16 +113,21 @@ function formatMs(ms) {
   return null;
 }
 
+function installDefault(row) {
+  return require("../config").installDefaultOf(row);
+}
+
 function formatDefault(row) {
   if (row.secret === true) return "(not set)";
-  if (row.type === "string") return row.default === "" ? "(empty)" : String(row.default);
-  return String(row.default);
+  const value = installDefault(row);
+  if (row.type === "string") return value === "" ? "(empty)" : String(value);
+  return String(value);
 }
 
 const SECTION_INTROS = Object.freeze({
   enabled: "The main switch of the whole mod. 0 = the mod loads but starts no services.",
   debug: "Extra [debug] lines in the console window. Changes nothing in the game.",
-  modules: "The core module switches. A module that is off leaves its tables as they are; switching it on again continues from the stored state. Services that need a disabled module stay off with a reason like `dependency_disabled:<module>` (some services say `disabled_by_dependency`). Events, sites, materialization, virtualCorps, sovProjection and structures form the Danger group (visible objects in the game world) and are off by default.",
+  modules: "The core module switches. A module that is off leaves its tables as they are; switching it on again continues from the stored state. Services that need a disabled module stay off with a reason like `dependency_disabled:<module>` (some services say `disabled_by_dependency`). Events, sites, materialization, virtualCorps, sovProjection and structures put visible objects in the game world. Events, sites and materialization are on with the Recommended preset (the default); the launcher shows materialization in the group NPC ships in space and events and sites in the group Recommended features. virtualCorps, sovProjection and structures are off by default and sit in the Danger group.",
   limits: "Work limits: fleets in the world, events per scheduler pass, live ships per system and in total, new sites per system, sovereignty writes. Every limit is a setting.",
   persistence: "The mod's own SQLite database (`world.sqlite` in the mod data directory) and its write budgets.",
   retention: "Pruning of old rows in the mod database.",
@@ -142,7 +148,7 @@ const SECTION_INTROS = Object.freeze({
   trade: "Faction buy contracts and market offers. Jita prices are read over HTTPS from market.fuzzwork.co.uk unless [[trade.externalPriceEnabled]] is off.",
   sites: "Site generation in space for events (Danger group).",
   events: "The Event Director: events near players with sites in space (Danger group).",
-  materialization: "Turns virtual fleets in the system of a player into live EveJS ships, within the live ship limits (Danger group).",
+  materialization: "Turns virtual fleets in the system of a player into live EveJS ships, within the live ship limits (launcher group NPC ships in space).",
   playerHunt: "Faction fleets hunting a hostile player in their system and pursuit through gates. New hunts need `modules.materialization`.",
   garrisonPatrol: "Garrison fleets as live ships near a player. Needs `modules.materialization`.",
   fleetExposure: "Convoys in flight and miners in the system of a player get live ships; losses are settled once.",
@@ -164,40 +170,6 @@ const SECTION_INTROS = Object.freeze({
   modSettings: "The in-game mod settings panel (`!settings`) for allowed characters.",
   bountyHunters: "Wanted NPC outlaws that move between systems and leave traces on the bounty board. Fresh lead (`bountyHunters.leadEnabled`, off by default): a probe scan up to `bountyHunters.leadScanJumps` jumps (default 2) from the system of a wanted target gives only the scanning pilot a system line `Fresh lead: <name> (L<level>) in <system>, <n> jumps away`. One lead scan per pilot per `bountyHunters.leadScanCooldownMs` (default 1 min); a lead lasts `bountyHunters.leadTtlMs` (default 15 min) or until the target moves. The lead is a `lead` mark on the LNE map with the Bounty layer and a `scan lead` row in the Bounty tab (Route sets a waypoint); a listening post of your corporation adds `post lead` rows for the targets in the systems it watches. A lead names a system, not a position in space, and adds nothing to the directional scanner. The observer layer (`bountyHunters.observerLayerEnabled`) shows blurred traces and lead counts, never the current system of a target. Leads and the scan cooldown live only in memory (a server restart clears them), and the observer layer needs `observer.galaxyEnabled` (on by default).",
 });
-
-const RECOMMENDED = Object.freeze([
-  Object.freeze({ step: "1. Make the war visible (Danger group)", rows: Object.freeze([
-    { key: "modules.materialization.enabled", why: "Faction fleets in your system become real ships; live combat with them.", heavy: "Live ships in space, capped by `limits.maxLiveMaterializationsPerSystem` and `limits.maxLiveMaterializationsGlobal`." },
-    { key: "modules.events.enabled", why: "The Event Director creates events near players." },
-    { key: "modules.sites.enabled", why: "Event sites appear in space." },
-    { key: "modules.virtualCorps.enabled", why: "Factions get EveJS characters and corporations (needed by highsec civilians and free corporations)." },
-    { key: "modules.sovProjection.enabled", why: "Faction territory written as sovereignty into EveJS." },
-    { key: "modules.structures.enabled", why: "Faction Upwell structures in EveJS." },
-  ]) }),
-  Object.freeze({ step: "2. NPC pilot population", rows: Object.freeze([
-    { key: "population.enabled", why: "Individual NPC pilots as data: they travel, jump gates and dock.", heavy: "`population.size` pilots (default {{population.size}}) handled in budgeted passes (`population.maxPassMs`)." },
-    { key: "population.activeLife.enabled", why: "Fewer pilots in stations: shorter station dwells and a smaller DOCK weight. Turn this on if most pilots sit docked.", needs: ["population.enabled"] },
-    { key: "population.near.enabled", why: "Pilots near players get the NEAR and LIVE tiers.", needs: ["population.enabled", "modules.presence.enabled"] },
-    { key: "population.context.enabled", why: "Pilots use the world context: hostile routes, danger, open battles and events.", needs: ["population.enabled", "modules.world.enabled"] },
-  ]) }),
-  Object.freeze({ step: "3. Life near the player", rows: Object.freeze([
-    { key: "localPilots.enabled", why: "Pilots of the mod's fleets in the Local member list." },
-    { key: "ambientRats.enabled", why: "Groups of the controller faction at gates, stations and planets near a player." },
-    { key: "highsecLife.enabled", why: "Highsec civilians.", needs: ["localPilots.enabled", "modules.virtualCorps.enabled"] },
-    { key: "highsecLife.civilians.enabled", why: "Civilian identities, shown in Local.", needs: ["highsecLife.enabled"] },
-    { key: "highsecLife.traffic.enabled", why: "Civilian ships travelling near a player.", needs: ["highsecLife.civilians.enabled"], heavy: "Live ships near every player in space." },
-    { key: "materialization.industryProfilesEnabled", why: "Haulers and miners near a player go live with industrial ship profiles (needed by fleet exposure)." },
-    { key: "fleetExposure.enabled", why: "Convoys and miners in your system as ships you can attack.", needs: ["modules.materialization.enabled", "materialization.industryProfilesEnabled", "battle.liveLossImport.enabled"], heavy: "Live ships for convoys and miners." },
-    { key: "garrisonPatrol.enabled", why: "A garrison fleet camps a gate as live ships while a player is there.", needs: ["modules.materialization.enabled", "battle.liveLossImport.enabled"] },
-  ]) }),
-  Object.freeze({ step: "4. News, mail and chat", rows: Object.freeze([
-    { key: "notices.enabled", why: "EVE mail about war events." },
-    { key: "frontChat.enabled", why: "`!front` in Local: the war state here." },
-    { key: "news.enabled", why: "Galactic news editions." },
-    { key: "frontJobs.enabled", why: "Daily front jobs (`!jobs`).", needs: ["occupation.enabled"] },
-    { key: "heavyEvents.enabled", why: "Heavy PvE events in lowsec and nullsec.", needs: ["modules.sites.enabled"] },
-  ]) }),
-]);
 
 const OBSERVER_TABS = Object.freeze([
   ["Factions", "faction overview and activity; click a faction for its details."],
@@ -276,12 +248,13 @@ function masterOf(section, byKey) {
   return null;
 }
 
-function rowBadges(row) {
+function rowBadges(row, presetKeys) {
   const out = [];
   if (row.key === "enabled") out.push(badge("whole mod", "ms"));
   else if (/^modules\.[^.]+\.enabled$/.test(row.key)) out.push(badge("module switch", "ms"));
   else if (/^[^.]+\.enabled$/.test(row.key)) out.push(badge("master switch", "ms"));
   if (row.launcher) out.push(badge(row.launcher.advanced ? "launcher (advanced)" : "launcher", "ln"));
+  if (presetKeys.has(row.key)) out.push(badge("preset", "ln"));
   if (row.secret === true) out.push(badge("secret", "sc"));
   if (row.envOnly === true) out.push(badge("env or .env only", "sc"));
   return out.join("");
@@ -329,9 +302,9 @@ function rowValue(row) {
   return parts.join(" ");
 }
 
-function renderRow(row, envTexts) {
+function renderRow(row, envTexts, presetKeys) {
   return `<tr id="k-${esc(row.key)}"><td><code class="k">${esc(row.key)}</code><code class="env">${esc(row.env)}</code>`
-    + `${rowBadges(row)}</td><td>${rowValue(row)}</td><td>${rowDescription(row, envTexts)}</td></tr>`;
+    + `${rowBadges(row, presetKeys)}</td><td>${rowValue(row)}</td><td>${rowDescription(row, envTexts)}</td></tr>`;
 }
 
 function groupSections(schema) {
@@ -352,12 +325,12 @@ function sectionIntro(section, rows, byKey, inline) {
   let text = hand ? `${inline(hand)} ${count}` : `Settings of <code>${esc(section)}</code>: ${count}`;
   if (master) {
     const row = byKey.get(master.key);
-    text += ` The ${master.kind} is ${rowLink(byKey, master.key)} (default ${row.default === true ? "on" : "off"}).`;
+    text += ` The ${master.kind} is ${rowLink(byKey, master.key)} (default ${installDefault(row) === true ? "on" : "off"}).`;
   }
   return `<p class="intro">${text}</p>`;
 }
 
-function renderReference(sections, byKey, inline, envTexts) {
+function renderReference(sections, byKey, inline, envTexts, presetKeys) {
   const index = sections.map((s) => `<a href="#s-${esc(s.name)}">${esc(s.name)}</a>`).join(" ");
   const blocks = sections.map((s) => {
     const master = masterOf(s.name, byKey);
@@ -365,34 +338,41 @@ function renderReference(sections, byKey, inline, envTexts) {
     return `<details class="sec" id="s-${esc(s.name)}"><summary><span class="sn">${esc(s.name)}</span>`
       + `<span class="ct">${s.rows.length}</span>${tag}</summary>${sectionIntro(s.name, s.rows, byKey, inline)}`
       + "<div class=\"tw\"><table><thead><tr><th>Setting and env name</th><th>Type, default, range</th><th>What it does</th>"
-      + `</tr></thead><tbody>${s.rows.map((row) => renderRow(row, envTexts)).join("\n")}</tbody></table></div></details>`;
+      + `</tr></thead><tbody>${s.rows.map((row) => renderRow(row, envTexts, presetKeys)).join("\n")}</tbody></table></div></details>`;
   }).join("\n");
   return `<div class="sidx">${index}</div>\n${blocks}`;
 }
 
-function renderRecommended(byKey, inline) {
-  const tables = RECOMMENDED.map((group) => {
-    const rows = group.rows.map((r) => {
-      const row = byKey.get(r.key);
-      if (!row) throw new Error(`guide: unknown setting ${r.key}`);
-      if (row.type !== "boolean") throw new Error(`guide: recommended ${r.key} is not a switch`);
-      for (const n of r.needs || []) if (!byKey.has(n)) throw new Error(`guide: unknown setting ${n}`);
-      const needs = (r.needs || []).map((n) => rowLink(byKey, n)).join(" ");
-      const load = r.heavy ? `<span class="heavy">Heavy</span> ${inline(r.heavy)}` : "";
-      return `<tr><td>${rowLink(byKey, r.key)}<code class="env">${esc(row.env)}=1</code></td>`
-        + `<td><span class="dflt">default ${row.default === true ? "on" : "off"}</span></td><td>${inline(r.why)}</td><td>${needs}</td><td>${load}</td></tr>`;
-    }).join("\n");
-    const m = /^(\d+)\.\s*(.*)$/.exec(group.step);
-    return `<div class="step"><header><span class="num">${esc(m ? m[1] : "")}</span><h3>${esc(m ? m[2] : group.step)}</h3></header>`
-      + `<div class="tw"><table class="rec"><thead><tr><th>Setting</th><th>Default</th>`
-      + `<th>What you get</th><th>Needs</th><th>Load</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+function recommendedCells(byKey, inline, item) {
+  const row = byKey.get(item.key);
+  if (!row) throw new Error(`guide: unknown setting ${item.key}`);
+  if (row.type !== "boolean") throw new Error(`guide: recommended ${item.key} is not a switch`);
+  for (const n of item.needs || []) if (!byKey.has(n)) throw new Error(`guide: unknown setting ${n}`);
+  const needs = (item.needs || []).map((n) => rowLink(byKey, n)).join(" ");
+  const load = item.heavy ? `<span class="heavy">Heavy</span> ${inline(item.heavy)}` : "";
+  return { setting: `<td>${rowLink(byKey, item.key)}<code class="env">${esc(row.env)}=1</code></td>`,
+    dflt: `<td><span class="dflt">default ${installDefault(row) === true ? "on" : "off"}</span></td>`,
+    why: `<td>${inline(item.why)}</td>`, needs: `<td>${needs}</td>`, load: `<td>${load}</td>` };
+}
+
+function renderRecommended({ presets, notes, extras }, byKey, inline) {
+  const keys = Object.keys(presets.recommended);
+  const rows = keys.map((key) => {
+    if (!notes[key]) throw new Error(`guide: no preset note for ${key}`);
+    const c = recommendedCells(byKey, inline, { key, ...notes[key] });
+    return `<tr>${c.setting}${c.dflt}${c.why}${c.needs}${c.load}</tr>`;
   }).join("\n");
-  const lines = [];
-  for (const group of RECOMMENDED) {
-    lines.push(`# ${group.step}`);
-    for (const r of group.rows) lines.push(`${byKey.get(r.key).env}=1`);
-  }
-  return { tables, envBlock: copyBlock(lines.join("\n"), ".env") };
+  const table = "<div class=\"step\"><header><span class=\"num\">1</span><h3>Turned on by Preset = Recommended</h3></header>"
+    + "<div class=\"tw\"><table class=\"rec\"><thead><tr><th>Setting</th><th>Default</th>"
+    + `<th>What you get</th><th>Needs</th><th>Load</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+  const extraRows = extras.map((item) => {
+    const c = recommendedCells(byKey, inline, item);
+    return `<tr>${c.setting}${c.why}${c.needs}<td>${inline(`${item.reason.charAt(0).toUpperCase()}${item.reason.slice(1)}.`)}</td>${c.load}</tr>`;
+  }).join("\n");
+  const extraTable = "<div class=\"tw\"><table class=\"rec\"><thead><tr><th>Setting</th><th>What you get</th><th>Needs</th>"
+    + `<th>Why not in the preset</th><th>Load</th></tr></thead><tbody>${extraRows}</tbody></table></div>`;
+  const presetEnv = byKey.get("preset").env;
+  return { table, extraTable, count: keys.length, envBlock: copyBlock(`${presetEnv}=recommended`, ".env") };
 }
 
 function readManifest() {
@@ -729,7 +709,9 @@ function buildGuide(options = {}) {
   const port = byKey.get("observer.port") ? byKey.get("observer.port").default : 26410;
   const observerUrl = `http://127.0.0.1:${port}/`;
   const sections = groupSections(schema);
-  const rec = renderRecommended(byKey, inline);
+  const preset = options.preset || { presets: PRESETS, notes: PRESET_NOTES, extras: EXTRA_FEATURES };
+  const rec = renderRecommended(preset, byKey, inline);
+  const presetKeys = new Set(Object.keys(preset.presets.recommended));
   const masters = schema.filter((r) => /^(?:modules\.[^.]+|[^.]+)\.enabled$/.test(r.key)).length;
 
   const start = [
@@ -741,10 +723,21 @@ function buildGuide(options = {}) {
       "**Manual start**: the same `--require <path>/mods/livingNewEden/loader.js` on the node command of the server.",
     ]),
     para(inline, "Check the console (Docker: `docker compose logs server | grep LivingNewEden`). Expected: `ready (world process)`, `probe passed (...)` and a `services: ...` line with the state of every service."),
+    "<h3>Launcher-only install: what is on after install</h3>",
+    para(inline, "**Preset = Recommended** is the default: without a preset of your own the mod turns on the switches of the Recommended set (see Recommended settings), and the launcher form shows them on. Among them are the three switches of the launcher group **NPC ships in space**, which turn faction fleets near you into ships in space. Fleets far from players stay virtual: a record on the observer map, not a ship in space. To turn a feature off, switch it off in **Configure**; **Preset = None** turns the whole set off. Restart the server after a change. The ships in space come from:"),
+    list(inline, [
+      "**Live fleets**: [[modules.materialization.enabled]] (env `EVEJS_LNE_MATERIALIZATION_ENABLED`).",
+      "**Live convoys and miners**: [[fleetExposure.enabled]] (env `EVEJS_LNE_FLEET_EXPOSURE_ENABLED`): convoys crossing your system and mining fleets STAGED there.",
+      "**Live fleets at rest or passing through**: [[fleetExposure.presence.enabled]] (env `EVEJS_LNE_FLEET_EXPOSURE_PRESENCE_ENABLED`): every other fleet in your system, waiting, gathering, refitting or passing through, for example a STAGED mining fleet or a fleet in transit. It also needs [[battle.liveLossImport.enabled]] (on by default).",
+    ]),
+    para(inline, "While [[modules.materialization.enabled]] or [[fleetExposure.presence.enabled]] is off, the console prints `fleets stay virtual (no ships in space): turn on ...`, or `some fleets stay virtual (...)` when only the presence switch is missing, with the missing keys. Related mods: a Ship Maintenance Bay on every hull (`smbForEveryShip`) also needs `mods/customTypes/client/ApplyClientData.bat apply` with the client closed, and `shipWing` launches its copies from that bay."),
+    para(inline, "More features, off by default. Each has its own switch; the reason it is not in the preset follows the colon:"),
+    list(inline, preset.extras.map((item) => `[[${item.key}]]: ${item.why} Not in the preset: ${item.reason}.`)),
     "<h3>Where the settings live</h3>",
-    para(inline, "Four layers; the higher one wins for each key:"),
+    para(inline, "Five layers; the higher one wins for each key:"),
     list(inline, [
       "defaults in `config.js`;",
+      "the preset: **Preset** in the launcher or `EVEJS_LNE_PRESET`, Recommended when none is set (see Recommended settings);",
       "`settings.json` next to the mod (written by the launcher **Configure** dialog);",
       "`.env` next to the mod (copy `.env.example`; every key is documented there);",
       "environment variables `EVEJS_LNE_*`. With Docker, put them in the root `.env` next to `compose.yaml`; `compose.yaml` passes the names it lists, any other name goes into `environment:` of the `server` service in `compose.override.yaml`.",
@@ -758,7 +751,7 @@ function buildGuide(options = {}) {
   ].join("\n");
 
   const how = [
-    para(inline, "The whole galaxy is simulated, but almost all of it as data. A faction fleet far from players is a row in the database that moves on the map; it is not a ship in space. Only near a player, and only with the Danger group module `materialization` on, does a fleet become live EveJS ships you can see and fight. When nobody is around, the fleet stays a record."),
+    para(inline, "The whole galaxy is simulated, but almost all of it as data. A faction fleet far from players is a row in the database that moves on the map; it is not a ship in space. Only near a player, and only with the switches of the launcher group NPC ships in space on (see Getting started), does a fleet become live EveJS ships you can see and fight. When nobody is around, the fleet stays a record."),
     cards(inline, [
       "**No per-ship tick.** Every event (a fleet arriving, a review, a battle) has a due time in a deadline queue. A scheduler pass handles at most [[limits.maxDueEventsPerPass]] due events (default {{limits.maxDueEventsPerPass}}) in at most [[limits.maxSchedulerWorkMs]] ms (default {{limits.maxSchedulerWorkMs}}). Nothing runs per ship per tick, which keeps the server light even with hundreds of fleets.",
       "**Battles** far from players are settled by the mod's resolver from a snapshot. One battle is settled once, either virtually or live.",
@@ -770,12 +763,16 @@ function buildGuide(options = {}) {
   ].join("\n");
 
   const recommended = [
-    para(inline, "With the default settings the war runs mostly out of sight. These switches make the world feel alive. Turn them on in steps, one group per restart, and watch the server for a while. Each switch shows what it needs; a switch whose dependency is off stays off, with a reason like `dependency_disabled:<module>` or `disabled_by_dependency` in the `services:` line. With the bundled Docker `compose.yaml` the step 1 modules (the Danger group) are already on; the Default column shows the mod default."),
+    para(inline, "These switches make the world feel alive. **Preset = Recommended** is the default: a server without a preset of its own turns them on, and the launcher form shows them on."),
+    para(inline, "A value you set yourself, in the launcher, `.env` or the environment, always wins: turn one feature off with its own switch. **Preset = None** in the launcher (or `EVEJS_LNE_PRESET=none`) turns the whole set off, also where a launcher switch still shows on; with None the war runs mostly out of sight. Restart the server after a change."),
     callout(inline, "Heavy", "marks switches that cost CPU: they put live ships in space or simulate many records. Watch **System > Mod status** (governor mode) and **System > Module cost** after turning them on.", "warn"),
-    rec.tables,
-    "<h3>Env lines to copy</h3>",
+    rec.table,
+    "<h3>Env line to copy</h3>",
     para(inline, "Native install: paste into `.env` next to the mod. Docker: the root `.env` (or `environment:` of the `server` service in `compose.override.yaml`), then `docker compose up -d server`."),
     rec.envBlock,
+    "<h3>More features, not in the preset</h3>",
+    para(inline, "These switches stay off with the preset. Turn them on one per restart if you want them; each row says why it is not in the preset. A switch whose dependency is off stays off, with a reason like `dependency_disabled:<module>` or `disabled_by_dependency` in the `services:` line."),
+    rec.extraTable,
     para(inline, "More flags that are off by default are in the reference below: every `...enabled` row with default `false`. Faction loot crates, DED complexes, world bosses, seasons, nemesis captains, incursions, bounty hunters and others each have their own switch."),
   ].join("\n");
 
@@ -802,7 +799,7 @@ function buildGuide(options = {}) {
     `<div class="searchbar"><div class="sbox">${ICON_SEARCH}<input id="q" type="search" placeholder="Search ${schema.length} settings by key, env name or text" autocomplete="off" aria-label="Search settings"><kbd>/</kbd></div>`
       + "<button type=\"button\" class=\"btn\" id=\"expand\">Expand all</button><button type=\"button\" class=\"btn\" id=\"collapse\">Collapse all</button>"
       + "<span id=\"hits\" aria-live=\"polite\"></span></div>",
-    renderReference(sections, byKey, inline, envTexts),
+    renderReference(sections, byKey, inline, envTexts, presetKeys),
   ].join("\n");
 
   const toc = [["start", "Getting started"], ["how", "How it works"], ["recommended", "Recommended settings"],
@@ -838,7 +835,7 @@ function buildGuide(options = {}) {
 <h1>A <span>living universe</span> for EveJS</h1>
 <p class="lead">NPC factions hold territory, run an economy, move fleets and fight wars while you play. This guide shows how to set it up, what to turn on first and what every setting does.</p>
 <div class="cta"><a class="btn primary" href="#start">Get started</a><a class="btn" href="#recommended">Recommended settings</a><a class="btn" href="#reference">Browse all settings</a></div>
-<div class="stats">${stat(schema.length, "settings")}${stat(sections.length, "sections")}${stat(masters, "module and master switches")}${stat(RECOMMENDED.reduce((n, g) => n + g.rows.length, 0), "recommended switches")}</div>
+<div class="stats">${stat(schema.length, "settings")}${stat(sections.length, "sections")}${stat(masters, "module and master switches")}${stat(rec.count, "recommended switches")}</div>
 </div></section>
 <div class="layout">
 <aside class="side" aria-label="Contents">

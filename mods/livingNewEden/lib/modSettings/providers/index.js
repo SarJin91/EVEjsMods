@@ -11,6 +11,7 @@ const solo = require("./solo");
 const smbForEveryShip = require("./smbForEveryShip");
 const blueprintDrops = require("./blueprintDrops");
 const droneClassBalance = require("./droneClassBalance");
+const sharedStorePerfFix = require("./sharedStorePerfFix");
 
 const simple = (modId) => Object.freeze({ need: simpleMods.SPECS[modId].need,
   create: (deps) => simpleMods.createSimpleModProvider(modId, deps) });
@@ -39,7 +40,24 @@ const FLAT_PROVIDERS = Object.freeze({
   missionStructureRestore: simple("missionStructureRestore"),
 });
 const PROVIDER_MODS = Object.freeze(["livingNewEden", "shipWing", ...Object.keys(FLAT_PROVIDERS)]);
+const READ_ONLY_PROVIDERS = Object.freeze({
+  [sharedStorePerfFix.MOD_ID]: Object.freeze({ need: sharedStorePerfFix.NEED,
+    create: sharedStorePerfFix.createSharedStorePerfFixReader }),
+});
+const READ_ONLY_MODS = Object.freeze(Object.keys(READ_ONLY_PROVIDERS));
 const MAX_DETAIL = 120;
+
+function createReadOnlyProvider(modId, deps) {
+  try {
+    const spec = Object.prototype.hasOwnProperty.call(READ_ONLY_PROVIDERS, modId) ? READ_ONLY_PROVIDERS[modId] : null;
+    if (!spec) return { ok: false, reason: "NO_PROVIDER" };
+    const adapter = deps && deps.adapter;
+    if (!adapter || typeof adapter.loadModConfig !== "function") return { ok: false, reason: "adapter_unavailable" };
+    return spec.create({ loaded: adapter.loadModConfig(modId, { need: spec.need }), env: deps.env });
+  } catch (err) {
+    return { ok: false, reason: "PROVIDER_FAILED", detail: String((err && err.message) || err).slice(0, MAX_DETAIL) };
+  }
+}
 
 function createProvider(modId, deps) {
   try {
@@ -59,4 +77,4 @@ function createProvider(modId, deps) {
   }
 }
 
-module.exports = { PROVIDER_MODS, createProvider };
+module.exports = { PROVIDER_MODS, READ_ONLY_MODS, createProvider, createReadOnlyProvider };

@@ -1,9 +1,26 @@
 "use strict";
 
 const { isId } = require("./tradeContracts");
-const { ESCROW_OFFER } = require("./vendorTagFields");
+const { ESCROW_OFFER, ESCROW_FREE_CORP_LOT } = require("./vendorTagFields");
 
 const SEED_ORDER_ID_MIN = 4000000000000000000n;
+const ESCROW_TAG_FIELDS = new Set([ESCROW_OFFER, ESCROW_FREE_CORP_LOT]);
+
+function tagFieldOf(spec) {
+  const field = spec && spec.tagField !== undefined ? spec.tagField : ESCROW_OFFER;
+  return ESCROW_TAG_FIELDS.has(field) ? field : null;
+}
+
+function sellOwnerOf(spec) {
+  const s = spec || {};
+  return s.isCorp === false ? { isCorp: false, id: s.ownerId, name: "ownerId" }
+    : { isCorp: true, id: s.corporationId, name: "corporationId" };
+}
+
+function ownerOrdersCall(owner) {
+  return owner.isCorp ? ["GetCorporationOrders", { owner_id: owner.id, is_corp: true }]
+    : ["GetCharOrders", { owner_id: owner.id, is_corp: false }];
+}
 
 function errorText(err) {
   return String(err && err.message ? err.message : err || "");
@@ -179,6 +196,8 @@ function mapEscrow(record) {
     escrowAmount: numberOr(record.escrowAmount, 0),
     pendingFill: Boolean(record.pendingFill),
     lneOfferId: typeof record.lneOfferId === "string" && record.lneOfferId ? record.lneOfferId : null,
+    ...(typeof record[ESCROW_FREE_CORP_LOT] === "string" && record[ESCROW_FREE_CORP_LOT]
+      ? { [ESCROW_FREE_CORP_LOT]: record[ESCROW_FREE_CORP_LOT] } : {}),
   };
 }
 
@@ -373,8 +392,10 @@ function detachEscrowFrom(escrowState, spec) {
     return { ok: false, reason: "SEAM_UNAVAILABLE" };
   const { orderId: rawOrderId, offerId } = spec || {};
   const wantType = spec && spec.escrowType !== undefined ? spec.escrowType : "buy";
+  const field = tagFieldOf(spec);
   const orderId = orderIdKey(rawOrderId);
-  if (orderId === null || typeof offerId !== "string" || !offerId || (wantType !== "buy" && wantType !== "sell"))
+  if (orderId === null || typeof offerId !== "string" || !offerId || (wantType !== "buy" && wantType !== "sell")
+    || field === null)
     return { ok: false, reason: "MARKET_CALL_INVALID", detail: "spec" };
 
   let record;
@@ -382,7 +403,7 @@ function detachEscrowFrom(escrowState, spec) {
   try {
     record = escrowState.getEscrowRecord(orderId);
     if (!record) return { ok: true, outcome: "ABSENT" };
-    if (record.lneOfferId !== offerId || escrowTypeOf(record) !== wantType) return { ok: false, reason: "ESCROW_FOREIGN" };
+    if (record[field] !== offerId || escrowTypeOf(record) !== wantType) return { ok: false, reason: "ESCROW_FOREIGN" };
     if (record.pendingFill) return { ok: false, reason: "ESCROW_BUSY" };
     busy = (escrowState.listEscrowRecords() || []).some((rec) => {
       const saga = rec && rec.pendingFill;
@@ -529,6 +550,8 @@ function listTaggedEscrowsFrom(escrowState, spec) {
     return { ok: false, reason: "SEAM_UNAVAILABLE" };
   const { limit, afterOrderId } = spec || {};
   if (!isId(limit)) return { ok: false, reason: "MARKET_CALL_INVALID", detail: "limit" };
+  const field = tagFieldOf(spec);
+  if (field === null) return { ok: false, reason: "MARKET_CALL_INVALID", detail: "tagField" };
   let after = 0n;
   if (afterOrderId !== undefined && afterOrderId !== null && String(afterOrderId) !== "0") {
     const key = orderIdKey(afterOrderId);
@@ -539,12 +562,12 @@ function listTaggedEscrowsFrom(escrowState, spec) {
   try {
     const matches = [];
     for (const rec of escrowState.listEscrowRecords() || []) {
-      if (!rec || typeof rec.lneOfferId !== "string" || !rec.lneOfferId) continue;
+      if (!rec || typeof rec[field] !== "string" || !rec[field]) continue;
       const key = orderIdKey(rec.orderId);
       if (key === null || BigInt(key) <= after) continue;
       matches.push({
         orderId: key,
-        lneOfferId: rec.lneOfferId,
+        [field]: rec[field],
         ownerId: numberOr(rec.ownerId, 0),
         pendingFill: Boolean(rec.pendingFill),
         escrowType: escrowTypeOf(rec),
@@ -565,13 +588,14 @@ const sellReturnKey = (offerId, orderId, itemId) => `lne:trade:${offerId}:mret:$
 function buildSellOrderCall(p, stationMetadata) {
   const bad = (detail) => ({ ok: false, reason: "MARKET_CALL_INVALID", detail });
   if (!p || typeof p !== "object") return bad("payload");
-  if (!isId(p.corporationId)) return bad("corporationId");
+  const owner = sellOwnerOf(p);
+  if (!isId(owner.id)) return bad(owner.name);
   if (!isId(p.stationId)) return bad("stationId");
   if (!isId(p.typeId)) return bad("typeId");
   if (!isId(p.quantity)) return bad("quantity");
   if (!Number.isSafeInteger(p.priceCents) || p.priceCents < 1) return bad("priceCents");
   if (!Number.isInteger(p.durationDays)) return bad("durationDays");
-  const params = { owner_id: p.corporationId, is_corp: true, station_id: p.stationId };
+  const params = { owner_id: owner.id, is_corp: owner.isCorp, station_id: p.stationId };
   if (stationMetadata && typeof stationMetadata === "object") params.station_metadata = stationMetadata;
   Object.assign(params, {
     type_id: p.typeId,
@@ -590,14 +614,16 @@ async function findSellOrderFrom(daemon, escrowState, spec) {
   if (!daemon || typeof daemon.call !== "function") return { ok: false, reason: "SEAM_UNAVAILABLE" };
   if (!escrowState || typeof escrowState.listEscrowRecords !== "function"
     || typeof escrowState.getEscrowRecord !== "function") return { ok: false, reason: "SEAM_UNAVAILABLE" };
-  const { corporationId, offerId, stationId, typeId, quantity, priceCents } = spec || {};
-  if (typeof offerId !== "string" || !offerId || !isId(corporationId))
+  const { offerId, stationId, typeId, quantity, priceCents } = spec || {};
+  const owner = sellOwnerOf(spec);
+  const field = tagFieldOf(spec);
+  if (typeof offerId !== "string" || !offerId || !isId(owner.id) || field === null)
     return { ok: false, reason: "MARKET_CALL_INVALID", detail: "spec" };
 
   let tagged;
   try {
     tagged = (escrowState.listEscrowRecords() || [])
-      .filter((rec) => rec && escrowTypeOf(rec) === "sell" && rec.lneOfferId === offerId)
+      .filter((rec) => rec && escrowTypeOf(rec) === "sell" && rec[field] === offerId)
       .map((rec) => ({ key: orderIdKey(rec.orderId), state: escrowStateOf(rec) }))
       .filter((r) => r.key !== null)
       .sort((a, b) => compareOrderIds(a.key, b.key));
@@ -611,7 +637,7 @@ async function findSellOrderFrom(daemon, escrowState, spec) {
 
   let result;
   try {
-    result = await daemon.call("GetCorporationOrders", { owner_id: corporationId, is_corp: true });
+    result = await daemon.call(...ownerOrdersCall(owner));
   } catch (err) {
     return { ok: false, reason: "MARKET_UNAVAILABLE", detail: errorText(err) };
   }
@@ -643,31 +669,34 @@ function attachSellEscrowFrom(escrowState, spec) {
   const s = spec || {};
   const bad = (detail) => ({ ok: false, reason: "MARKET_CALL_INVALID", detail });
   const orderId = orderIdKey(s.orderId);
+  const owner = sellOwnerOf(s);
+  const field = tagFieldOf(s);
   if (orderId === null) return bad("orderId");
-  if (!isId(s.corporationId)) return bad("corporationId");
+  if (!isId(owner.id)) return bad(owner.name);
   if (!isId(s.typeId)) return bad("typeId");
   if (!isId(s.stationId)) return bad("stationId");
   if (!isId(s.quantity)) return bad("quantity");
   if (!isId(s.escrowLocationId)) return bad("escrowLocationId");
   if (!Number.isSafeInteger(s.hangarFlag) || s.hangarFlag < 0) return bad("hangarFlag");
   if (typeof s.lneOfferId !== "string" || !s.lneOfferId) return bad("lneOfferId");
+  if (field === null) return bad("tagField");
   if (s.accountKey !== null && s.accountKey !== undefined && !isId(s.accountKey)) return bad("accountKey");
   if (!Number.isFinite(s.at)) return bad("at");
   try {
     const existing = escrowState.getEscrowRecord(orderId);
     if (existing) {
-      if (existing.lneOfferId === s.lneOfferId && escrowTypeOf(existing) === "sell") return { ok: true, outcome: "PRESENT" };
+      if (existing[field] === s.lneOfferId && escrowTypeOf(existing) === "sell") return { ok: true, outcome: "PRESENT" };
       return { ok: false, reason: "ESCROW_FOREIGN" };
     }
     const iso = new Date(s.at).toISOString();
     const record = {
       orderId,
-      ownerId: s.corporationId,
-      sourceOwnerId: s.corporationId,
+      ownerId: owner.id,
+      sourceOwnerId: owner.id,
       sourceLocationId: s.stationId,
       sourceFlagId: s.hangarFlag,
-      isCorp: true,
-      walletOwnerId: s.corporationId,
+      isCorp: owner.isCorp,
+      walletOwnerId: owner.id,
       accountKey: s.accountKey === undefined ? null : s.accountKey,
       typeId: s.typeId,
       stationId: s.stationId,
@@ -679,7 +708,7 @@ function attachSellEscrowFrom(escrowState, spec) {
       updatedAt: iso,
       escrowType: "sell",
       escrowState: ESCROW_STATE_PLACING,
-      [ESCROW_OFFER]: s.lneOfferId,
+      [field]: s.lneOfferId,
     };
     const result = escrowState.putEscrowRecordDurable(record);
     if (!result || result.success !== true) {
@@ -696,12 +725,13 @@ function promoteSellEscrowFrom(escrowState, spec) {
     || typeof escrowState.putEscrowRecordDurable !== "function") return { ok: false, reason: "SEAM_UNAVAILABLE" };
   const { orderId: rawOrderId, offerId, at } = spec || {};
   const orderId = orderIdKey(rawOrderId);
-  if (orderId === null || typeof offerId !== "string" || !offerId || !Number.isFinite(at))
+  const field = tagFieldOf(spec);
+  if (orderId === null || typeof offerId !== "string" || !offerId || !Number.isFinite(at) || field === null)
     return { ok: false, reason: "MARKET_CALL_INVALID", detail: "spec" };
   try {
     const rec = escrowState.getEscrowRecord(orderId);
     if (!rec) return { ok: false, reason: "ESCROW_GONE" };
-    if (rec.lneOfferId !== offerId || escrowTypeOf(rec) !== "sell") return { ok: false, reason: "ESCROW_FOREIGN" };
+    if (rec[field] !== offerId || escrowTypeOf(rec) !== "sell") return { ok: false, reason: "ESCROW_FOREIGN" };
     if (escrowStateOf(rec) === ESCROW_STATE_ACTIVE) return { ok: true, outcome: "PRESENT" };
     const result = escrowState.putEscrowRecordDurable({ ...rec, escrowState: ESCROW_STATE_ACTIVE,
       updatedAt: new Date(at).toISOString() });
@@ -741,7 +771,8 @@ function returnSellEscrowFrom(seams, spec) {
   const c = sellSeamConstants(seams);
   const es = seams && seams.escrowState;
   if (c === null || !es || typeof es.getEscrowRecord !== "function") return { ok: false, reason: "SEAM_UNAVAILABLE" };
-  const { offerId, orderId: rawOrderId, corporationId, stationId, typeId } = spec || {};
+  const { offerId, orderId: rawOrderId, stationId, typeId } = spec || {};
+  const corporationId = sellOwnerOf(spec).id;
   const orderId = orderIdKey(rawOrderId);
   if (orderId === null || typeof offerId !== "string" || !offerId || !isId(corporationId) || !isId(stationId)
     || !isId(typeId)) return { ok: false, reason: "MARKET_CALL_INVALID", detail: "spec" };
@@ -774,7 +805,9 @@ async function placeAndAttachSellOrderFrom(seams, spec, nowMs, stationMetadata) 
   const call = buildSellOrderCall(spec, stationMetadata);
   if (!call.ok) return flags(call, true, false);
   const granted = new Set(Array.isArray(spec.grantItemIds) ? spec.grantItemIds.filter(isId) : []);
-  const corp = spec.corporationId;
+  const corp = sellOwnerOf(spec).id;
+  const tagField = tagFieldOf(spec);
+  const isCorp = spec.isCorp !== false;
   const Q = spec.quantity;
 
   let orderId = null;
@@ -786,7 +819,8 @@ async function placeAndAttachSellOrderFrom(seams, spec, nowMs, stationMetadata) 
       return { ok: true, orderId: findRes.orderId, duplicate: true };
     }
     const attach = (id) => attachSellEscrowFrom(s.escrowState, {
-      orderId: id, corporationId: corp, accountKey: spec.accountKey === undefined ? null : spec.accountKey,
+      orderId: id, isCorp, ownerId: corp, corporationId: corp, tagField,
+      accountKey: spec.accountKey === undefined ? null : spec.accountKey,
       typeId: spec.typeId, stationId: spec.stationId, quantity: Q, durationDays: spec.durationDays,
       escrowLocationId: s.marketCustody.getEscrowLocationID(id), lneOfferId: spec.offerId, at: nowMs,
       hangarFlag: c.hangar,
@@ -845,19 +879,19 @@ async function placeAndAttachSellOrderFrom(seams, spec, nowMs, stationMetadata) 
       }
       if (failure === null && unitsIn() < Q) failure = { detail: "SELL_STACK_SHORT", permanent: true };
       if (failure === null) {
-        const pr = promoteSellEscrowFrom(s.escrowState, { orderId, offerId: spec.offerId, at: nowMs });
+        const pr = promoteSellEscrowFrom(s.escrowState, { orderId, offerId: spec.offerId, at: nowMs, tagField });
         if (!pr.ok) failure = { detail: pr.reason, permanent: false };
       }
     }
 
     if (failure !== null) {
-      const det = detachEscrowFrom(s.escrowState, { orderId, offerId: spec.offerId, escrowType: "sell" });
+      const det = detachEscrowFrom(s.escrowState, { orderId, offerId: spec.offerId, escrowType: "sell", tagField });
       let rollbackFailed = null;
       let rbDetail = "";
       if (det.ok) {
         const cr = await cancelBuyOrderFrom(s.daemon, orderId);
         if (!cr || cr.ok !== true) { rollbackFailed = "CANCEL"; rbDetail = `:cancel:${(cr && cr.reason) || "no_result"}`; }
-        const rr = returnSellEscrowFrom(s, { offerId: spec.offerId, orderId, corporationId: corp,
+        const rr = returnSellEscrowFrom(s, { offerId: spec.offerId, orderId, isCorp, ownerId: corp, corporationId: corp,
           stationId: spec.stationId, typeId: spec.typeId });
         if (!rr || rr.ok !== true) {
           rollbackFailed = rollbackFailed || "RETURN";

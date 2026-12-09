@@ -242,7 +242,13 @@ function startTrade(deps) {
     let readStanding = null;
     let privateOffersGate = "off";
     let privateOffersReason = "disabled";
-    const privateOffersEnabled = config.trade && config.trade.privateOffersEnabled === true;
+    const privateOffersWanted = Boolean(config.trade && config.trade.privateOffersEnabled === true);
+    const privateContractsOff = privateOffersWanted && config.trade.privateContractsEnabled === false;
+    const privateOffersEnabled = privateOffersWanted && !privateContractsOff;
+    if (privateContractsOff) {
+      privateOffersReason = "private_contracts_disabled";
+      logger.log("trade: private offers off - trade.privateContractsEnabled=false");
+    }
     const tradeModeIsRun = mode === "run";
     if (privateOffersEnabled && tradeModeIsRun && adapter) {
       if (typeof adapter.readCharacterStanding === "function" && typeof adapter.checkStandingRead === "function") {
@@ -442,6 +448,7 @@ function startTrade(deps) {
         getVirtualCorps,
         getRegistry: typeof deps.getRegistry === "function" ? deps.getRegistry : null,
         getTreasury: typeof deps.getTreasury === "function" ? deps.getTreasury : null,
+        getHubs: typeof deps.getHubs === "function" ? deps.getHubs : null,
         externalPrices,
         catalog,
         localDrain,

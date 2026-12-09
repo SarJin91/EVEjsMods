@@ -13,6 +13,12 @@ const { buildVirtualCharacterRecord, filetimeOfMs } = require("../../lib/virtual
 const { createRepository } = require("../../lib/virtualCorps/identityRepository");
 const { foundingOpOf, IDENTITY_STATES, identityKeyForAlliance, identityKeyForCorporation, identityKeyForCharacter } =
   require("../../lib/virtualCorps/schema");
+const { seedDbFile } = require("../_support/dbTemplate");
+
+const migratedFile = (driver) => (f) => {
+  seedDbFile(driver, f);
+  return new driver.Database(f);
+};
 
 const T_AT = 1700000000000;
 const T_CLOCK = Object.freeze({ now: () => T_AT });
@@ -263,7 +269,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -347,7 +353,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath: path.join(tmp, "world.sqlite"), openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath: path.join(tmp, "world.sqlite"), openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -405,7 +411,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -493,7 +499,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -553,7 +559,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -722,7 +728,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -829,7 +835,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -1191,7 +1197,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -1251,7 +1257,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -1324,7 +1330,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -1389,7 +1395,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -1462,7 +1468,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -1527,7 +1533,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -1599,7 +1605,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -1654,7 +1660,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -1692,7 +1698,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -1834,7 +1840,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -1888,7 +1894,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -1946,7 +1952,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -2006,7 +2012,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -2200,7 +2206,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lne-vc-note2-"));
     const filePath = path.join(tmp, "world.sqlite");
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -2292,7 +2298,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lne-vc-note2b-"));
     const filePath = path.join(tmp, "world.sqlite");
     const opened = openStore({
-      filePath, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath, openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -2352,7 +2358,7 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     const found = findServerSrc();
     const driver = resolveSqliteDriver(found.srcDir);
     const opened = openStore({
-      filePath: path.join(tmp, "world.sqlite"), openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
+      filePath: path.join(tmp, "world.sqlite"), openDatabase: migratedFile(driver), exclusiveLock: true,
       busyTimeoutMs: 1000, maxRowsPerTransaction: 100, maxWriteMsPerPass: 5,
     });
     assert.ok(opened.ok, JSON.stringify(opened));

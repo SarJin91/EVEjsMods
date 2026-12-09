@@ -4,17 +4,88 @@ const { entryOf } = require("./contracts");
 const { priceCourier, courierTexts } = require("./couriers");
 const { CONTRACT_STATES } = require("./schema");
 const { courierFeeOf } = require("./contractFees");
+const { deterministicUnit } = require("../util/rng");
 
 const CS = CONTRACT_STATES;
 const COURIER = "COURIER";
 const MINUTE_MS = 60000;
+const PERMILLE = 1000;
 const CHECK = "freeCorps.contracts.check";
 const FUND_PERMANENT = Object.freeze(["CHARACTER_NOT_FOUND", "BALANCE_LIMIT"]);
+const ROUTE_WAIT_REASONS = Object.freeze(["HUBS_NOT_READY", "ROUTES_NOT_READY"]);
+const NPC_DELIVERED = "NPC_DELIVERED";
+const NPC_LOST = "NPC_LOST";
 
 function createCourierSteps(sh) {
   const { S, outbox, contracts, corps, bump, safe, safeAsync, must, throwCas, write, rescheduleTx, reasonOf,
     grantKeyOf, voidKeyOf, backoffMs, CLAIM_CONFLICT, SETTLE_CONFLICT, MODE } = sh;
   const CR = () => S.courier;
+  const hubs = () => (typeof sh.hubs === "function" ? sh.hubs() : null);
+  const npcOn = () => CR().npcHaulEnabled === true && sh.courierMode() !== MODE.CLEANUP;
+  const takeAtOf = (c) => (Number.isSafeInteger(c.opened_at) ? c.opened_at + CR().npcTakeAfterMs : null);
+
+  function npcDue(c, now) {
+    if (!npcOn() || c.state !== CS.OPEN) return false;
+    const at = takeAtOf(c);
+    return at !== null && at <= now && (c.expires_at === null || at < c.expires_at);
+  }
+
+  function routeOf(c) {
+    const h = hubs();
+    return h && typeof h.routeRisk === "function" ? safe(() => h.routeRisk(c.system_id, c.dest_system_id), null) : null;
+  }
+
+  function jumpsOf(c) {
+    const r = routeOf(c);
+    if (r && r.ok === true && Number.isSafeInteger(r.jumps) && r.jumps >= 1) return r.jumps;
+    const h = hubs();
+    const n = h && typeof h.hubOf === "function" ? safe(() => h.hubOf(c.system_id), null) : null;
+    if (n && n.ok === true && n.hubSystemId === c.dest_system_id && Number.isSafeInteger(n.jumps) && n.jumps >= 1) {
+      return n.jumps;
+    }
+    return 1;
+  }
+
+  function npcHaul(c, now) {
+    const deadlineAt = now + jumpsOf(c) * CR().npcTransitMsPerJump;
+    const ok = write(CHECK, (tx) => throwCas(contracts.npcHaulInTx(tx, { contractKey: c.contract_key,
+      expectedVersion: c.version, deadlineAt, now }), SETTLE_CONFLICT, "npc haul"));
+    if (ok) bump("ctCourierNpcTaken");
+    return ok;
+  }
+
+  async function npcTake(a, c, now, budget) {
+    if (budget.deletes <= 0) return false;
+    budget.deletes -= 1;
+    const d = await safeAsync(() => a.tradeDeleteContract({ contractId: c.vendor_contract_id,
+      ceoId: c.issuer_character_id, corporationId: c.issuer_corporation_id }), null);
+    if (d && d.ok === true) return npcHaul(c, now);
+    if (d && d.pending === true) return later(c, now);
+    bump("ctDeleteRetry");
+    const attempts = c.close_attempts + 1;
+    return write(CHECK, rescheduleTx(c, now + backoffMs(attempts, S), attempts, now));
+  }
+
+  function npcLost(c) {
+    const r = routeOf(c);
+    const risk = r && r.ok === true && Number.isFinite(r.riskPermille)
+      ? Math.min(PERMILLE, Math.max(0, r.riskPermille)) : 0;
+    const lossPermille = CR().npcLossMaxPermille * risk / PERMILLE;
+    return deterministicUnit(c.contract_key, "npcHaul") * PERMILLE < lossPermille;
+  }
+
+  function npcSettle(a, c, now) {
+    const cleanup = sh.courierMode() === MODE.CLEANUP;
+    const deadlineAt = Number.isSafeInteger(c.deadline_at) ? c.deadline_at : now;
+    if (!cleanup && now < deadlineAt) return write(CHECK, rescheduleTx(c, deadlineAt, undefined, now));
+    if (!cleanup && now < deadlineAt + CR().failGraceMs) {
+      const r = routeOf(c);
+      if (r && r.ok !== true && ROUTE_WAIT_REASONS.includes(r.reason)) return later(c, now);
+    }
+    const lost = !cleanup && npcLost(c);
+    return planReturn(a, c, lost ? NPC_LOST : NPC_DELIVERED, now, { stationId: c.station_id,
+      refundIsk: c.reward_isk }, () => bump(lost ? "ctCourierNpcLost" : "ctCourierNpcDelivered"));
+  }
   const fundKeyOf = (c) => `${c.outbox_key}:fund`;
   const defundKeyOf = (c) => `${c.outbox_key}:defund`;
   const fundText = (c) => `lne-fc courier reward ${c.contract_key}`;
@@ -169,8 +240,11 @@ function createCourierSteps(sh) {
   async function deleteOutstanding(a, c, now, budget) {
     const cleanup = sh.courierMode() === MODE.CLEANUP;
     const expired = c.expires_at !== null && now >= c.expires_at;
+    if (!expired && npcDue(c, now)) return npcTake(a, c, now, budget);
     if (!expired && !cleanup) {
-      const next = Math.min(c.expires_at === null ? now + S.pollMs : c.expires_at, now + S.pollMs);
+      const takeAt = npcOn() ? takeAtOf(c) : null;
+      const next = Math.min(c.expires_at === null ? now + S.pollMs : c.expires_at, now + S.pollMs,
+        takeAt !== null && takeAt > now ? takeAt : Number.MAX_SAFE_INTEGER);
       return write(CHECK, rescheduleTx(c, next, undefined, now));
     }
     if (budget.deletes <= 0) return false;
@@ -207,6 +281,7 @@ function createCourierSteps(sh) {
   }
 
   async function check(a, c, now, budget) {
+    if (c.state === CS.NPC_HAUL) return npcSettle(a, c, now);
     const r = safe(() => a.tradeReadContract(c.vendor_contract_id), null);
     bump("ctPolls");
     if (!r || r.ok !== true) return later(c, now);
@@ -228,6 +303,7 @@ function createCourierSteps(sh) {
         refundIsk: c.reward_isk + (c.collateral_isk || 0) }, () => bump("ctCourierFailed"));
     }
     if (cr.phase === "DELETED") {
+      if (npcDue(c, now)) return npcHaul(c, now);
       return planReturn(a, c, "DELETED_EXTERNALLY", now, { stationId: c.station_id, refundIsk: c.reward_isk });
     }
     if (k.pendingKind) return later(c, now);
@@ -313,7 +389,8 @@ function createCourierSteps(sh) {
       }
     }
     const collateralPart = credited && c.end_reason === "COURIER_FAILED" ? Math.min(refund, c.collateral_isk || 0) : 0;
-    const rewardPart = credited ? refund - collateralPart : 0;
+    const sunk = credited && c.end_reason === NPC_DELIVERED ? refund : 0;
+    const rewardPart = credited && sunk === 0 ? refund - collateralPart : 0;
     const ok = write(CHECK, (tx) => {
       throwCas(contracts.closeInTx(tx, { contractKey: c.contract_key, expectedVersion: c.version,
         endReason: c.end_reason || "RETURNED", now }), SETTLE_CONFLICT, "close courier");
@@ -326,6 +403,7 @@ function createCourierSteps(sh) {
       bump("ctClosed");
       if (rewardPart > 0) bump("ctCourierRefundIsk", rewardPart);
       if (collateralPart > 0) bump("ctCourierCollateralIsk", collateralPart);
+      if (sunk > 0) bump("ctCourierNpcRewardIsk", sunk);
       if (short) bump("ctCourierDefundShort");
     }
     return ok;

@@ -1,17 +1,64 @@
 {
   "defaultSuffix": "默认：{value}。",
   "groups": {
+    "Start here": "从这里开始",
     "General": "常规",
     "Modules": "模块",
     "Danger": "危险",
     "Limits": "限制",
     "Load governor": "负载调节器",
-    "Observer": "观察器"
+    "Observer": "观察器",
+    "NPC ships in space": "太空中的 NPC 舰船",
+    "Recommended features": "推荐功能"
   },
   "fields": {
+    "preset": {
+      "label": "预设",
+      "description": "推荐（默认）会开启游戏中可见且经过测试的功能：势力舰队作为太空中的舰船、事件与打捞地点、战争邮件与新闻、NPC 买单和战争合同。下方开关显示推荐的值；用对应开关关闭某项功能。无会关闭整个集合，即使下方开关仍显示开启。更改后请重启服务器。",
+      "choices": {
+        "none": "无（推荐集合的功能关闭）",
+        "recommended": "推荐（默认）"
+      }
+    },
     "debug": {
       "label": "调试日志行",
       "description": "在控制台窗口输出额外的 [debug] 行。不改变游戏内任何内容。"
+    },
+    "playerSetup.enabled": {
+      "label": "模组设置检查",
+      "description": "检查哪些模组已开启、已关闭或需要设置，并在 Local 聊天中回复 `!mods setup`，说明如何开启。只读取设置。"
+    },
+    "playerSetup.logLineEnabled": {
+      "label": "日志中的模组设置行",
+      "description": "服务器启动时写一行：多少模组在运行，哪些需要设置。"
+    },
+    "playerSetup.logMaxItems": {
+      "label": "设置行中列出的模组数",
+      "description": "设置行列出多少个需要设置的模组；其余只计数。"
+    },
+    "playerSetup.welcomeMailEnabled": {
+      "label": "欢迎邮件",
+      "description": "每个角色首次登录后发送一封 EVE 邮件：哪些模组在运行、哪些需要设置以及聊天命令。同一角色绝不会收到两次。"
+    },
+    "playerSetup.welcomePollMs": {
+      "label": "欢迎邮件检查间隔（毫秒）",
+      "description": "服务器查找尚未收到欢迎邮件的角色的频率。"
+    },
+    "playerSetup.welcomeDelayMs": {
+      "label": "欢迎邮件延迟（毫秒）",
+      "description": "登录后多久发送欢迎邮件。"
+    },
+    "playerSetup.welcomeMaxPerPass": {
+      "label": "每次检查的欢迎邮件数",
+      "description": "每次检查最多发送的欢迎邮件数；其余等待下一次检查。"
+    },
+    "playerSetup.clientDataMailEnabled": {
+      "label": "自定义物品变更邮件",
+      "description": "服务器的自定义物品变更时，向每个角色发送一封 EVE 邮件：新代码以及如何更新客户端数据。每个角色每个代码一次。"
+    },
+    "playerSetup.clientDataMaxPerPass": {
+      "label": "每次检查的自定义物品变更邮件数",
+      "description": "每次检查最多发送的自定义物品变更邮件数；其余等待下一次检查。"
     },
     "modules.graph.enabled": {
       "label": "模块：宇宙图",
@@ -39,15 +86,23 @@
     },
     "modules.events.enabled": {
       "label": "模块：事件导演",
-      "description": "将模组的世界状态转化为玩家附近的游戏内事件。会在游戏世界中创建玩家可见的物体。默认关闭。"
+      "description": "将模组的世界状态转化为玩家附近的游戏内事件。会在游戏世界中创建玩家可见的物体。推荐预设下默认开启。"
     },
     "modules.sites.enabled": {
       "label": "模块：站点生成",
-      "description": "根据势力活动在太空中生成战斗站点。会在游戏世界中创建玩家可见的物体。默认关闭。"
+      "description": "根据势力活动在太空中生成战斗站点。会在游戏世界中创建玩家可见的物体。推荐预设下默认开启。"
     },
     "modules.materialization.enabled": {
       "label": "模块：实时舰队",
-      "description": "将玩家附近的虚拟舰队转化为太空中真实的 NPC 舰船。会在游戏世界中创建玩家可见的物体。默认关闭。"
+      "description": "将玩家附近的虚拟舰队转化为太空中真实的 NPC 舰船。会在游戏世界中创建玩家可见的物体。推荐预设下默认开启。打开本组全部三个开关并重启服务器，即可在太空中和定向扫描器上看到势力舰队的舰船；任一开关关闭时，部分舰队保持虚拟，只显示在网页地图上。"
+    },
+    "fleetExposure.enabled": {
+      "label": "实时运输队和采矿船",
+      "description": "途经玩家所在星系的运输队以及在该星系处于 STAGED 状态的采矿舰队会成为你可以看到并攻击的舰船（货舱战利品、采矿光束）。打开本组全部三个开关并重启服务器，即可在太空中和定向扫描器上看到势力舰队的舰船；任一开关关闭时，部分舰队保持虚拟，只显示在网页地图上。"
+    },
+    "fleetExposure.presence.enabled": {
+      "label": "实时驻留和过境舰队",
+      "description": "玩家所在星系中的其他舰队，无论是在等待、集结、改装还是途经（例如 STAGED 状态的采矿舰队或过境舰队），都会成为太空中的被动舰船。需要 battle.liveLossImport.enabled（默认开启）。打开本组全部三个开关并重启服务器，即可在太空中和定向扫描器上看到势力舰队的舰船；任一开关关闭时，部分舰队保持虚拟，只显示在网页地图上。"
     },
     "modules.persistence.enabled": {
       "label": "模块：持久化",

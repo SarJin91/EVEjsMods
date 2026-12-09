@@ -5,7 +5,7 @@ const Module = require("node:module");
 const path = require("node:path");
 const { isMainThread } = require("node:worker_threads");
 
-const MOD_VERSION = "1.2.0";
+const MOD_VERSION = "1.4.0";
 const MOD_DIR = __dirname;
 const DATA_DIR = path.join(MOD_DIR, "data");
 const RUNTIME_ROOT = path.resolve(MOD_DIR, "../..");
@@ -24,6 +24,7 @@ const MOVEMENT_TABLE = "movementAttributes";
 const SHIP_TABLES = Object.freeze([SHIP_TYPES_TABLE, SHIP_DOGMA_TABLE, MOVEMENT_TABLE]);
 const PRE_READ_TABLES = Object.freeze([ITEM_TYPES_TABLE, SHIP_TYPES_TABLE, MOVEMENT_TABLE]);
 const WORLD_ROLE = "world";
+const MARKET_MODE = Object.freeze({ OFF: "off", RUN: "run", CLEANUP: "cleanup" });
 
 const TARGETS = Object.freeze({
   reference: "server/src/services/_shared/referenceData.js",
@@ -82,13 +83,15 @@ function canonicalize(filename) {
 function createRuntime({
   config, entries, logFn = log, logErrorFn = logError, environment = process.env, runtimeRoot = RUNTIME_ROOT,
   shopEnabled = false, makeShopVendor = null, makeShopRunner = null, traceEnabled = false, now = Date.now,
-  shipsDrift = false,
+  shipsDrift = false, marketMode = MARKET_MODE.OFF, makeMarketVendor = null, makeMarketRunner = null, inspectMarket = null,
+  typesEnabled = true,
 }) {
   const packLib = require("./lib/pack");
   const inject = require("./lib/inject");
   const state = {
     inert: false, referenceWrapped: false, bootWrapped: false, deciding: false, plan: null, vanillaTypeIDs: null,
-    shopRunner: null, monitorWrapped: false, storeWrapped: false, industryExports: null,
+    shopRunner: null, monitorWrapped: false, storeWrapped: false, industryExports: null, marketRunner: null,
+    marketStarted: false, cleanupGated: false, cleanupResult: null,
   };
   let shopVendor = null;
   function vendorOf() {
@@ -469,6 +472,88 @@ function createRuntime({
     return state.shopRunner.start();
   }
 
+  function runCleanupGuarded() {
+    try {
+      return runCleanup();
+    } catch (error) {
+      failure("CLEANUP", error);
+      return { ok: false, reason: "exception" };
+    }
+  }
+
+  function cleanupGate(report) {
+    if (state.cleanupGated || !report.ok) return;
+    state.cleanupGated = true;
+    if (report.open > 0) {
+      logErrorFn(`cleanup waits: ${report.open} market orders still open - nothing removed; restart after the line `
+        + "\"market cleanup done, 0 orders left\"");
+      state.cleanupResult = { ok: false, reason: "market-orders-open", count: report.open };
+      return;
+    }
+    state.cleanupResult = runCleanupGuarded();
+  }
+
+  function startMarket() {
+    if (marketMode === MARKET_MODE.OFF || state.marketStarted) {
+      return { ok: false, reason: state.marketStarted ? "started" : "off" };
+    }
+    if (!processRoles().world) return { ok: false, reason: "not-world" };
+    state.marketStarted = true;
+    const cleanupOnly = marketMode === MARKET_MODE.CLEANUP;
+    const label = cleanupOnly ? "market cleanup off" : "market mode off";
+    const off = (reason, line) => {
+      logErrorFn(`${label}: ${line}`);
+      return { ok: false, reason };
+    };
+    const probe = (inspectMarket || require("./lib/viability").inspectMarket)(runtimeRoot);
+    if (!probe.ok) {
+      for (const report of probe.reports.filter((entry) => !entry.ok)) {
+        logErrorFn(`${label}: ${report.key} missing (${report.reason})`);
+      }
+      return { ok: false, reason: "not-viable" };
+    }
+    const made = makeMarketVendor ? makeMarketVendor()
+      : require("./lib/shop/marketVendor").createMarketVendor({ runtimeRoot });
+    if (!made.ok) return off(made.reason, made.reason === "NO_DAEMON_CLIENT"
+      ? "the market daemon client is not available" : "station data is not available");
+    const factory = makeMarketRunner || require("./lib/shop/market").startMarket;
+    if (cleanupOnly) {
+      const gated = Boolean(config.cleanup) && typesEnabled;
+      logFn(`market cleanup: the open market orders of corporation ${config.shop.issuerCorporationID} placed by `
+        + "the mod are cancelled, none are placed");
+      state.marketRunner = factory({
+        vendor: made.vendor,
+        cfg: config.shop,
+        targets: [],
+        cleanupOnly: true,
+        issuerCorporationID: config.shop.issuerCorporationID,
+        log: logFn,
+        logError: logErrorFn,
+        ...(gated ? { onPass: cleanupGate } : {}),
+      });
+      return { ok: true, cleanupOnly: true, gated };
+    }
+    const { buildCatalog } = require("./lib/shop/catalog");
+    const { buildMarketTargets } = require("./lib/shop/marketPlan");
+    const built = buildMarketTargets(buildCatalog(ensurePlan(), config.shop), config.shop, (stationID) => {
+      const station = made.vendor.station(stationID);
+      return station ? station.regionID : null;
+    });
+    if (!built.ok) return off(built.reason, "the market sells blueprint originals only (blueprint kind is copy)");
+    for (const stationID of built.skippedStations) {
+      logErrorFn(`market: hub ${stationID} skipped - not an NPC station`);
+    }
+    state.marketRunner = factory({
+      vendor: made.vendor,
+      cfg: config.shop,
+      targets: built.targets,
+      issuerCorporationID: config.shop.issuerCorporationID,
+      log: logFn,
+      logError: logErrorFn,
+    });
+    return { ok: true };
+  }
+
   function applyBootstrap(exports) {
     if (state.bootWrapped) return { ok: true };
     if (isEmptyExports(exports)) return { ok: false, reason: "pending" };
@@ -482,12 +567,17 @@ function createRuntime({
       const wrapped = function bootWorld() {
         const result = previous.apply(this, arguments);
         Promise.resolve(result).then(() => {
-          if (config.cleanup) {
-            try {
-              runCleanup();
-            } catch (error) {
-              failure("CLEANUP", error);
+          let market = null;
+          try {
+            market = startMarket();
+          } catch (error) {
+            failure("market mode start", error);
+          }
+          if (config.cleanup && typesEnabled && !(market && market.gated)) {
+            if (marketMode !== MARKET_MODE.OFF && processRoles().world) {
+              logErrorFn("CLEANUP: market orders not checked - market cleanup not available");
             }
+            state.cleanupResult = runCleanupGuarded();
           }
           try {
             startShop();
@@ -558,10 +648,17 @@ function createRuntime({
   }
 
   function apply(kind, exports) {
+    if (!typesEnabled) {
+      if (kind === "store") return applyReferenceDeps("store", exports);
+      if (kind === "bootstrap" && marketMode !== MARKET_MODE.OFF) return applyBootstrap(exports);
+      return { ok: true };
+    }
     if (kind === "store") return applyStore(exports);
     if (kind === "reference") return applyReference(exports);
     if (kind === "industry") return applyIndustry(exports);
-    if (kind === "bootstrap") return config.cleanup || shopEnabled ? applyBootstrap(exports) : { ok: true };
+    if (kind === "bootstrap") {
+      return config.cleanup || shopEnabled || marketMode !== MARKET_MODE.OFF ? applyBootstrap(exports) : { ok: true };
+    }
     if (kind === "items" && !config.cleanup) return { ok: true };
     if (TRACE_KINDS.includes(kind) && !traceEnabled) return { ok: true };
     if (kind === "monitor") return applyMonitor(exports);
@@ -570,7 +667,7 @@ function createRuntime({
 
   return {
     state, stats, deps, apply, applyStore, applyReference, applyIndustry, applyBootstrap, applyMonitor, ensurePlan, runCleanup,
-    startShop, traceStats: () => (trace ? { ...trace.stats } : null),
+    startShop, startMarket, traceStats: () => (trace ? { ...trace.stats } : null),
   };
 }
 
@@ -651,6 +748,86 @@ function installModuleHook(runtime, runtimeRoot, logErrorFn = logError) {
   return { hookedLoad, previousLoad, pending };
 }
 
+function freezeClientData(described, record) {
+  const previous = record && record.previous ? Object.freeze({
+    code: record.previous.code,
+    added: Object.freeze([...(record.previous.added || [])]),
+    removed: Object.freeze([...(record.previous.removed || [])]),
+    changed: Object.freeze([...(record.previous.changed || [])]),
+  }) : null;
+  return Object.freeze({
+    format: described.format,
+    fingerprint: described.fingerprint,
+    code: described.code,
+    packCount: described.packs.length,
+    packIDs: Object.freeze(described.packs.map((pack) => pack.packID)),
+    changedAt: record && typeof record.changedAt === "string" ? record.changedAt : null,
+    previous,
+  });
+}
+
+function changeSummary(previous, format) {
+  const parts = [["new", previous.added], ["changed", previous.changed], ["removed", previous.removed]]
+    .filter(([, packIDs]) => packIDs.length > 0)
+    .map(([label, packIDs]) => `${label}: ${packIDs.join(", ")}`);
+  return parts.length > 0 ? parts.join("; ") : `client data format ${previous.format} -> ${format}`;
+}
+
+function checkClientData(entries, { dataDir, fs: fsImpl, now, logFn, logErrorFn }) {
+  const clientDataLib = require("./lib/clientData");
+  const described = clientDataLib.describe(entries);
+  logFn(`client data: ${described.packs.length} packs, code ${described.code} - players compare it with `
+    + "ApplyClientData.bat status or !mods setup; the launcher package updates the client data before Play");
+  let result;
+  try {
+    result = clientDataLib.reconcile(dataDir, described, {
+      fs: fsImpl || fs, now: now || (() => new Date()), pid: process.pid,
+    });
+  } catch (error) {
+    logErrorFn(`client data record check failed (${error && error.message}) - change check skipped`);
+    return freezeClientData(described, null);
+  }
+  const file = path.join(dataDir, clientDataLib.FILE_NAME);
+  if (result.unreadable) logErrorFn(`client data record ${file} unreadable, replaced`);
+  if (result.record.previous && result.record.changedAt && (result.changed || !result.ok)) {
+    logErrorFn(`packs changed since the last start (${changeSummary(result.record.previous, described.format)})`
+      + " - every player must apply the client data again");
+  }
+  if (!result.ok && result.reason === "READ_FAILED") {
+    logErrorFn(`client data record ${file} unreadable (${result.detail}) - change check skipped`);
+    return freezeClientData(described, null);
+  }
+  if (!result.ok) {
+    logErrorFn(`client data record ${file} not saved (${result.detail}) - the next start compares again`);
+  }
+  return freezeClientData(described, result.record);
+}
+
+function marketModeOf(config, logErrorFn, invalidLine) {
+  const market = config.shop.market;
+  if (market.problems.length > 0) {
+    for (const problem of market.problems) logErrorFn(problem);
+    logErrorFn(invalidLine);
+    return MARKET_MODE.OFF;
+  }
+  if (!config.enabled || config.cleanup || market.enabled !== true) return MARKET_MODE.CLEANUP;
+  return MARKET_MODE.RUN;
+}
+
+function installMarketCleanup(config, { environment, runtimeRoot, logFn, logErrorFn, options }) {
+  const marketMode = marketModeOf(config, logErrorFn, "market cleanup off - invalid market configuration");
+  if (marketMode !== MARKET_MODE.CLEANUP) return null;
+  const runtime = createRuntime({
+    config, entries: [], logFn, logErrorFn, environment, runtimeRoot, typesEnabled: false, marketMode,
+    inspectMarket: options.inspectMarket || null, makeMarketVendor: options.makeMarketVendor || null,
+    makeMarketRunner: options.makeMarketRunner || null,
+  });
+  const hookState = installModuleHook(runtime, runtimeRoot, logErrorFn);
+  const installState = Object.freeze({ active: false, reason: "disabled", config, runtimeRoot, runtime, hookState });
+  globalThis[INSTALL_FLAG] = installState;
+  return installState;
+}
+
 function install(options = {}) {
   if (!isMainThread) return { active: false, reason: "worker-thread" };
   if (globalThis[INSTALL_FLAG]) return { active: false, reason: "already-installed" };
@@ -665,7 +842,10 @@ function install(options = {}) {
     logErrorFn("invalid configuration - no hooks installed, no custom types");
     return { active: false, reason: "invalid-config", config };
   }
-  if (!config.enabled) return { active: false, reason: "disabled", config };
+  if (!config.enabled) {
+    const cleanup = installMarketCleanup(config, { environment, runtimeRoot, logFn, logErrorFn, options });
+    return { active: false, reason: "disabled", config, ...(cleanup ? { marketCleanup: cleanup } : {}) };
+  }
 
   const viable = (options.inspect || require("./lib/viability").inspect)(runtimeRoot);
   if (!viable.ok) {
@@ -691,6 +871,9 @@ function install(options = {}) {
       logErrorFn("shop off - shop viability probe failed (custom types and blueprints unaffected)");
     }
   }
+
+  const marketMode = marketModeOf(config, logErrorFn,
+    "market mode off - invalid market configuration (contracts and custom types unaffected)");
 
   let traceEnabled = false;
   if (config.traceProblems.length > 0) {
@@ -723,19 +906,30 @@ function install(options = {}) {
     return { active: false, reason: "no-packs", config };
   }
 
+  const clientData = checkClientData(loaded.entries, {
+    dataDir: options.clientDataDir || require("./config").resolveDataDir(environment, MOD_DIR),
+    fs: options.clientDataFs,
+    now: options.now,
+    logFn,
+    logErrorFn,
+  });
+
   const runtime = createRuntime({
     config, entries: loaded.entries, logFn, logErrorFn, environment, runtimeRoot, shopEnabled, traceEnabled,
-    shipsDrift: !shipsViable.ok,
+    shipsDrift: !shipsViable.ok, marketMode, inspectMarket: options.inspectMarket || null,
+    makeMarketVendor: options.makeMarketVendor || null, makeMarketRunner: options.makeMarketRunner || null,
   });
   const hookState = installModuleHook(runtime, runtimeRoot, logErrorFn);
   const api = Object.freeze({
     version: MOD_VERSION,
     config,
+    clientData,
     stats: () => ({
       ...runtime.stats,
       inert: runtime.state.inert,
       planned: Boolean(runtime.state.plan),
       shop: runtime.state.shopRunner ? { ...runtime.state.shopRunner.stats } : null,
+      market: runtime.state.marketRunner ? runtime.state.marketRunner.stats() : null,
       connectJobTrace: runtime.traceStats(),
     }),
   });

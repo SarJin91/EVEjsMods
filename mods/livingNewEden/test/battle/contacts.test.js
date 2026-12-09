@@ -16,6 +16,7 @@ const { planContact } = require("../../lib/battle/contacts");
 const { createHostility } = require("../../lib/battle/data/hostility");
 const realResolver = require("../../lib/battle/resolverInternalV1");
 const { harness: H } = require("./settlement.test");
+const { migratedMemoryDatabase } = require("../_support/memoryTemplate");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const SANSHA = 500019;
@@ -27,6 +28,7 @@ const COMP = Object.freeze([{ hullGroup: "cruiser", count: 4 }, { hullGroup: "lo
 const ENGAGE_MS = 60000;
 const HOLD_MS = 60000;
 const COOLDOWN_MS = 1800000;
+const ENV_SEED = 3;
 
 function testConfig(over = {}) {
   const c = JSON.parse(JSON.stringify(config.resolveConfig({ modDir: MOD_DIR, env: {} }).config));
@@ -61,8 +63,8 @@ function seamResolver(pick) {
 
 function createEnv(driver, opts = {}) {
   const cfg = testConfig(opts.config || {});
-  const opened = openStore({ filePath: ":memory:", openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
-    busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5, randomSeed: () => 3 });
+  const opened = openStore({ filePath: ":memory:", openDatabase: () => migratedMemoryDatabase(driver, { seed: ENV_SEED }),
+    exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5, randomSeed: () => ENV_SEED });
   assert.ok(opened.ok, JSON.stringify(opened));
   const shared = opts.shared || H.sharedOf();
   const store = opened.store;

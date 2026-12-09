@@ -311,13 +311,6 @@ function createSync({ vendor, cfg, logFn, logErrorFn, defer = queueMicrotask, re
       base = createBase(snapshot);
       bases.set(snapshot, base);
     }
-    if (!cfg.enabled) {
-      if (applyOverlay(snapshot, EMPTY_OVERLAY, base).changed) {
-        logFn("overlay removed (disabled)");
-        scheduleInvalidate();
-      }
-      return { ok: true, reason: "disabled" };
-    }
     if (!vendor.ready()) {
       stats.notReady += 1;
       warnEarly("not-ready");

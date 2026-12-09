@@ -236,7 +236,7 @@ function register(ctx) {
     assert.ok(rows.every((row) => row !== n.store.cache.npcWrecks.wrecks[row.wreckID]), "obsolete scope = clone");
     assert.deepStrictEqual([nw.nwl.statsSnapshot().scoped, nw.nwl.status().scoped, nw.nwl.status().state], [0, "obsolete", "ready"]);
     assert.deepStrictEqual(nw.lines, ["WARN nativeWreckList scoped disabled: obsolete (EveJS reads it itself: " +
-      "listStoredDungeonNativeWreckIDs → listNativeWrecksMatching)"]);
+      "listStoredDungeonNativeWreckIDs -> listNativeWrecksMatching)"]);
   });
 
   test("N3 nativeWreckList: fingerprint — changed text of any of the 6 functions = disabled:drift, export not wrapped, vendor result", () => {

@@ -1,5 +1,13 @@
 # Skyhook Orphan Fix (EveJS loader mod)
 
+## For players
+
+- **What you see:** the window of an Orbital Skyhook anchored at a planet in high-sec or low-sec opens (empty and inactive) instead of failing with an error.
+- **Where:** the Skyhook window at the planet.
+- **What to turn on:** only the mod in the launcher. Planetary Drill needs it and turns that Skyhook into a P0 drill.
+
+## Overview
+
 An Orbital Skyhook (type 81080) deployed at a planet outside sovereignty
 null-sec (high-sec, low-sec) becomes known to the sovereignty state. Its window
 opens with an inactive, empty state (no reagents) instead of failing with
@@ -22,7 +30,9 @@ remove the mod once EveJS fixes it upstream.
 
 A `Module._load` hook wraps the `getSovereigntyStaticSnapshot` export of
 `services/sovereignty/sovStaticData.js` when it first loads (three vendor
-modules destructure it). The returned snapshot keeps its identity; only the
+modules destructure it at load; `services/ship/mercenaryDenRuntime.js`
+destructures it lazily at call time, so it also gets the wrapped export, and
+reads only `workforce`, which is 0 either way). The returned snapshot keeps its identity; only the
 `get` of its `planetDefinitionsByPlanetID` map is patched (an own property on
 the same Map instance):
 
@@ -62,20 +72,31 @@ bootstrap removes these rows (they hold no stock) and vanilla 404 returns.
 | `EVEJS_SKYHOOKFIX_ENABLED` | `1` | whole mod on/off |
 | `EVEJS_SKYHOOKFIX_NO_INSTALL` | unset | any value: the preload does nothing (tests) |
 
-Layers: defaults < `mods/skyhookOrphanFix/.env` < environment. See `.env.example`.
+Layers: defaults < `mods/skyhookOrphanFix/.env` < environment < a value saved
+in the launcher's mod settings panel (`settings.override.json` in the data
+folder). See `.env.example`.
 
 ## Deployment (Docker)
 
 `docker/entrypoint.sh`, both `node` blocks:
-`--require /app/mods/skyhookOrphanFix/loader.js` after `moonOreAnomalies`,
-before `livingNewEden` (and before `planetaryDrill`). Expected log line:
+`--require /app/mods/skyhookOrphanFix/loader.js` before `planetaryDrill`
+(it requires this mod) and before `livingNewEden`. The position relative to
+`moonOreAnomalies` does not matter. Expected log line:
 
 ```text
-[skyhookOrphanFix] v1.0.0 active - wrapped sovStaticData.getSovereigntyStaticSnapshot (probe ok)
+[skyhookOrphanFix] v1.0.3 active - wrapped sovStaticData.getSovereigntyStaticSnapshot (probe ok)
 [skyhookOrphanFix] sov static snapshot patched (empty definition for non-sov planets)
 ```
 
+With `EVEJS_SKYHOOKFIX_ENABLED=0` the only line, when `sovStaticData` loads, is:
+
+```text
+[skyhookOrphanFix] disabled - vanilla skyhooks (404 outside sov null-sec)
+```
+
 ## Tests
+
+Source repository only: the release zip has no `test/` folder or `RunTests.bat`.
 
 `node mods/skyhookOrphanFix/test/run.js` (or `RunTests.bat`). No server, no
 game database; the real `sovStaticData`, `worldData` and `skyhookHarvest`

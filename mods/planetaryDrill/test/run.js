@@ -211,7 +211,7 @@ test("T4 sync: same revision = fast path without orbital reads; new revision = r
   assert.strictEqual(snapshot.planetDefinitions.length, 2);
 });
 
-test("T5 wrapper on the real sovStaticData, chained after skyhookOrphanFix: disabled is transparent, enabled serves the drill", () => {
+test("T5 wrapper on the real sovStaticData, chained after skyhookOrphanFix: orphan alone keeps empty rows, the drill serves its planet", () => {
   const sovFile = path.join(runtimeRoot, "server", "src", "services", "sovereignty", "sovStaticData.js");
   const orphanLoader = require(path.join(runtimeRoot, "mods", "skyhookOrphanFix", "loader.js"));
   const exportsObject = require(sovFile);
@@ -222,24 +222,15 @@ test("T5 wrapper on the real sovStaticData, chained after skyhookOrphanFix: disa
     orphan.applyWorld(world);
     assert.deepStrictEqual(orphan.applySov(exportsObject), { ok: true });
 
-    const offVendor = fakeVendor([skyhook(1000005, HISEC_PLANET)]);
-    const off = loader._testing.createRuntime({ runtimeRoot, cfg: { ...CFG, enabled: false }, inspect: () => ({ ok: true, reports: [] }), vendor: offVendor, defer: (fn) => fn(), logFn: silent, logErrorFn: silent });
-    assert.deepStrictEqual(off.applySov(exportsObject), { ok: true });
     const snapshot = exportsObject.getSovereigntyStaticSnapshot();
     const before = JSON.stringify(snapshot.planetDefinitions);
     const versionBefore = snapshot.planetDefinitionsVersion;
-    exportsObject.getSovereigntyStaticSnapshot();
     assert.strictEqual(exportsObject.getSovereigntyStaticSnapshot(), snapshot, "same memoised object");
     assert.strictEqual(JSON.stringify(snapshot.planetDefinitions), before);
     assert.strictEqual(snapshot.planetDefinitionsVersion, versionBefore);
-    assert.strictEqual(offVendor.calls.ready + offVendor.calls.readOrbitalState, 0);
     assert.deepStrictEqual(snapshot.planetDefinitionsByPlanetID.get(HISEC_PLANET.itemID).reagentDefinitions, []);
 
     const onVendor = fakeVendor([skyhook(1000005, HISEC_PLANET)]);
-    const inner = exportsObject.getSovereigntyStaticSnapshot;
-    exportsObject.getSovereigntyStaticSnapshot = function unmarked() {
-      return inner.apply(this, arguments);
-    };
     const on = loader._testing.createRuntime({ runtimeRoot, cfg: CFG, inspect: () => ({ ok: true, reports: [] }), vendor: onVendor, defer: (fn) => fn(), logFn: silent, logErrorFn: silent });
     assert.deepStrictEqual(on.applySov(exportsObject), { ok: true });
     assert.strictEqual(exportsObject.getSovereigntyStaticSnapshot(), snapshot);
@@ -398,6 +389,30 @@ test("T6 vendor facts: probe ok on EveJS 261028.1, entrypoint order, config defa
   const on = configModule.load(path.join(modDir, "no-such-dir"), { EVEJS_PDRILL_ENABLED: "true", EVEJS_PDRILL_MAX_PER_SYSTEM: "0" });
   assert.strictEqual(on.enabled, true);
   assert.strictEqual(on.maxPerSystem, 0);
+});
+
+test("T-EN enabled: on without settings.json, .env and env; .env 0 and settings.json false turn it off", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pdrill-enabled-"));
+  const env = { EVEJS_MOD_SETTINGS_OVERRIDES_IGNORE: "1" };
+  try {
+    const loaded = configModule.load(dir, env);
+    assert.deepStrictEqual([loaded.enabled, [...loaded.problems]], [true, []]);
+    fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ enabled: false, language: "de" }));
+    assert.deepStrictEqual([configModule.load(dir, env).enabled, configModule.load(dir, env).language], [false, "de"]);
+    assert.strictEqual(configModule.load(dir, { ...env, EVEJS_PDRILL_ENABLED: "1" }).enabled, true, "env over settings.json");
+    fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ enabled: "yes" }));
+    assert.strictEqual(configModule.load(dir, env).problems.length, 1);
+    fs.unlinkSync(path.join(dir, "settings.json"));
+    fs.writeFileSync(path.join(dir, ".env"), "EVEJS_PDRILL_ENABLED=0\n");
+    assert.strictEqual(configModule.load(dir, env).enabled, false);
+    const manifest = JSON.parse(fs.readFileSync(path.join(modDir, "evejs-launcher.mod.json"), "utf8"));
+    const field = manifest.settings.fields[0];
+    assert.deepStrictEqual([field.id, field.type, field.default, field.restart, field.file, field.key],
+      ["enabled", "boolean", configModule.DEFAULTS.enabled, "game_server", "settings", ["enabled"]]);
+    assert.strictEqual(manifest.version, loader.MOD_VERSION);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 const DRILL_ITEM = 340100;
@@ -1327,6 +1342,68 @@ test("R2 request memo: a target loaded after many non-targets is applied, a pend
   } finally {
     Module._load = savedLoad;
     fixture.cleanup();
+  }
+});
+
+test("T-OFF flag off -> one disabled line with the stock warning when sovStaticData loads, export untouched", () => {
+  const savedLoad = Module._load;
+  const lines = [];
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pdrill-off-"));
+  const sovFile = path.join(root, ...loader.TARGETS.sov.split("/"));
+  fs.mkdirSync(path.dirname(sovFile), { recursive: true });
+  fs.writeFileSync(sovFile, "module.exports = { getSovereigntyStaticSnapshot() { return null; } };\n");
+  try {
+    const disabled = loader.install({
+      runtimeRoot: root,
+      environment: { EVEJS_PDRILL_ENABLED: "0", EVEJS_MOD_SETTINGS_OVERRIDES_IGNORE: "1" },
+      logFn: (m) => lines.push(m),
+      logErrorFn: (m) => lines.push(m),
+    });
+    assert.strictEqual(disabled.reason, "disabled");
+    assert.deepStrictEqual(lines, [], "silent until sovStaticData loads");
+    const sov = require(sovFile);
+    require(sovFile);
+    assert.strictEqual(lines.length, 1);
+    assert.match(lines[0], /^disabled - vanilla skyhooks; WARN drills that mined before lose their stock/u);
+    assert.strictEqual(sov.getSovereigntyStaticSnapshot[loader.WRAPPED], undefined);
+    assert.strictEqual(globalThis[loader.INSTALL_FLAG], undefined);
+  } finally {
+    Module._load = savedLoad;
+    delete require.cache[sovFile];
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("T-SETTINGS broken settings.json -> problem reported, nothing installed, enabled:false never lost", () => {
+  const savedLoad = Module._load;
+  const lines = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pdrill-badsettings-"));
+  const env = { EVEJS_MOD_SETTINGS_OVERRIDES_IGNORE: "1" };
+  const settingsPath = path.join(dir, "settings.json");
+  try {
+    fs.writeFileSync(settingsPath, "{ \"enabled\": false,");
+    assert.deepStrictEqual([...configModule.load(dir, env).problems], ["settings.json is not valid JSON"]);
+    fs.writeFileSync(settingsPath, "[false]");
+    assert.deepStrictEqual([...configModule.load(dir, env).problems], ["settings.json must contain an object"]);
+    fs.writeFileSync(settingsPath, "﻿{ \"enabled\": false }");
+    assert.deepStrictEqual([configModule.load(dir, env).enabled, [...configModule.load(dir, env).problems]], [false, []]);
+
+    fs.writeFileSync(settingsPath, "{ \"enabled\": false,");
+    const result = loader.install({
+      runtimeRoot: dir,
+      environment: env,
+      settingsPath,
+      logFn: (m) => lines.push(m),
+      logErrorFn: (m) => lines.push(m),
+    });
+    assert.strictEqual(result.active, false);
+    assert.strictEqual(result.reason, "invalid-config");
+    assert.deepStrictEqual(lines, ["settings.json is not valid JSON", "invalid configuration - no hooks installed, vanilla skyhooks"]);
+    assert.strictEqual(globalThis[loader.INSTALL_FLAG], undefined);
+    assert.strictEqual(Module._load, savedLoad);
+  } finally {
+    Module._load = savedLoad;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

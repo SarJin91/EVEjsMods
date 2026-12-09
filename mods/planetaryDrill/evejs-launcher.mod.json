@@ -2,8 +2,8 @@
   "schemaVersion": 3,
   "id": "planetaryDrill",
   "displayName": "Planetary Drill (Skyhook outside sov null)",
-  "version": "1.2.0",
-  "description": "A vanilla Orbital Skyhook anchored at a high-sec or low-sec planet mines the best P0 of that planet into its secured bay (a Skyhook launched from a Planetary Drill (<P0>) variant mines that P0); Extract to cargo works as in sov null-sec. Requires skyhookOrphanFix loaded before it. Switch: EVEJS_PDRILL_ENABLED (mod default off; Docker compose default on). DANGER - drill stock is lost when the mod is switched off or made inert by an EveJS update, or when the P0 of a drill changes; a planet without P0 mines nothing. Extract first. The Planetary Drill item 340100 and its variants 340102-340116 (mods/customTypes) launch as an Orbital Skyhook 81080 (EVEJS_PDRILL_LAUNCH_TYPE_ID, 0 = off) from the cargo hold, fleet hangar or infrastructure hold; a variant at a planet without its P0 is refused with a client notification (EVEJS_PDRILL_LANGUAGE). EVEJS_PDRILL_DRILL_ITEMS_ONLY (default off): only Skyhooks launched from a drill item mine. Details: README.md.",
+  "version": "1.3.1",
+  "description": "A vanilla Orbital Skyhook anchored at a high-sec or low-sec planet mines the best P0 of that planet into its secured bay (a Skyhook launched from a Planetary Drill (<P0>) variant mines that P0); Extract to cargo works as in sov null-sec. Requires skyhookOrphanFix loaded before it. On as soon as the mod is turned on in the launcher (setting enabled, EVEJS_PDRILL_ENABLED). DANGER - drill stock is lost when the mod is switched off or made inert by an EveJS update, or when the P0 of a drill changes; a planet without P0 mines nothing. Extract first. The Planetary Drill item 340100 and its variants 340102-340116 (mods/customTypes) launch as an Orbital Skyhook 81080 from the cargo hold, fleet hangar or infrastructure hold; a variant at a planet without its P0 is refused. The client knows the drill items once 'Custom Types client data' is enabled in the launcher. EVEJS_PDRILL_DRILL_ITEMS_ONLY (default off): only Skyhooks launched from a drill item mine. Details: README.md.",
   "kind": "loader",
   "supportedBackends": [
     "native",
@@ -35,6 +35,38 @@
       }
     ],
     "fields": [
+      {
+        "id": "enabled",
+        "label": {
+          "en": "Drills mine P0 at high-sec and low-sec planets",
+          "pl": "Wiertła wydobywają P0 przy planetach high-sec i low-sec",
+          "de": "Bohrer fördern P0 an High-Sec- und Low-Sec-Planeten",
+          "fr": "Les foreurs extraient le P0 des planètes high-sec et low-sec",
+          "ru": "Буры добывают P0 у планет high-sec и low-sec",
+          "zh_CN": "钻机在高安和低安行星开采 P0",
+          "ja": "ドリルがハイセクとローセクの惑星で P0 を採掘",
+          "ko": "드릴이 하이섹과 로우섹 행성에서 P0 채굴",
+          "nl": "Boren winnen P0 bij high-sec- en low-sec-planeten"
+        },
+        "description": {
+          "en": "An Orbital Skyhook anchored at a high-sec or low-sec planet (or launched from a Planetary Drill item) mines the best P0 of that planet into its secured bay; Extract to cargo works as in sov null-sec. DANGER: the drill stock is lost when you turn this setting or the mod off, or when an EveJS update makes the mod inert: Extract first. Default: on. Advanced: EVEJS_PDRILL_ENABLED in the mod's .env file or in the environment overrides this setting.",
+          "pl": "Orbital Skyhook zakotwiczony przy planecie high-sec lub low-sec (albo wystrzelony z przedmiotu Planetary Drill) wydobywa najlepsze P0 tej planety do swojego zabezpieczonego magazynu; Extract to cargo działa jak w sov null-sec. NIEBEZPIECZEŃSTWO: zapas wiertła przepada, gdy wyłączysz to ustawienie albo mod lub gdy aktualizacja EveJS unieruchomi mod: najpierw zrób Extract. Domyślnie: włączone. Zaawansowane: EVEJS_PDRILL_ENABLED w pliku .env moda lub w środowisku zastępuje to ustawienie.",
+          "de": "Ein Orbital Skyhook, der an einem High-Sec- oder Low-Sec-Planeten verankert ist (oder aus einem Planetary-Drill-Gegenstand gestartet wurde), fördert das beste P0 dieses Planeten in seine gesicherte Bucht; Extract to cargo funktioniert wie im Sov-Nullsec. GEFAHR: Der Vorrat des Bohrers geht verloren, wenn du diese Einstellung oder den Mod ausschaltest oder ein EveJS-Update den Mod wirkungslos macht: zuerst Extract. Standard: an. Erweitert: EVEJS_PDRILL_ENABLED in der .env-Datei des Mods oder in der Umgebung überschreibt diese Einstellung.",
+          "fr": "Un Orbital Skyhook ancré à une planète high-sec ou low-sec (ou lancé depuis un objet Planetary Drill) extrait le meilleur P0 de cette planète dans sa soute sécurisée ; Extract to cargo fonctionne comme en null-sec souveraine. DANGER : le stock du foreur est perdu quand vous désactivez ce réglage ou le mod, ou quand une mise à jour d'EveJS rend le mod inactif : faites d'abord Extract. Par défaut : activé. Avancé : EVEJS_PDRILL_ENABLED dans le fichier .env du mod ou dans l'environnement remplace ce réglage.",
+          "ru": "Orbital Skyhook, закреплённый у планеты high-sec или low-sec (или запущенный из предмета Planetary Drill), добывает лучший P0 этой планеты в свой защищённый отсек; Extract to cargo работает как в суверенном нулевом секторе. ОПАСНО: запас бура теряется, когда вы выключаете эту настройку или мод либо когда обновление EveJS делает мод неактивным: сначала сделайте Extract. По умолчанию: вкл. Дополнительно: EVEJS_PDRILL_ENABLED в файле .env мода или в окружении переопределяет эту настройку.",
+          "zh_CN": "锚定在高安或低安行星的 Orbital Skyhook（或从 Planetary Drill 物品发射的）会将该行星最好的 P0 开采到其安全舱中；Extract to cargo 的用法与主权零安相同。危险：关闭此设置或模组，或 EveJS 更新使模组失效时，钻机库存会丢失：请先 Extract。默认：开启。高级：模组 .env 文件或环境中的 EVEJS_PDRILL_ENABLED 会覆盖此设置。",
+          "ja": "ハイセクまたはローセクの惑星に設置された Orbital Skyhook（または Planetary Drill アイテムから発射されたもの）は、その惑星の最良の P0 を保護ベイに採掘します。Extract to cargo はソブリンティのヌルセクと同じように動作します。危険：この設定や MOD をオフにしたとき、または EveJS の更新で MOD が無効になったとき、ドリルの在庫は失われます。先に Extract してください。既定値：オン。詳細設定：MOD の .env ファイルまたは環境変数の EVEJS_PDRILL_ENABLED がこの設定を上書きします。",
+          "ko": "하이섹 또는 로우섹 행성에 고정된 Orbital Skyhook(또는 Planetary Drill 아이템에서 발사된 것)은 그 행성의 가장 좋은 P0를 보안 베이로 채굴합니다. Extract to cargo는 소버린티 널섹과 같이 동작합니다. 위험: 이 설정이나 모드를 끄거나 EveJS 업데이트로 모드가 비활성화되면 드릴 재고가 사라집니다. 먼저 Extract 하십시오. 기본값: 켜짐. 고급: 모드의 .env 파일 또는 환경의 EVEJS_PDRILL_ENABLED가 이 설정을 덮어씁니다.",
+          "nl": "Een Orbital Skyhook die bij een high-sec- of low-sec-planeet is verankerd (of gelanceerd uit een Planetary Drill-item) wint de beste P0 van die planeet in zijn beveiligde bay; Extract to cargo werkt zoals in sov null-sec. GEVAAR: de voorraad van de boor gaat verloren wanneer je deze instelling of de mod uitzet, of wanneer een EveJS-update de mod inactief maakt: eerst Extract. Standaard: aan. Geavanceerd: EVEJS_PDRILL_ENABLED in het .env-bestand van de mod of in de omgeving overschrijft deze instelling."
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "enabled"
+        ]
+      },
       {
         "id": "language",
         "label": {
@@ -217,6 +249,8 @@
     "asset": "planetaryDrill-{version}.zip",
     "channel": "stable",
     "tagPrefix": "planetaryDrill-v",
-    "preserveFiles": []
+    "preserveFiles": [
+      ".env"
+    ]
   }
 }

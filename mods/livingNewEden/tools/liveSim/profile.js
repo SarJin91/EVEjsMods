@@ -3,14 +3,14 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { SCHEMA, ENV_PREFIX, loadConfig, resolveConfig, parseEnvFile, parseSettingsJson } = require("../../config");
+const { SCHEMA, DANGER_MODULES, ENV_PREFIX, loadConfig, resolveConfig, parseEnvFile, parseSettingsJson } = require("../../config");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const WARN_NAMES_MAX = 20;
-const DANGER_GROUP = "Danger";
 const MODULE_KEY_RE = /^modules\.([A-Za-z]+)\.enabled$/;
 const NO_SETTINGS_FILE = "liveSim.no-settings.json";
 const NO_ENV_FILE = "liveSim.no-env";
+const DOCKER_DEFAULT_PRESET = "none";
 
 const FORCED_OFF = Object.freeze([
   Object.freeze({ key: "modules.presence.enabled", reason: "the session registry of EveJS (players), as benchCampaign" }),
@@ -47,8 +47,10 @@ const SEAMLESS_OFF = Object.freeze([
 ]);
 
 function dangerModuleKeys(schema = SCHEMA) {
-  return schema.filter((r) => MODULE_KEY_RE.test(r.key) && r.launcher && r.launcher.group === DANGER_GROUP)
-    .map((r) => r.key);
+  return schema.filter((r) => {
+    const m = MODULE_KEY_RE.exec(r.key);
+    return m !== null && DANGER_MODULES.includes(m[1]);
+  }).map((r) => r.key);
 }
 
 function getPath(obj, key) {
@@ -156,7 +158,7 @@ function buildLiveConfig(opts, deps) {
     if (!row || !row.env) return refusal("CONFIG_UNKNOWN_KEY", key);
     setEnv[row.env] = String(value);
   }
-  const loaded = load({ modDir, env: setEnv,
+  const loaded = load({ modDir, env: setEnv, defaultPreset: DOCKER_DEFAULT_PRESET,
     settingsFilePath: opts.settings ? path.resolve(opts.settings) : path.join(deps.dataDir, NO_SETTINGS_FILE),
     envFilePath: opts.envFile ? path.resolve(opts.envFile) : path.join(deps.dataDir, NO_ENV_FILE) });
   if (!loaded || loaded.ok !== true) {

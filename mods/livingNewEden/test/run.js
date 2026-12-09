@@ -9,32 +9,40 @@ process.env.EVEJS_LNE_NO_INSTALL = "1";
   https.request = blocked;
 }
 
-const BENCH_FLAG = "--bench";
-const benchEnabled = process.argv.slice(2).includes(BENCH_FLAG);
-const onlyAt = process.argv.indexOf("--only");
-const only = onlyAt < 0 ? null : String(process.argv[onlyAt + 1] || "").split(",").filter(Boolean);
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const runCore = require("./_support/runCore");
 
-const cases = [];
-
-function test(name, fn) {
-  cases.push({ name, fn });
-}
-
-function skip(name, reason) {
-  cases.push({ name, skipped: String(reason) });
-}
-
-function bench(name, fn) {
-  if (benchEnabled) test(name, fn);
-  else skip(name, `benchmark, run with ${BENCH_FLAG}`);
-}
+const argv = process.argv.slice(2);
+const flagValue = (name) => {
+  const at = argv.indexOf(name);
+  return at < 0 ? null : String(argv[at + 1] || "");
+};
+const benchEnabled = argv.includes(runCore.BENCH_FLAG);
+const quiet = argv.includes("--quiet");
+const onlyArg = flagValue("--only");
+const only = onlyArg === null ? null : onlyArg.split(",").filter(Boolean);
+const reportArg = flagValue("--report");
+const filesFromArg = flagValue("--files-from");
+const recordArg = flagValue("--record-deps");
 
 const TEST_FILES = [
   "./loader/loader.test.js",
   "./loader/facts.test.js",
   "./loader/hookCompaction.test.js",
+  "./runner/runCore.test.js",
+  "./runner/depRecorder.test.js",
+  "./gate/manifest.test.js",
+  "./gate/select.test.js",
+  "./gate/layers.test.js",
+  "./gate/stamp.test.js",
+  "./gate/procs.test.js",
   "./config/config.test.js",
   "./config/composeKeys.test.js",
+  "./config/preset.test.js",
+  "./config/presetDefault.test.js",
+  "./config/presetManifest.test.js",
   "./config/gridEnable.test.js",
   "./config/invaderEnable.test.js",
   "./config/fortressEnable.test.js",
@@ -49,7 +57,9 @@ const TEST_FILES = [
   "./docs/readme.test.js",
   "./docs/credits.test.js",
   "./docs/guide.test.js",
+  "./docs/presetGuide.test.js",
   "./adapter/adapter.test.js",
+  "./adapter/gateJumpFxSeam.test.js",
   "./adapter/factionNames.test.js",
   "./adapter/projection.test.js",
   "./adapter/siteProjection.test.js",
@@ -86,6 +96,8 @@ const TEST_FILES = [
   "./archaeology/lore.test.js",
   "./population/rules.test.js",
   "./population/service.test.js",
+  "./population/catchUp.test.js",
+  "./population/admission.test.js",
   "./population/config.test.js",
   "./population/near.test.js",
   "./population/live.test.js",
@@ -121,6 +133,7 @@ const TEST_FILES = [
   "./population/registryRestart.test.js",
   "./population/registryRelease.test.js",
   "./population/allianceRegistry.test.js",
+  "./population/hubsRegistry.test.js",
   "./highsecLife/trafficPilotAudit.test.js",
   "./tools/populationGateReport.test.js",
   "./extraction/extraction.test.js",
@@ -346,6 +359,7 @@ const TEST_FILES = [
   "./tools/inspectGameStoreSchema.test.js",
   "./tools/fortressReport.test.js",
   "./tools/rowBoundProbe.test.js",
+  "./tools/tributeBench.test.js",
   "./tools/gridReport.test.js",
   "./tools/invaderReport.test.js",
   "./tools/highsecLifeReport.test.js",
@@ -524,6 +538,7 @@ const TEST_FILES = [
   "./strategy/miningOwnStation.test.js",
   "./strategy/jcijvMining.test.js",
   "./strategy/review.test.js",
+  "./strategy/reviewBound.test.js",
   "./strategy/territoryTrim.test.js",
   "./strategy/territoryTrimService.test.js",
   "./strategy/coreGrant.test.js",
@@ -568,6 +583,7 @@ const TEST_FILES = [
   "./strategy/invaderEconomy.test.js",
   "./strategy/invaderHomePool.test.js",
   "./strategy/invaderRaids.test.js",
+  "./strategy/deathlessEmpowered.test.js",
   "./strategy/expeditions/expeditionRules.test.js",
   "./strategy/expeditions/expeditionService.test.js",
   "./strategy/expeditions/expeditionCutOff.test.js",
@@ -607,6 +623,9 @@ const TEST_FILES = [
   "./frontChat/rateLimit.test.js",
   "./frontChat/snapshot.test.js",
   "./modsHelp/modsHelp.test.js",
+  "./playerSetup/diagnose.test.js",
+  "./playerSetup/welcome.test.js",
+  "./playerSetup/clientData.test.js",
   "./inGameMap/inGameMap.test.js",
   "./inGameMap/jumps.test.js",
   "./inGameMap/kills.test.js",
@@ -756,6 +775,13 @@ const TEST_FILES = [
   "./prices/sales.test.js",
   "./prices/mineralBuys.test.js",
   "./prices/tradeFees.test.js",
+  "./prices/news.test.js",
+  "./prices/view.test.js",
+  "./hubs/registry.test.js",
+  "./hubs/hubRouting.test.js",
+  "./hubs/routes.test.js",
+  "./hubs/freeCorpsCouriers.test.js",
+  "./hubs/routeTraffic.test.js",
   "./nemesis/nemesis.test.js",
   "./nemesis/hook.test.js",
   "./nemesis/returns.test.js",
@@ -764,6 +790,7 @@ const TEST_FILES = [
   "./highsecLife/gank.test.js",
   "./highsecLife/gankV2.test.js",
   "./highsecLife/gankLive.test.js",
+  "./highsecLife/gankLiveIdle.test.js",
   "./highsecLife/gankTraces.test.js",
   "./highsecLife/rhythm.test.js",
   "./adapter/civilianCrimewatch.test.js",
@@ -792,6 +819,7 @@ const TEST_FILES = [
   "./world/sovProjection/identityTransfer.test.js",
   "./world/invasions.test.js",
   "./world/invasionConduit.test.js",
+  "./world/deathlessConduit.test.js",
   "./world/invasionDrifters.test.js",
   "./world/invasionDriftersOrigin.test.js",
   "./world/invasionAttention.test.js",
@@ -860,6 +888,7 @@ const TEST_FILES = [
   "./freeCorps/killmails.test.js",
   "./adapter/contractListeners.test.js",
   "./freeCorps/contracts.test.js",
+  "./freeCorps/marketOrders.test.js",
   "./adapter/courierContracts.test.js",
   "./adapter/contractLimit.test.js",
   "./freeCorps/couriers.test.js",
@@ -1008,10 +1037,13 @@ const TEST_FILES = [
   "./playerHunt/camp.test.js",
   "./playerHunt/repel.test.js",
   "./playerHunt/approach.test.js",
+  "./playerHunt/sortie.test.js",
   "./playerHunt/escalation.test.js",
   "./garrisonPatrol/policy.test.js",
   "./garrisonPatrol/phases.test.js",
   "./materialization/huntStep.test.js",
+  "./materialization/huntCandidates.test.js",
+  "./materialization/huntSortie.test.js",
   "./materialization/huntHostility.test.js",
   "./materialization/garrisonStep.test.js",
   "./materialization/spawnBackoff.test.js",
@@ -1064,32 +1096,63 @@ const TEST_FILES = [
   "./customsOffices/taxIncome.test.js",
 ];
 
+const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
+
+function readFilesFrom(listFile) {
+  const entries = fs.readFileSync(path.resolve(listFile), "utf8").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const known = new Set(TEST_FILES);
+  const unknown = entries.filter((e) => !known.has(e));
+  if (unknown.length > 0) return { ok: false, unknown };
+  const wanted = new Set(entries);
+  return { ok: true, files: TEST_FILES.filter((f) => wanted.has(f)) };
+}
+
+function startRecorder(files) {
+  const depRecorder = require("./_support/depRecorder");
+  const testsMap = {};
+  for (const f of files) testsMap[f] = path.relative(REPO_ROOT, path.join(__dirname, f)).split(path.sep).join("/");
+  return depRecorder.install({
+    root: REPO_ROOT,
+    outFile: path.resolve(recordArg),
+    testsMap,
+    childDir: fs.mkdtempSync(path.join(os.tmpdir(), "lne-deprec-")),
+  });
+}
+
 async function main() {
   const startedAt = Date.now();
-  let failed = 0;
-  let skipped = 0;
-  const files = only ? TEST_FILES.filter((f) => only.some((o) => f.includes(o))) : TEST_FILES;
-  if (only && files.length === 0) throw new Error(`--only ${only.join(",")}: no test file matches`);
-  for (const file of files) require(file)({ test, skip, bench, benchEnabled });
-  for (const entry of cases) {
-    if (entry.skipped !== undefined) {
-      skipped += 1;
-      console.log(`SKIP ${entry.name} - ${entry.skipped}`);
-      continue;
+  let files = TEST_FILES;
+  if (filesFromArg !== null) {
+    const picked = readFilesFrom(filesFromArg);
+    if (!picked.ok) {
+      console.error(`--files-from ${filesFromArg}: not in TEST_FILES: ${picked.unknown.join(", ")}`);
+      process.exitCode = 2;
+      return;
     }
-    try {
-      await entry.fn();
-      console.log(`PASS ${entry.name}`);
-    } catch (err) {
-      failed += 1;
-      console.error(`FAIL ${entry.name}`);
-      console.error(`     ${(err && err.stack) || err}`);
+    files = picked.files;
+  }
+  if (only) files = files.filter((f) => only.some((o) => f.includes(o)));
+  if (only && files.length === 0) throw new Error(`--only ${only.join(",")}: no test file matches`);
+  const recorder = recordArg !== null ? startRecorder(files) : null;
+  const registry = runCore.createRegistry({ benchEnabled });
+  runCore.registerFiles(registry, files, __dirname, recorder);
+  const result = await runCore.runCases(registry, { quiet, recorder });
+  const selected = only || filesFromArg !== null ? files.length : null;
+  console.log(runCore.formatSummary(result, { ms: Date.now() - startedAt, benchEnabled, selected, totalFiles: TEST_FILES.length }));
+  process.exitCode = result.failed > 0 ? 1 : 0;
+  try {
+    if (reportArg !== null) runCore.writeReport(path.resolve(reportArg), result);
+  } catch (err) {
+    console.error(`report write failed: ${(err && err.message) || err}`);
+    process.exitCode = 1;
+  }
+  if (recorder) {
+    const flushed = recorder.flush();
+    if (!flushed.ok) {
+      console.error(`report write failed: ${flushed.reason} ${flushed.detail}`);
+      process.exitCode = 1;
     }
   }
-  const ms = Date.now() - startedAt;
-  const ran = cases.length - skipped;
-  console.log(`\n${ran - failed}/${ran} PASS, ${skipped} SKIP (${ms} ms)${benchEnabled ? " [bench]" : ""}${only ? ` [only ${files.length} of ${TEST_FILES.length} files]` : ""}`);
-  process.exitCode = failed > 0 ? 1 : 0;
 }
 
 main().catch((err) => {

@@ -12,6 +12,19 @@ client half from the same pack files the server reads (every
 source. All packs go to the client **together**, in one plan, one apply, one
 index backup and one rollback: one command does it all.
 
+## Client data with the launcher
+
+Players with the EveJS launcher do not run this tool by hand: close the EVE
+client and enable **Custom Types client data** in the launcher. The package
+calls this tool (`apply` when turned on, `status --json` before each game
+start, `rollback` when turned off), applies the data again after a pack update
+or when SMB Rigs is turned on or off, and installs the Python tools it needs. It is
+a separate package in the mod list: a launcher update of Custom Types does not
+add it, add it yourself once. Details: `../../customTypesClient/README.md`.
+
+The rest of this README is the advanced way: `ApplyClientData.bat` for a
+server in Docker, a manual setup, client profiles and troubleshooting.
+
 ## What it changes in the client
 
 | Client resource | Change |
@@ -22,9 +35,10 @@ index backup and one rollback: one command does it all.
 | `tq/resfileindex.txt`, `tq/resfileindex_prefetch.txt` | the entries above point at the new files (new hash and size) |
 
 The pack `hangar-fleet-rigs.json` (Ship Maintenance Bay rigs 341650-341661 and
-wing rigs 341662-341669 with their blueprints) goes to the client the same way.
+wing rigs 341662-341669 and 341690-341693 with their blueprints) goes to the
+client the same way.
 The bay size of a ship with an SMB rig is computed by the server
-(`mods/smbForEveryShip`, rig mode).
+(`mods/smbForEveryShip`).
 
 New payloads are new content-addressed files under `ResFiles\`; no existing
 file in `ResFiles\` is changed. Only the two index files are replaced, after a
@@ -85,7 +99,16 @@ profile.
 
 ## Commands
 
-Run from `mods\customTypes\client\` (paths are examples):
+Double-click: `ApplyClientData.bat` takes the client folder from
+`tools\ClientSETUP\scripts\EvEJSConfig.bat` (EveJS Client Setup), offers to
+install the Python tools when they are missing (`tools\ElysianToolSuite\Bootstrap.ps1`,
+several minutes, needs internet), checks the client first (`status --verdict`,
+one sentence) and runs `apply` only when the data is missing or out of date,
+ends with one line (`Done: ...` or `Failed: ...`) and waits for a key. A
+client whose data the launcher package applied is left to the package.
+
+From `cmd` it runs the command you give, without questions or waiting. Run
+from `mods\customTypes\client\` (paths are examples):
 
 ```bat
 ApplyClientData.bat plan  --client "D:\EVE Online"
@@ -104,7 +127,17 @@ ApplyClientData.bat rollback
   with the client build. A state of another build (the client was updated
   since) is moved to `state.<build>.json` by the next `apply`, which then
   starts fresh. See "Re-apply" for a second `apply`.
-- `status` shows what is applied and whether the client index still matches.
+- `status` starts with one sentence (up to date, out of date with the new,
+  changed and removed packs, not applied, ...) and the client data code
+  `ct-xxxxxxxx`, then shows what is applied and whether the client index still
+  matches. `status --verdict` prints only that sentence and exits with 0 (up to
+  date), 3 (`apply` needed), 4 (managed by the launcher package) or 5 (needs a
+  fix by hand, the sentence says which).
+  `status --json --client <folder>` prints one JSON object (`applied`, `build`,
+  `profileKnown`, `indexMatches`, `packsMatch`, `overlayMatches`,
+  `formatMatches`, `packsCode`, `appliedPacksCode`, `packsAdded`,
+  `packsRemoved`, `packsChanged`, `verdict`, `stateDir`, ...) for the launcher
+  package `mods/customTypesClient`; it compiles and writes nothing.
 - `rollback` puts the backed-up index files back (the client sees vanilla data
   again) and deletes the payload files the tool created. It refuses when the
   index changed after `apply` (client update, launcher repair, another tool),
@@ -124,13 +157,35 @@ when the index changed after apply), `--python27 <exe>`, `--profiles-dir <dir>`.
 Two packs that declare the same typeID, packID or blueprint product are refused
 together before anything is built (the server would refuse the later one).
 
+## After every Custom Types update
+
+An update of Custom Types can add or change pack files (new items,
+blueprints). The client then needs its data applied again, or the new items
+have no name and their industry jobs fail.
+
+- **With the launcher package Custom Types client data:** nothing to do; the
+  package checks before every game start. Double-clicking
+  `ApplyClientData.bat` only says that the package manages this client.
+- **Without the launcher package:** close the EVE client and double-click
+  `ApplyClientData.bat`. It says in one sentence whether the data is up to
+  date (`Done: nothing to do.`) or which packs are new, changed or removed,
+  and then applies them.
+
+The client data code `ct-xxxxxxxx` comes from the pack files and the version
+of this tool. `ApplyClientData.bat status` shows the code of the packs next to
+it and the code that was applied; the server shows its code in `!mods setup`.
+When the server's code differs from yours, your copy of Custom Types and the
+server's copy are not the same version: update Custom Types and apply again.
+
 ## Re-apply
 
 `apply` while a previous apply is active:
 
-- same pack files (packID and content, sha256) and the index still as applied:
-  `Already applied ... nothing to do`, nothing written;
-- otherwise (a pack added, removed or edited, or another `--pack` set): the
+- same pack files (packID and content, sha256), the index still as applied and
+  the same client data format of the tool: `Already applied ... nothing to
+  do`, nothing written;
+- otherwise (a pack added, removed or edited, another `--pack` set, or a tool
+  update that writes different client data): the
   tool runs `rollback` first (same drift refusal, `--force` overrides), then a
   fresh apply of all selected packs from the vanilla index. An in-place
   rewrite is not possible: the encoder and `blueprints.static` refuse a type
@@ -191,6 +246,16 @@ therefore refuses the applied types; use it on a vanilla client or after
 - **Market group (drill pack)**: the encoder cannot clear a market group, so
   the client keeps the source's for the drill (1410 Orbital Skyhook); 33196
   has none, so the blueprint has none on either side. There are no orders.
+- **Market group needs a source that has one**: a type record only carries a
+  market group when its source does, so `overrides.marketGroupID` works only
+  with such a source. The tool reads the source records back with the client
+  loader and refuses before writing anything: `type ...: overrides.marketGroupID
+  ..., but the source type ... has no market group - pick a source that has
+  one`; the read-back of every custom type must show the planned market group.
+  The rig blueprints 341670-341689 and 341694-341697 (`hangar-fleet-rigs.json`) are clones of the
+  Cargohold Optimization I / Drone Control Range Augmentor I blueprints, which
+  sit in the rig blueprint market groups 1240-1245, 1720 and 1721. With
+  `--skip-proof` there is no read-back and no such check.
 - `res:/staticdata/blueprintsbymaterialtypeids.pickle` ("used in" lists in Show
   Info) is not updated: cosmetic.
 - A client update or "repair" from the CCP launcher replaces the index files:
@@ -202,7 +267,7 @@ therefore refuses the applied types; use it on a vanilla client or after
 - Item Forge / Serenity bundles applied **after** this tool make `rollback`
   refuse (drift). Roll back in reverse order.
 
-## Dogma overlays (Ship Maintenance Bay for every ship)
+## Dogma overlays (Ship Maintenance Bay)
 
 `dogma-overlays.json` (next to this README, **not** in `data/`: the server
 never reads it) changes attributes of existing client records. Today it has
@@ -210,45 +275,72 @@ one overlay, the client half of the `smbForEveryShip` mod
 (`mods/smbForEveryShip`):
 
 ```json
-{ "schema": 1, "smbForEveryShip": { "enabled": false, "volumeRatio": 0.75, "excludedGroupIds": [29], "maxCapacityM3": 0 } }
+{ "schema": 1, "smbForEveryShip": { "enabled": "auto", "markerCapacityM3": 1, "excludedGroupIds": [29] } }
 ```
 
-`volumeRatio` is the fraction of the hull volume, from 0.001 to 10 with at
-most 3 decimals (the server parameter of the same name). An older file can
-have `ratioPermille` (integer 1..10000, `750` = `0.75`) instead; give exactly
-one of the two fields.
+`enabled`: `"auto"` (the shipped value) = the overlay is on exactly when
+`mods\smbForEveryShip` is installed, turned on in the launcher (its
+`loader.js` exists; the launcher renames it to `loader.js.disabled` when the
+mod is off) and its settings turn it on - on by default, so a mod turned on in
+the launcher counts as on (the layers are listed below) - and the server
+would accept them all (an invalid value, an
+unknown key or a broken `settings.json` make it off and the line names the
+first problem); `true` / `false` force the overlay on / off. `plan` and
+`apply` print one line with the decision and its source, for
+example `SMB overlay: auto -> on (smbForEveryShip enabled=true (enabled in
+...\mods\smbForEveryShip\settings.json))`. Turning SMB on or off on the
+server makes the next `apply` re-apply the client data.
 
-With `"enabled": true`, `plan`/`apply` set on every ship record (category 6
-from the SDE, except the excluded groups) of `typedogma.fsdbinary`:
-attribute 907 `hasShipMaintenanceBay` = 1 and 908
-`shipMaintenanceBayCapacity` = `max(type value, floor(volume x volumeRatio))`
-(computed as `floor(volume x ratio in per mille / 1000)`; limit
-`maxCapacityM3` > 0 never cuts the type value) - the same rule as the
-server. Myrmidon: 202 500 m3; Orca: 7 687 500 m3. Ships without a typedogma
-record are skipped (count in `plan.json`, `dogmaOverlays`). The ship list and
-volumes come from the SDE of the client build (`--sde <dir>`, default
+The client lists a Ship Maintenance Bay only for a ship type whose type data
+has one, so the overlay gives every other ship type a small **marker bay**:
+the client lists a small marker bay (1 m3) on every ship; the real size comes
+from the SMB rig on the server; nothing fits without a rig; Show Info shows
+1 m3. `markerCapacityM3` is the marker size, a number above 0 and at most
+1000 (default 1).
+
+With the overlay on, `plan`/`apply` set on every ship record (category 6
+from the SDE, except the excluded groups) of `typedogma.fsdbinary` that has
+no bay of its own: attribute 907 `hasShipMaintenanceBay` = 1 and 908
+`shipMaintenanceBayCapacity` = `markerCapacityM3`. Types with their own bay
+(Orca, Bowhead, carriers) keep their values. Ships without a typedogma
+record are skipped (count in `plan.json`, `dogmaOverlays`). The ship list
+comes from the SDE of the client build (`--sde <dir>`, default
 `_local\sde\eve-online-static-data-<client build>-jsonl`). After the overlay, the
 changed records are read back (all of them by the tool, up to 40 by the
 client's own FSD loader).
 
+Older files can still have `volumeRatio`, `ratioPermille` or
+`maxCapacityM3` (a bay size from the hull volume): these fields are ignored
+and `plan`/`apply` print one line about it; the marker size applies.
+
 - The overlay goes into the same apply as the packs (one backup, one
   rollback). It is recorded in `state.json` as pack `overlay:smbForEveryShip`
-  with the sha256 of `dogma-overlays.json`, so changing the file (ratio,
-  enabled) makes the next `apply` roll back and apply again (see Re-apply).
-- **Same ratio on both sides.** The server ratio is
-  `EVEJS_SMB_VOLUME_RATIO` (root `.env`; when it is not set, the older
-  `EVEJS_SOLO_SMB_RATIO_PERMILLE` / 1000; default 0.75). `plan` warns
-  (does not refuse) when the root `.env` has a different value. The window's
-  capacity and fill come from the server; a different client ratio only
-  changes Show Info and the client's own space check.
-- A disabled overlay changes nothing: the same bytes as without it.
+  with the sha256 of `dogma-overlays.json`, so changing the file (marker
+  size, enabled) makes the next `apply` roll back and apply again (see
+  Re-apply). Client data applied with an older file therefore goes back to
+  the original client data first and then gets the marker bay.
+- **Same on/off as the server.** The tool reads the `smbForEveryShip`
+  settings with the server's layers, highest first: the in-game panel file
+  `<EVEJS_DATA_ROOT or _local>\mods\smbForEveryShip\settings.override.json`,
+  the root `.env` (Docker passes it to the server; the older
+  `EVEJS_SOLO_SMB_*` keys when the new one is not set), `.env` of
+  `mods\smbForEveryShip`, its launcher `settings.json`; default `enabled`
+  on. The removed server settings `mode` and `volumeRatio` are ignored.
+- With `true` / `false` the tool also warns when the server gives bays but
+  the overlay is off, or the overlay is on but `smbForEveryShip` is off,
+  turned off in the launcher or not installed (with `"auto"` these cannot
+  differ).
+- A launcher update of `customTypes` keeps your copy of
+  `dogma-overlays.json`.
+- A disabled overlay changes nothing: the same bytes as without it, and
+  `apply` of the packs alone needs no SDE.
 
 ### Commands (the EVE client and the launcher closed)
 
 From the repo root (paths are examples):
 
 ```bat
-rem 1. turn the overlay on: in mods\customTypes\client\dogma-overlays.json set "enabled": true
+rem 1. overlay: "enabled": "auto" follows smbForEveryShip; "enabled": true forces it on
 rem 2. look first (writes only to _local\customTypes-client\plan-<time>\):
 mods\customTypes\client\ApplyClientData.bat plan  --client "D:\EVE Online"
 rem 3. write to the client (rolls back the previous apply of the packs first, then applies packs + overlay):

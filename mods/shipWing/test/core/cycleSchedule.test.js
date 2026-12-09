@@ -2,7 +2,7 @@
 
 const assert = require("node:assert");
 const {
-  createEntry, isDue, advance, pause, applyCycleResult, cycleOk, cycleFail, createTickBudget,
+  createEntry, isDue, advance, pause, applyCycleResult, cycleOk, cycleFail, createTickBudget, rotate,
 } = require("../../lib/core/cycleSchedule");
 
 module.exports = ({ test }) => {
@@ -53,5 +53,16 @@ module.exports = ({ test }) => {
     assert.strictEqual(budget.used, 1);
     assert.strictEqual(budget.deferred, 0);
     assert.strictEqual(createTickBudget(0).take(1), false, "limit 0 lets nothing through");
+  });
+
+  test("CB-R1 rotate: a shifted copy by offset modulo the length; empty list, bad or negative offset are safe", () => {
+    const list = ["a", "b", "c"];
+    assert.deepStrictEqual([0, 1, 2, 3, 4].map((k) => rotate(list, k).join("")), ["abc", "bca", "cab", "abc", "bca"]);
+    assert.deepStrictEqual(list, ["a", "b", "c"], "the input stays as it was");
+    assert.notStrictEqual(rotate(list, 0), list);
+    assert.deepStrictEqual(rotate(list, -1), ["c", "a", "b"]);
+    assert.deepStrictEqual(rotate(list, "x"), ["a", "b", "c"]);
+    assert.deepStrictEqual(rotate([], 5), []);
+    assert.deepStrictEqual(rotate(null, 1), []);
   });
 };

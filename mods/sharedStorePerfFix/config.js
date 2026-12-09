@@ -16,6 +16,7 @@ const KEYS = Object.freeze({
   leaseSkipPermille: "EVEJS_SSPF_LEASE_SKIP_PERMILLE",
   slowWriteLogMs: "EVEJS_SSPF_SLOW_WRITE_LOG_MS",
   slowWriteLogPerMinute: "EVEJS_SSPF_SLOW_WRITE_LOG_PER_MINUTE",
+  structureDelta: "EVEJS_SSPF_STRUCTURE_DELTA",
 });
 
 const DEFAULTS = Object.freeze({
@@ -30,6 +31,7 @@ const DEFAULTS = Object.freeze({
   leaseSkipPermille: 0,
   slowWriteLogMs: 2000,
   slowWriteLogPerMinute: 60,
+  structureDelta: true,
 });
 
 const INTEGER_RANGES = Object.freeze({

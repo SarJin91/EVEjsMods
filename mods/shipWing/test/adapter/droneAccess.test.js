@@ -306,4 +306,68 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(records, [[OWNER, "m", { delta: 1, uniqueValueType: "salvage_wreck", deferSave: true,
       valuesByType: { solarsystem: [SYSTEM], salvage_wreck: [`wreck:${WRECK}`] } }]]);
   });
+
+  function limitsRig(config, opts = {}) {
+    const v = fakeVendor();
+    const state = { snapshots: 0, at: 1000, skills: 1, experts: 1, rec: { implants: [], boosters: [] },
+      fit: [{ typeID: 2185, flagID: 27, moduleState: { online: true } },
+        { typeID: 2185, flagID: 28, moduleState: { online: true } }, { typeID: 21894, flagID: 27 }] };
+    v.deps.getShipFittingSnapshot = () => {
+      state.snapshots += 1;
+      return { shipAttributes: { 352: 5, 1271: 25 } };
+    };
+    Object.assign(v.deps, {
+      listFittedItems: (owner, ship) => (owner === OWNER && ship === SHIP ? state.fit : []),
+      peekCharacterRecord: () => state.rec,
+      getSkillMutationVersion: () => state.skills,
+      getExpertSystemMutationVersion: () => state.experts,
+    });
+    if (opts.drop) delete v.deps[opts.drop];
+    const logs = [];
+    const access = createDroneAccess({ deps: v.deps, now: () => state.at, log: (line) => logs.push(line),
+      config: { droneLimitsCacheTtlMs: 30000, droneLimitsCacheMax: 256, ...config } });
+    return { state, access, logs };
+  }
+
+  test("DA-LC1 drone limits cache: the second limits() with the same fingerprint does not build the fitting "
+    + "snapshot and returns the same limits", () => {
+    const { state, access } = limitsRig({ droneLimitsCache: true });
+    const first = access.limits(OWNER, SHIP);
+    const second = access.limits(OWNER, SHIP);
+    assert.deepStrictEqual(first, { ok: true, maxActive: 5, bandwidth: 25 });
+    assert.deepStrictEqual(second, first);
+    assert.strictEqual(state.snapshots, 1);
+    const c = access.stats().counters;
+    assert.deepStrictEqual([c["drone.limits.cache.miss"], c["drone.limits.cache.hit"]], [1, 1]);
+  });
+
+  test("DA-LC2 drone limits cache key: online flag, slot charge type, skill version, implants and the ttl each "
+    + "rebuild the snapshot; flag off or a missing dep always builds it", () => {
+    const { state, access } = limitsRig({ droneLimitsCache: true });
+    const builds = (change) => {
+      change();
+      const before = state.snapshots;
+      access.limits(OWNER, SHIP);
+      access.limits(OWNER, SHIP);
+      return state.snapshots - before;
+    };
+    access.limits(OWNER, SHIP);
+    assert.strictEqual(builds(() => { state.fit[1].moduleState.online = false; }), 1, "online");
+    assert.strictEqual(builds(() => { state.fit[2].typeID = 21898; }), 1, "charge type");
+    assert.strictEqual(builds(() => { state.skills += 1; }), 1, "skill version");
+    assert.strictEqual(builds(() => { state.rec = { implants: [{ typeID: 3888 }], boosters: [] }; }), 1, "implants");
+    assert.strictEqual(builds(() => { state.at += 30000; }), 1, "ttl");
+    assert.strictEqual(builds(() => {}), 0, "unchanged");
+    assert.strictEqual(access.stats().counters["drone.limits.cache.expired"], 1);
+
+    const off = limitsRig({ droneLimitsCache: false });
+    off.access.limits(OWNER, SHIP);
+    off.access.limits(OWNER, SHIP);
+    assert.strictEqual(off.state.snapshots, 2);
+    const lacking = limitsRig({ droneLimitsCache: true }, { drop: "peekCharacterRecord" });
+    lacking.access.limits(OWNER, SHIP);
+    lacking.access.limits(OWNER, SHIP);
+    assert.deepStrictEqual([lacking.state.snapshots, lacking.logs],
+      [2, ["drone limits cache off - peekCharacterRecord missing"]]);
+  });
 };

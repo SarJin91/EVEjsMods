@@ -16,9 +16,11 @@ import os
 import pickle
 import pickletools
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -28,6 +30,7 @@ from fsd import profile as fsd_profile
 from fsd.cfsd import _split, clone_integer_record, clone_record_in_body, contains_root_key
 from fsd.items import _patch_dogma, append_type_dogma_attributes
 from fsd.localization import LocalizedItem, patch_language_payload, read_language_payload
+from fsd.native_loader import NativeReport
 from PIL import Image
 
 CLIENT_TOOL_DIR = Path(__file__).resolve().parent
@@ -59,8 +62,8 @@ class MultiPack(unittest.TestCase):
                                             "season-trophies", "trig-bridge"])
         all_type_ids = [entry["typeID"] for _, entry in packs["types"]]
         self.assertEqual(all_type_ids[:6], list(range(341600, 341606)))
-        self.assertEqual(all_type_ids[6:42], list(range(341650, 341686)))
-        all_type_ids = all_type_ids[42:]
+        self.assertEqual(all_type_ids[6:54], list(range(341650, 341698)))
+        all_type_ids = all_type_ids[54:]
         self.assertEqual(all_type_ids[:10], list(range(340522, 340530)) + [340520, 340521])
         type_ids = all_type_ids[10:]
         sentries = [340500, 340501, 340502, 340503]
@@ -78,8 +81,8 @@ class MultiPack(unittest.TestCase):
         self.assertIn(340431, type_ids)
         blueprint_ids = [entry["blueprintTypeID"] for entry in packs["blueprints"]]
         self.assertEqual(blueprint_ids[:2], [341601, 341603])
-        self.assertEqual(blueprint_ids[2:18], list(range(341670, 341686)))
-        blueprint_ids = blueprint_ids[18:]
+        self.assertEqual(blueprint_ids[2:26], list(range(341670, 341690)) + list(range(341694, 341698)))
+        blueprint_ids = blueprint_ids[26:]
         self.assertEqual(blueprint_ids[:5], [340526, 340527, 340528, 340529, 340521])
         blueprint_ids = blueprint_ids[5:]
         self.assertEqual(len(blueprint_ids), 88 + 593 + 1)
@@ -154,6 +157,41 @@ class MultiPack(unittest.TestCase):
         self.assertEqual({stride for _, stride in seen}, {tool.TYPEDOGMA_STRIDE})
         tool.require_dogma_sources(b"", [request(81080, 340100), request(33196, 340101)], has_record)
 
+    def test_mg1_clone_request_carries_the_pack_market_group(self) -> None:
+        packs = tool.load_packs(tool.default_pack_paths())
+        rigs = {entry["typeID"]: entry for pack_id, entry in packs["types"] if pack_id == "hangar-fleet-rigs"}
+        self.assertEqual({type_id: tool.market_group_override(rigs[type_id]["overrides"]) for type_id in (341670, 341685, 341689)},
+                         {341670: 1240, 341685: 1721, 341689: 1720})
+        self.assertIsNone(tool.market_group_override(rigs[341650]["overrides"]))
+        self.assertIsNone(tool.market_group_override({}))
+        self.assertIn("market_group_id=market_group_override(overrides)", inspect.getsource(tool.build_plan))
+
+    def test_mg2_source_without_market_group_is_refused_before_writing(self) -> None:
+        def request(source: int, target: int, market_group: int | None) -> tool.ItemCloneRequest:
+            return tool.ItemCloneRequest(
+                source_type_id=source, target_type_id=target, name_message_id=target + 1, description_message_id=2,
+                icon_id=3196, market_group_id=market_group, published=True, field_overrides={"groupID": 787},
+            )
+
+        def record(target: int, market_group: int | None) -> dict:
+            value = {"typeID": target, "typeNameID": target + 1, "groupID": 787, "iconID": 3196}
+            if market_group is not None:
+                value["marketGroupID"] = market_group
+            return value
+
+        def run(requests: list, records: dict) -> list:
+            report = NativeReport(True, probes=[{"key": key, "present": True, "value": value} for key, value in records.items()])
+            with unittest.mock.patch.object(tool, "native_read", lambda *args: report):
+                return tool.verify_types_natively(None, None, b"", requests, Path("."))
+
+        good = [request(31118, 341670, 1240), request(31117, 341650, None)]
+        self.assertEqual(run(good, {341670: record(341670, 1240), 341650: record(341650, None), 31118: {"marketGroupID": 1240}}), [])
+        with self.assertRaisesRegex(tool.ToolError, r"^type 341670: overrides.marketGroupID 1240, but the source type 33196 "
+                                                    r"has no market group - pick a source that has one"):
+            run([request(33196, 341670, 1240)], {341670: record(341670, None), 33196: {"typeID": 33196}})
+        with self.assertRaisesRegex(tool.ToolError, r"^native read of type 341670: "):
+            run([request(31118, 341670, 1240)], {341670: record(341670, 1241), 31118: {"marketGroupID": 1240}})
+
     def test_shipped_drill_blueprint_uses_a_source_with_dogma(self) -> None:
         packs = tool.load_packs(tool.default_pack_paths())
         drill = {entry["typeID"]: entry for _, entry in packs["types"] if 340100 <= entry["typeID"] <= 340216}
@@ -186,7 +224,7 @@ class MultiPack(unittest.TestCase):
         self.assertFalse(tool.same_packs({"packs": [{**pi, "sha256": "0"}]}, [pi]), "a changed pack forces a re-apply")
 
 
-SMB_CONFIG = {"ratioPermille": 750, "excludedGroupIds": frozenset({29}), "maxCapacityM3": 0}
+SMB_CONFIG = {"markerCapacityM3": 1.0, "excludedGroupIds": frozenset({29})}
 DOGMA_BUCKETS = 4
 
 
@@ -226,22 +264,10 @@ def vector(payload: bytes, key: int) -> list[tuple[float, int]]:
 def write_overlay(directory: Path, **smb: object) -> Path:
     """A field given as None is left out of the file."""
     path = directory / "dogma-overlays.json"
-    settings = {"enabled": True, "volumeRatio": 0.75, "excludedGroupIds": [29], "maxCapacityM3": 0, **smb}
+    settings = {"enabled": True, "markerCapacityM3": 1, "excludedGroupIds": [29], **smb}
     settings = {key: value for key, value in settings.items() if value is not None}
     path.write_text(json.dumps({"schema": 1, "smbForEveryShip": settings}), "utf-8")
     return path
-
-
-# The same table is in mods/smbForEveryShip/test/smb.test.js (server parity).
-# (label, groupID, volume, type SMB, volumeRatio, maxCapacityM3, expected capacity)
-SMB_PARITY_VECTORS = (
-    ("myrmidon", 419, 270000.0, None, 0.75, 0, 202500.0),
-    ("orca", 941, 10250000.0, 400000.0, 0.75, 0, 7687500.0),
-    ("ratio 0.7", 419, 270000.0, None, 0.7, 0, 189000.0),
-    ("capsule", 29, 1000.0, None, 0.75, 0, None),
-    ("orca limited", 941, 10250000.0, 400000.0, 0.75, 100000, 400000.0),
-    ("limit cuts the extension", 419, 270000.0, None, 0.75, 100000, 100000.0),
-)
 
 
 class DogmaOverlays(unittest.TestCase):
@@ -249,27 +275,98 @@ class DogmaOverlays(unittest.TestCase):
         table = dogma_table({24700: [(0.0, 3), (400.0, 38)], 24702: [(1.0, 1000)], 5: [(25.0, 6)]})
         ships = {24700: (419, 270000.0), 24702: (419, 4000.0)}
         payload, report = tool.apply_smb_overlay(table, ships, SMB_CONFIG)
-        self.assertEqual(vector(payload, 24700), [(0.0, 3), (400.0, 38), (1.0, 907), (202500.0, 908)])
-        self.assertEqual(vector(payload, 24702), [(1.0, 907), (3000.0, 908), (1.0, 1000)])
+        self.assertEqual(vector(payload, 24700), [(0.0, 3), (400.0, 38), (1.0, 907), (1.0, 908)])
+        self.assertEqual(vector(payload, 24702), [(1.0, 907), (1.0, 908), (1.0, 1000)])
         self.assertEqual(vector(payload, 5), [(25.0, 6)])
         self.assertEqual(tool.integer_root_keys(payload, tool.TYPEDOGMA_STRIDE), (5, 24700, 24702))
         self.assertEqual((report["changed"], report["changedTypeIDs"]), (2, [24700, 24702]))
-        sequential = append_type_dogma_attributes(table, 24700, {907: 1.0, 908: 202500.0})
-        sequential = append_type_dogma_attributes(sequential, 24702, {907: 1.0, 908: 3000.0})
+        sequential = append_type_dogma_attributes(table, 24700, {907: 1.0, 908: 1.0})
+        sequential = append_type_dogma_attributes(sequential, 24702, {907: 1.0, 908: 1.0})
         self.assertEqual(payload, sequential)
 
-    def test_co2_existing_bay_takes_the_larger_value(self) -> None:
-        table = dogma_table({28606: [(1.0, 907), (400000.0, 908)], 24701: [(1.0, 907), (9000000.0, 908)],
-                             670: [(5.0, 9)]})
-        ships = {28606: (941, 10250000.0), 24701: (419, 270000.0), 670: (29, 1000.0), 33: (419, 5.0)}
-        payload, report = tool.apply_smb_overlay(table, ships, SMB_CONFIG)
-        self.assertEqual(vector(payload, 28606), [(1.0, 907), (7687500.0, 908)])
-        self.assertEqual(vector(payload, 24701), [(1.0, 907), (9000000.0, 908)])
+    def test_mk1_marker_bay_only_on_ship_types_without_their_own_bay(self) -> None:
+        table = dogma_table({24700: [(400.0, 38)], 28606: [(1.0, 907), (400000.0, 908)], 670: [(5.0, 9)]})
+        ships = {24700: (419, 270000.0), 28606: (941, 10250000.0), 670: (29, 1000.0), 33: (419, 5.0)}
+        with tempfile.TemporaryDirectory() as temporary:
+            overlay = tool.load_dogma_overlays(write_overlay(Path(temporary)))
+        payload, report = tool.apply_smb_overlay(table, ships, overlay["config"])
+        self.assertEqual(vector(payload, 24700), [(400.0, 38), (1.0, 907), (1.0, 908)])
+        self.assertEqual(vector(payload, 28606), [(1.0, 907), (400000.0, 908)], "a type with its own bay stays")
         self.assertEqual(vector(payload, 670), [(5.0, 9)], "capsule group excluded")
-        self.assertEqual({key: report[key] for key in ("changed", "unchanged", "excluded", "withoutDogmaRecord")},
-                         {"changed": 1, "unchanged": 1, "excluded": 1, "withoutDogmaRecord": 1})
-        unchanged_only = dogma_table({24701: [(1.0, 907), (9000000.0, 908)]})
-        self.assertIs(tool.apply_smb_overlay(unchanged_only, {24701: (419, 270000.0)}, SMB_CONFIG)[0], unchanged_only)
+        self.assertEqual({key: report[key] for key in ("changed", "notApplicable", "excluded", "withoutDogmaRecord")},
+                         {"changed": 1, "notApplicable": 1, "excluded": 1, "withoutDogmaRecord": 1})
+        marked = dogma_table({24701: [(1.0, 907), (1.0, 908)]})
+        self.assertIs(tool.apply_smb_overlay(marked, {24701: (419, 270000.0)}, SMB_CONFIG)[0], marked)
+
+    def test_mk2_old_overlay_file_gets_the_marker_and_one_ignored_line(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            lines: list[str] = []
+            path = write_overlay(Path(temporary), markerCapacityM3=None, volumeRatio=0.6, maxCapacityM3=0)
+            overlay = tool.load_dogma_overlays(path, lines.append)
+            self.assertEqual(overlay["config"], {"markerCapacityM3": 1.0, "excludedGroupIds": frozenset({29})})
+            self.assertEqual(len([line for line in lines if "ignored" in line]), 1, lines)
+            self.assertIn("volumeRatio and maxCapacityM3 are ignored; the client gets a 1 m3 marker bay", lines[-1])
+            for marker in (0, -1, 1000.5, True, "1", float("nan")):
+                with self.subTest(marker=marker), self.assertRaises(tool.ToolError):
+                    tool.load_dogma_overlays(write_overlay(Path(temporary), markerCapacityM3=marker))
+            self.assertEqual(tool.load_dogma_overlays(write_overlay(Path(temporary), markerCapacityM3=1000))
+                             ["config"]["markerCapacityM3"], 1000.0)
+
+    def test_mk3_reapply_after_an_old_overlay_starts_from_the_original_data(self) -> None:
+        original = dogma_table({24700: [(400.0, 38)], 28606: [(1.0, 907), (400000.0, 908)]})
+        ships = {24700: (419, 270000.0), 28606: (941, 10250000.0)}
+        old_applied = append_type_dogma_attributes(original, 24700, {907: 1.0, 908: 162000.0})
+        self.assertEqual(vector(tool.apply_smb_overlay(old_applied, ships, SMB_CONFIG)[0], 24700)[-1], (162000.0, 908),
+                         "on already overlaid data the marker cannot replace the old size")
+        payload = tool.apply_smb_overlay(original, ships, SMB_CONFIG)[0]
+        self.assertEqual(vector(payload, 24700), [(400.0, 38), (1.0, 907), (1.0, 908)])
+        self.assertEqual(vector(payload, 28606), [(1.0, 907), (400000.0, 908)])
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            client = fake_client(directory, 3724492)
+            state_dir = directory / "state"
+            pack = tool.default_pack_paths()[0]
+            overlay = write_overlay(directory, markerCapacityM3=None, volumeRatio=0.6, maxCapacityM3=0)
+            old_entries = tool.load_packs([pack])["packs"] + tool.overlay_pack_entries(tool.load_dogma_overlays(overlay))
+            write_applied_state(state_dir, client, directory, old_entries)
+            argv = ["apply", "--client", str(client), "--state-dir", str(state_dir), "--pack", str(pack),
+                    "--dogma-overlays", str(overlay)]
+            for enabled in (True, False):
+                write_overlay(directory, enabled=enabled)
+                calls: list[str] = []
+                with unittest.mock.patch.object(tool, "command_rollback", lambda args: calls.append("rollback") or 0), \
+                        unittest.mock.patch.object(tool, "apply_fresh", lambda args: calls.append("apply") or 0), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(tool.main(argv), 0)
+                self.assertEqual(calls, ["rollback", "apply"], f"enabled={enabled}")
+        self.assertIs(tool.apply_dogma_overlays(original, None, Path("missing"))[0], original,
+                      "overlay off: the original 907/908")
+        build_plan = inspect.getsource(tool.build_plan)
+        self.assertIn('profile.table("typedogma").resource_path.read_bytes()', build_plan)
+
+    def test_mk4_auto_follows_the_installed_mod_and_records_the_file_sha(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            env = root / ".env"
+            mod_dir = root / "mods" / "smbForEveryShip"
+            path = write_overlay(root, enabled="auto")
+            lines: list[str] = []
+
+            def load() -> dict | None:
+                layers = tool.smb_server_layers(mod_dir, env, {}) if mod_dir.is_dir() else None
+                return tool.load_dogma_overlays(path, lines.append, mod_dir, layers)
+
+            self.assertIsNone(load(), "smbForEveryShip not installed")
+            self.assertIn("auto -> off", lines[-1])
+            mod_dir.mkdir(parents=True)
+            (mod_dir / "loader.js").write_text("", "utf-8")
+            (mod_dir / "settings.json").write_text(json.dumps({"mode": "rig", "volumeRatio": 0.6}), "utf-8")
+            overlay = load()
+            self.assertIsNotNone(overlay, "removed server settings do not turn the overlay off")
+            self.assertIn("auto -> on", lines[-1])
+            self.assertEqual(overlay["pack"]["sha256"], tool.sha256_file(path), "status compares the file sha")
+            self.assertEqual(tool.smb_overlay_warnings(overlay["config"], mod_dir, tool.smb_server_layers(mod_dir, env, {})),
+                             [])
 
     def test_co3_disabled_overlay_changes_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -299,57 +396,129 @@ class DogmaOverlays(unittest.TestCase):
             state = {"packs": applied}
             self.assertEqual(applied[-1]["packID"], tool.SMB_OVERLAY_ID)
             self.assertTrue(tool.same_packs(state, packs + tool.overlay_pack_entries(tool.load_dogma_overlays(path))))
-            write_overlay(Path(temporary), volumeRatio=0.8)
+            write_overlay(Path(temporary), markerCapacityM3=2)
             self.assertFalse(tool.same_packs(state, packs + tool.overlay_pack_entries(tool.load_dogma_overlays(path))))
             self.assertFalse(tool.same_packs(state, packs), "disabling the overlay forces a re-apply too")
 
-    def test_co6_volume_ratio_gives_the_bytes_of_ratio_permille(self) -> None:
-        table = dogma_table({24700: [(400.0, 38)], 28606: [(1.0, 907), (400000.0, 908)]})
-        ships = {24700: (419, 270000.0), 28606: (941, 10250000.0)}
-        with tempfile.TemporaryDirectory() as temporary:
-            new = tool.load_dogma_overlays(write_overlay(Path(temporary), volumeRatio=0.75))
-            old = tool.load_dogma_overlays(write_overlay(Path(temporary), volumeRatio=None, ratioPermille=750))
-        self.assertEqual(new["config"], old["config"])
-        self.assertEqual(new["config"]["ratioPermille"], 750)
-        self.assertEqual(tool.apply_smb_overlay(table, ships, new["config"])[0],
-                         tool.apply_smb_overlay(table, ships, old["config"])[0])
-
-    def test_co7_volume_ratio_refusals(self) -> None:
-        cases = [{"volumeRatio": 0.7505}, {"volumeRatio": 0}, {"volumeRatio": 11}, {"volumeRatio": True},
-                 {"volumeRatio": "0,75"}, {"volumeRatio": 0.75, "ratioPermille": 750},
-                 {"volumeRatio": None}]
-        for fields in cases:
-            with self.subTest(fields=fields), tempfile.TemporaryDirectory() as temporary:
-                with self.assertRaises(tool.ToolError):
-                    tool.load_dogma_overlays(write_overlay(Path(temporary), **fields))
-        for good, permille in ((0.001, 1), (10, 10000), (1.5, 1500), (0.7, 700)):
-            self.assertEqual(tool.volume_ratio_permille(good), permille)
-
-    def test_co8_ratio_warning_reads_the_new_key_then_the_old_one(self) -> None:
+    def test_co11_overlay_state_against_the_server_state(self) -> None:
         config = dict(SMB_CONFIG)
         with tempfile.TemporaryDirectory() as temporary:
-            env = Path(temporary) / ".env"
-            self.assertIsNone(tool.smb_ratio_warning(config, env), "no .env = default 0.75")
-            env.write_text("EVEJS_SMB_VOLUME_RATIO=0.75\nEVEJS_SOLO_SMB_RATIO_PERMILLE=900\n", "utf-8")
-            self.assertIsNone(tool.smb_ratio_warning(config, env), "the new key wins")
-            env.write_text("EVEJS_SMB_VOLUME_RATIO=0.8\n", "utf-8")
-            warning = tool.smb_ratio_warning(config, env)
-            self.assertIn("EVEJS_SMB_VOLUME_RATIO", warning)
-            self.assertIn("0.8", warning)
-            env.write_text("EVEJS_SMB_VOLUME_RATIO=0,8\n", "utf-8")
-            self.assertIn("the server refuses it", tool.smb_ratio_warning(config, env))
-            env.write_text("EVEJS_SOLO_SMB_RATIO_PERMILLE=900\n", "utf-8")
-            legacy = tool.smb_ratio_warning(config, env)
-            self.assertIn("EVEJS_SOLO_SMB_RATIO_PERMILLE", legacy)
-            self.assertIn("set EVEJS_SMB_VOLUME_RATIO", legacy)
-            env.write_text("EVEJS_SOLO_SMB_RATIO_PERMILLE=750\n", "utf-8")
-            self.assertIsNone(tool.smb_ratio_warning(config, env))
+            root = Path(temporary)
+            env = root / ".env"
+            mod_dir = root / "mods" / "smbForEveryShip"
 
-    def test_co9_server_parity_vectors(self) -> None:
-        for label, group_id, volume, base, ratio, maximum, expected in SMB_PARITY_VECTORS:
-            config = {"ratioPermille": tool.volume_ratio_permille(ratio), "excludedGroupIds": frozenset({29}),
-                      "maxCapacityM3": maximum}
-            self.assertEqual(tool.smb_capacity(group_id, volume, base, config), expected, label)
+            def warnings(overlay: dict | None) -> list[str]:
+                layers = tool.smb_server_layers(mod_dir, env, {}) if mod_dir.is_dir() else None
+                return tool.smb_overlay_warnings(overlay, mod_dir, layers)
+
+            self.assertEqual(warnings(None), [], "no smbForEveryShip, no overlay")
+            self.assertIn("is not installed", warnings(config)[0])
+            mod_dir.mkdir(parents=True)
+            (mod_dir / "loader.js.disabled").write_text("", "utf-8")
+            self.assertEqual(warnings(None), [], "turned off in the launcher, overlay off")
+            self.assertIn("turned off in the launcher", warnings(config)[0])
+            (mod_dir / "loader.js").write_text("", "utf-8")
+            self.assertIn("the SMB overlay is off", warnings(None)[0], "on by default")
+            self.assertEqual(warnings(config), [], "on by default")
+            env.write_text("EVEJS_SMB_ENABLED=0\n", "utf-8")
+            self.assertEqual(warnings(None), [], "server off, overlay off")
+            self.assertIn("off on the server", warnings(config)[0])
+            env.write_text("EVEJS_SOLO_SMB_FOR_EVERY_SHIP=1\n", "utf-8")
+            self.assertIn("the SMB overlay is off", warnings(None)[0])
+            self.assertEqual(warnings(config), [], "server on")
+            env.write_text("EVEJS_SMB_ENABLED=maybe\n", "utf-8")
+            self.assertIn("the server refuses it", warnings(config)[0])
+
+    def test_co12_auto_follows_the_smb_settings_and_true_false_force(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            env = root / ".env"
+            mod_dir = root / "mods" / "smbForEveryShip"
+            path = write_overlay(root, enabled="auto")
+            lines: list[str] = []
+
+            def load(enabled: object = "auto") -> dict | None:
+                write_overlay(root, enabled=enabled)
+                layers = tool.smb_server_layers(mod_dir, env, {}) if mod_dir.is_dir() else None
+                return tool.load_dogma_overlays(path, lines.append, mod_dir, layers)
+
+            self.assertIsNone(load(), "smbForEveryShip not installed")
+            self.assertIn("auto -> off", lines[-1])
+            self.assertIn("not installed", lines[-1])
+            mod_dir.mkdir(parents=True)
+            (mod_dir / "loader.js.disabled").write_text("", "utf-8")
+            self.assertIsNone(load(), "installed, turned off in the launcher")
+            self.assertIn("auto -> off", lines[-1])
+            self.assertIn("turned off in the launcher", lines[-1])
+            (mod_dir / "loader.js").write_text("", "utf-8")
+            self.assertIsNotNone(load(), "turned on in the launcher, on by default")
+            self.assertIn("auto -> on (smbForEveryShip enabled=true (default))", lines[-1])
+            (mod_dir / "settings.json").write_text(json.dumps({"enabled": False}), "utf-8")
+            self.assertIsNone(load(), "settings.json turns it off")
+            (mod_dir / "settings.json").write_text(json.dumps({"enabled": True}), "utf-8")
+            overlay = load()
+            self.assertEqual(overlay["config"]["markerCapacityM3"], 1.0)
+            self.assertIn("auto -> on", lines[-1])
+            self.assertIn("settings.json", lines[-1])
+            layers = tool.smb_server_layers(mod_dir, env, {})
+            self.assertEqual(tool.smb_overlay_warnings(overlay["config"], mod_dir, layers), [])
+            env.write_text("EVEJS_SMB_ENABLED=0\n", "utf-8")
+            self.assertIsNone(load(), "the root .env is above settings.json")
+            self.assertIn("EVEJS_SMB_ENABLED", lines[-1])
+            self.assertEqual(tool.smb_overlay_warnings(None, mod_dir, tool.smb_server_layers(mod_dir, env, {})), [])
+            self.assertIsNotNone(load(True), "true forces the overlay on")
+            self.assertIn("enabled=true", lines[-1])
+            env.write_text("EVEJS_SMB_ENABLED=1\n", "utf-8")
+            self.assertIsNone(load(False), "false forces the overlay off")
+            with self.assertRaises(tool.ToolError):
+                load("yes")
+
+    def test_co13_auto_is_off_when_the_server_refuses_its_configuration(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            env = root / ".env"
+            mod_dir = root / "mods" / "smbForEveryShip"
+            mod_dir.mkdir(parents=True)
+            (mod_dir / "loader.js").write_text("", "utf-8")
+            data_root = root / "data"
+            override_dir = data_root / "mods" / "smbForEveryShip"
+            override_dir.mkdir(parents=True)
+            path = write_overlay(root, enabled="auto")
+            settings = mod_dir / "settings.json"
+            lines: list[str] = []
+
+            def load(environ: dict | None = None) -> dict | None:
+                layers = tool.smb_server_layers(mod_dir, env, environ or {tool.DATA_ROOT_ENV: str(data_root)})
+                return tool.load_dogma_overlays(path, lines.append, mod_dir, layers)
+
+            def override(values: dict) -> None:
+                (override_dir / tool.OVERRIDE_FILE_NAME).write_text(
+                    json.dumps({"schemaVersion": 1, "revision": 1, "values": values}), "utf-8")
+
+            env.write_text("EVEJS_SMB_ENABLED=1\n", "utf-8")
+            self.assertIsNotNone(load(), "valid configuration")
+            for case, setup, reason in (
+                ("unknown key", lambda: settings.write_text(json.dumps({"volumeRatioo": 0.75}), "utf-8"),
+                 "unknown setting volumeRatioo"),
+                ("bad JSON", lambda: settings.write_text("{\"enabled\": true,", "utf-8"), "not valid JSON"),
+                ("bad rigRatios", lambda: override({"rigRatios": "341650:0"}), "rigRatios must be"),
+            ):
+                env.write_text("EVEJS_SMB_ENABLED=1\n", "utf-8")
+                settings.unlink(missing_ok=True)
+                override({})
+                setup()
+                self.assertIsNone(load(), case)
+                self.assertIn("auto -> off", lines[-1], case)
+                self.assertIn("the server installs nothing", lines[-1], case)
+                self.assertIn(reason, lines[-1], case)
+            env.write_text("", "utf-8")
+            override({"enabled": "yes", "maxCapacityM3": "100"})
+            self.assertIsNotNone(load(), "a wrong-type override value is ignored as by the server")
+            self.assertIn("auto -> on (smbForEveryShip enabled=true (default))", lines[-1])
+            env.write_text("EVEJS_SMB_ENABLED=0\n", "utf-8")
+            self.assertIsNone(load(), "the environment turns the default off")
+            override({"enabled": True, "volumeRatio": "0.7505", "mode": "global"})
+            self.assertIsNotNone(load(), "removed settings in the override are ignored")
 
 
 SOURCES = {24700: [(0.0, 3), (400.0, 38)], 24702: [(1.0, 1000)], 5: [(25.0, 6), (2.0, 38)]}
@@ -711,6 +880,251 @@ class StatePerBuild(unittest.TestCase):
             self.assertIsNone(tool.recorded_build(state_dir, legacy), "a plan of another client folder is ignored")
 
 
+FINGERPRINT_VECTOR = [{"packID": "b", "file": "C:\\y\\b.json", "sha256": "1" * 64},
+                      {"packID": "a", "file": "/x/a.json", "sha256": "0" * 64}]
+FINGERPRINT_VECTOR_HEX = "0f4c2c0dbdd3f48c469054738a7ac028dd23f0f89477b0ff11ed0e8ef8279432"
+
+
+def write_applied_state(state_dir: Path, client: Path, directory: Path, entries: list, **extra: object) -> None:
+    index = client / "tq" / tool.INDEX_FILES[0]
+    tool.write_state(state_dir, {
+        "status": "applied", "build": 3724492, "client": str(client), "tqRoot": str(client / "tq"),
+        "appliedAt": "x", "backupDir": str(directory), "createdPayloads": [], "packs": entries,
+        "indexFiles": {index.name: {"originalSha256": "0" * 64, "appliedSha256": tool.sha256_file(index)}}, **extra})
+
+
+def listing(directory: Path) -> list:
+    return sorted((path.name, path.stat().st_mtime_ns) for path in directory.iterdir())
+
+
+class StatusJson(unittest.TestCase):
+    def run_status(self, client: Path, state_dir: Path, pack: Path | list, overlay: Path) -> dict:
+        stdout = io.StringIO()
+        packs = [arg for path in (pack if isinstance(pack, list) else [pack]) for arg in ("--pack", str(path))]
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+            code = tool.main(["status", "--json", "--client", str(client), "--state-dir", str(state_dir),
+                              *packs, "--dogma-overlays", str(overlay)])
+        self.assertEqual(code, 0)
+        lines = stdout.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, stdout.getvalue())
+        return json.loads(lines[0])
+
+    def entries(self, packs: list, overlay: Path) -> list:
+        return tool.load_packs(packs)["packs"] + tool.overlay_pack_entries(tool.load_dogma_overlays(overlay))
+
+    def test_sj2_status_names_added_removed_and_changed_packs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            client = fake_client(directory, 3724492)
+            state_dir = directory / "state"
+            shipped = tool.default_pack_paths()
+            data = directory / "data"
+            data.mkdir()
+            first, second = (data / shipped[0].name, data / shipped[1].name)
+            first.write_bytes(shipped[0].read_bytes())
+            second.write_bytes(shipped[1].read_bytes())
+            first_id, second_id = (tool.load_pack(first)["packID"], tool.load_pack(second)["packID"])
+            overlay = write_overlay(directory)
+            write_applied_state(state_dir, client, directory, self.entries([first], overlay))
+            before = listing(state_dir)
+            report = self.run_status(client, state_dir, [first, second], overlay)
+            self.assertEqual([report[key] for key in ("packsMatch", "packsAdded", "packsRemoved", "packsChanged",
+                                                      "verdict")],
+                             [False, [second_id], [], [], "stale"])
+            self.assertEqual(listing(state_dir), before, "status writes nothing")
+            self.assertIn(f"1 new pack ({second_id})", tool.verdict_text(report))
+            self.assertEqual(report["packsCode"], tool.code_of(report["packsFingerprint"]))
+            self.assertNotEqual(report["packsCode"], report["appliedPacksCode"])
+            write_applied_state(state_dir, client, directory, self.entries([first, second], overlay))
+            before = listing(state_dir)
+            second.write_text(json.dumps(json.loads(second.read_text("utf-8")), indent=1), "utf-8")
+            report = self.run_status(client, state_dir, [second], overlay)
+            self.assertEqual([report[key] for key in ("packsAdded", "packsRemoved", "packsChanged", "verdict")],
+                             [[], [first_id], [second_id], "stale"])
+            self.assertEqual(listing(state_dir), before, "status writes nothing")
+
+    def test_sj3_client_data_code_vector_and_format(self) -> None:
+        fingerprint = tool.client_data_fingerprint(FINGERPRINT_VECTOR, 1)
+        self.assertEqual(fingerprint, FINGERPRINT_VECTOR_HEX)
+        self.assertEqual(tool.client_data_fingerprint(list(reversed(FINGERPRINT_VECTOR)), 1), fingerprint)
+        self.assertEqual(tool.code_of(fingerprint), "ct-" + fingerprint[:8])
+        self.assertNotEqual(tool.client_data_fingerprint(FINGERPRINT_VECTOR, 2), fingerprint)
+        self.assertIsNone(tool.client_data_fingerprint([{"packID": "a", "file": "a.json"}], 1))
+        self.assertEqual(tool.client_data_fingerprint(
+            [*FINGERPRINT_VECTOR, {"packID": tool.SMB_OVERLAY_ID, "file": "o.json", "sha256": "2" * 64}], 1), fingerprint)
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            client = fake_client(directory, 3724492)
+            state_dir = directory / "state"
+            pack = tool.default_pack_paths()[0]
+            overlay = write_overlay(directory)
+            write_applied_state(state_dir, client, directory, self.entries([pack], overlay))
+            report = self.run_status(client, state_dir, pack, overlay)
+            self.assertEqual([report[key] for key in ("clientDataFormat", "stateClientDataFormat", "formatMatches",
+                                                      "verdict")],
+                             [tool.CLIENT_DATA_FORMAT, 1, True, "upToDate"])
+            self.assertEqual(report["appliedPacksCode"], report["packsCode"])
+            write_applied_state(state_dir, client, directory, self.entries([pack], overlay), clientDataFormat=0)
+            report = self.run_status(client, state_dir, pack, overlay)
+            self.assertEqual([report[key] for key in ("formatMatches", "packsMatch", "verdict")], [False, True, "stale"])
+            self.assertIn("the client data tool changed", tool.verdict_text(report))
+
+    def test_sv1_status_verdict_exit_codes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            client = fake_client(directory, 3724492)
+            pack = tool.default_pack_paths()[0]
+            overlay = write_overlay(directory)
+            common = ["--client", str(client), "--pack", str(pack), "--dogma-overlays", str(overlay)]
+
+            def verdict(*state_dir: str) -> tuple[int, str]:
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+                    code = tool.main(["status", "--verdict", *common, *state_dir])
+                self.assertEqual(len(stdout.getvalue().splitlines()), 1, stdout.getvalue())
+                return code, stdout.getvalue()
+
+            state_dir = directory / "state"
+            self.assertEqual(verdict("--state-dir", str(state_dir))[0], 3)
+            write_applied_state(state_dir, client, directory, self.entries([pack], overlay))
+            code, text = verdict("--state-dir", str(state_dir))
+            self.assertEqual(code, 0)
+            self.assertIn("up to date", text)
+            write_applied_state(state_dir, client, directory, self.entries([pack], overlay), status="applying")
+            code, text = verdict("--state-dir", str(state_dir))
+            self.assertEqual(code, 5)
+            self.assertIn("rollback --force", text)
+            write_applied_state(client / tool.LAUNCHER_STATE_RELATIVE, client, directory, self.entries([pack], overlay))
+            empty = directory / "default-state"
+            with unittest.mock.patch.object(tool, "DEFAULT_STATE_DIR", empty):
+                code, text = verdict()
+            self.assertEqual(code, 4)
+            self.assertIn("Custom Types client data", text)
+            self.assertIn("up to date", text)
+            self.assertEqual(verdict("--state-dir", str(client / tool.LAUNCHER_STATE_RELATIVE))[0], 0,
+                             "an explicit state folder is never the launcher's")
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                tool.main(["status", "--verdict", "--json", *common])
+
+    def test_sa2_apply_reapplies_when_the_client_data_format_changed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            client = fake_client(directory, 3724492)
+            state_dir = directory / "state"
+            pack = tool.default_pack_paths()[0]
+            overlay = write_overlay(directory)
+            argv = ["apply", "--client", str(client), "--state-dir", str(state_dir), "--pack", str(pack),
+                    "--dogma-overlays", str(overlay)]
+
+            def apply(**extra: object) -> tuple[int, list[str], str]:
+                write_applied_state(state_dir, client, directory, self.entries([pack], overlay), **extra)
+                calls: list[str] = []
+                stdout = io.StringIO()
+                with unittest.mock.patch.object(tool, "command_rollback", lambda args: calls.append("rollback") or 0), \
+                        unittest.mock.patch.object(tool, "apply_fresh", lambda args: calls.append("apply") or 0), \
+                        contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+                    code = tool.main(argv)
+                return code, calls, stdout.getvalue()
+
+            code, calls, text = apply()
+            self.assertEqual((code, calls), (0, []))
+            self.assertIn("nothing to do", text)
+            code, calls, text = apply(clientDataFormat=tool.CLIENT_DATA_FORMAT - 1)
+            self.assertEqual((code, calls), (0, ["rollback", "apply"]))
+            self.assertNotIn("nothing to do", text)
+
+    def test_mk5_overlay_entry_without_the_marker_format_forces_reapply(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            client = fake_client(directory, 3724492)
+            state_dir = directory / "state"
+            pack = tool.default_pack_paths()[0]
+            overlay = write_overlay(directory, markerCapacityM3=None, volumeRatio=0.6, maxCapacityM3=0)
+            current = self.entries([pack], overlay)
+            self.assertEqual(current[-1]["overlayFormat"], tool.SMB_OVERLAY_FORMAT)
+            self.assertEqual(current[-1]["sha256"], tool.sha256_file(overlay), "the entry sha stays the file sha")
+            old = [{key: value for key, value in entry.items() if key != "overlayFormat"} for entry in current]
+            argv = ["apply", "--client", str(client), "--state-dir", str(state_dir), "--pack", str(pack),
+                    "--dogma-overlays", str(overlay)]
+            for entries, expected in ((current, []), (old, ["rollback", "apply"])):
+                write_applied_state(state_dir, client, directory, entries)
+                calls: list[str] = []
+                with unittest.mock.patch.object(tool, "command_rollback", lambda args: calls.append("rollback") or 0), \
+                        unittest.mock.patch.object(tool, "apply_fresh", lambda args: calls.append("apply") or 0), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(tool.main(argv), 0)
+                self.assertEqual(calls, expected)
+            report = self.run_status(client, state_dir, pack, overlay)
+            self.assertEqual([report[key] for key in ("packsMatch", "overlayMatches", "verdict")], [True, False, "stale"])
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+                tool.main(["status", "--client", str(client), "--state-dir", str(state_dir), "--pack", str(pack),
+                           "--dogma-overlays", str(overlay)])
+            self.assertIn(f"pack {tool.SMB_OVERLAY_ID} ({overlay}): applied by an older tool", stdout.getvalue())
+
+    def test_sa3_apply_refuses_an_applied_state_without_index_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            client = fake_client(directory, 3724492)
+            state_dir = directory / "state"
+            tool.write_state(state_dir, {"status": "applied", "build": 3724492, "client": str(client),
+                                         "appliedAt": "x", "packs": []})
+            before = (state_dir / tool.STATE_FILE).read_bytes()
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
+                code = tool.main(["apply", "--client", str(client), "--state-dir", str(state_dir)])
+            self.assertEqual(code, 2)
+            self.assertRegex(stderr.getvalue(), "^REFUSED: .*records an apply without its client index files")
+            self.assertEqual((state_dir / tool.STATE_FILE).read_bytes(), before)
+
+    def test_sv2_interrupted_only_for_the_same_client_build(self) -> None:
+        report = {"profileKnown": True, "status": "applying", "build": 3724492, "stateBuild": 3724492}
+        self.assertEqual(tool.verdict_of(report), "interrupted")
+        self.assertEqual(tool.verdict_of({**report, "stateBuild": 3396210}), "otherBuild")
+
+    def test_sa1_apply_state_records_the_client_data_format(self) -> None:
+        summary = {"build": 3724492, "packID": "a", "packIDs": ["a"], "packs": [], "typeIDs": [], "messageIDs": [],
+                   "replacements": {}}
+        index = tool.argparse.Namespace(client_root=Path("client"), tq_root=Path("client") / "tq")
+        state = tool.applying_state("x", {"summary": summary, "replacements": {}}, index, Path("backup"), {}, [])
+        self.assertEqual((state["status"], state["clientDataFormat"]), ("applying", tool.CLIENT_DATA_FORMAT))
+        self.assertIn("applying_state(", inspect.getsource(tool.apply_fresh))
+
+    def test_sj1_status_json_compares_state_index_packs_and_overlay(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            client = fake_client(directory, 3724492)
+            state_dir = directory / "state"
+            pack = tool.default_pack_paths()[0]
+            overlay = write_overlay(directory)
+            report = self.run_status(client, state_dir, pack, overlay)
+            self.assertEqual({key: report[key] for key in ("applied", "status", "build", "profileKnown", "indexMatches",
+                                                           "packsMatch", "overlayMatches")},
+                             {"applied": False, "status": None, "build": 3724492, "profileKnown": True,
+                              "indexMatches": False, "packsMatch": False, "overlayMatches": False})
+            self.assertEqual(report["stateDir"], str(state_dir))
+            self.assertFalse(state_dir.exists(), "status writes nothing")
+            index = client / "tq" / tool.INDEX_FILES[0]
+            entries = tool.load_packs([pack])["packs"] + tool.overlay_pack_entries(tool.load_dogma_overlays(overlay))
+            tool.write_state(state_dir, {
+                "status": "applied", "build": 3724492, "client": str(client), "tqRoot": str(client / "tq"),
+                "appliedAt": "x", "backupDir": str(directory), "createdPayloads": [], "packs": entries,
+                "indexFiles": {index.name: {"originalSha256": "0" * 64, "appliedSha256": tool.sha256_file(index)}}})
+            report = self.run_status(client, state_dir, pack, overlay)
+            self.assertEqual([report[key] for key in ("applied", "stateBuild", "indexMatches", "indexOriginal",
+                                                      "packsMatch", "overlayMatches")],
+                             [True, 3724492, True, False, True, True])
+            write_overlay(directory, markerCapacityM3=2)
+            index.write_text("changed\n", "utf-8")
+            report = self.run_status(client, state_dir, pack, overlay)
+            self.assertEqual([report[key] for key in ("indexMatches", "packsMatch", "overlayMatches")],
+                             [False, True, False])
+            unknown = fake_client(directory / "unknown", 9999999)
+            report = self.run_status(unknown, directory / "other-state", pack, overlay)
+            self.assertEqual((report["build"], report["profileKnown"]), (9999999, False))
+            self.assertIn("no profile for client build 9999999", report["problem"])
+
+
 def real_client_build() -> int:
     return tool.client_build(REAL_CLIENT) if (REAL_CLIENT / "tq" / "start.ini").is_file() else 0
 
@@ -740,6 +1154,101 @@ class ClientBuild3724492(unittest.TestCase):
                              lambda payload, context: _patch_types(payload, context, request))
         self.assertTrue(tool.body_contains_root_key(types_body, 349999, tool.TYPES_STRIDE))
         self.assertFalse(tool.body_contains_root_key(types[32:], 349999, tool.TYPES_STRIDE))
+
+
+FAKE_TOOL = """import sys
+from pathlib import Path
+here = Path(__file__).parent
+if "--verdict" in sys.argv:
+    (here / "verdict-args.txt").write_text("\\n".join(sys.argv[1:]), encoding="utf-8")
+    print("verdict sentence")
+    verdict = here / "verdict.txt"
+    sys.exit(int(verdict.read_text(encoding="utf-8")) if verdict.exists() else 3)
+(here / "args.txt").write_text("\\n".join(sys.argv[1:]), encoding="utf-8")
+if (here / "fail.txt").exists():
+    print("REFUSED: exefile.exe is running", file=sys.stderr)
+    sys.exit(2)
+print("tool ran")
+"""
+
+
+@unittest.skipUnless(os.name == "nt", "the batch launcher needs cmd.exe")
+class BatchLauncher(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "Eve JS (copy)"
+        self.client_dir = self.root / "mods" / "customTypes" / "client"
+        self.client_dir.mkdir(parents=True)
+        (self.client_dir / "ApplyClientData.bat").write_bytes((CLIENT_TOOL_DIR / "ApplyClientData.bat").read_bytes())
+        (self.client_dir / "apply_client_data.py").write_text(FAKE_TOOL, encoding="utf-8")
+        self.eve = str(Path(self._tmp.name) / "EVE Online (tq)")
+        self.env = dict(os.environ, CUSTOMTYPES_PYTHON=sys.executable, EVEJS_CLIENT_PYTHON27=sys.executable,
+                        TEMP=self._tmp.name, TMP=self._tmp.name)
+        self.env.pop("EVEJS_CLIENT_PATH", None)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write_client_config(self):
+        scripts = self.root / "tools" / "ClientSETUP" / "scripts"
+        scripts.mkdir(parents=True)
+        (scripts / "EvEJSConfig.bat").write_bytes(
+            f'@echo off\r\nset "EVEJS_CLIENT_PATH={self.eve}"\r\n'.encode("ascii"))
+
+    def run_bat(self, args: str = ""):
+        bat =self.client_dir / "ApplyClientData.bat"
+        command = f'cmd.exe /c ""{bat}" {args}"'
+        result = subprocess.run(command, input="\r\n\r\n", capture_output=True, text=True,
+                                env=self.env, timeout=60)
+        args_file = self.client_dir / "args.txt"
+        passed = args_file.read_text(encoding="utf-8").split("\n") if args_file.exists() else None
+        return result, passed
+
+    def test_double_click_applies_to_the_configured_client(self):
+        self.write_client_config()
+        result, passed = self.run_bat()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(passed, ["apply", "--client", self.eve])
+        self.assertEqual((self.client_dir / "verdict-args.txt").read_text(encoding="utf-8").split("\n"),
+                         ["status", "--verdict", "--client", self.eve])
+        self.assertIn("verdict sentence", result.stdout)
+        self.assertIn("Done: custom item data applied. Start the game.", result.stdout)
+
+    def test_sb1_double_click_checks_first_and_applies_only_when_needed(self):
+        text = (CLIENT_TOOL_DIR / "ApplyClientData.bat").read_text("utf-8")
+        block = text[text.index("\n:guided_apply"):text.index("\n:detect_double_click")]
+        self.assertLess(block.index("status --verdict"), block.index("apply --client"))
+        self.write_client_config()
+        expected = {"0": (0, "Done: nothing to do."), "4": (0, "verdict sentence"), "5": (1, "Failed: see above.")}
+        for verdict, (code, line) in expected.items():
+            (self.client_dir / "verdict.txt").write_text(verdict, encoding="utf-8")
+            result, passed = self.run_bat()
+            self.assertEqual(result.returncode, code, verdict + result.stdout + result.stderr)
+            self.assertIsNone(passed, f"verdict {verdict} must not apply")
+            self.assertIn(line, result.stdout, verdict)
+            self.assertNotIn("Close the EVE client", result.stdout, verdict)
+
+    def test_double_click_repeats_the_last_error_line(self):
+        self.write_client_config()
+        (self.client_dir / "fail.txt").write_text("1", encoding="utf-8")
+        result, _ = self.run_bat()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("Failed: REFUSED: exefile.exe is running", result.stdout)
+        self.assertNotIn("Done:", result.stdout)
+
+    def test_double_click_without_client_config_points_to_client_setup(self):
+        result, passed = self.run_bat()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIsNone(passed)
+        self.assertIn("Run EveJS Client Setup first", result.stdout)
+
+    def test_explicit_command_is_passed_through_unchanged(self):
+        self.write_client_config()
+        result, passed = self.run_bat('status --client "D:\\EVE (x)"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(passed, ["status", "--client", "D:\\EVE (x)"])
+        self.assertNotIn("Done:", result.stdout)
+        self.assertNotIn("EVE client:", result.stdout)
 
 
 if __name__ == "__main__":

@@ -1,17 +1,64 @@
 {
   "defaultSuffix": "Par défaut : {value}.",
   "groups": {
+    "Start here": "Commencer ici",
     "General": "Général",
     "Modules": "Modules",
     "Danger": "Danger",
     "Limits": "Limites",
     "Load governor": "Régulateur de charge",
-    "Observer": "Observateur"
+    "Observer": "Observateur",
+    "NPC ships in space": "Vaisseaux PNJ dans l'espace",
+    "Recommended features": "Fonctions recommandées"
   },
   "fields": {
+    "preset": {
+      "label": "Préréglage",
+      "description": "Recommandé (par défaut) active les fonctions testées visibles en jeu : flottes des factions comme vaisseaux dans l'espace, événements et sites de récupération, courrier et nouvelles de guerre, ordres d'achat PNJ et contrats de guerre. Les interrupteurs ci-dessous affichent les valeurs de Recommandé ; désactivez une fonction avec son interrupteur. Aucun désactive tout l'ensemble, même là où un interrupteur ci-dessous reste activé. Redémarrez le serveur après un changement.",
+      "choices": {
+        "none": "Aucun (fonctions de Recommandé désactivées)",
+        "recommended": "Recommandé (par défaut)"
+      }
+    },
     "debug": {
       "label": "Lignes de log debug",
       "description": "Affiche des lignes [debug] en plus dans la console. Ne change rien en jeu."
+    },
+    "playerSetup.enabled": {
+      "label": "Vérification de la configuration des mods",
+      "description": "Vérifie quels mods sont actifs, coupés ou demandent un réglage, et répond à `!mods setup` dans le chat Local avec la façon de les activer. Lit seulement les réglages."
+    },
+    "playerSetup.logLineEnabled": {
+      "label": "Ligne de configuration des mods dans le journal",
+      "description": "Écrit une ligne au démarrage du serveur : combien de mods tournent et lesquels demandent un réglage."
+    },
+    "playerSetup.logMaxItems": {
+      "label": "Mods cités dans la ligne de configuration",
+      "description": "Combien de mods demandant un réglage la ligne cite ; les autres sont comptés."
+    },
+    "playerSetup.welcomeMailEnabled": {
+      "label": "Mail de bienvenue",
+      "description": "Envoie à chaque personnage un mail EVE après sa première connexion : quels mods fonctionnent, lesquels demandent un réglage et les commandes de chat. Jamais deux fois au même personnage."
+    },
+    "playerSetup.welcomePollMs": {
+      "label": "Intervalle de vérification du mail de bienvenue (ms)",
+      "description": "À quelle fréquence le serveur cherche les personnages qui n'ont pas encore reçu le mail de bienvenue."
+    },
+    "playerSetup.welcomeDelayMs": {
+      "label": "Délai du mail de bienvenue (ms)",
+      "description": "Combien de temps après la connexion le mail de bienvenue est envoyé."
+    },
+    "playerSetup.welcomeMaxPerPass": {
+      "label": "Mails de bienvenue par vérification",
+      "description": "Nombre maximal de mails de bienvenue envoyés par vérification ; les autres attendent la suivante."
+    },
+    "playerSetup.clientDataMailEnabled": {
+      "label": "Mail de changement des objets personnalisés",
+      "description": "Envoie à chaque personnage un mail EVE quand les objets personnalisés du serveur changent : le nouveau code et comment mettre à jour les données client. Une fois par personnage et par code."
+    },
+    "playerSetup.clientDataMaxPerPass": {
+      "label": "Mails d'objets personnalisés par vérification",
+      "description": "Nombre maximal de mails de changement des objets personnalisés envoyés par vérification ; les autres attendent la suivante."
     },
     "modules.graph.enabled": {
       "label": "Module : graphe de l'univers",
@@ -39,15 +86,23 @@
     },
     "modules.events.enabled": {
       "label": "Module : directeur d'événements",
-      "description": "Transforme l'état du monde du mod en événements en jeu près des joueurs. Crée dans le monde du jeu des objets visibles par le joueur. Désactivé par défaut."
+      "description": "Transforme l'état du monde du mod en événements en jeu près des joueurs. Crée dans le monde du jeu des objets visibles par le joueur. Activé par défaut avec le préréglage Recommandé."
     },
     "modules.sites.enabled": {
       "label": "Module : génération de sites",
-      "description": "Fait apparaître des sites de combat dans l'espace selon l'activité des factions. Crée dans le monde du jeu des objets visibles par le joueur. Désactivé par défaut."
+      "description": "Fait apparaître des sites de combat dans l'espace selon l'activité des factions. Crée dans le monde du jeu des objets visibles par le joueur. Activé par défaut avec le préréglage Recommandé."
     },
     "modules.materialization.enabled": {
       "label": "Module : flottes en direct",
-      "description": "Transforme les flottes virtuelles proches d'un joueur en vrais vaisseaux PNJ dans l'espace. Crée dans le monde du jeu des objets visibles par le joueur. Désactivé par défaut."
+      "description": "Transforme les flottes virtuelles proches d'un joueur en vrais vaisseaux PNJ dans l'espace. Crée dans le monde du jeu des objets visibles par le joueur. Activé par défaut avec le préréglage Recommandé. Activez les trois interrupteurs de ce groupe et redémarrez le serveur pour voir les flottes de faction comme des vaisseaux dans l'espace et au scanner directionnel ; si l'un d'eux est désactivé, une partie des flottes reste virtuelle et n'apparaît que sur la carte web."
+    },
+    "fleetExposure.enabled": {
+      "label": "Convois et mineurs en direct",
+      "description": "Les convois qui traversent le système d'un joueur et les flottes de minage STAGED dans ce système deviennent des vaisseaux que vous pouvez voir et attaquer (butin de cargaison, rayons de minage). Activez les trois interrupteurs de ce groupe et redémarrez le serveur pour voir les flottes de faction comme des vaisseaux dans l'espace et au scanner directionnel ; si l'un d'eux est désactivé, une partie des flottes reste virtuelle et n'apparaît que sur la carte web."
+    },
+    "fleetExposure.presence.enabled": {
+      "label": "Flottes au repos ou de passage en direct",
+      "description": "Toute autre flotte dans le système d'un joueur, qui attend, se rassemble, se rééquipe ou passe (par exemple une flotte de minage STAGED ou une flotte en transit), devient des vaisseaux passifs dans l'espace. Nécessite battle.liveLossImport.enabled (activé par défaut). Activez les trois interrupteurs de ce groupe et redémarrez le serveur pour voir les flottes de faction comme des vaisseaux dans l'espace et au scanner directionnel ; si l'un d'eux est désactivé, une partie des flottes reste virtuelle et n'apparaît que sur la carte web."
     },
     "modules.persistence.enabled": {
       "label": "Module : persistance",

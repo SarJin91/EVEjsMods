@@ -1,5 +1,14 @@
 # planetaryDrill
 
+## For players
+
+- **What you see:** an Orbital Skyhook anchored at a planet in high-sec or low-sec mines that planet's P0 resource into its bay; **Extract** moves it to your ship's cargo.
+- **Where:** the Skyhook window at the planet.
+- **What to turn on:** the mod and **Skyhook Orphan Fix** in the launcher (the launcher asks for it). The **Planetary Drill** items, which pick the P0, also need Custom Types and Custom Types client data.
+- **Check:** with Living New Eden on, `!mods setup` in Local chat shows what is missing.
+
+## Overview
+
 A vanilla **Orbital Skyhook (81080)** anchored at a planet **outside sov
 null-sec** (high-sec, low-sec) becomes a drill: it mines the **P0** of that
 planet into its secured bay, and *Extract* moves it to the ship cargo. Only P0:
@@ -83,7 +92,7 @@ for a Skyhook in space, and chat commands are not used):
 
 | key | default | notes |
 |---|---|---|
-| `ENABLED` | `0` (Docker compose: `1`) | **Danger:** switching off later empties the stock of every drill (see Stock loss) |
+| `ENABLED` | `1` (setting `enabled` in the launcher) | **Danger:** switching off later empties the stock of every drill (see Stock loss) |
 | `BASE_UNITS_PER_HOUR` | `20000` | 1..10000000 |
 | `CYCLE_SECONDS` | `3600` | 60..86400 |
 | `STORAGE_CYCLES` | `168` | 1..10000 |
@@ -156,6 +165,18 @@ typeID 81080, so this mod wraps `orbitalLaunchRuntime.launchOrbitalsFromShip`
 (Classes = `planetStaticData.PLANET_RESOURCES_BY_TYPE_ID`, checked by test
 T-V5; `lib/variants.js`.)
 
+### Client data
+
+The client shows the drill items only with the client data of
+`mods/customTypes`. Close the client and enable **Custom Types client data** in
+the launcher: it applies the client data and keeps it in sync before each game
+start. It is a separate package in the mod list: a launcher update of this mod
+does not add it, add it yourself once.
+
+Advanced / Docker: without the launcher package, close the client and run
+`mods/customTypes/client/ApplyClientData.bat apply` (see
+`mods/customTypes/client/README.md`).
+
 - **Variant pre-check:** before anything is converted, the planet of
   the launch is found with the EveJS rule of the Skyhook deployment
   (`findNearestPlanetID` of the launch position, `buildOrbitalSpawnState`).
@@ -222,7 +243,7 @@ relaunched under a new itemID loses its drill status. Default `0`: every
 Skyhook mines, as before.
 
 ```
-[planetaryDrill] v1.2.0 wrapped orbitalLaunchRuntime.launchOrbitalsFromShip (item 340100 and variants 340102-340116 launch as Skyhook 81080, drillItemsOnly=false)
+[planetaryDrill] v1.3.1 wrapped orbitalLaunchRuntime.launchOrbitalsFromShip (item 340100 and variants 340102-340116 launch as Skyhook 81080, drillItemsOnly=false)
 [planetaryDrill] launch source=990001 type=340100->81080 result=LAUNCHED 990001
 [planetaryDrill] launch source=990005 type=340104->81080 result=LAUNCHED 990005
 [planetaryDrill] launch source=990006 type=340104 result=REFUSED reason=P0_NOT_ON_PLANET planet=40242030
@@ -242,13 +263,13 @@ Skyhook mines, as before.
    `EVEJS_PDRILL_ENABLED: ${EVEJS_PDRILL_ENABLED:-1}` - this makes it **on by
    default in Docker**; `EVEJS_PDRILL_ENABLED=0` in the shell / `.env` of compose
    turns it off (mind the stock loss above). A mod `.env` file is usually not in
-   the image (`.dockerignore` drops `**/.env`). Native (launcher) default is off.
+   the image (`.dockerignore` drops `**/.env`). The launcher default is on as well.
 3. Rebuild and restart the server (`docker compose build init`, `docker compose up -d`).
 
 Log lines:
 
 ```
-[planetaryDrill] v1.2.0 active - wrapped sovStaticData.getSovereigntyStaticSnapshot (probe ok, enabled=true)
+[planetaryDrill] v1.3.1 active - wrapped sovStaticData.getSovereigntyStaticSnapshot (probe ok, enabled=true)
 [planetaryDrill] overlay rev=3 drills=1 planets=[40242000] hash=1a2b3c4d
 [planetaryDrill] skyhook=1000000123 planet=40242000 reagent=2268 mode=P0 amount=15000 pick=variant
 [planetaryDrill] overlay rev=4 drills=3 limited=1 planets=[...] hash=5e6f7a8b
@@ -257,6 +278,29 @@ Log lines:
 
 `DRIFT ...` = an EveJS update changed a seam: the mod is inert (vanilla).
 
+With `EVEJS_PDRILL_ENABLED=0` the only line, when `sovStaticData` loads, is:
+
+```
+[planetaryDrill] disabled - vanilla skyhooks; WARN drills that mined before lose their stock at the next sovereignty bootstrap
+```
+
+## Changes
+
+### 1.3.1
+
+- The README and the launcher description name the launcher package
+  **Custom Types client data** for the client data of the drill items;
+  `ApplyClientData.bat` stays for Docker and manual setups.
+
+### 1.3.0
+
+- On by default: the mod works as soon as it is turned on in the launcher.
+- New launcher setting `enabled` (settings.json); `EVEJS_PDRILL_ENABLED` in the
+  mod `.env` file or in the environment still overrides it. Turning it off
+  empties the stock of every drill (see Stock loss).
+
 ## Tests
+
+Source repository only: the release zip has no `test/` folder or `RunTests.bat`.
 
 `node mods/planetaryDrill/test/run.js` (or `RunTests.bat`).

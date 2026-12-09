@@ -136,11 +136,13 @@ function feasible(intent, sys, arch, cx) {
   return true;
 }
 
+const safeWeightFn = (cx, S, ps) => (ps ? (id) => (warBlocks(ps.war, id, ps.homeId) ? 0
+  : ps.st.weightForProfile(id, ps.prof, ps.homeId, S.context.dangerAvoidPermille))
+  : (id) => Math.max(0, 1000 - (cx.dangerOf(id) * S.context.dangerAvoidPermille) / 1000));
+
 function pickSafeStationSystem(list, table, arch, currentId, rng, cx, S, ps) {
   if (!list || list.length === 0) return 0;
-  const weightOf = ps ? (id) => (warBlocks(ps.war, id, ps.homeId) ? 0
-    : ps.st.weightForProfile(id, ps.prof, ps.homeId, S.context.dangerAvoidPermille))
-    : (id) => Math.max(0, 1000 - (cx.dangerOf(id) * S.context.dangerAvoidPermille) / 1000);
+  const weightOf = safeWeightFn(cx, S, ps);
   let total = 0;
   for (const id of list) {
     if (id === currentId || !arch.bands.includes(table.bandOf(id))) continue;
@@ -174,6 +176,17 @@ function pickStationSystem(list, table, arch, currentId, rng) {
   return 0;
 }
 
+const hubWeightsOf = (opts) => {
+  const w = opts && typeof opts.hubWeights === "function" ? opts.hubWeights() : null;
+  return w && w.total > 0 && w.ids.length > 0 ? w : null;
+};
+
+function pickHub(table, rng, weights, allowed) {
+  if (!weights) return 0;
+  const id = weights.ids[pickCumulative(weights.cum, weights.total, rng)];
+  return table.indexOf.has(id) && allowed(id) ? id : 0;
+}
+
 function hubOutOfReach(p, table, S) {
   const i = table.indexOf.get(p.systemId);
   const jumps = i === undefined ? -1 : table.hubJumps[i];
@@ -200,7 +213,11 @@ function pickDestination(p, sys, table, S, rng, arch, opts, ps) {
     if (lifeOf(S) && hubOutOfReach(p, table, S)) {
       noteOf(opts, "activeLife.hubSkipped");
     } else {
-      const hub = pick(table.hubIds);
+      const weights = hubWeightsOf(opts);
+      const safeOf = weights && cx ? safeWeightFn(cx, S, ps) : null;
+      const weighted = weights ? pickHub(table, rng, weights, (id) => id !== p.systemId
+        && arch.bands.includes(table.bandOf(id)) && (safeOf === null || safeOf(id) > 0)) : 0;
+      const hub = weighted !== 0 ? weighted : pick(table.hubIds);
       if (hub !== 0) return hub;
     }
   }
@@ -410,4 +427,4 @@ module.exports = { BANDS, seedPilot, rollIntent, hop, fastForward, dwellInPlace,
   dwellMs, hopMs,
   pickWeighted, dockedDwell, weightsOf, routeAllowed, warBlocks,
   pickCumulative, poolOf, safePoolOf,
-  archOf, careerHulls };
+  archOf, careerHulls, pickHub };

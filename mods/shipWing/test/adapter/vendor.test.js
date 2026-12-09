@@ -259,15 +259,19 @@ module.exports = ({ test }) => {
 
     const dest = { targetPoint: { x: 1000.4, y: -2.6, z: 0 }, warpSpeedAU: 3, requestedAtMs: 100, activatedAtMs: null };
     const aligning = a.warpStateOf({ mode: "WARP", effectStamp: -1, warpDestination: dest });
-    assert.deepStrictEqual([aligning.warpish, aligning.aligning, aligning.inWarp, aligning.key, aligning.dungeon],
+    assert.deepStrictEqual([aligning.warpish, aligning.aligning, aligning.inWarp, aligning.key,
+      aligning.hasDestinationKeys],
       [true, true, false, "100:1000:-3:0", false]);
     const warping = a.warpStateOf({ mode: "WARP", effectStamp: 5, warpDestination: { ...dest, activatedAtMs: 150 } });
     assert.deepStrictEqual([warping.aligning, warping.inWarp, warping.activatedAtMs, warping.warpSpeedAU],
       [false, true, 150, 3]);
     assert.strictEqual(a.warpStateOf({ mode: "WARP", effectStamp: -1,
-      warpDestination: { ...dest, destinationDungeonSiteID: 7 } }).dungeon, true);
+      warpDestination: { ...dest, destinationDungeonSiteID: 7 } }).hasDestinationKeys, true);
     assert.deepStrictEqual([a.warpStateOf({ mode: "STOP" }).warpish, a.warpStateOf({ mode: "STOP" }).key],
       [false, null]);
+    assert.strictEqual(aligning.orderKey, null, "no rawDestination, no order key");
+    assert.strictEqual(a.warpStateOf({ mode: "WARP", effectStamp: -1, warpDestination: { ...dest,
+      rawDestination: { x: 1000.4, y: -2.6, z: 0 }, stopDistance: 2500 } }).orderKey, "1000:-3:0:2500");
     assert.strictEqual(a.warpStateOf(null), null);
     assert.strictEqual(a.simNowOf(scene), 777);
     scene.isShipWarpScrambled = () => {

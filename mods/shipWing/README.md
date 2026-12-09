@@ -1,10 +1,30 @@
 # Ship Wing (EveJS mod)
 
+## For players
+
+- **What you see:** copies of the fitted ships in your ship's Ship Maintenance Bay fly with you as a wing. If an NPC destroys a copy, the real ship is lost. Test build.
+- **Where:** type `!wing launch`, `!wing return` or `!wing status` in Local chat; `!wing ui` opens the Ship Wing window.
+- **What to turn on:** the mod in the launcher, with **SMB Rigs (Ship Maintenance Bay)**, **Custom Types** and **Custom Types client data**. Your ship needs an SMB rig fitted to carry a wing. No window? Click **Configure** at Ship Wing, turn on **Client window**, restart the server.
+- **Check:** with Living New Eden on, `!mods setup` in Local chat shows what is missing.
+
+## Overview
+
 A pilot launches "copies" of the fitted ships in their current ship's Ship Maintenance Bay. Any hull works: the mod has no host or wing-ship type limit. A ship only needs to be assembled and flyable with your skills. A copy follows the pilot, can mine, fight NPCs, salvage and repair, and comes back on command. The real ship stays in the bay and is locked while its copy is in space. If an NPC destroys the copy, the real ship is lost: wreck, killmail, and the ship leaves the bay.
 
-Most hulls have no Ship Maintenance Bay in their type data. To give any hull a bay, turn on the separate mod `smbForEveryShip`.
+Most hulls have no Ship Maintenance Bay in their type data. The separate mod `smbForEveryShip` (SMB Rigs) gives a hull a bay only with a Ship Maintenance Bay rig fitted; the rig sets the size of the bay.
 
-Version 0.3.1 is a test version. The mod is off by default (`enabled=false`), and every feature has its own switch.
+## Requires
+
+- `smbForEveryShip`: copies come from the ships in the bay, and without a bay there is nothing to launch. The manifest lists it in `requires`, so the launcher names it when it is missing or off in the mod list. Turn it on in the launcher (its `enabled` setting is on by default), fit an SMB rig on the host and see [Client data](#client-data).
+- The client window is on by default (`clientWindowEnabled=true`): `!wing ui` opens it. With it off, use the `!wing` commands in Local (`!wing launch`, `!wing status`, ...).
+
+## Client data
+
+Most hulls have no Ship Maintenance Bay in the client's own data, so the client shows no bay to launch from. Close the client and enable **Custom Types client data** in the launcher: it applies the client data (the bay of smbForEveryShip: the client lists a small marker bay on every ship, the real size comes from the SMB rig on the server, and nothing fits without a rig) and keeps it in sync before each game start. It is a separate package in the mod list: a launcher update of this mod does not add it, add it yourself once.
+
+Advanced / Docker: without the launcher package, close the client and run `mods/customTypes/client/ApplyClientData.bat apply` (see the smbForEveryShip README, section "Advanced / Docker").
+
+Version 0.6.0 is a test version. The mod is on as soon as it is turned on in the launcher (`enabled=true` by default), starts with the Recommended preset, and every feature has its own switch.
 
 ## Warning: test servers first
 
@@ -23,6 +43,19 @@ Turn the mod on for players only after you have tried it on a test server.
 - A server restart ends every copy (copies are transient).
 - Do not launch copies in a dungeon or in the Abyss: the copy's wreck has no dungeon scope and can end up out of reach.
 
+## Wing rigs
+
+A pilot can have `maxWingPerPilot` copies out (default 10). Each Hangar Wing Coordinator rig fitted to the host ship adds its bonus (`wingRigBonusesEnabled`, on). The rig types come from the `hangar-fleet-rigs` pack of `mods/customTypes`; the bonuses are server settings (`wingRigBonuses`).
+
+| Size | I (calibration 150) | II (200) | Elite (250) |
+|---|---|---|---|
+| Small | +5 | +7 | +10 |
+| Medium | +6 | +9 | +13 |
+| Large | +8 | +11 | +16 |
+| Capital | +10 | +15 | +22 |
+
+The bonuses add up and there is no upper limit; how many rigs fit is decided by the ship's calibration (400 → at most two). With two rigs a pilot gets at most 25 copies with Small rigs, 29 with Medium, 34 with Large and 42 with Capital rigs, if the bay holds that many ships. Taking a rig off lowers the limit for new launches only; copies already out stay.
+
 ## Docked
 
 When you are docked, the window and `!wing status` list the ships in your active ship's Ship Maintenance Bay read-only. Every row shows why it cannot act: `you are docked` for your own ships, `not your ship` in chat (`not yours` in the window) for a ship owned by someone else. Launch, cargo and every other order need you to undock first.
@@ -33,7 +66,7 @@ The reply goes only to the pilot as a system line. Other players do not see the 
 
 | Command | Effect | Needs |
 |---|---|---|
-| `!wing launch` | Launches copies from the bay, lowest item ID first, up to `maxWingPerPilot`. | |
+| `!wing launch` | Launches copies from the bay, lowest item ID first, up to the copy limit: `maxWingPerPilot` (10) plus the bonuses of the fitted wing rigs. | |
 | `!wing launch <text>` | Launches the first ship whose name contains the text, or whose type or item ID equals it. | |
 | `!wing return [text]` | Copies fly to the pilot and go back into the bay within `recallRangeMeters` (or after `recallTimeoutMs`). | |
 | `!wing status` | Ships in the bay and copies in space: state, distance, task, refusal reason. | |
@@ -59,7 +92,8 @@ Each feature has its own flag (all keys are in `.env.example`). A feature whose 
 - **Mining** (`miningEnabled`). Copies mine with their own fit, crystals and the pilot's skills. Ore goes to a virtual hold of the copy and is unloaded to the pilot's ore hold, then Fleet Hangar, within `miningTransferRangeMeters`. Search radius `miningSearchRangeMeters`; an ordered or locked rock may be up to `miningOrderRangeMeters`. Crystals do not wear out. Ore counts in the pilot's mining ledger (`miningLedgerEnabled`). Ore in the virtual hold is lost on a copy loss or a restart.
 - **Overflow jetcans** (`miningOverflowCanEnabled`, on). Ore the pilot cannot take goes into the pilot's jetcan next to the copy, at most `miningOverflowMaxCansPerOwner` cans, each living `miningOverflowCanLifetimeMs`. With `miningOverflowOnEnd`, a copy that ends (warp, dock, logoff, out of range) drops its hold into a jetcan instead of losing it.
 - **Ore in the real ship** (`miningRealCargoEnabled`). Every `miningRealCargoIntervalMs` the copy's ore moves into its real ship in the bay (ore hold, then cargo with `miningRealCargoUseCargoHold`), then into the hauler set with `!wing store`. A ship with ore inside can be launched and boarded, but cannot go back into the bay until it is empty (server rule).
-- **Cargo panel** (`cargoPanelEnabled`). `!wing cargo`, `!wing move` and a separate "Ship Wing Cargo" window (button `Crg`). Each move is one server write: an item moves fully or not at all. The mod checks owners, locations and free space, and never moves ships, fitted modules, drones or other players' items.
+- **Cargo panel** (`cargoPanelEnabled`). `!wing cargo`, `!wing move` and a separate "Ship Wing Cargo" window (button `Crg`). Each move is one server write: an item moves fully or not at all. The mod checks owners, locations and free space, and never moves ships, fitted modules, drones or other players' items. The `Open` button next to each bay ship in the Cargo window (`cargoOpenButtonEnabled`) is off: it does not open the hold of the chosen ship yet. Use "Open Cargo Hold" in the right-click menu (`clientCargoMenuEnabled`).
+- **Cargo moves of ships in space** (`guardCargoMovesEnabled`, off). While a copy is out, the guard lets plain inventory-window moves through between the pilot's ship holds and the cargo or ore hold of that ship in the bay; ships, slots, drone bays, other holds and ships with an unsettled loss stay refused.
 - **Collect all** (`cargoCollectAllEnabled`, needs `cargoPanelEnabled`). The `Collect` button of the Cargo window and `!wing move all to host [type]` move the ore holds and cargo holds of every ship in the bay to the pilot's ship, in the order of `!wing move` (ore hold, cargo, Fleet Hangar). Fleet Hangars, drone bays and special holds of the bay ships stay as they are; the hauler set with `!wing store` is collected too. Ships whose copy is out or lost and ships of other players are skipped and named in the report. One collect makes at most `cargoCollectMaxMoves` moves within `cargoCollectBudgetMs` and stops when the ship is full; the report says what is left, and the next collect (after `cargoCollectMinIntervalMs`) goes on. The button needs a second click within `cargoCollectConfirmMs`.
 - **Combat** (`combatEnabled`). Copies shoot NPC ships (and NPC site structures with `combatAllowNpcStructureTargets`) within `combatEngageRangeMeters` of the pilot, never players, other copies, drones, player structures or CONCORD; Drifters only with `combatAllowDrifterTargets`. With `combatAssistOnLaunch` a copy assists: it takes the pilot's weapon target, and with `combatDefendWhenAttacked` the nearest NPC that locks it or the pilot. Copies lock before they fire, fly into range of their shortest-range weapon with ammo, and give up an unreachable target after `combatApproachTimeoutMs`. Bounty, killmail, standing and SP go to the pilot. Each shot uses one charge of the copy; the used ammo is taken from the real stack when the copy comes back without a loss (`combatAmmoWriteBack`). No overheat, no reload from cargo, no capacitor use.
 - **Auto target** (`combatAutoTargetEnabled`, on). An explicit Attack with no pilot target lets the copy pick NPCs itself (pilot's locks first, then NPCs locking the pilot or copies, nearest first) within `combatAutoTargetRangeMeters`.
@@ -81,7 +115,7 @@ Copies do not get: homefront weather, season bonuses, Abyssal effects, NPC EWAR 
 
 ## Client window
 
-`clientWindowEnabled=true` (needs `enabled=true` and a restart) adds the `shipWingSvc` service and sends the client code `client/wing.py` in memory at login (nothing is written on the client's disk). The code needs a known `handshake.js` (`clientWindowHandshakeHashes`).
+`clientWindowEnabled=true` (the default; needs `enabled=true` and a restart; in the launcher: the "Client window" switch in the mod settings) adds the `shipWingSvc` service and sends the client code `client/wing.py` in memory at login (nothing is written on the client's disk). The code needs a known `handshake.js` (`clientWindowHandshakeHashes`).
 
 `!wing ui` opens the "Ship Wing" window; the first launch opens it by itself (`clientWindowAutoOpen`). The header shows `<out>/<limit> out` and the context refusal (for example `you are docked`). Below it is a group bar for the selected ships, then one two-line row per ship: name, state, the last refusal (for `clientWindowRowReasonMs`), shield/armor/hull in % (orange below `hpWarnPct`, red below `hpCriticalPct`), target, and the row buttons the server allows. The window refreshes every `clientWindowPollMs` and reads HP from the client every `clientWindowHpRefreshMs`. It closes on character change and disconnect.
 
@@ -102,9 +136,11 @@ Copies do not get: homefront weather, season bonuses, Abyssal effects, NPC EWAR 
 | `Mv` | Cargo window | Move to the target ship |
 | `Collect` / `Collect?` | Cargo window | Collect the cargo of all bay ships into your ship (`?` = armed, click again) |
 
+The server also sends the window state when the task of a copy changes: target, step, wait reason or the cargo fill by `clientHoldPushStepPct` percent (`clientWindowTaskPushEnabled`). The state row of a copy in space has a cargo bar (`hold`) once the copy knows its hold size (after its first mined ore). With `miningRealCargoEnabled` the bar shows the ore buffer of the copy, not the hold of the ship in the bay.
+
 `Attack` and `Mine` use the player's active target. If button colors show as raw tags in your client, set `clientWindowButtonColors=false`.
 
-**Load order.** `shipWing/loader.js` must come before `moonOreAnomalies` and `droneClassBalance` in the `--require` list; otherwise the log has `SHIPWING_UI:UNAVAILABLE:LOAD_ORDER` and there is no client code (the game and chat still work). A login in the first seconds after server start may get no client code; the next login does.
+**Load order.** `shipWing/loader.js` must come before `moonOreAnomalies` and `droneClassBalance` in the `--require` list (Docker). In the launcher the manifest declares `loadBefore` for both mods (`moonoreanomalies`, `droneclassbalance`), so the launcher puts shipWing first when they are installed; a mod that is not installed is ignored. Otherwise the log has `SHIPWING_UI:UNAVAILABLE:LOAD_ORDER` and there is no client code (the game and chat still work). A login in the first seconds after server start may get no client code; the next login does.
 
 Log lines (prefix `[ShipWing]`):
 
@@ -114,9 +150,21 @@ Log lines (prefix `[ShipWing]`):
 | `ready ... clientWindow=hook:WRAPPED service:ok` | Hook and service ready. Other `hook:` values: `HOOKED`, `CONFLICT`, `OFF:<reason>`. |
 | `SHIPWING_UI:PROBE char=... build=... ok=... missing=...` | UI probe result from the client. |
 | `SHIPWING_UI:EVENT char=... ok=... missing=...` | Window result or error items from the client (`ui.win`, `ui.open`, `ui.hp:<error>`, `ui.formation...`), at most one line per pilot per `clientWindowEventMinIntervalMs`. |
+| `SHIPWING_UI:INTRO char=... build=... proto=1 [part=k/n] items=...` | Client UI class introspection (`clientProbeIntrospectEnabled`), at most one report per pilot per `clientWindowReportMinIntervalMs`, at most 4 lines. |
 | `SHIPWING_UI:UNAVAILABLE:<reason>` | No client code: `LOAD_ORDER`, `HANDSHAKE_ALREADY_LOADED`, `HANDSHAKE_UNREADABLE`, `UNKNOWN_HANDSHAKE hash=...`, `SEAM_CHANGED`, `CLIENT_SOURCE`, `CONFLICTING_SOURCE`. |
 | `SHIPWING_UI:UNAVAILABLE:WAIT` (client log) | The client code got no session in 120 s and stopped. |
 | `SHIPWING_UI:UNAVAILABLE:COMPILE` (client log) | The client code did not compile or the payload is damaged; login goes on without it. A runtime error inside `wing.py` gives `SHIPWING_UI:UNAVAILABLE:DELIVERY` instead. |
+
+### HUD cards, space menu and Neocom
+
+These switches need `clientWindowEnabled=true`; the Recommended preset turns `clientCardsEnabled`, `clientSpaceMenuEnabled` and `clientNeocomEnabled` on (off with `preset=none`).
+
+- `clientCardsEnabled`: ship cards left of the HUD buttons, `clientCardsPerRow` cards per row and further rows above, with shield/armor/hull arcs (`clientCardArcMode`, `auto` picks the first arc class the client has; the log line `SHIPWING_UI:EVENT` with `ui.cards.arc.<mode>` names a class that failed), the cargo bar and the card menu (`clientCardMenuEnabled`). Under the distance, a copy with drones shows `Dr out/max` (drones in space / most it can have out, the same as `dr` in the window). Next to the cards sit Launch all / Return all / Window and a 2x3 grid of Go, Bk, Mn, Fol, Atk and Slv buttons (`clientCardOrdersEnabled`, width `clientCardOrderCellPx`) that order every copy like the "All" row of the window; `clientCardButtonsSide` puts the buttons right (default) or left of the cards. Every copy in space gets a card; when the screen is narrow, a row holds fewer cards and more rows stack up. The buttons stay next to the bottom row. While the row is shown and no server push came, the client asks for the state every `clientCardsPollMs`; a ship, system or dock change asks at once.
+- `clientSpaceMenuEnabled`: a "Ship Wing" entry in the right-click menu of asteroids and gas clouds (mine), NPCs (attack) and wrecks (salvage): all copies or one copy by name (at most `clientSpaceMenuMaxNames` names). On your own copy the entry is its card menu.
+- `clientNeocomEnabled`: a Ship Wing button in the Neocom; a click opens or closes the window.
+- `clientCargoMenuEnabled` (on): "Open Cargo Hold" in the right-click menu of your own ship in the Ship Maintenance Bay of your active ship, and those ships under the bay in the inventory tree. The game opens that ship's cargo hold in the inventory window. Probe item `inv.cargoMenu`.
+
+A refused or cut card or menu order (busy, ship limit, bad target) shows a short notice.
 
 To turn the window off: `clientWindowEnabled=false` and a restart.
 
@@ -130,21 +178,26 @@ A formation places one pilot's copies around the flying host ship: `none` (defau
 
 ### Warping with the pilot
 
-With `wingWarpEnabled` (on), copies align together with the pilot, enter warp right after the pilot to the same place and land in their formation slots around the pilot's landing point (`none` lands in a `sphere`). When the align starts, a busy copy pauses its work: drones go back to the bay at once, EWAR effects stop, the prop module turns off, and the task lets go of its rock, target or wreck. Ore in the copy's hold stays there. After landing (or when the pilot stops the align) the copy gets its last order again (`mine`, `attack`, `salvage`, `hold`); if the new grid has nothing for it, the copy follows. Drones launch again by the usual drone rules.
+With `wingWarpEnabled` (on), copies align together with the pilot, enter warp to the same place (in the same tick as the pilot with `wingWarpSyncEnabled`, right after the pilot without it) and land in their formation slots around the pilot's landing point (`none` lands in a `sphere`). When the align starts, a busy copy pauses its work: drones go back to the bay at once, EWAR effects stop, the prop module turns off, and the task lets go of its rock, target or wreck. Ore in the copy's hold stays there. After landing (or when the pilot stops the align) the copy gets its last order again (`mine`, `attack`, `salvage`, `hold`); if the new grid has nothing for it, the copy follows. Drones launch again by the usual drone rules.
 
 - `wingWarpJoinRangeMeters`: a copy farther from the pilot when the warp starts does not join.
 - `wingWarpSpeedMode`: `host` (the pilot's warp speed, they land together) or `own`.
 - `wingWarpCatchUpMs`: a heavy copy still aligning this long after the pilot entered warp is put into warp at once (0 = never).
-- `wingWarpStartTimeoutMs`, `wingWarpMaxMs`: a copy that does not start its warp in time ends; after the longest warp the usual range checks apply again.
+- `wingWarpStartTimeoutMs`, `wingWarpMaxMs`: a copy that does not start its warp in time ends (a copy waiting for the synced start waits at least seven ticks); after the longest warp the usual range checks apply again.
 - `wingWarpOrdersPerTick`: most align, warp and catch-up orders per tick for all copies.
+- `wingWarpIntoSitesEnabled` (on): copies also follow a warp to an anomaly or a site from outside it and land in formation at the warp-in point.
+- `wingWarpSyncEnabled` (on, needs `wingWarpSpeedMode=host`): copies enter warp in the same tick as the pilot, with the same start and speed, each on its own line to its formation slot, so they are visible beside the pilot during the warp. A copy that has not finished aligning is turned onto its warp line at its full speed in that tick. A pilot that is already aligned when the warp order comes takes the copies with him in the same tick too, unless his capacitor would carry him only part of the way (or not at all), he is warp scrambled, or the server has no capacitor check the mod can read; then the copies join his actual warp through the warp-in path five ticks later. Only when server lag makes the server run several ticks at once without the step the mod uses, the copies join through the warp-in path five ticks later on the same curve, or start at once if that moment has passed. With `own` speed or this switch off, each copy starts its warp on its own after the pilot.
+- `wingWarpSiteGateRangeMeters` (15000, `.env` only): a pilot within this distance of a site's acceleration gate counts as inside the site.
 
-A copy ends as before (back to the bay, relaunch with a formation) when it is returning, too far, scrambled, refused by the server (bubble, too close), stopped while aligning, late to start, or when the pilot warps into a dungeon or mission pocket. Docking, jumps and logoff end copies during their warp as usual. The `ready` line ends with `wingWarp=<status>` (`ok`, `off`, `probe_wingWarp_unavailable`, `no_goto`).
+Copies never follow a warp between rooms of a site or through an acceleration gate (`DUNGEON_ROOM`), into a mission or private site (`DUNGEON_PRIVATE`), or into a site the mod cannot read or with `wingWarpIntoSitesEnabled=false` (`DUNGEON`). They go back to the bay and launch again after you land when a formation is set.
+
+A copy ends as before (back to the bay, relaunch with a formation) when it is returning, too far, scrambled, refused by the server (bubble, too close), stopped while aligning, late to start, or in one of the site cases above. Docking, jumps and logoff end copies during their warp as usual. The `ready` line shows `wingWarp=<status>` (`ok`, `off`, `probe_wingWarp_unavailable`, `no_goto`); with `ok` it ends with `wingWarpSites=<status>` (`ok`, `off`, `probe_wingWarpSites_unavailable`) and `wingWarpSync=<status>` (`ok`, `off`, `probe_wingWarpSync_unavailable`, `hook_failed`).
 
 ## Boarding a copy
 
-With `boardEnabled=true`, `!wing board [text]` or the `Brd` button boards your own copy within `boardRangeMeters` (at most 6550 m). The client greys out **Board Ship** on copies, so use the chat command or the button. The copy ends, the server launches the real ship from the bay at the copy's place and puts you in it. The ship keeps the copy's damage, the copy's drones go back to its drone bay, and ore goes to the host. The host stays empty in space. From then on it is a normal server ship. Your other copies end on the next tick, unless `boardOrphanEnabled` is on.
+With `boardEnabled=true`, `!wing board [text]` or the `Brd` button boards your own copy within `boardRangeMeters` (at most 6550 m). The client greys out **Board Ship** on copies, so use the chat command or the button. The copy ends, the server launches the real ship from the bay at the copy's place and puts you in it. The ship keeps the copy's damage, the copy's drones go back to its drone bay, and ore goes to the host. The host stays empty in space. From then on it is a normal server ship. Your other copies end on the next tick, unless `boardOrphanEnabled` is on. Board works on one copy at a time; from the ship of a boarded copy, board the host first, then the next copy.
 
-- **From the capsule** (`boardOrphanEnabled`). When you leave the host in the same scene, the copies hold next to the empty host for `boardOrphanGraceMs`. You can board them from your capsule within `boardHostRangeMeters` (5000 m) of the host and jump from copy to copy. Task orders are refused while the host is empty; `hold` and `return` work. Getting back into the host restores normal control.
+- **From the capsule** (`boardOrphanEnabled`). When you leave the host in the same scene, the copies hold next to the empty host for `boardOrphanGraceMs`. You can board them from your capsule within `boardHostRangeMeters` (5000 m) of the host. Task orders are refused while the host is empty; `hold` and `return` work. Getting back into the host restores normal control.
 - **Back to the host** (`boardBackStowEnabled`). Boarding the host again within 2500 m puts the empty ship back into its bay (within `boardBackStowMaxAgeMs`). The server refuses ships with ore or other cargo it does not allow in the bay; with `boardBackCargoUnloadEnabled` the mod first moves that cargo to the host's ore holds and Fleet Hangar (all or nothing, at most `boardBackCargoMaxStacks` stacks).
 - **Scoop on a copy** (`scoopReturnEnabled`). "Scoop to Ship Maintenance Bay" on your living copy works as `return`.
 - `boardResendRemoval` clears a leftover copy ball in your client after boarding.
@@ -157,19 +210,23 @@ With `boardEnabled=true`, `!wing board [text]` or the `Brd` button boards your o
 - The copy's wreck survives a restart (`durableWreck=true`).
 - At start the mod settles losses left by the previous process: `lossSettle boot settled=... purged=... failed=...`.
 
+## Recommended preset
+
+One launcher setting, `preset` (`EVEJS_SHIPWING_PRESET`), at the top of the form: `recommended` (default) or `none`. `recommended` turns on 31 switches: `combatEnabled`, `activeModulesEnabled`, `activePropEnabled`, `logiEnabled`, `dronesEnabled`, `miningEnabled`, `commandMirrorEnabled`, `clientCardsEnabled`, `clientSpaceMenuEnabled`, `clientNeocomEnabled`, `wingSetsEnabled`, `boardEnabled`, `boardOrphanEnabled`, `boardBackCargoUnloadEnabled`, `miningRealCargoEnabled`, `cargoPanelEnabled`, `cargoCollectAllEnabled`, `combatMissilesEnabled`, `combatPrecursorEnabled`, `combatVortonEnabled`, `combatAreaEnabled`, `combatBreacherEnabled`, `combatBombsEnabled`, `logiCapTransferEnabled`, `ewarEnabled`, `burstEnabled`, `droneRepairEnabled`, `droneMiningEnabled`, `npcAggroEnabled`, `salvageEnabled` and `droneSalvageEnabled`; `none` leaves them off unless you set them yourself. Still off with the preset: `guardCargoMovesEnabled`, `perfStatsEnabled`, `clientProbeIntrospectEnabled`, `commandMirrorReturnEnabled`, `cargoOpenButtonEnabled`. `enabled` and `clientWindowEnabled` are not preset keys: both are on by default. Copies come from your Ship Maintenance Bay: also turn `smbForEveryShip` on in the launcher, fit an SMB rig on the host and enable **Custom Types client data** (see [Client data](#client-data)). A value you set yourself always wins over the preset, also an explicit `false`. The launcher form shows only `preset`, `enabled` and `clientWindowEnabled` on top; the main preset keys (the first seven, `cargoPanelEnabled` and `cargoCollectAllEnabled`) are in the advanced group "Wing features" and show the preset value (on), so switching one off and saving turns that feature off; the other preset keys have no form field and are switched off with their `EVEJS_SHIPWING_*` key in the mod's `.env` or the environment. The preset cannot be changed in game (`settings.override.json` ignores it with a warning); a change works after a server restart. With `enabled` on, the start log shows one line after the config warnings, for example `[ShipWing] preset recommended (default): 31 of 31 settings applied`, or `... 30 of 31 settings applied; set by the player: combatEnabled (settings.json)`. While `enabled` is off the preset adds no "has no effect while enabled is off" warnings, and a preset switch whose parent you turned off (for example `combatMissilesEnabled` with `combatEnabled=false`) adds no "has no effect" warning either.
+
 ## Configuration
 
-Layers, the higher wins: defaults < `settings.json` (launcher) < `.env` in the mod folder < environment variables `EVEJS_SHIPWING_*` < `${EVEJS_DATA_ROOT}/mods/shipWing/settings.override.json` (ignored with `EVEJS_MOD_SETTINGS_OVERRIDES_IGNORE=1`). Every key with its range and default is in `.env.example`. A bad value keeps its default and prints a `config: warning` line; a bad `settings.json` or `enabled` value keeps the mod off with one `[ShipWing] not enabled - config error: ...` line.
+Layers, the higher wins: defaults < preset < `settings.json` (launcher) < `.env` in the mod folder < environment variables `EVEJS_SHIPWING_*` < `${EVEJS_DATA_ROOT}/mods/shipWing/settings.override.json` (ignored with `EVEJS_MOD_SETTINGS_OVERRIDES_IGNORE=1`). Every key with its range and default is in `.env.example`. A launcher update of the mod keeps `settings.json` and the mod's `.env`. A bad value keeps its default and prints a `config: warning` line; a bad `settings.json` or `enabled` value keeps the mod off with one `[ShipWing] not enabled - config error: ...` line.
 
 Main keys:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | Master switch. `false` = no hook at all (restart needed). |
-| `maxWingPerPilot` | 2 | Copies out at once per pilot (1..10). |
-| `wingRigBonusesEnabled` | `false` | Wing rigs fitted to the host ship raise the limit. Off = the mod reads no rigs. |
-| `maxWingPerPilotWithRigs` | 6 | Limit with wing rigs (1..10); never lowers `maxWingPerPilot`. A failed rig read keeps `maxWingPerPilot`, logs one `wing rigs not read (<cause>)` line per cause and counts in `rigs.readError`. |
-| `wingRigBonuses` | T1 +1, T2 +2 | `typeID:bonus,...` of the wing rigs (pack `hangar-fleet-rigs.json` of `mods/customTypes`). |
+| `preset` | `recommended` | Turns on the 31 feature switches listed in "Recommended preset", never `enabled`; `none` leaves them off. |
+| `enabled` | `true` | Master switch, on as soon as the mod is turned on in the launcher. `false` = no hook at all (restart needed). |
+| `maxWingPerPilot` | 10 | Copies out at once per pilot without wing rigs (1..100). |
+| `wingRigBonusesEnabled` | `true` | Wing rigs fitted to the host ship add their bonuses to `maxWingPerPilot`, with no upper limit (see [Wing rigs](#wing-rigs)). Off = the mod reads no rigs. A failed rig read keeps `maxWingPerPilot`, logs one `wing rigs not read (<cause>)` line per cause and counts in `rigs.readError`. |
+| `wingRigBonuses` | see [Wing rigs](#wing-rigs) | `typeID:bonus,...` of the wing rigs (pack `hangar-fleet-rigs.json` of `mods/customTypes`). |
 | `controlRangeMeters` | 20000 | Copies further than this from the host are recalled after `outOfRangeGraceMs` (10000). |
 | `recallRangeMeters` | 2500 | Distance at which a returning copy goes into the bay; `recallTimeoutMs` (60000) ends the return anyway. |
 | `commandCooldownMs` | 2000 | Minimum time between two launches of one pilot. |
@@ -183,21 +240,28 @@ Main keys:
 | `cargoListCacheMaxAgeMs` | 0 | `0` = off. Reuses a pilot's last cargo list while no item or skill changed on the server and the list is younger than this (0..60000); `!wing move` and a stow drop it. |
 | `cargoCapacityCacheMs` | 0 | `0` = off. Reuses the hold capacities of a ship for this long (0..600000) instead of recomputing its fitting; a refit can show the old capacity until then. |
 | `cargoCacheMaxEntries` | 64 | Pilots kept in the cargo list cache (1..4096); the capacity cache keeps 8 ships per pilot. |
+| `droneLimitsCache` | `false` | Reuses the drone limits of a copy's ship (max active drones, bandwidth) while its fit, the pilot's skills, expert systems, implants and boosters are unchanged, instead of building the full fitting on every drone check. Counters `drone.limits.cache.hit`, `.miss`, `.expired`, `.error`. |
+| `droneLimitsCacheTtlMs` | 30000 | A cached drone limit is rebuilt after this time even without a change (0..600000). |
+| `droneLimitsCacheMax` | 256 | Ships kept in the drone limits cache (1..65536); the oldest goes first. |
+| `activePassiveReuse` | `false` | A copy without always-on modules spawns with the passive ship state its launch plan already computed, so the server does not compute it twice. Skipped (counter `active.plan.passiveReuseSkipped.<reason>`) when the plan inputs differ from the spawn inputs; counter `active.plan.passiveReused`. |
 | `cargoCollectMaxMoves` | 50 | Server moves of one collect at most (1..500). |
 | `cargoCollectMinIntervalMs` | 5000 | One collect per pilot per this time (0..600000). |
 | `cargoCollectBudgetMs` | 20 | Time one collect may take (1..1000); checked before each stack after the first move. |
 | `cargoCollectConfirmMs` | 4000 | The `Collect` button needs a second click within this time (0..30000); `0` = one click. |
 | `chatTrigger` | `!wing` | Chat command prefix. |
 | `language` | `auto` | Language of the `!wing` replies, the board notices and the client window. `auto` = `EVEJS_MODS_LANGUAGE`, else the language of the game client, else English. Or one of `en`, `pl`, `de`, `fr`, `ru`, `zh_CN`, `ja`, `ko`, `nl`. The command words, the usage lines and the short button codes (`Go`, `Bk`, `D:A`, ...) stay English. |
-| `clientWindowEnabled` | `false` | Client window. |
+| `clientWindowEnabled` | `true` | Client window (launcher field "Client window"). |
 | `clientWindowMaxCommandsPerSecond` | 5 | Window calls per pilot per second. |
-| `clientWindowMaxShipsPerCommand` | 20 | Ships in one window command. |
-| `clientWindowMaxRows` | 30 | Rows in the window; copies in space are always listed. |
+| `clientWindowMaxShipsPerCommand` | 100 | Ships in one window command (1..500). |
+| `clientWindowMaxRows` | 60 | Rows in the window (10..200); copies in space are always listed. |
+| `combatMaxVolleysPerTick` / `droneMaxCyclesPerTick` | 32 / 32 | Volleys and drone cycles of all copies per tick; the rest wait for the next tick, and the copies take turns being first. |
+| `wingWarpOrdersPerTick` | 64 | Align, warp and catch-up orders of all copies per tick (1..500). |
+| `clientWindowActiveChars` | 24 | Width of the active-modules column of a copy in space, in characters (0..60); `0` = no column. |
 | `clientWindowCargoPollMs` | 0 | `0` = the open Cargo window reloads with every window state. Above `0` (minimum 1000) it reloads on server pushes, after a move and every this many ms while the Ship Wing window is open. |
 | `conditionWriteBack` | `true` | Copy damage goes back to the real ship. |
 | `salvageAchievementMode` | `deferred` | Wrecks salvaged by copies and copy drones: `deferred` = count toward the owner's salvage achievement with a debounced save, `off` = do not count, `vendor` = the game's path with a synchronous save per wreck. |
 | `lossSettleRetryMs` / `lossSettleMaxAttempts` | 5000 / 20 | Loss settle retries. |
-| `miningEnabled`, `combatEnabled`, `activeModulesEnabled`, `logiEnabled`, `activePropEnabled`, `ewarEnabled`, `dronesEnabled`, `salvageEnabled`, `commandMirrorEnabled`, `burstEnabled`, `npcAggroEnabled`, `cargoPanelEnabled`, `cargoCollectAllEnabled`, `miningRealCargoEnabled`, `boardEnabled` | `false` | Feature switches (see Features). |
+| `miningEnabled`, `combatEnabled`, `activeModulesEnabled`, `logiEnabled`, `activePropEnabled`, `dronesEnabled`, `commandMirrorEnabled`, `ewarEnabled`, `salvageEnabled`, `burstEnabled`, `npcAggroEnabled`, `cargoPanelEnabled`, `cargoCollectAllEnabled`, `miningRealCargoEnabled`, `boardEnabled` and the other keys listed in "Recommended preset" | `true` with the default preset (`false` with `preset=none`) | Feature switches of the Recommended preset (see Features). |
 | `formationEnabled`, `miningOverflowCanEnabled`, `combatAutoTargetEnabled` | `true` | Feature switches that are on by default. |
 
 The texts are in `i18n/<language>.json`. English is the source; the other languages are machine-assisted translations, corrections are welcome.
@@ -206,17 +270,51 @@ State: `${EVEJS_DATA_ROOT}/mods/shipWing/wings.json` (Docker: volume `/var/lib/e
 
 ## Docker
 
-1. In `docker/entrypoint.sh`, in **both** `--require` blocks, add `--require /app/mods/shipWing/loader.js \` before `--require /app/mods/moonOreAnomalies/loader.js \`. Living New Eden stays last.
-2. In `compose.yaml`, service `server`, `environment:`, add `EVEJS_SHIPWING_ENABLED: ${EVEJS_SHIPWING_ENABLED:-0}` (and the feature flags you want, for example `EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED`). Set them in the root `.env`.
+1. In `docker/entrypoint.sh`, in **both** `--require` blocks, add `--require /app/mods/shipWing/loader.js \` before `--require /app/mods/moonOreAnomalies/loader.js \`. Living New Eden stays last. The position relative to `smbForEveryShip` does not matter: the launcher loads smbForEveryShip first (`requires`), the Docker list loads shipWing first, and both orders work.
+2. In `compose.yaml`, service `server`, `environment:`, add `EVEJS_SHIPWING_ENABLED: ${EVEJS_SHIPWING_ENABLED:-0}` (and the feature flags you want, for example `EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED: ${EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED:-0}`), and `EVEJS_SHIPWING_PRESET: ${EVEJS_SHIPWING_PRESET:-none}` to keep the copy features off on that server unless the root `.env` sets `recommended`. Set them in the root `.env`. A compose default `:-0` keeps the switch off until the root `.env` turns it on; a key passed empty or not passed at all leaves the mod default (on).
 3. `docker compose build init`, then `docker compose up -d`.
-4. `docker compose logs server | grep ShipWing` should show `probe passed (...)`, `bootSweep cleared=0 keptLost=0`, `guards installed (...)`, `chat installed (!wing launch|return|status in Local)` and `ready v0.2.2 ...`.
+4. `docker compose logs server | grep ShipWing` should show `probe passed (...)`, `bootSweep cleared=0 keptLost=0`, `guards installed (...)`, `chat installed (!wing launch|return|status in Local)` and `ready v0.6.0 ...`.
 
-Without `EVEJS_SHIPWING_ENABLED=1` the mod logs nothing and installs no hook.
+With `EVEJS_SHIPWING_ENABLED=0` the mod logs nothing and installs no hook.
+
+## Changes
+
+### 0.6.0
+
+- A pilot can have 10 copies out (was 2), and wing rigs are on by default. Every Hangar Wing Coordinator rig adds at least +5, more for T2, Elite and bigger sizes (table in [Wing rigs](#wing-rigs)); the bonuses add up with no upper limit, the ship's calibration decides how many rigs fit.
+- Higher per-tick budgets for big wings: `combatMaxVolleysPerTick` 32, `droneMaxCyclesPerTick` 32, `wingWarpOrdersPerTick` 64, `clientWindowMaxRows` 60, `clientWindowMaxShipsPerCommand` 100. The copies take turns being first in each tick, so no copy waits for its budget forever.
+- With `perfStatsEnabled` the `telemetry` line also has `perf.launch.*` (time of one launch).
+- The Recommended preset now turns on 31 switches (was 7): also HUD cards, space menu and Neocom button, wing sets, boarding (also orphan ships and cargo unload on board back), real mining cargo, the cargo panel with Collect, missiles, Precursor, Vorton, area weapons, breacher pods and bombs, capacitor transfer, EWAR, command bursts, drone repair, drone mining, drone salvage, NPC aggression and salvage. The shipped `settings.json` no longer sets `cargoPanelEnabled` and `cargoCollectAllEnabled` to `false`, and both fields moved to "Wing features" with the default on. A launcher update keeps your own `settings.json`: remove an old `false` there to get the preset value.
+
+Upgrading: `maxWingPerPilotWithRigs` (`EVEJS_SHIPWING_MAX_WING_PER_PILOT_WITH_RIGS`) is removed; an old value prints `unknown key ... - ignored` and has no effect. Rig bonuses are on by default: set `wingRigBonusesEnabled=false` to keep the plain limit. An old `wingRigBonuses` value in `settings.json`, the mod's `.env` or the environment (the +1/+2 table) still wins over the new default: remove it to get the new bonuses. `settings.json` of the mod now ships `maxWingPerPilot: 10`; a launcher update keeps your own `settings.json`, so an old `2` there stays until you change it.
+
+### 0.5.4
+
+- Recommended is now the default preset: a fresh install starts with combat, active modules, AB/MWD, remote repair, drones, mining and command mirroring of the copies on. The launcher form shows Preset, Turn Ship Wing on and Client window on top; the seven preset switches are in the advanced group "Wing features", the other options in "Wing" and "On trial (off by default)". To keep the old behavior set Preset to None.
+
+### 0.5.3
+
+- Texts only: smbForEveryShip 2.0.0 has no `global` mode any more. The host always needs an SMB rig; the client lists a small marker bay on every ship and the rig sets the real size.
+
+### 0.5.2
+
+- Texts only: smbForEveryShip 1.2.0 is now called **SMB Rigs (Ship Maintenance Bay)** and gives a bay by default only to a ship with an SMB rig fitted. The host needs an SMB rig, or smbForEveryShip in its `global` mode.
+
+### 0.5.1
+
+- The client data step names the launcher package **Custom Types client data** first; `ApplyClientData.bat` stays for Docker and manual setups (manifest texts, README).
+
+### 0.5.0
+
+- Turned on in the launcher now means on: `enabled` and `clientWindowEnabled` default to `true`. The recommended preset no longer lists `clientWindowEnabled`. A broken `settings.json` or a bad `enabled` value still keeps the mod off. To keep the old behaviour set `EVEJS_SHIPWING_ENABLED=0` (or switch `enabled` off in the mod settings).
 
 ## Tests
+
+Source repository only: the release zip has no `test/` folder or `RunTests.bat`.
 
 `node mods/shipWing/test/run.js` (or `RunTests.bat`). The tests do not start the server.
 
 ## License
 
-MIT (`LICENSE`). Sources and patterns: `CREDITS.md`.
+AGPL-3.0, like every mod of the EVEjsMods repository (see `LICENSE` and `NOTICE.md` in the repository root).
+Sources and patterns: `CREDITS.md`.

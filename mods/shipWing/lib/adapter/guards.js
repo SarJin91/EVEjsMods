@@ -1,9 +1,12 @@
 "use strict";
 
-const { characterIdOf } = require("./vendor");
+const { characterIdOf, languageOf } = require("./vendor");
+const { texts } = require("../texts");
+const { cargoExemptionFromGame } = require("./guardCargo");
 
 const GUARDED = Symbol.for("shipWing.guarded");
 const HANDLER_PREFIX = "Handle_";
+const CARGO_HANDLERS = new Set(["Handle_Add", "Handle_MultiAdd"]);
 const MAX_DEPTH = 2;
 const DIGITS = /^[0-9]{1,20}$/;
 
@@ -107,6 +110,24 @@ function plainTopLevelIds(args, maxIds) {
   return ids;
 }
 
+function text(lang, key, params) {
+  return texts().t(lang || "en", key, params);
+}
+
+function langOf(session) {
+  try {
+    return texts().langOf(languageOf(session));
+  } catch (_err) {
+    return "en";
+  }
+}
+
+function guardText(decision, session, trigger, limit) {
+  const lang = langOf(session);
+  if (decision === "overflow") return text(lang, "notify.guard.overflow", { limit });
+  return text(lang, "notify.guard.deployed", { trigger });
+}
+
 function createGuardErrorReporter(options) {
   const log = options && options.log;
   const intervalMs = Number(options && options.intervalMs) || 0;
@@ -137,14 +158,20 @@ function createGuardFactory(options) {
   function bump(name) {
     counters[name] = (counters[name] || 0) + 1;
   }
-  function verdict(service, args, session, kwargs) {
+  function verdict(service, name, args, session, kwargs) {
     const { ids, overflow } = collectIds(args, kwargs, options.maxScannedIds);
     if (overflow) return "overflow";
-    for (const id of ids) if (options.wing.isBlocked(id)) return "blocked";
+    const blocked = new Set();
+    for (const id of ids) if (options.wing.isBlocked(id)) blocked.add(id);
     if (options.contextIds) {
-      for (const id of options.contextIds(service, session)) if (options.wing.isBlocked(id)) return "blocked";
+      for (const id of options.contextIds(service, session)) if (options.wing.isBlocked(id)) blocked.add(id);
     }
-    return null;
+    if (blocked.size === 0) return null;
+    if (typeof options.cargoExempt === "function" && CARGO_HANDLERS.has(name)
+      && options.cargoExempt({ service, name, args, kwargs, session, blockedIds: [...blocked] }) === true) {
+      return null;
+    }
+    return "blocked";
   }
   function fallbackVerdict(args, session) {
     try {
@@ -163,11 +190,20 @@ function createGuardFactory(options) {
     }
     return null;
   }
+  function refusalText(decision, session) {
+    const fallback = decision === "overflow" ? options.overflowText : options.notifyText;
+    if (typeof options.message !== "function") return fallback;
+    try {
+      return options.message(decision, session) || fallback;
+    } catch (_err) {
+      return fallback;
+    }
+  }
   return function guard(name, original) {
     function shipWingGuard(args, session, kwargs) {
       let decision = null;
       try {
-        if (options.wing.blockedCount() > 0) decision = verdict(this, args, session, kwargs);
+        if (options.wing.blockedCount() > 0) decision = verdict(this, name, args, session, kwargs);
       } catch (err) {
         bump("guard.error");
         onError(name, err);
@@ -176,7 +212,7 @@ function createGuardFactory(options) {
       if (decision !== null) {
         bump(`guard.refused.${name}`);
         if (decision === "overflow") bump("guard.overflow");
-        const notify = decision === "overflow" ? options.overflowText : options.notifyText;
+        const notify = refusalText(decision, session);
         options.refuse(notify);
         throw new Error(notify);
       }
@@ -226,8 +262,8 @@ function alreadyGuarded(proto, readOnly) {
 }
 
 function installGuards(input) {
-  const counters = {};
   const src = isObj(input) ? input : {};
+  const counters = isObj(src.counters) ? src.counters : {};
   const services = [["ShipService", src.ShipService], ["InvBrokerService", src.InvBrokerService]];
   for (const [label, cls] of services) {
     if (typeof cls !== "function" || !isObj(cls.prototype)) return { ok: false, reason: `no_class:${label}`, counters };
@@ -247,6 +283,7 @@ function installGuards(input) {
     notifyText: `Ship is deployed as a wing copy. Use ${trigger} return first.`,
     overflowText: `Too many items in one move while a wing copy is deployed (limit ${config.guardMaxScannedIds}). `
       + "Move fewer items at once.",
+    message: (decision, session) => guardText(decision, session, trigger, config.guardMaxScannedIds),
     counters,
     onError: typeof src.onError === "function" ? src.onError : undefined,
   };
@@ -258,10 +295,14 @@ function installGuards(input) {
       counters };
   }
   const ship = guardPrototype(src.ShipService.prototype, READ_ONLY.ShipService, createGuardFactory(base));
+  const cargoExempt = typeof src.cargoExempt === "function" ? src.cargoExempt : undefined;
   const invBroker = guardPrototype(src.InvBrokerService.prototype, READ_ONLY.InvBrokerService,
-    createGuardFactory({ ...base, contextIds: invBrokerContextIds }));
+    createGuardFactory({ ...base, contextIds: invBrokerContextIds, cargoExempt }));
   const ok = ship.ok && invBroker.ok;
-  return { ok, reason: ok ? null : "wrap_failed", ship, invBroker, counters };
+  const cargo = cargoExempt
+    ? { on: true, reason: null }
+    : { on: false, reason: typeof src.cargoOffReason === "string" ? src.cargoOffReason : "off" };
+  return { ok, reason: ok ? null : "wrap_failed", ship, invBroker, cargo, counters };
 }
 
 function installGuardsFromGame(adapter, wing, config, options = {}) {
@@ -276,10 +317,22 @@ function installGuardsFromGame(adapter, wing, config, options = {}) {
     loaded[key] = r.exports;
   }
   const cfg = config || {};
+  const counters = {};
+  let cargo = { ok: false, reason: "off" };
+  if (cfg.guardCargoMovesEnabled === true) {
+    try {
+      cargo = cargoExemptionFromGame(adapter, wing, cfg, { counters });
+    } catch (err) {
+      cargo = { ok: false, reason: `error:${String((err && err.message) || err).slice(0, 80)}` };
+    }
+  }
   return installGuards({
     ShipService: loaded.ship, InvBrokerService: loaded.inv,
     throwWrappedUserError: loaded.macho && loaded.macho.throwWrappedUserError, wing, config: cfg,
     onError: createGuardErrorReporter({ log: options.log, intervalMs: cfg.guardErrorLogIntervalMs, now: options.now }),
+    counters,
+    cargoExempt: cargo.ok ? cargo.exempt : undefined,
+    cargoOffReason: cargo.ok ? undefined : cargo.reason,
   });
 }
 

@@ -71,7 +71,7 @@ test("C2 config: env overrides, an invalid value falls back to the default", () 
   assert.strictEqual(c.itemNameCacheMax, DEFAULTS.itemNameCacheMax);
 });
 
-test("W1 isInertEntity: a stopped wreck yes; moving, other kind, non-STOP, with a session — no", () => {
+test("W1 isInertEntity: a stopped wreck yes; moving, other kind, non-STOP, with a session - no", () => {
   assert.strictEqual(isInertEntity(wreck(1), config), true);
   assert.strictEqual(isInertEntity(wreck(1, { velocity: undefined }), config), true);
   assert.strictEqual(isInertEntity(wreck(1, { velocity: { x: 5, y: 0, z: 0 } }), config), false);
@@ -147,13 +147,47 @@ test("N2 name cache cleared after exceeding the limit", () => {
   assert.strictEqual(stats.clears, 1);
 });
 
+function lazyMiss(counter) {
+  const result = { success: false, errorMsg: "NOT_FOUND" };
+  return Object.defineProperty(result, "suggestions", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      counter.reads += 1;
+      const value = ["Foo Wreckage"];
+      Object.defineProperty(this, "suggestions", { value, writable: true, enumerable: true, configurable: true });
+      return value;
+    },
+  });
+}
+
+test("N3 name cache does not read a lazy suggestions getter", () => {
+  const counter = { reads: 0 };
+  const stats = { hits: 0, misses: 0, clears: 0 };
+  const cached = createCachedResolver(() => lazyMiss(counter), config, stats);
+  const miss = cached("Foo Wreck");
+  const hit = cached("Foo Wreck");
+  const hit2 = cached("Foo Wreck");
+  assert.strictEqual(counter.reads, 0, "caching a miss must not compute suggestions");
+  assert.strictEqual(typeof Object.getOwnPropertyDescriptor(miss, "suggestions").get, "function");
+  assert.strictEqual(typeof Object.getOwnPropertyDescriptor(hit, "suggestions").get, "function");
+  assert.deepStrictEqual(Object.keys(hit), ["success", "errorMsg", "suggestions"]);
+  assert.strictEqual(hit.success, false);
+  assert.deepStrictEqual(hit.suggestions, ["Foo Wreckage"]);
+  assert.strictEqual(counter.reads, 1);
+  hit.suggestions.push("mut");
+  assert.deepStrictEqual(hit2.suggestions, ["Foo Wreckage"]);
+  assert.deepStrictEqual(cached("Foo Wreck").suggestions, ["Foo Wreckage"]);
+  assert.strictEqual(counter.reads, 1, "a cached entry computes suggestions at most once");
+});
+
 test("L1 targetOf recognizes only server/src files", () => {
   assert.strictEqual(targetOf("/app/server/src/space/runtime/destinyMovementEngine.js"), "engine");
   assert.strictEqual(targetOf("C:\\EveJS\\server\\src\\services\\inventory\\itemTypeRegistry.js"), "registry");
   assert.strictEqual(targetOf("/app/mods/x/space/runtime/destinyMovementEngine.js"), null);
 });
 
-test("L2 patchExports is idempotent; missing markEntity… = DRIFT, no replacement", () => {
+test("L2 patchExports is idempotent; missing markEntity... = DRIFT, no replacement", () => {
   const state = createState(config);
   const exp = { advanceEntityForActiveSceneTick() {}, markEntityMovementAdvancedForActiveTick() {} };
   patchExports("engine", exp, state);
@@ -187,7 +221,27 @@ test("R1 real itemTypeRegistry: replaced and the same result as the original", (
   }
 });
 
-test("R2 real destinyMovementEngine 261028.1: wreck part inactive, probe without DRIFT", () => {
+test("R1b real itemTypeRegistry: a miss through the cache keeps suggestions lazy", () => {
+  const registry = require(path.join(SERVER_SRC, "services/inventory/itemTypeRegistry.js"));
+  const original = registry.resolveItemByName;
+  const query = "Zzqx Lazy Probe Wreckage";
+  const plain = original(query);
+  const descriptor = Object.getOwnPropertyDescriptor(plain, "suggestions");
+  if (!descriptor || typeof descriptor.get !== "function") return;
+  const state = createState(config);
+  patchExports("registry", registry, state);
+  try {
+    const miss = registry.resolveItemByName(query);
+    const hit = registry.resolveItemByName(query);
+    assert.strictEqual(typeof Object.getOwnPropertyDescriptor(miss, "suggestions").get, "function");
+    assert.strictEqual(typeof Object.getOwnPropertyDescriptor(hit, "suggestions").get, "function");
+    assert.strictEqual(hit.success, false);
+  } finally {
+    registry.resolveItemByName = original;
+  }
+});
+
+test("R2 real destinyMovementEngine (current vendor): wreck part inactive, probe without DRIFT", () => {
   const fs = require("fs");
   const engine = require(path.join(SERVER_SRC, "space/runtime/destinyMovementEngine.js"));
   assert.strictEqual(typeof engine.advanceEntityForActiveSceneTick, "undefined");

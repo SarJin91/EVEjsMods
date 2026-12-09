@@ -1,5 +1,13 @@
 # Shared Store Performance Fix
 
+## For players
+
+- **What you see:** nothing new in the game. Saves of the world data run faster and some sovereignty saves that change nothing are skipped. On EveJS 261130.2 and newer the main fix is already part of EveJS.
+- **Where:** server side only, mostly at server start.
+- **What to turn on:** only the mod in the launcher.
+
+## Overview
+
 Workaround for an EveJS 261126.2 bug. Saving the `structures` table rewrites
 every structure in one SQLite trigger. Without table statistics the query
 planner picks a join order that rescans the whole JSON document once per
@@ -13,8 +21,9 @@ persistence worker) the mod stores one row in `sqlite_stat1` for the
 and checks the trigger's query plans with `EXPLAIN QUERY PLAN`. With the row
 the save is linear (about 4 s for 819 structures, 14 s for 3276).
 
-- No data, table, index or trigger of EveJS is changed. The startup check
-  (`startupSharedStore.js --check`) does not look at statistics.
+- The statistic changes no data, table, index or trigger of EveJS. The
+  startup check (`startupSharedStore.js --check`) does not look at statistics.
+  The incremental structures save below does replace one trigger.
 - SQLite builds with `SQLITE_ENABLE_STAT4` (the better-sqlite3 of EveJS)
   also store key samples of the index in `sqlite_stat4` when they create the
   statistics tables. The mod deletes the samples of this index whenever it
@@ -32,6 +41,97 @@ the save is linear (about 4 s for 819 structures, 14 s for 3276).
   before it returns. On that version the mod logs `VENDOR_FIXED` once,
   deletes its row and leaves the plan alone. The other parts below still
   apply.
+
+## Incremental structures save
+
+Even with a good plan, one save of the `structures` table holds the database
+write lock for 4 to 5.5 s (about 1120 structures, 2.25 MB). The EveJS trigger
+`structure_collection_write` deletes every structure record and inserts all
+of them again, and each of its about 40 statements walks the whole document,
+even when one structure changed or none did.
+
+With `structureDelta` on (default) the mod replaces that one trigger with a
+variant generated from the current EveJS trigger text:
+
+- One added statement compares the text of each structure with the text
+  stored when its record was last written, and puts new or different
+  structures into a work table.
+- The delete of all records becomes a delete of the changed records and of
+  the records past the end of the list. Foreign key cascades of EveJS delete
+  their child rows.
+- Every EveJS statement that walked all structures walks the work table
+  instead. Validation and inserts are the EveJS statements, unchanged.
+- At the end the texts of the written records are stored and the work table
+  is emptied.
+
+The save stays one transaction with the same rollback as in vanilla EveJS.
+Measured with 1120 structures (Windows, synthetic records): about 0.3 s per
+save instead of 4 s, 1.1 s when a structure in the middle of the list is
+removed (all later structures are rewritten), 1.7 s for the first save after
+installation (all structures are written once).
+
+Tables the mod adds to the game database:
+
+| Table | Content |
+|---|---|
+| `sspf_structure_changes` | Work table, empty outside a save |
+| `sspf_structure_record_prints` | Text of each structure record at its last write; deleted with the record by a foreign key cascade |
+
+Safety:
+
+- Before it installs the variant, the mod runs a fixed set of structures
+  (every child table of the schema, extension members, append, removals,
+  `null`, an invalid element) through the EveJS trigger and the variant in
+  two in-memory databases. It installs only when every step leaves the same
+  `structures` view and the same row counts in every `structure*` table, and
+  an invalid element fails with the same error. Otherwise it logs
+  `PROBE_FAILED` (error) and keeps the EveJS trigger. The check takes about
+  1.5 s and runs only when the variant has to be installed.
+- After each writable game database open the mod reads the stored trigger:
+  - `VENDOR`: the EveJS trigger. The mod checks and installs the variant
+    (`INSTALLED`).
+  - `DELTA`: the variant of the current EveJS trigger (`ALREADY`, nothing
+    written).
+  - `DELTA_STALE`: a variant of another EveJS trigger text (EveJS was
+    updated). The mod restores the EveJS trigger, recreates its tables and
+    installs the new variant if the check passes.
+  - `FOREIGN` or missing: someone else changed the trigger. The mod logs
+    `DRIFT` (error) and changes nothing.
+  - An EveJS trigger text the mod cannot turn into a variant (after an EveJS
+    update): the mod restores the EveJS trigger, drops its tables and logs
+    `DRIFT (transform ...) vendor trigger restored` (error).
+  - A database lock (`BUSY`) changes nothing and is retried on the next open.
+- When EveJS rebuilds the structures domain (new columns in an update), its
+  own trigger comes back. Its first save deletes all records and with them all
+  stored texts, and the next open installs the variant again.
+- `rebuildSharedStore` lists the two tables under `leftOutTables`. The new
+  database gets the variant on the first start with the mod.
+
+Log lines (main thread): `v1.4.2 structures incremental save INSTALLED (probe <ms>ms)`,
+`... ALREADY`, `... RESTORED`, `... DISABLED`; errors `... PROBE_FAILED (...)`
+and `... DRIFT (...)`. Counters: `stats().structureDelta` (`state`,
+`installs`, `restores`, `probeFailed`, `drift`, `busy`, `errors`, `probeMs`).
+
+### Back to vanilla
+
+The variant is plain SQL and keeps working without the mod. With
+`EVEJS_SSPF_ENABLED=0` or with the mod removed it stays in the database.
+To get the EveJS trigger back:
+
+1. Set `EVEJS_SSPF_STRUCTURE_DELTA=0` (or `structureDelta: false` in
+   `settings.json`) with the mod enabled and start the server once. The log
+   shows `structures incremental save RESTORED`: the EveJS trigger is back and
+   both `sspf_*` tables are dropped. Then the mod can be disabled or removed.
+2. Or, with the server stopped:
+   `node mods/sharedStorePerfFix/tools/plannerPin.js --delta-remove <gamestore.sqlite>`
+   (prints `delta-remove: RESTORED`, or `NOT_INSTALLED` when there is
+   nothing to remove).
+
+Both ways need only the EveJS trigger text from its schema generator, so they
+also work when the mod cannot build a variant of a new EveJS trigger. If even
+that text is unavailable, the log says that the variant stays in the database
+and nothing changes; then run the tool with `--runtime-root` of the EveJS
+version the variant was built from, or restore a database backup.
 
 ## Sovereignty mirror saves
 
@@ -109,6 +209,17 @@ writer holds the lock. Without it the write fails after 5 s.
 
 ## Owner lease renewal guard
 
+**No effect on EveJS 261130.2 and newer.** There the world, scheduler and
+wallet owners renew their lease only in the persistence worker thread (which
+the mod never wraps): the main-thread timer only monitors the lease and the
+main-thread renewal returns the current fence without touching the database.
+The mod detects this at startup in `server/src/gameStore/index.js`, does not
+wrap `renewPersistenceOwner`, reports `lease.obsolete: true` in its stats and
+logs once:
+`lease guard: not needed on this EveJS version - the world, scheduler and wallet owners renew their lease only in the persistence worker, so leaseGuard and leaseSkipPermille have no effect`.
+Both settings are still accepted, so existing configurations keep loading.
+The rest of this section describes older EveJS versions.
+
 Each owner process (world, scheduler, wallet) renews its lease from two
 places: a timer on the main thread and the lease keeper in the persistence
 worker thread. When the main-thread renewal hits `SQLITE_BUSY`, EveJS decides
@@ -148,7 +259,7 @@ timed on both threads. A call that takes at least `slowWriteLogMs` (2000)
 logs:
 
 ```text
-v1.3.3 slow write fn=<fn> table=<t> thread=<main|worker> role=<role> start=<ISO> ms=<n> rows=<upserts>/<deletes> bytes=<n> outcome=<ok|CODE>
+v1.4.2 slow write fn=<fn> table=<t> thread=<main|worker> role=<role> start=<ISO> ms=<n> rows=<upserts>/<deletes> bytes=<n> outcome=<ok|CODE>
 ```
 
 `rows` and `bytes` of `applyPersistenceOperation` and
@@ -165,20 +276,25 @@ Counters: `globalThis[Symbol.for("evejs.sharedStorePerfFix")].stats()` has
 
 ## Settings
 
+The release zip ships `settings.example.json`: `settings.json` is created when
+you save the mod in the launcher's Configure, or copy the example to
+`settings.json`.
+
 | Key (environment) | settings.json | Default | Meaning |
 |---|---|---|---|
-| `EVEJS_SSPF_ENABLED` | `enabled` | `1` | Off = the mod reads and writes nothing |
-| `EVEJS_SSPF_NO_INSTALL` | - | empty | Any value skips installing the hook |
+| `EVEJS_SSPF_ENABLED` | `enabled` | `1` | Off = the mod reads and writes nothing; an installed incremental structures save stays |
+| `EVEJS_SSPF_NO_INSTALL` | - | empty | Any value skips installing the hook; read only from the process environment, not from `.env` |
 | `EVEJS_SSPF_PIN_ROWS` | `pinRows` | `100000` | Row count in the statistic |
 | `EVEJS_SSPF_BUSY_TIMEOUT_MS` | `busyTimeoutMs` | `15000` | Lock wait of writing connections, 0..120000, capped by the lease; 5000 or less = server default |
 | `EVEJS_SSPF_OWNER_BUSY_TIMEOUT_MS` | `ownerBusyTimeoutMs` | `15000` | Lock wait of the scheduler and wallet process connections, 0..20000; the larger value wins; capped by the lease like `busyTimeoutMs` |
 | `EVEJS_SSPF_MIRROR_SKIP` | `mirrorSkip` | `1` | Off = every sovereignty mirror save rewrites the table |
 | `EVEJS_SSPF_LEASE_MARGIN_MS` | `leaseMarginMs` | `5000` | Room under the lease when the lock wait is capped, 1000..60000 |
 | `EVEJS_SSPF_WORKER_BUSY_TIMEOUT_MS` | `workerBusyTimeoutMs` | `9000` | Lock wait limit in the persistence worker thread, 0..9000, 0..5000 = server default 5000 |
-| `EVEJS_SSPF_LEASE_GUARD` | `leaseGuard` | `1` | Main-thread owner lease renewal guard |
-| `EVEJS_SSPF_LEASE_SKIP_PERMILLE` | `leaseSkipPermille` | `0` | Skip the main-thread renewal write while this share of the lease is left, 0..900, 0 = never skip; see the read-first risk above |
+| `EVEJS_SSPF_LEASE_GUARD` | `leaseGuard` | `1` | Main-thread owner lease renewal guard; no effect on EveJS 261130.2 and newer |
+| `EVEJS_SSPF_LEASE_SKIP_PERMILLE` | `leaseSkipPermille` | `0` | Skip the main-thread renewal write while this share of the lease is left, 0..900, 0 = never skip; see the read-first risk above; no effect on EveJS 261130.2 and newer |
 | `EVEJS_SSPF_SLOW_WRITE_LOG_MS` | `slowWriteLogMs` | `2000` | Slow write log threshold, 0..600000, 0 = off |
 | `EVEJS_SSPF_SLOW_WRITE_LOG_PER_MINUTE` | `slowWriteLogPerMinute` | `60` | Slow write lines per minute and thread, 1..10000 |
+| `EVEJS_SSPF_STRUCTURE_DELTA` | `structureDelta` | `1` | Incremental structures save; 0 = the next start restores the EveJS trigger and drops the `sspf_*` tables |
 
 ## Offline tool
 
@@ -189,7 +305,14 @@ owner holds a live lease):
 node mods/sharedStorePerfFix/tools/plannerPin.js --status <gamestore.sqlite>
 node mods/sharedStorePerfFix/tools/plannerPin.js --apply  <gamestore.sqlite>
 node mods/sharedStorePerfFix/tools/plannerPin.js --remove <gamestore.sqlite>
+node mods/sharedStorePerfFix/tools/plannerPin.js --delta-status <gamestore.sqlite>
+node mods/sharedStorePerfFix/tools/plannerPin.js --delta-remove <gamestore.sqlite>
 ```
+
+`--delta-status` is read only: trigger state (`VENDOR`, `DELTA`,
+`DELTA_STALE`, `FOREIGN`, `MISSING`), whether the `sspf_*` tables exist, and
+how many structure records have a stored text. `--delta-remove` restores the
+EveJS trigger and drops the two tables.
 
 Removing the mod leaves the row in place, which keeps the good plan.
 `--remove` deletes the row and the `sqlite_stat4` samples of the index. The
@@ -202,6 +325,8 @@ and SQLite plans as vanilla.
 before any mod that opens the game store.
 
 ## Tests
+
+Source repository only: the release zip has no `test/` folder or `RunTests.bat`.
 
 ```text
 node mods/sharedStorePerfFix/test/run.js

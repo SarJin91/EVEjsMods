@@ -162,7 +162,7 @@ module.exports = ({ test, skip }) => {
       const sequence = all(db, "SELECT * FROM sqlite_sequence ORDER BY name");
       assert.deepStrictEqual(sequence.map((r) => r.name), ["kb_battles", "lne_aff_orgs", "lne_aff_pilots",
         "ship_ai_facts", "world_event_journal", "world_notice_items", "world_pop_identities", "world_post_sightings",
-        "world_sov_reconcile"], "AUTOINCREMENT rows");
+        "world_price_news", "world_sov_reconcile"], "AUTOINCREMENT rows");
 
       const plan = planReset(db);
       assert.ok(plan.ok, JSON.stringify(plan));

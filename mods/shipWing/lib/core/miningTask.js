@@ -14,12 +14,13 @@ function isSized(hold) {
   return Boolean(hold && hold.sized === true);
 }
 
-function sizeHold(hold, resourceState) {
+function sizeHold(hold, resourceState, cargoFlag = 0) {
   if (!hold || typeof hold !== "object" || hold.sized === true) return hold;
   if (!(hold.capacityByFlag instanceof Map)) hold.capacityByFlag = new Map();
   if (!(hold.items instanceof Map)) hold.items = new Map();
   if (!Number.isFinite(hold.usedM3)) hold.usedM3 = 0;
   hold.resourceState = resourceState || null;
+  if (posInt(cargoFlag)) hold.cargoFlag = cargoFlag;
   hold.flagByType = new Map();
   hold.usedByFlag = new Map();
   hold.unitM3ByType = new Map();

@@ -19,6 +19,25 @@ function emptyHold() {
   return { capacityByFlag: new Map(), items: new Map(), usedM3: 0 };
 }
 
+function holdCapM3(hold) {
+  if (!hold || !(hold.capacityByFlag instanceof Map)) return 0;
+  let total = 0;
+  for (const value of hold.capacityByFlag.values()) {
+    const n = Number(value);
+    if (Number.isFinite(n) && n > 0) total += n;
+  }
+  return total;
+}
+
+function holdKind(hold) {
+  const cargoFlag = hold && Number(hold.cargoFlag);
+  if (!Number.isSafeInteger(cargoFlag) || cargoFlag <= 0) return "cargo";
+  for (const [flag, value] of hold.capacityByFlag) {
+    if (Number(flag) !== cargoFlag && Number(value) > 0) return "mining";
+  }
+  return "cargo";
+}
+
 function targetOf(opts) {
   const id = opts && Number(opts.targetId);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
@@ -119,7 +138,7 @@ function createWingTasks(deps = {}) {
       if (!engine) return refuse("TASK_UNAVAILABLE");
       const can = guarded(engine, "canRun", [opts.twin || null, opts.adapter || null,
         { targetId, scene: opts.scene || null, record, mode: opts.mode || null, rt: tasks.get(id) || null,
-          source: opts.source || null }],
+          source: opts.source || null, origin: opts.origin || null }],
       { ok: false, reason: "TASK_UNAVAILABLE" });
       if (!can || can.ok !== true) {
         return refuse(can && REFUSAL.includes(can.reason) ? can.reason : "TASK_UNAVAILABLE");
@@ -275,7 +294,27 @@ function createWingTasks(deps = {}) {
     }
     const out = { task: rt.task, targetId, holdM3: rt.hold.usedM3, sub, wait };
     if (weaponless) out.weaponless = true;
+    const capM3 = holdCapM3(rt.hold);
+    if (capM3 > 0) {
+      out.holdCapM3 = capM3;
+      out.holdKind = holdKind(rt.hold);
+    }
     return out;
+  }
+
+  function signatureOf(shipItemId, stepPct) {
+    const v = view(shipItemId);
+    if (!v) return null;
+    const capM3 = Number(v.holdCapM3) || 0;
+    const step = Number(stepPct);
+    const used = Number(v.holdM3) || 0;
+    const bucket = capM3 > 0 && step > 0 ? Math.floor(used * 100 / capM3 / step) : -1;
+    const side = sidecarViews(shipItemId);
+    const d = side && side.drones && typeof side.drones === "object" ? side.drones : null;
+    const count = (x) => Math.max(0, Number(x) | 0);
+    const tail = d ? `|${count(d.out)}/${d.max === null || d.max === undefined ? "" : count(d.max)}` : "";
+    return `${v.task}|${v.sub === null ? "" : v.sub}|${v.wait === null ? "" : v.wait}|`
+      + `${v.targetId === null || v.targetId === undefined ? "" : v.targetId}|${bucket}${tail}`;
   }
 
   function stats() {
@@ -337,6 +376,7 @@ function createWingTasks(deps = {}) {
     dropAll,
     releaseEffects,
     view,
+    signatureOf,
     activeOf,
     sidecarViews,
     context: (shipItemId) => tasks.get(shipItemId) || null,
@@ -345,4 +385,4 @@ function createWingTasks(deps = {}) {
   };
 }
 
-module.exports = { VERB_TASK, TASK_VERBS, COUNTER_NAMES, createWingTasks };
+module.exports = { VERB_TASK, TASK_VERBS, COUNTER_NAMES, holdCapM3, holdKind, createWingTasks };

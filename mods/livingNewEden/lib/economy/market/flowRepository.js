@@ -36,6 +36,10 @@ function stmts(db) {
         version = version + 1`),
     listDay: db.prepare(`SELECT * FROM ${S.FLOW_TABLE} WHERE day = ?
       ORDER BY region_id, faction_id, commodity LIMIT ?`),
+    flowDays: db.prepare(`SELECT day, commodity, sum(sold_units) AS sold_units, sum(sold_isk) AS sold_isk,
+      sum(tax_isk) AS tax_isk, sum(short_units) AS short_units, sum(import_isk) AS import_isk,
+      sum(bought_units) AS bought_units, sum(bought_isk) AS bought_isk, sum(fee_isk) AS fee_isk
+      FROM ${S.FLOW_TABLE} WHERE day >= ? GROUP BY day, commodity ORDER BY day DESC, commodity LIMIT ?`),
     prune: db.prepare(`DELETE FROM ${S.FLOW_TABLE} WHERE (day, region_id, faction_id, commodity) IN (
       SELECT day, region_id, faction_id, commodity FROM ${S.FLOW_TABLE} WHERE day < ?
       ORDER BY day, region_id, faction_id, commodity LIMIT ?)`),
@@ -87,6 +91,17 @@ function listDayInTx(tx, day, limit) {
   return { ok: true, flows: stmts(tx).listDay.all(toBind(day), toBind(limit)).map(toFlow) };
 }
 
+function flowDaysInTx(tx, fromDay, limit) {
+  if (txMissing(tx)) return TX_REQUIRED;
+  if (!isCount(fromDay) || !isLimit(limit)) return invalid("fromDay/limit");
+  const num = (v) => Number(v) || 0;
+  const rows = stmts(tx).flowDays.all(toBind(fromDay), toBind(limit)).map((r) => Object.freeze({ day: num(r.day),
+    commodity: r.commodity, soldUnits: num(r.sold_units), soldIsk: num(r.sold_isk), taxIsk: num(r.tax_isk),
+    shortUnits: num(r.short_units), importIsk: num(r.import_isk), boughtUnits: num(r.bought_units),
+    boughtIsk: num(r.bought_isk), feeIsk: num(r.fee_isk) }));
+  return { ok: true, rows };
+}
+
 function pruneInTx(tx, beforeDay, limit) {
   if (txMissing(tx)) return TX_REQUIRED;
   if (!isCount(beforeDay) || !isLimit(limit)) return invalid("beforeDay/limit");
@@ -94,4 +109,4 @@ function pruneInTx(tx, beforeDay, limit) {
   return { ok: true, deleted: Number(info.changes) };
 }
 
-module.exports = { readSeqInTx, writeSeqInTx, addFlowsInTx, listDayInTx, pruneInTx, FLOW_FIELDS };
+module.exports = { readSeqInTx, writeSeqInTx, addFlowsInTx, listDayInTx, flowDaysInTx, pruneInTx, FLOW_FIELDS };

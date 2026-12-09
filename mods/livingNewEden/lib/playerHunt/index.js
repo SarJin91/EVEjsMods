@@ -11,7 +11,7 @@ const { parseHullGroupList } = require("../fleets/schema");
 
 const PLAYER_HUNT_METHODS = Object.freeze(["isEnabled", "claimInTx", "markLiveInTx", "markDestroyedInTx", "endInTx",
   "listOpenInTx", "readInTx", "lastEndedAtInTx", "recoverStale", "getStatus", "stop", "pursueInTx",
-  "pursueNextInTx", "endWithReturnInTx", "returnHomeInTx", "approachInTx", "recentEndedInTx"]);
+  "pursueNextInTx", "endWithReturnInTx", "returnHomeInTx", "approachInTx", "recentEndedInTx", "lastEndedInTx"]);
 const FLEET_METHODS = Object.freeze(["getFleet", "transition", "applyLosses"]);
 const METRIC = Object.freeze({ recovered: "playerHunt.recovered", endFailed: "playerHunt.endFailed",
   repelApplied: "playerHunt.repelApplied", repelRefused: "playerHunt.repelRefused" });
@@ -31,6 +31,7 @@ function createUnavailablePlayerHunt(reason, detail) {
     listOpenInTx: () => refusal,
     readInTx: () => refusal,
     lastEndedAtInTx: () => null,
+    lastEndedInTx: () => null,
     recentEndedInTx: () => refusal,
     recoverStale: () => refusal,
     getStatus: () => status,
@@ -160,6 +161,7 @@ function startPlayerHunt(deps) {
       listOpenInTx: guard(repo.listOpenInTx),
       readInTx: guard(repo.readInTx),
       lastEndedAtInTx: (...args) => (stopped ? null : repo.lastEndedAtInTx(...args)),
+      lastEndedInTx: (...args) => (stopped ? null : repo.lastEndedInTx(...args)),
       recentEndedInTx: guard(repo.recentEndedInTx),
       recoverStale: (req) => {
         if (stopped) return { ok: false, reason: "PLAYER_HUNT_STOPPED" };

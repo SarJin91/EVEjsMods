@@ -1,11 +1,27 @@
 # hotPathPerf
 
+## For players
+
+- **What you see:** nothing new in the game. The server stalls less, mostly in busy systems and with Living New Eden fleets and sites.
+- **Where:** server side only.
+- **What to turn on:** only the mod in the launcher. The tested fixes come on by themselves (**Preset** is **Recommended** by default); every other switch is under **Show advanced settings**.
+
+## Overview
+
 EveJS loader mod (tested on 261115.2 and 261108.1). Two kinds of features:
 
 - **Diagnostics without behaviour changes:** wall-clock timing of selected server calls that `[PacketPerf]` does not see, or sees without detail.
 - **Optional hot-path fixes:** each one behind its own flag, most off by default. Every fix wraps a vendor function, checks the vendor code it depends on (probe and/or SHA-1 fingerprint) and, on any mismatch or error, disables itself for the rest of the process and falls back to unchanged vendor behaviour.
 
-Fixes that are **on by default**: location pre-warm, scheduler queue limit, scheduler overdue job gate, startup stall watch, owned sov hub echo mask, cyno jammer broadcast filter. Everything else is off by default.
+Fixes that are **on by default**: the eight fixes of the Recommended preset (see below), location pre-warm, scheduler queue limit, scheduler overdue job gate, startup stall watch, owned sov hub echo mask, cyno jammer broadcast filter. Everything else is off by default.
+
+## Recommended preset
+
+One launcher setting, `preset` (`HOTPATH_PRESET`), at the top of the form: `recommended` (default) or `none`. `recommended` turns on the eight fixes the reference server runs: `dungeonIndex`, `careerAbyssalRead`, `careerCombatItemsRead`, `templateReadOnlyView`, `rockRemainderCoalesce`, `structuresSystemFilter`, `dronePersistCoalesce`, `tickStructuresThrottle`. `none` turns the whole set off. Layers: defaults < preset < `settings.json` < environment < in-game override. A value you set yourself always wins over the preset, also an explicit `false`. The launcher form shows the Recommended values in the group **Recommended patches**: to turn off one fix, switch it off and save (or set its variable to `0`). The preset cannot be changed in game; a change works after a server restart. At start the log shows one line, for example `[hotPathPerf] preset recommended (default): 8 of 8 settings applied` or `[hotPathPerf] preset recommended (settings.json): 7 of 8 settings applied; set by the player: dungeonIndex (environment)`. An unknown value prints a `WARN preset ... - ignored` line and keeps the next lower layer (in the end `recommended`).
+
+Launcher form: on top only `preset` and `enabled`; the rest is under **Show advanced settings** in the groups **Recommended patches**, **Startup and scheduler**, **Startup diagnostics**, **Off by default (trial or memory cost)** and **Logging**.
+
+Docker: `compose.yaml` passes `HOTPATH_PRESET: ${HOTPATH_PRESET:-none}`, so a server started from compose keeps `none` unless the root `.env` sets `HOTPATH_PRESET`. Use it together with the livingNewEden `recommended` preset: its sites and live fleets load the paths these fixes relieve.
 
 Common conventions used below:
 
@@ -39,7 +55,7 @@ The wrappers are transparent: same `this`, arguments, result and exception. A me
 
 ## Active location index
 
-Flag `dungeonIndex`, **off by default**. With `false` the mod wraps only the measurement points.
+Flag `dungeonIndex`, **on by default (Recommended preset)**. With `false` the mod wraps only the measurement points.
 
 With `true`: the vendor `listInstancesByLifecycle(state)` returns a JSON clone of every active location in the universe, and the cache mgr (Agency/scanner) and the scheduler boundary call it 3 times per rebuild. The mod keeps an index `instanceID -> summary` (fields and order as the vendor `buildInstanceSummary`, object shallow-frozen, nested objects shared with the vendor cache as in the vendor). Inside the allow-listed scope, i.e. during a synchronous `DungeonInstanceCacheMgrService.Handle_*` or `getUniversePersistentLifecycleBoundary` call:
 
@@ -60,7 +76,7 @@ Stats: `[hotPathPerf] stats dungeonIndex state=<ready|waiting|disabled:<reason>>
 | `dungeonIndexParityCheck` | `HOTPATH_DUNGEON_INDEX_PARITY` | `false` | parity check |
 | `dungeonIndexMaxEntries` | `HOTPATH_DUNGEON_INDEX_MAX_ENTRIES` | `100000` | entry limit (active + terminal), about 0.4 KB per entry |
 
-The launcher shows only the `dungeonIndex` flag; set the others through env or `settings.json`.
+The launcher shows only the `dungeonIndex` flag; set the others through env or `settings.json`. The release zip ships `settings.example.json`: `settings.json` is created when you save the mod in the launcher's Configure, or copy the example to `settings.json`.
 
 ## Scene retention
 
@@ -119,7 +135,7 @@ Flag `prewarmAnomalyLists` (`HOTPATH_PREWARM_ANOMALY_LISTS`), **on by default**.
 
 ## Abyssal career read
 
-Flag `careerAbyssalRead` (`HOTPATH_CAREER_ABYSSAL_READ`), **off by default**. Obsolete on EveJS 261108.1 and later (see the version notes). On older builds, `careerAbyssalSources.readRuns()` on every `careerProgress.syncCharacter` and `dungeonTrackingRuntime` `reconcileRun` calls `gameStore.readPersisted("dungeonRuntimeState", "/")`, which parses the whole table (on a large server 2511 instances, ~130 MB of JSON), while only instances with `siteFamily === "abyssal"` and `siteKind === "abyssal-pocket"` are needed.
+Flag `careerAbyssalRead` (`HOTPATH_CAREER_ABYSSAL_READ`), **on by default (Recommended preset)**. Obsolete on EveJS 261108.1 and later (see the version notes). On older builds, `careerAbyssalSources.readRuns()` on every `careerProgress.syncCharacter` and `dungeonTrackingRuntime` `reconcileRun` calls `gameStore.readPersisted("dungeonRuntimeState", "/")`, which parses the whole table (on a large server 2511 instances, ~130 MB of JSON), while only instances with `siteFamily === "abyssal"` and `siteKind === "abyssal-pocket"` are needed.
 
 - Scope: wrappers on `careerAbyssalSources.reconcile` / `reconcileRun` (depth counter). Gate: `gameStore.readPersisted` in scope, only for the `dungeonRuntimeState` table and a path without segments (`"/"`, `""`, none), arms a one-shot serve for the duration of the original. Serve: `sqliteStore.loadExistingTableObject("dungeonRuntimeState")` returns an object built by the vendor `assembleFromRows` with the table scalars and `instancesByID` holding only the candidates. Reads of `/instancesByID/<id>` and other tables get the full vendor result. Error handling, `ensureSqliteReady` and `READ_ERROR` codes stay with the vendor.
 - Reads use a separate read-only connection to the same database (`readonly`, `fileMustExist`, `query_only`, the `better-sqlite3` addon through `createRequire` from `sqliteStore.js`, one read transaction per call). Memory holds only the key classification (candidate yes/no), not content; candidate content is read from the database on every call. New keys are classified by SQL (`instr(json,'"abyssal-pocket"')`, then `json_extract` of family/kind); known keys are reclassified on a rolling basis, `careerAbyssalReadReclassifyPerCall` per call.
@@ -137,7 +153,7 @@ Flag `careerAbyssalRead` (`HOTPATH_CAREER_ABYSSAL_READ`), **off by default**. Ob
 
 ## Career combat ledger read
 
-Flag `careerCombatItemsRead` (`HOTPATH_CAREER_COMBAT_ITEMS_READ`), **off by default**. Obsolete on EveJS 261108.1 and later. On older builds, `careerCombatOutcomes.reconcile` (on every `careerProgress.sync`, e.g. after every mining drone cycle), after the `flushCareerCombatOutcomes()` fence, calls `itemStore.listPendingCareerCombatOutcomes`, which calls `gameStore.readPersisted("items", "/")`. That parses the whole `items` table (about 20% of game thread CPU in one profile), while the vendor only uses the `__evejsCareerCombatOutcomes` key.
+Flag `careerCombatItemsRead` (`HOTPATH_CAREER_COMBAT_ITEMS_READ`), **on by default (Recommended preset)**. Obsolete on EveJS 261108.1 and later. On older builds, `careerCombatOutcomes.reconcile` (on every `careerProgress.sync`, e.g. after every mining drone cycle), after the `flushCareerCombatOutcomes()` fence, calls `itemStore.listPendingCareerCombatOutcomes`, which calls `gameStore.readPersisted("items", "/")`. That parses the whole `items` table (about 20% of game thread CPU in one profile), while the vendor only uses the `__evejsCareerCombatOutcomes` key.
 
 - Scope: wrapper on `itemStore.listPendingCareerCombatOutcomes` (export field, depth counter). Gate: `gameStore.readPersisted` in scope, only for the `items` table and a path without segments. Serve: `sqliteStore.loadExistingTableObject("items")` returns the vendor `assembleFromRows` of only the `__evejsCareerCombatOutcomes` rows (and `__evejsCareerCombatOutcomes\u001f...`, should the vendor turn it into a row group), read with one primary-key query. No row = `{}` (vendor: empty ledger). Other paths and tables = full vendor result.
 - The gate and serve are **the same wrapper** as the abyssal career read (`lib/careerReadDispatch.js`): `readPersisted` and `loadExistingTableObject` are wrapped once when either flag is on, and each fix has its own scope, table, disable state and stats. The flags work independently.
@@ -155,7 +171,7 @@ Flag `careerCombatItemsRead` (`HOTPATH_CAREER_COMBAT_ITEMS_READ`), **off by defa
 
 ## Read-only templates
 
-Flag `templateReadOnlyView` (`HOTPATH_TEMPLATE_READONLY`), **off by default**. `dungeonInstanceCacheMgrService.hydrateSummary` calls `dungeonAuthority.getTemplateByID` (deep JSON clone of the template) for every instance while building buckets, and reads only six scalars. Inside `DungeonInstanceCacheMgrService.prototype.Handle_*` the `getTemplateByID` wrapper returns the vendor `getTemplateByIDReadOnly` (deep-frozen view, memoised per record), but only when the direct caller is `hydrateSummary` in `dungeonInstanceCacheMgrService.js` (checked with CallSite; `Error.stackTraceLimit` and `Error.prepareStackTrace` are restored in `finally`). Every other caller gets a clone as in the vendor.
+Flag `templateReadOnlyView` (`HOTPATH_TEMPLATE_READONLY`), **on by default (Recommended preset)**. `dungeonInstanceCacheMgrService.hydrateSummary` calls `dungeonAuthority.getTemplateByID` (deep JSON clone of the template) for every instance while building buckets, and reads only six scalars. Inside `DungeonInstanceCacheMgrService.prototype.Handle_*` the `getTemplateByID` wrapper returns the vendor `getTemplateByIDReadOnly` (deep-frozen view, memoised per record), but only when the direct caller is `hydrateSummary` in `dungeonInstanceCacheMgrService.js` (checked with CallSite; `Error.stackTraceLimit` and `Error.prepareStackTrace` are restored in `finally`). Every other caller gets a clone as in the vendor.
 
 - Parity (`templateReadOnlyViewParityCheck`, `HOTPATH_TEMPLATE_READONLY_PARITY`): view JSON must equal clone JSON, otherwise `disabled: parity` and the clone.
 - Stats: `[hotPathPerf] stats templateReadOnly state=... served=... passthrough=... checkMaxUs=... parityChecks=...` (with rotation, ` servedRotate=...` at the end).
@@ -190,7 +206,7 @@ Two flags, **off by default**. The scene timer `dungeonUniverseSiteService.tickS
 
 ## Dungeon rock depletion coalescing
 
-Flag `rockRemainderCoalesce` (`HOTPATH_ROCK_REMAINDER_COALESCE`), **off by default**. Every mining cycle that changes a dungeon rock calls `dungeonRuntime.mergeSpawnState(instanceID, { miningRockRemainingByID })` from `miningRuntimeState.recordDungeonRockRemainder`. Each call rebuilds the cache of the whole `dungeonRuntimeState` table and emits an instance change (site scheduler scan); about 24% CPU with drones mining in a site.
+Flag `rockRemainderCoalesce` (`HOTPATH_ROCK_REMAINDER_COALESCE`), **on by default (Recommended preset)**. Every mining cycle that changes a dungeon rock calls `dungeonRuntime.mergeSpawnState(instanceID, { miningRockRemainingByID })` from `miningRuntimeState.recordDungeonRockRemainder`. Each call rebuilds the cache of the whole `dungeonRuntimeState` table and emits an instance change (site scheduler scan); about 24% CPU with drones mining in a site.
 
 - The export wrapper of `dungeonRuntime.mergeSpawnState` keeps the latest value per (instance, rock) and writes it with one original call per instance every `rockRemainderCoalesceMs` (default 10 s). The write is `{ ...map from cache, ...buffer }` with the latest `nowMs`.
 - Immediate write:
@@ -214,7 +230,7 @@ Flag `rockRemainderCoalesce` (`HOTPATH_ROCK_REMAINDER_COALESCE`), **off by defau
 
 ## System structures
 
-Flag `structuresSystemFilter` (`HOTPATH_STRUCTURES_SYSTEM_FILTER`), **off by default**. `structureState.listStructuresForSystem` calls the local `listStructures`, which JSON-clones every structure in the universe and only then filters by system. `scene.syncStructureEntitiesFromState({refresh:false})` does this for every active scene on every 100 ms tick (183 structures, ~0.5 MB JSON: about 14% CPU).
+Flag `structuresSystemFilter` (`HOTPATH_STRUCTURES_SYSTEM_FILTER`), **on by default (Recommended preset)**. `structureState.listStructuresForSystem` calls the local `listStructures`, which JSON-clones every structure in the universe and only then filters by system. `scene.syncStructureEntitiesFromState({refresh:false})` does this for every active scene on every 100 ms tick (183 structures, ~0.5 MB JSON: about 14% CPU).
 
 - The export wrapper of `listStructuresForSystem` (worldData and services call it through the exports) first filters the live rows from the vendor `peekStructuresForSystem`, then clones only the matches (`JSON.parse(JSON.stringify)` as the vendor). Result: the same array as the vendor, new objects.
 - Vendor semantics are kept: a non-positive id = `[]` without a tick; `refresh !== false` = `tickStructures(Date.now())` before the read (a tick exception propagates); `includeDestroyed`; `null`/non-object options = original.
@@ -234,7 +250,7 @@ Flag `structuresSystemFilter` (`HOTPATH_STRUCTURES_SYSTEM_FILTER`), **off by def
 
 ## Mining drone persist coalescing
 
-Flag `dronePersistCoalesce` (`HOTPATH_DRONE_PERSIST_COALESCE`), **off by default**. Obsolete on EveJS 261126.2. On older builds `droneRuntime.tickDroneMining` calls `persistDroneEntityState` on every 100 ms tick, i.e. a full `itemStore.updateInventoryItem` (normalisation, clones, `writeItems`) for every mining drone, although between state transitions only movement changes (one player with mining drones: about 21% CPU).
+Flag `dronePersistCoalesce` (`HOTPATH_DRONE_PERSIST_COALESCE`), **on by default (Recommended preset)**. Obsolete on EveJS 261126.2. On older builds `droneRuntime.tickDroneMining` calls `persistDroneEntityState` on every 100 ms tick, i.e. a full `itemStore.updateInventoryItem` (normalisation, clones, `writeItems`) for every mining drone, although between state transitions only movement changes (one player with mining drones: about 21% CPU).
 
 - The export wrapper of `itemStore.updateInventoryItem` (wrapped on first load, because `droneRuntime` destructures the function) works inside the `droneRuntime.tickScene` scope. Candidate: a scene drone with `droneCommand=MINE` and `activityState` MINING/APPROACHING.
 - Real write (vendor result unchanged): the first write of a drone, a write `dronePersistCoalesceMs` (5 s) after the previous one, any change of a non-movement field (location, launcher, `customInfo`, `mode`, `targetEntityID`, AIR/abyssal/dungeon scope metadata). A deferred movement-only write (`position`, `velocity`, `direction`, `targetPoint`, `speedFraction`, `followRange`, `orbitDistance`, `orbitNormal`, `orbitSign`) returns `{ success: true, coalesced: true }`. `emitDroneStateChange` (client notification) stays immediate.
@@ -252,7 +268,7 @@ Flag `dronePersistCoalesce` (`HOTPATH_DRONE_PERSIST_COALESCE`), **off by default
 
 ## Structure tick throttle
 
-Flag `tickStructuresThrottle` (`HOTPATH_TICK_STRUCTURES_THROTTLE`), **off by default**. `spaceRuntime/tick.js` calls `structureState.tickStructures(now)` every 100 ms. Each call clones all structures, advances their timers and at the end clones them a second time (`listStructures`); with 183 structures and ~170 sov hubs about 15% CPU.
+Flag `tickStructuresThrottle` (`HOTPATH_TICK_STRUCTURES_THROTTLE`), **on by default (Recommended preset)**. `spaceRuntime/tick.js` calls `structureState.tickStructures(now)` every 100 ms. Each call clones all structures, advances their timers and at the end clones them a second time (`listStructures`); with 183 structures and ~170 sov hubs about 15% CPU.
 
 - A wrapper on `SpaceRuntime.prototype.tick` arms a one-shot throttle. The export wrapper of `tickStructures` skips the FIRST call within a tick if less than `tickStructuresMinIntervalMs` (default 5000) has passed since the last pass. The skipped call returns `undefined`; `tick.js` does not use the result.
 - Ad-hoc calls (sov/FLEX/auto-state, market, chat, the system structures read, a second call within the same tick) always go to the original and update `lastRunAtMs`. Local `getStructureByID`/`listStructures` inside `structureState` bypass the wrapper.
@@ -420,6 +436,25 @@ Flag `sovBootSkip` (`HOTPATH_SOV_BOOT_SKIP`), **on by default**. At start `sovCa
 | `sovBootSkipDryRun` | `HOTPATH_SOV_BOOT_SKIP_DRY_RUN` | `false` (count and log only) |
 | `sovBootSkipBusyTimeoutMs` | `HOTPATH_SOV_BOOT_SKIP_BUSY_MS` | `2000` (0..30000) |
 | `sovBootSkipMirrorSliceMs` | `HOTPATH_SOV_BOOT_SKIP_MIRROR_SLICE_MS` | `250` (0..5000, 0 = no presync) |
+
+## Sov table single copy
+
+Flag `sovStoreSingleCopy` (`HOTPATH_SOV_STORE_SINGLE_COPY`), **off by default**. `sovStore.mergeSovereigntyTableDefaults` deep-copies the whole sovereignty table and then copies every section (`alliances`, `systems`, `hubs`, `skyhooks`, `mercenaryDens`) again from that private copy. Every `readSovereigntyTable` and `writeSovereigntyTable` goes through it, so each sov read and write made two full copies of a table that is several MB on a large world. The patch keeps the first copy and drops the second; the result is the same structure as the vendor result.
+
+- First-load export replacement of `mergeSovereigntyTableDefaults`, `readSovereigntyTable` and `writeSovereigntyTable` (all three, because the vendor read and write call the merge through the local binding). The replacements call the same `gameStore.read`/`write`, `SOVEREIGNTY_TABLE` and `cloneValue` instances that `sovStore` uses. `readSovereigntyTableUpdatedAt` and the other exports are untouched.
+- Fingerprints (sha1) of `normalizeInteger`, `buildDefaultSovereigntyTable`, `mergeSovereigntyTableDefaults`, `readSovereigntyTable` and `writeSovereigntyTable` in `sovStore.js` are pinned. Another text, a missing seam, or `sovStore` already loaded when the hook is installed leaves the exports as they are and logs one line `WARN sovStoreSingleCopy disabled: drift|seam|late_wrap (...)`. Probe (60 s after start, once game modules were seen): flag on but `sovStore` never patched gives `WARN sovStoreSingleCopy disabled: drift (not hooked: sovStore)`.
+- Stats line every `statsLogMinutes`: `stats sovStoreSingleCopy state=on|off|disabled reads=... writes=... merges=...` (`merges` counts external calls of the merge export; `waiting` until `sovStore` loads). Loaded line: `sovStoreSingleCopy=waiting|off|disabled:<reason>`.
+
+| Key | Env | Default |
+|---|---|---|
+| `sovStoreSingleCopy` | `HOTPATH_SOV_STORE_SINGLE_COPY` | `false` |
+| `sovStateWriteNoCopy` | `HOTPATH_SOV_STATE_WRITE_NO_COPY` | `false` |
+
+Flag `sovStateWriteNoCopy` (`HOTPATH_SOV_STATE_WRITE_NO_COPY`), **off by default**, works only with `sovStoreSingleCopy` on (otherwise one line `WARN sovStateWriteNoCopy needs sovStoreSingleCopy`). `sovState` always writes its own cached table, which after the first write is the same object as the gameStore cache, so the copy in its `writeSovereigntyTable` isolates nothing. For `sovState.js` only, the hook returns the `sovStore` exports with a `writeSovereigntyTable` that builds a new root and `_meta` and keeps the sections by reference; every other module gets the shared exports.
+
+- One behavior change: a system or alliance record that `getSystemState` returned before a sov write still points into the live table after the write (the vendor copy detached it). A caller that kept such a record across a write and changed it later would change sov state without a write. No vendor caller does that in EveJS 261130.2.
+- Fingerprints (sha1) of `hydrateTable`, `ensureLoaded`, `persist`, `commitSovereigntyCommandNodeCapture`, `markSovereigntyCampaignDestroyedNotificationDelivered`, `commitSovereigntyStructureDestruction` and `wipeAllSovereigntyState` in `sovState.js` and the count of `writeSovereigntyTable(` calls (8) are pinned. Another text gives `WARN sovStateWriteNoCopy disabled: drift (...)` and `sovState` gets the copying write. Probe: `sovStore` patched but `sovState` never hooked gives `WARN sovStateWriteNoCopy disabled: drift (not hooked: sovState)`.
+- Stats line: `stats sovStateWriteNoCopy state=on|waiting|disabled writes=...`. Loaded line: `sovStateWriteNoCopy=off|waiting|on|disabled:<reason>`.
 
 ## Dungeon authority boot cache
 
@@ -605,6 +640,7 @@ Upstream fixed some of the clones the mod patched. With the flag on, the mod rec
 
 `settings.json` or environment variables (env wins), see `.env.example`:
 
+- `preset` (`HOTPATH_PRESET`, default `recommended`): see "Recommended preset",
 - `enabled` (`HOTPATH_ENABLED`): false = nothing is wrapped,
 - `slowCallMs` (`HOTPATH_SLOW_CALL_MS`, default 250),
 - `statsLogMinutes` (`HOTPATH_STATS_MINUTES`, default 10, 0 = never),
@@ -613,7 +649,16 @@ Upstream fixed some of the clones the mod patched. With the flag on, the mod rec
 
 Process kill switch: `HOTPATH_NO_INSTALL=1`.
 
+## Changes
+
+### 0.33.0
+
+- Recommended is now the default preset: after the update the eight fixes of the set are on, also for a `settings.json` without the `preset` key. To keep the old behavior set **Preset** to **None** (or `HOTPATH_PRESET=none`). An explicit `"preset": "none"` or an explicit `false` you saved stays as it is.
+- Launcher form: only **Preset** and **Enabled** on top, the other settings in five advanced groups.
+
 ## Tests
+
+Source repository only: the release zip has no `test/` folder or `RunTests.bat`.
 
 ```
 node mods/hotPathPerf/test/run.js

@@ -1,17 +1,64 @@
 {
   "defaultSuffix": "Domyślnie: {value}.",
   "groups": {
+    "Start here": "Zacznij tutaj",
     "General": "Ogólne",
     "Modules": "Moduły",
     "Danger": "Niebezpieczne",
     "Limits": "Limity",
     "Load governor": "Regulator obciążenia",
-    "Observer": "Obserwator"
+    "Observer": "Obserwator",
+    "NPC ships in space": "Statki NPC w kosmosie",
+    "Recommended features": "Funkcje zalecane"
   },
   "fields": {
+    "preset": {
+      "label": "Zestaw ustawień",
+      "description": "Zalecany (domyślny) włącza sprawdzone funkcje, które widać w grze: floty frakcji jako statki w kosmosie, wydarzenia i miejsca z wrakami do salvage, pocztę i wiadomości wojenne, zlecenia kupna NPC i kontrakty wojenne. Przełączniki poniżej pokazują wartości zestawu Zalecany; funkcję wyłączasz jej przełącznikiem. Brak wyłącza cały zestaw, także tam, gdzie przełącznik poniżej nadal pokazuje włączenie. Po zmianie zrestartuj serwer.",
+      "choices": {
+        "none": "Brak (funkcje zestawu Zalecany wyłączone)",
+        "recommended": "Zalecany (domyślny)"
+      }
+    },
     "debug": {
       "label": "Linie dziennika debug",
       "description": "Wypisuje dodatkowe linie [debug] w oknie konsoli. Nic nie zmienia w grze."
+    },
+    "playerSetup.enabled": {
+      "label": "Sprawdzanie konfiguracji modów",
+      "description": "Sprawdza, które mody są włączone, wyłączone albo wymagają ustawienia, i odpowiada na `!mods setup` w czacie Local, jak je włączyć. Tylko odczytuje ustawienia."
+    },
+    "playerSetup.logLineEnabled": {
+      "label": "Linia konfiguracji modów w logu",
+      "description": "Przy starcie serwera wypisuje jedną linię: ile modów działa i które wymagają ustawienia."
+    },
+    "playerSetup.logMaxItems": {
+      "label": "Mody wymienione w linii konfiguracji",
+      "description": "Ile modów wymagających ustawienia wymienia linia konfiguracji; resztę tylko liczy."
+    },
+    "playerSetup.welcomeMailEnabled": {
+      "label": "Mail powitalny",
+      "description": "Wysyła każdej postaci jeden mail EVE po jej pierwszym logowaniu: które mody działają, które wymagają ustawienia i komendy czatu. Nigdy dwa razy do tej samej postaci."
+    },
+    "playerSetup.welcomePollMs": {
+      "label": "Odstęp sprawdzania maila powitalnego (ms)",
+      "description": "Jak często serwer szuka postaci, które jeszcze nie dostały maila powitalnego."
+    },
+    "playerSetup.welcomeDelayMs": {
+      "label": "Opóźnienie maila powitalnego (ms)",
+      "description": "Po jakim czasie od logowania wysyłany jest mail powitalny."
+    },
+    "playerSetup.welcomeMaxPerPass": {
+      "label": "Maile powitalne na sprawdzenie",
+      "description": "Ile maili powitalnych najwyżej wysyła jedno sprawdzenie; reszta czeka na następne."
+    },
+    "playerSetup.clientDataMailEnabled": {
+      "label": "Mail o zmianie własnych przedmiotów",
+      "description": "Wysyła każdej postaci jeden mail EVE, gdy własne przedmioty serwera się zmienią: nowy kod i jak zaktualizować dane klienta. Raz na postać i kod."
+    },
+    "playerSetup.clientDataMaxPerPass": {
+      "label": "Maile o własnych przedmiotach na sprawdzenie",
+      "description": "Ile maili o zmianie własnych przedmiotów najwyżej wysyła jedno sprawdzenie; reszta czeka na następne."
     },
     "modules.graph.enabled": {
       "label": "Moduł: graf wszechświata",
@@ -39,15 +86,23 @@
     },
     "modules.events.enabled": {
       "label": "Moduł: reżyser zdarzeń",
-      "description": "Zamienia stan świata moda na zdarzenia w grze blisko graczy. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie wyłączony."
+      "description": "Zamienia stan świata moda na zdarzenia w grze blisko graczy. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie włączony przez zestaw Zalecany."
     },
     "modules.sites.enabled": {
       "label": "Moduł: generowanie miejscówek",
-      "description": "Tworzy w kosmosie miejscówki bojowe na podstawie aktywności frakcji. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie wyłączony."
+      "description": "Tworzy w kosmosie miejscówki bojowe na podstawie aktywności frakcji. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie włączony przez zestaw Zalecany."
     },
     "modules.materialization.enabled": {
       "label": "Moduł: floty na żywo",
-      "description": "Zamienia floty wirtualne blisko gracza w prawdziwe okręty NPC w kosmosie. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie wyłączony."
+      "description": "Zamienia floty wirtualne blisko gracza w prawdziwe okręty NPC w kosmosie. Tworzy w świecie gry obiekty widoczne dla gracza. Domyślnie włączony przez zestaw Zalecany. Włącz wszystkie trzy przełączniki tej grupy i zrestartuj serwer, aby widzieć floty frakcji jako statki w kosmosie i na skanerze kierunkowym; gdy któryś jest wyłączony, część flot zostaje wirtualna i widać ją tylko na mapie web."
+    },
+    "fleetExposure.enabled": {
+      "label": "Konwoje i górnicy na żywo",
+      "description": "Konwoje przelatujące przez system gracza i floty górnicze STAGED w tym systemie stają się statkami, które można zobaczyć i zaatakować (łup z ładowni, wiązki wydobywcze). Włącz wszystkie trzy przełączniki tej grupy i zrestartuj serwer, aby widzieć floty frakcji jako statki w kosmosie i na skanerze kierunkowym; gdy któryś jest wyłączony, część flot zostaje wirtualna i widać ją tylko na mapie web."
+    },
+    "fleetExposure.presence.enabled": {
+      "label": "Floty w spoczynku i w przelocie na żywo",
+      "description": "Każda inna flota w systemie gracza, która czeka, zbiera się, przezbraja albo przelatuje (np. flota górnicza STAGED albo flota w tranzycie), staje się pasywnymi statkami w kosmosie. Wymaga battle.liveLossImport.enabled (domyślnie włączone). Włącz wszystkie trzy przełączniki tej grupy i zrestartuj serwer, aby widzieć floty frakcji jako statki w kosmosie i na skanerze kierunkowym; gdy któryś jest wyłączony, część flot zostaje wirtualna i widać ją tylko na mapie web."
     },
     "modules.persistence.enabled": {
       "label": "Moduł: trwałość",

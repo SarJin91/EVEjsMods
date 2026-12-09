@@ -23,12 +23,13 @@ const SHUTTLE = Object.freeze({ typeID: 672, categoryID: 6, groupID: 31, volume:
 const RIFTER = Object.freeze({ typeID: 587, categoryID: 6, groupID: 25, volume: 27289 });
 const TENGU = Object.freeze({ typeID: 29984, categoryID: 6, groupID: 963, volume: 92000 });
 const STRATEGIC_CRUISER_GROUP_ID = 963;
-const TYPES = new Map([VEXOR, ORCA, SHUTTLE, RIFTER, TENGU].map((type) => [type.typeID, type]));
+const TRITANIUM = Object.freeze({ typeID: 34, categoryID: 4, groupID: 18, volume: 0.01 });
+const TYPES = new Map([VEXOR, ORCA, SHUTTLE, RIFTER, TENGU, TRITANIUM].map((type) => [type.typeID, type]));
 const TYPE_BAY = new Map([[ORCA.typeID, 400000]]);
 
-function createWorld() {
+function createWorld(extraDeps = {}) {
   const items = new Map();
-  const counters = { listFittedRigs: 0 };
+  const counters = { listShipContents: 0 };
   let version = 1;
   const add = (row) => {
     items.set(row.itemID, { ...row });
@@ -38,19 +39,17 @@ function createWorld() {
     items.delete(itemID);
     version += 1;
   };
-  const inLocation = (locationID, flagID) => [...items.values()]
-    .filter((row) => row.locationID === locationID && (flagID == null || row.flagID === flagID));
   const rig = createRigCapacity({
     ratiosByTypeId: new Map(DEFAULT_RIG_RATIOS_PERMILLE),
     smb: { excludedGroupIds: [31], maxCapacityM3: 1000000 },
     resolveType: (typeID) => TYPES.get(Number(typeID)) || null,
-    listFittedRigs: (shipItemId) => {
-      counters.listFittedRigs += 1;
-      return inLocation(shipItemId).filter((row) => row.flagID >= 92 && row.flagID <= 99);
+    listShipContents: (shipItemId) => {
+      counters.listShipContents += 1;
+      return [...items.values()].filter((row) => row.locationID === shipItemId).map((row) => ({ ...row }));
     },
     itemVersion: () => version,
     typeBayCapacity: (typeID) => TYPE_BAY.get(Number(typeID)) || 0,
-    listBayItems: (shipItemId) => inLocation(shipItemId, 90),
+    ...extraDeps,
   });
   return {
     items,
@@ -202,7 +201,7 @@ function runTests({ test }) {
     assert.strictEqual(world.rig.capacityForShip(rifter), Math.floor((27289 * 500) / 1000));
   });
 
-  test("rig capacity: type bay floor, max cap and excluded groups as in global mode", () => {
+  test("rig capacity: type bay floor, max cap and excluded groups", () => {
     const world = createWorld();
     const orca = shipItem(200, ORCA);
     world.add(orca);
@@ -369,13 +368,125 @@ function runTests({ test }) {
     const { result } = installAll(world);
     assert.strictEqual(result.ok, true);
     assert.deepStrictEqual(result.view.getAttributeOverrides(vexor), { 907: 1, 908: 69000 });
-    const calls = world.counters.listFittedRigs;
+    const calls = world.counters.listShipContents;
     assert.deepStrictEqual(result.view.getAttributeOverrides(vexor), { 907: 1, 908: 69000 });
-    assert.strictEqual(world.counters.listFittedRigs, calls);
+    assert.strictEqual(world.counters.listShipContents, calls);
     world.remove(101);
     assert.deepStrictEqual(result.view.getAttributeOverrides(vexor), {});
-    assert.strictEqual(world.counters.listFittedRigs, calls + 1);
+    assert.strictEqual(world.counters.listShipContents, calls + 1, "a hull without a rig is read once");
     assert.deepStrictEqual(result.view.getAttributeOverrides({ itemID: 1, typeID: 34 }), { 12: 5 });
+  });
+
+  test("drain bay: ship without a rig shows its stored ships as a full bay", () => {
+    const world = createWorld();
+    const vexor = shipItem(100, VEXOR);
+    world.add(vexor);
+    world.add({ itemID: 102, typeID: RIFTER.typeID, locationID: 100, flagID: 90, singleton: 1 });
+    world.add({ itemID: 103, typeID: RIFTER.typeID, locationID: 100, flagID: 90, singleton: 1 });
+    assert.strictEqual(world.rig.capacityForShip(vexor), 54578);
+    assert.strictEqual(world.rig.hasRig(vexor), false);
+    const { result, deps, readAttribute, runtime } = installAll(world);
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(runtime.runWithSource(vexor, () => readAttribute(VEXOR.typeID, "hasShipMaintenanceBay")), 1);
+    assert.strictEqual(deps.ejectExports.launchShipFromMaintenanceContainer({}, 100), 54578);
+    const broker = Object.create(deps.invBrokerProto);
+    assert.strictEqual(capacityOf(broker._calculateCapacity({}, { inventoryID: 100, flagID: 90 })), 54578);
+    assert.deepStrictEqual(result.view.getAttributeOverrides(vexor), { 907: 1, 908: 54578 });
+    world.remove(102);
+    assert.deepStrictEqual(result.view.getAttributeOverrides(vexor), { 907: 1, 908: 27289 });
+  });
+
+  test("drain bay: a hull is read once per capacity, a non-ship never", () => {
+    const world = createWorld();
+    const vexor = shipItem(100, VEXOR);
+    world.add(vexor);
+    world.add({ itemID: 102, typeID: RIFTER.typeID, locationID: 100, flagID: 90, singleton: 1 });
+    world.add({ itemID: 104, typeID: TRITANIUM.typeID, locationID: 100, flagID: 5, quantity: 1000 });
+    assert.strictEqual(world.rig.capacityForShip(vexor), 27289);
+    assert.strictEqual(world.counters.listShipContents, 1);
+    world.rig.capacityForShip({ itemID: 5, typeID: TRITANIUM.typeID });
+    assert.strictEqual(world.counters.listShipContents, 1);
+  });
+
+  test("drain bay: an SMB rig on an excluded hull still lets the stored ships leave", () => {
+    const world = createWorld();
+    const shuttle = shipItem(210, SHUTTLE);
+    world.add(shuttle);
+    world.add({ itemID: 211, typeID: MEDIUM_T2, locationID: 210, flagID: 92 });
+    assert.strictEqual(world.rig.capacityForShip(shuttle), null);
+    world.add({ itemID: 212, typeID: RIFTER.typeID, locationID: 210, flagID: 90, singleton: 1 });
+    assert.strictEqual(world.rig.hasRig(shuttle), true);
+    assert.strictEqual(world.rig.capacityForShip(shuttle), 27289);
+    assert.strictEqual(world.rig.capacityWithout(shuttle, 211), null);
+  });
+
+  test("drain bay: used volume follows the broker unit volume, not the item record", () => {
+    const fallback = createWorld();
+    const vexor = shipItem(100, VEXOR);
+    fallback.add(vexor);
+    fallback.add({ itemID: 102, typeID: RIFTER.typeID, locationID: 100, flagID: 90, singleton: 1, volume: 2500 });
+    assert.strictEqual(fallback.rig.usedVolume(vexor), 27289, "type volume wins over the record");
+    fallback.add({ itemID: 103, typeID: 999999, locationID: 100, flagID: 90, singleton: 1, volume: 700 });
+    assert.strictEqual(fallback.rig.usedVolume(vexor), 27989, "record volume when the type has none");
+    const seen = [];
+    const broker = createWorld({ unitVolume: (item) => {
+      seen.push(item.itemID);
+      return item.typeID === RIFTER.typeID ? 2500 : null;
+    } });
+    broker.add(vexor);
+    broker.add({ itemID: 102, typeID: RIFTER.typeID, locationID: 100, flagID: 90, quantity: 3 });
+    broker.add({ itemID: 103, typeID: SHUTTLE.typeID, locationID: 100, flagID: 90, singleton: 1 });
+    broker.add({ itemID: 104, typeID: RIFTER.typeID, locationID: 100, flagID: 5, singleton: 1 });
+    assert.strictEqual(broker.rig.usedVolume(vexor), 2500 * 3 + 500);
+    assert.deepStrictEqual(seen.sort(), [102, 103]);
+  });
+
+  test("drain bay: empty bay or a type bay that holds the ships stays vanilla", () => {
+    const world = createWorld();
+    const vexor = shipItem(100, VEXOR);
+    world.add(vexor);
+    assert.strictEqual(world.rig.capacityForShip(vexor), null);
+    const orca = shipItem(200, ORCA);
+    world.add(orca);
+    world.add({ itemID: 202, typeID: RIFTER.typeID, locationID: 200, flagID: 90, singleton: 1, volume: 5000 });
+    assert.strictEqual(world.rig.capacityForShip(orca), null);
+    const { result } = installAll(world);
+    assert.deepStrictEqual(result.view.getAttributeOverrides(vexor), {});
+  });
+
+  test("drain bay: a rig smaller than the stored ships keeps the rig capacity", () => {
+    const world = createWorld();
+    const rifter = shipItem(110, RIFTER);
+    world.add(rifter);
+    world.add({ itemID: 111, typeID: SMALL_T1, locationID: 110, flagID: 92 });
+    world.add({ itemID: 112, typeID: RIFTER.typeID, locationID: 110, flagID: 90, singleton: 1, volume: 20000 });
+    assert.strictEqual(world.rig.capacityForShip(rifter), Math.floor((27289 * 500) / 1000));
+  });
+
+  test("drain bay: an item that is not a ship never lists bay contents", () => {
+    const world = createWorld();
+    world.add({ itemID: 5, typeID: TRITANIUM.typeID, locationID: 60003760, flagID: 4 });
+    world.add({ itemID: 6, typeID: RIFTER.typeID, locationID: 5, flagID: 90, singleton: 1, volume: 2500 });
+    const { result } = installAll(world);
+    assert.strictEqual(world.rig.capacityForShip(world.findItemById(5)), null);
+    assert.deepStrictEqual(result.view.getAttributeOverrides({ itemID: 5, typeID: TRITANIUM.typeID }), {});
+    assert.strictEqual(world.counters.listShipContents, 0);
+  });
+
+  test("drain bay: destroying the rig of an overfull bay is still refused", () => {
+    const world = createWorld();
+    const vexor = shipItem(100, VEXOR);
+    world.add(vexor);
+    world.add({ itemID: 101, typeID: MEDIUM_T1, locationID: 100, flagID: 92 });
+    world.add({ itemID: 102, typeID: RIFTER.typeID, locationID: 100, flagID: 90, singleton: 1 });
+    const { result, deps } = installAll(world);
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(world.rig.capacityWithout(vexor, 101), null);
+    const broker = Object.create(deps.invBrokerProto);
+    assert.throws(() => broker.Handle_DestroyFitting([101], boundTo(100)),
+      (error) => error.key === "CustomNotify" && /27289 m3.*room for 0 m3/u.test(error.message));
+    world.remove(101);
+    assert.strictEqual(world.rig.capacityForShip(vexor), 27289);
   });
 
   test("vendor fact: rig seams in server source", () => {
@@ -415,6 +526,9 @@ function runTests({ test }) {
     }
     const store = vendorText("services/inventory/itemStore.js");
     assert.match(store, /^function getItemMutationVersion\(\) \{/mu);
+    assert.match(store, /^function getInventoryItemUnitVolume\(item\) \{/mu);
+    assert.match(store, /^  getInventoryItemUnitVolume,$/mu);
+    assert.match(broker, /const volume = Math\.max\(0, getInventoryItemUnitVolume\(item\)\);/u);
     assert.match(store, /^function listContainerItems\(ownerId, locationId, flagId = null, typeIds = null\) \{/mu);
     assert.match(vendorText("common/machoErrors.js"), /^function throwWrappedUserError\(message = "", values = \{\}\) \{/mu);
     const smbReads = (source) => (source.match(

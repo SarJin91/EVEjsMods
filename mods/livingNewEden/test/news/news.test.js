@@ -570,7 +570,7 @@ module.exports = ({ test, skip }) => {
     const bad = resolveConfig({ modDir: MOD_DIR, env: { EVEJS_LNE_NEWS_KINDS: "BATTLE,NOPE" } });
     assert.strictEqual(bad.config.news.kinds, "", "a bad kinds CSV keeps the default");
     const envs = SCHEMA.filter((row) => row.key.startsWith("news.")).map((row) => row.env);
-    assert.strictEqual(envs.length, 49);
+    assert.strictEqual(envs.length, 50);
     const composeFile = path.resolve(MOD_DIR, "..", "..", "compose.yaml");
     if (fs.existsSync(composeFile)) {
       const c = parseComposeEnv(fs.readFileSync(composeFile, "utf8"));

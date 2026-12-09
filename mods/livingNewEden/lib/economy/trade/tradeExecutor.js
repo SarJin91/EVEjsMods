@@ -80,6 +80,7 @@ function createTradeExecutor(deps) {
     localDrain = null,
     stationAskDrain = null,
     getTreasury = null,
+    getHubs = null,
     market = null,
     regionOf = null,
   } = deps;
@@ -158,6 +159,43 @@ function createTradeExecutor(deps) {
     log(logger, `trade: sell orders ${reason === null ? "on" : `off - ${reason}`}`);
     return reason === null;
   })();
+  const hubRouting = tradeCfg.marketSellHubRoutingEnabled === true && sellOrdersEnabled;
+  const hubMaxJumps = Number.isSafeInteger(tradeCfg.marketSellHubMaxJumps) && tradeCfg.marketSellHubMaxJumps >= 0
+    ? tradeCfg.marketSellHubMaxJumps : 0;
+  const hubCounters = { market: 0, contract: 0, deferred: 0, unavailable: 0 };
+  let hubUnavailableLogged = false;
+  const hubRouteOf = (station) => {
+    let hubs = null;
+    try {
+      hubs = typeof getHubs === "function" ? getHubs() : null;
+    } catch (_err) {
+      hubs = null;
+    }
+    let hubState = null;
+    try {
+      const st = hubs && typeof hubs.getStatus === "function" ? hubs.getStatus() : null;
+      hubState = st && typeof st.state === "string" ? st.state : null;
+    } catch (_err) {
+      hubState = null;
+    }
+    if (hubState === "loading") return { defer: true };
+    if (hubState !== "ready" || typeof hubs.marketEligible !== "function") {
+      hubCounters.unavailable += 1;
+      metric(telemetry, "trade.hubRoutingUnavailable", 1);
+      if (!hubUnavailableLogged) {
+        hubUnavailableLogged = true;
+        log(logger, `trade: hub routing unavailable (hubs ${hubState || "missing"}) - sell offers keep the market rules`);
+      }
+      return { sellAtHub: undefined };
+    }
+    let e = null;
+    try {
+      e = hubs.marketEligible(station && station.systemId, hubMaxJumps);
+    } catch (_err) {
+      e = null;
+    }
+    return { sellAtHub: Boolean(e && e.ok === true && e.eligible === true) };
+  };
 
   let state = STATE.IDLE;
   let timer = null;
@@ -494,9 +532,31 @@ function createTradeExecutor(deps) {
             continue;
           }
           const station = stations.get(offer.stationId);
-          const channel = chooseChannel(offer, station, { buyOrdersEnabled, contractsEnabled, marketReady,
+          let sellAtHub;
+          if (hubRouting && isSell(offer)) {
+            const route = hubRouteOf(station);
+            if (route.defer) {
+              hubCounters.deferred += 1;
+              metric(telemetry, "trade.hubRoutingDeferred", 1);
+              continue;
+            }
+            sellAtHub = route.sellAtHub;
+          }
+          const channelOpts = { buyOrdersEnabled, contractsEnabled, marketReady,
             marketDown: marketSteps.isDown() || marketSteps.isTripped(), hullBuyOrdersEnabled,
-            commodityBuyOrdersEnabled, sellOrdersEnabled });
+            commodityBuyOrdersEnabled, sellOrdersEnabled };
+          const channel = chooseChannel(offer, station,
+            sellAtHub === undefined ? channelOpts : { ...channelOpts, sellAtHub });
+          if (sellAtHub !== undefined) {
+            if (channel === S.CHANNEL_MARKET) {
+              hubCounters.market += 1;
+              metric(telemetry, "trade.hubRoutedMarket", 1);
+            } else if (channel === S.CHANNEL_CONTRACT
+              && chooseChannel(offer, station, channelOpts) === S.CHANNEL_MARKET) {
+              hubCounters.contract += 1;
+              metric(telemetry, "trade.hubRoutedContract", 1);
+            }
+          }
           if (channel === null) {
             continue;
           }
@@ -1695,6 +1755,7 @@ function createTradeExecutor(deps) {
         maxOpenContractsPerIssuer,
       },
       contractSkills: Object.freeze({ enabled: contractSkillsEnabled, cached: skilledIssuers.size }),
+      ...(hubRouting ? { hubRouting: Object.freeze({ ...hubCounters }) } : {}),
       prices: Object.freeze({ ...priceStatus, failuresByReason: Object.freeze({ ...priceStatus.failuresByReason }) }),
       orphanScan: {
         done: orphanScanDone,

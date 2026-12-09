@@ -4,8 +4,13 @@ const { deterministicUnit } = require("../../util/rng");
 const { TRAFFIC_METRICS } = require("../schema");
 const { HAULER_CARGO_STAGES, HAULER_CARGO } = require("../data/haulerCargo");
 const { createCargoBudget } = require("./cargoBudget");
+const { ORE_BAND_FAMILIES } = require("../../economy/prices/catalog");
+const { ORE_TYPES } = require("../../economy/data/oreTypes");
 
 const PERMILLE = 1000;
+const MINERAL_PREFIX = "min:";
+const ORE_PREFIX = "ore:";
+const ORE_FAMILY_OF = new Map(Object.values(ORE_TYPES).map((o) => [o.typeId, o.family]));
 const MAX_DETAIL = 120;
 const CARGO_ROLES = Object.freeze(["HAULER", "UNDOCK"]);
 const STAGE = Object.freeze({ INBOUND: "INBOUND", TRANSIT: "TRANSIT", OUTBOUND: "OUTBOUND" });
@@ -35,7 +40,26 @@ function pickGood(list, u) {
   return list[list.length - 1];
 }
 
-function planCargo(ship, table, C) {
+function routeTypeOf(commodity, goods) {
+  if (typeof commodity !== "string") return null;
+  if (commodity.startsWith(MINERAL_PREFIX)) {
+    const id = Number(commodity.slice(MINERAL_PREFIX.length));
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+  if (!commodity.startsWith(ORE_PREFIX)) return null;
+  const band = commodity.slice(ORE_PREFIX.length);
+  const families = Object.hasOwn(ORE_BAND_FAMILIES, band) ? ORE_BAND_FAMILIES[band] : null;
+  if (!families || !Array.isArray(goods)) return null;
+  const hit = goods.find((g) => g && families.includes(ORE_FAMILY_OF.get(g.typeId)));
+  return hit ? hit.typeId : null;
+}
+
+function flowSharePermille(bonusPermille, flowIsk, refIsk) {
+  if (!(flowIsk > 0) || !(refIsk > 0) || !(bonusPermille > 0)) return 0;
+  return Math.floor((bonusPermille * Math.min(flowIsk, refIsk)) / refIsk);
+}
+
+function planCargo(ship, table, C, route) {
   if (!ship || typeof ship !== "object" || !CARGO_ROLES.includes(ship.role)) return { ok: false, reason: "NOT_HAULER" };
   const stage = stageOf(ship);
   const range = stage && table && table.stages ? table.stages[stage] : null;
@@ -48,12 +72,39 @@ function planCargo(ship, table, C) {
   const u1 = deterministicUnit(ship.entityId, ship.spawnedAt, "cargoFill");
   const u2 = deterministicUnit(ship.entityId, ship.spawnedAt, "cargoType");
   const span = range.maxPermille - range.minPermille + 1;
-  const fillPermille = Math.min(range.maxPermille, range.minPermille + Math.floor(u1 * span));
+  let fillPermille = Math.min(range.maxPermille, range.minPermille + Math.floor(u1 * span));
+  let typeId = pickGood(row.goods, u2).typeId;
+  let routed = false;
+  if (route && typeof route === "object" && C.routeCargoEnabled === true) {
+    const u3 = deterministicUnit(ship.entityId, ship.spawnedAt, "cargoRoute");
+    const routeType = u3 * PERMILLE < C.routeCargoPermille ? routeTypeOf(route.commodity, row.goods) : null;
+    if (routeType !== null) {
+      typeId = routeType;
+      routed = true;
+    }
+    fillPermille = Math.min(range.maxPermille,
+      fillPermille + flowSharePermille(C.routeFillBonusPermille, route.flowIsk, C.routeFlowRefIsk));
+  }
   const maxM3 = Math.min(Math.floor((row.holdM3 * fillPermille) / PERMILLE),
     freighter ? C.cargoMaxM3PerFreighter : C.cargoMaxM3PerShip);
   if (!(maxM3 > 0)) return { ok: false, reason: "ZERO_M3" };
-  return { ok: true, stage, typeId: pickGood(row.goods, u2).typeId, fillPermille, maxM3,
-    ...(freighter ? { freighter: true } : {}) };
+  return { ok: true, stage, typeId, fillPermille, maxM3,
+    ...(freighter ? { freighter: true } : {}), ...(routed ? { routed: true } : {}) };
+}
+
+function strongestRouteGood(routes) {
+  let best = null;
+  let flowIsk = 0;
+  for (const r of routes) {
+    if (!r || !(r.flowIsk > 0)) continue;
+    flowIsk += r.flowIsk;
+    for (const item of Array.isArray(r.items) ? r.items : []) {
+      if (!item || typeof item.commodity !== "string" || !(item.flowIsk > 0)) continue;
+      if (best === null || item.flowIsk > best.flowIsk
+        || (item.flowIsk === best.flowIsk && item.commodity < best.commodity)) best = item;
+    }
+  }
+  return best === null ? null : { commodity: best.commodity, flowIsk };
 }
 
 function createHaulerCargo(deps) {
@@ -70,6 +121,7 @@ function createHaulerCargo(deps) {
   const logLimited = deps.logLimited;
   const metric = typeof deps.metric === "function" ? deps.metric : null;
   const table = deps.table && typeof deps.table === "object" ? deps.table : DEFAULT_TABLE;
+  const getHubs = typeof deps.getHubs === "function" ? deps.getHubs : null;
   const budget = createCargoBudget({ windowMs: C.cargoWindowMs, perKeyMax: C.cargoMaxIskPerSystemWindow,
     globalMax: C.cargoMaxIskPerWindow });
   const freighterBudget = C.cargoFreightersEnabled === true
@@ -88,8 +140,24 @@ function createHaulerCargo(deps) {
     soft(() => logLimited(now, `hauler cargo ${ship.entityId} refused - ${reason}${detail ? ` ${detail}` : ""}`));
   };
 
+  function routeOf(ship) {
+    if (C.routeCargoEnabled !== true || !CARGO_ROLES.includes(ship.role)) return null;
+    let r = null;
+    try {
+      const hubs = getHubs ? getHubs() : null;
+      r = hubs && typeof hubs.routesAt === "function" ? hubs.routesAt(ship.systemId) : null;
+    } catch (_err) {
+      r = null;
+    }
+    if (!r || r.ok !== true || !Array.isArray(r.routes)) {
+      bump("routeCargoSkipped");
+      return null;
+    }
+    return strongestRouteGood(r.routes);
+  }
+
   function fill(ship, now) {
-    const plan = planCargo(ship, table, C);
+    const plan = planCargo(ship, table, C, routeOf(ship));
     if (!plan.ok) {
       if (plan.reason === "NO_PROFILE") bump("cargoNoProfile");
       else if (plan.reason === "ZERO_M3") bump("cargoZeroUnits");
@@ -119,6 +187,7 @@ function createHaulerCargo(deps) {
     pool.commit(ship.systemId, isk, now);
     bump("cargoFilled");
     if (freighter) bump("cargoFreighterFilled");
+    if (plan.routed === true) bump("routeCargo");
     bump("cargoUnits", added);
     bump("cargoIsk", isk);
     if (metric) soft(() => metric("count", TRAFFIC_METRICS.cargoFilled, 1));
@@ -137,4 +206,4 @@ function createHaulerCargo(deps) {
   return { ok: true, onSpawned };
 }
 
-module.exports = { CARGO_ROLES, STAGE, stageOf, planCargo, createHaulerCargo };
+module.exports = { CARGO_ROLES, STAGE, stageOf, routeTypeOf, strongestRouteGood, planCargo, createHaulerCargo };

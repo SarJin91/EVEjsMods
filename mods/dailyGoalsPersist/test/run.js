@@ -97,7 +97,7 @@ function gatewayRedeem(goals, characterID, uuid) {
   return result.success ? 200 : 404;
 }
 
-test("T1 viability: real v0.12.9 server files have every seam token once", () => {
+test("T1 viability: real server files have every seam token once", () => {
   const report = viability.inspect(runtimeRoot);
   assert.strictEqual(report.ok, true, JSON.stringify(report.reports.filter((entry) => !entry.ok)));
   const broken = viability.inspect(runtimeRoot, [
@@ -359,6 +359,65 @@ test("R2 request memo: a target loaded after many non-targets is applied, a pend
   } finally {
     Module._load = savedLoad;
     fixture.cleanup();
+  }
+});
+
+test("T10 native persistence: real server file forces writeRoot, an unforced copy does not", () => {
+  const real = viability.detectNativePersistence(runtimeRoot);
+  assert.strictEqual(real.native, true, real.reason);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dgp-native-"));
+  const goalsFile = path.join(root, ...viability.NATIVE_PERSISTENCE.file.split("/"));
+  fs.mkdirSync(path.dirname(goalsFile), { recursive: true });
+  try {
+    const realSource = fs.readFileSync(path.join(runtimeRoot, ...viability.NATIVE_PERSISTENCE.file.split("/")), "utf8");
+    fs.writeFileSync(goalsFile, realSource.replace(/\{\s*force:\s*true\s*\},/u, "{},"));
+    assert.strictEqual(viability.detectNativePersistence(root).native, false);
+    fs.writeFileSync(
+      goalsFile,
+      "function writeRoot(root) {\n  const result = database.write(TABLE_NAME, \"/\", { ...root, version: 1 });\n" +
+        "  return result;\n}\n\nfunction other() {\n  return { force: true };\n}\n",
+    );
+    assert.strictEqual(viability.detectNativePersistence(root).native, false);
+    fs.rmSync(goalsFile);
+    assert.strictEqual(viability.detectNativePersistence(root).native, false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+
+  const persistOff = loader._testing.createRuntime({
+    config: makeConfig(),
+    persist: false,
+    logFn: () => {},
+    logErrorFn: () => {},
+  });
+  const fake = makeFakeStore();
+  const original = fake.store.write;
+  assert.deepStrictEqual(persistOff.applyStore(fake.store), { ok: true });
+  assert.strictEqual(fake.store.write, original);
+  assert.strictEqual(persistOff.state.storeWrapped, false);
+
+  const lines = [];
+  const capture = { logFn: (message) => lines.push(message), logErrorFn: (message) => lines.push(message) };
+  const quiet = loader.install({
+    runtimeRoot,
+    environment: { EVEJS_DAILY_GOALS_PERSIST_REDEEM_LOG: "0", EVEJS_MOD_SETTINGS_OVERRIDES_IGNORE: "1" },
+    ...capture,
+  });
+  assert.strictEqual(quiet.reason, "vendor-native");
+  assert.match(lines.join("\n"), /already writes daily goals to disk - mod idle/u);
+
+  const savedLoad = Module._load;
+  try {
+    const active = loader.install({ runtimeRoot, environment: { EVEJS_MOD_SETTINGS_OVERRIDES_IGNORE: "1" }, ...capture });
+    assert.strictEqual(active.active, true);
+    assert.strictEqual(active.runtime.state.persist, false);
+    assert.strictEqual(active.api.stats().vendorNative, true);
+    assert.deepStrictEqual(active.viable.reports.map((entry) => entry.key), ["dailyGoalsState", "dailyGoalsGateway"]);
+    assert.match(lines[lines.length - 1], /persistence wrap idle, redeem 404 log on/u);
+  } finally {
+    Module._load = savedLoad;
+    delete globalThis[loader.INSTALL_FLAG];
+    delete globalThis[Symbol.for(loader.API_SYMBOL)];
   }
 });
 

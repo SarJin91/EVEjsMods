@@ -72,6 +72,14 @@ function createTickBudget(limit) {
   };
 }
 
+function rotate(list, offset) {
+  const items = Array.isArray(list) ? list : [];
+  const n = items.length;
+  if (n === 0) return [];
+  const shift = ((Math.trunc(num(offset, 0)) % n) + n) % n;
+  return shift === 0 ? items.slice() : items.slice(shift).concat(items.slice(0, shift));
+}
+
 module.exports = {
-  createEntry, isDue, advance, pause, cycleOk, cycleFail, applyCycleResult, createTickBudget,
+  createEntry, isDue, advance, pause, cycleOk, cycleFail, applyCycleResult, createTickBudget, rotate,
 };

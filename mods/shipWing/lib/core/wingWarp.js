@@ -2,14 +2,23 @@
 
 const { slotPoint } = require("./formation");
 
-const FALLBACK_REASONS = Object.freeze(["RETURNING", "DUNGEON", "TOO_FAR", "SCRAMBLED", "NO_PLAN", "ALIGN_STOPPED",
-  "START_TIMEOUT", "REFUSED"]);
+const FALLBACK_REASONS = Object.freeze(["RETURNING", "DUNGEON", "DUNGEON_ROOM", "DUNGEON_PRIVATE", "TOO_FAR",
+  "SCRAMBLED", "NO_PLAN", "ALIGN_STOPPED", "START_TIMEOUT", "REFUSED"]);
 const REFUSED_CODES = Object.freeze(["WARP_DISTANCE_TOO_CLOSE", "WARP_DISRUPTED_BY_BUBBLE", "SHIP_NOT_FOUND"]);
 const OTHER_CODE = "OTHER";
+const SYNC_PHASES = Object.freeze(["ALIGN", "JOIN"]);
+
+const ENTITY_WARP_IN_LEAD_TICKS = 5;
+const DESTINY_TICK_MS = 1000;
+const SYNC_HOLD_MIN_MS = (ENTITY_WARP_IN_LEAD_TICKS + 2) * DESTINY_TICK_MS;
+const QUEUED_KEY_PREFIX = "queued:";
 
 const WARP_COUNTER_NAMES = Object.freeze([
   "wingWarp.align", "wingWarp.release", "wingWarp.catchUp", "wingWarp.landed", "wingWarp.cancel",
-  "wingWarp.expired", "wingWarp.wait", "wingWarp.budgetDeferred",
+  "wingWarp.expired", "wingWarp.wait", "wingWarp.budgetDeferred", "wingWarp.site.OPEN",
+  "wingWarp.sync.together", "wingWarp.sync.snap", "wingWarp.sync.join", "wingWarp.sync.late",
+  "wingWarp.sync.timeout", "wingWarp.sync.error", "wingWarp.sync.snapFailed", "wingWarp.sync.queued",
+  "wingWarp.sync.queuedSkipped",
   ...FALLBACK_REASONS.map((reason) => `wingWarp.fallback.${reason}`),
   ...[...REFUSED_CODES, OTHER_CODE].map((code) => `wingWarp.refused.${code}`),
 ]);
@@ -46,10 +55,28 @@ function hold(next, reason) {
   return reason ? { action: "HOLD", reason, next } : { action: "HOLD", next };
 }
 
+function siteRefusal(host, cfg) {
+  switch (host.site) {
+    case "NONE":
+      return null;
+    case "OPEN":
+      return cfg.wingWarpIntoSitesEnabled === true ? null : "DUNGEON";
+    case "ROOM":
+      return "DUNGEON_ROOM";
+    case "PRIVATE":
+      return "DUNGEON_PRIVATE";
+    case "UNKNOWN":
+      return "DUNGEON";
+    default:
+      return host.hasDestinationKeys === true ? "DUNGEON" : null;
+  }
+}
+
 function joinRefusal(state, obs, cfg) {
   const host = obs.host;
   if (obs.recordState === "RETURNING") return "RETURNING";
-  if (host.dungeon === true) return "DUNGEON";
+  const site = siteRefusal(host, cfg);
+  if (site) return site;
   if (!state && !(Number(obs.distanceM) <= cfg.wingWarpJoinRangeMeters)) return "TOO_FAR";
   return null;
 }
@@ -64,6 +91,7 @@ function decideWarp(state, obs, cfg) {
       next.hostActivatedAtMs = host.activatedAtMs;
     }
     const due = copy.aligning === true && cfg.wingWarpCatchUpMs > 0 && next.catchUpSent !== true
+      && (next.syncMode === null || next.syncMode === undefined)
       && Number.isFinite(obs.simNowMs) && Number.isFinite(next.hostActivatedAtMs)
       && obs.simNowMs - next.hostActivatedAtMs >= cfg.wingWarpCatchUpMs;
     if (!due) return hold(next);
@@ -90,17 +118,86 @@ function decide(stateIn, obs, cfg) {
   if (refused) return fallback(refused);
   if (!host.key) return host.aligning === true ? hold(state, "WAIT") : fallback("NO_PLAN");
   if (!finiteVec(obs.slot)) return fallback("NO_PLAN");
-  if (host.aligning === true) {
-    if (state && state.phase === "ALIGN" && state.key === host.key && state.alignSent === true) return hold(state);
+  const sync = obs.sync === true;
+  const sameKey = Boolean(state && state.key === host.key);
+  const syncing = sameKey && SYNC_PHASES.includes(state.phase);
+  if (sync && syncing && host.inWarp === true) return syncHold(state, obs, cfg);
+  if (sync && syncing && state.phase === "JOIN") return hold(state);
+  if (host.aligning === true || (sync && host.inWarp === true)) {
+    if (sameKey && state.phase === "ALIGN" && state.alignSent === true) return hold(state);
     if (!(obs.budgetLeft > 0)) return hold(state, "BUDGET");
     return { action: "ALIGN", next: { phase: "ALIGN", key: host.key, slot: { ...obs.slot }, alignSent: true,
-      releasedAtMs: null, sawWarp: false, sawInWarp: false, catchUpSent: false, hostActivatedAtMs: null } };
+      releasedAtMs: null, sawWarp: false, sawInWarp: false, catchUpSent: false, hostActivatedAtMs: null,
+      joinAtStamp: null, syncMode: null } };
   }
-  if (obs.scrambled === true) return fallback("SCRAMBLED");
-  if (!(obs.budgetLeft > 0)) return hold(state, "BUDGET");
-  return { action: "RELEASE", next: { phase: "WARP", key: host.key, slot: { ...obs.slot },
-    alignSent: Boolean(state && state.alignSent), releasedAtMs: obs.nowMs, sawWarp: false, sawInWarp: false,
-    catchUpSent: false, hostActivatedAtMs: Number.isFinite(host.activatedAtMs) ? host.activatedAtMs : null } };
+  return release(state, obs);
 }
 
-module.exports = { WARP_COUNTER_NAMES, FALLBACK_REASONS, REFUSED_CODES, landingSlots, refusedCode, decide };
+function release(state, obs, extra = {}) {
+  const host = obs.host;
+  if (obs.scrambled === true) return fallback("SCRAMBLED");
+  if (!(obs.budgetLeft > 0)) return hold(state, "BUDGET");
+  return { action: "RELEASE", ...extra, next: { phase: "WARP", key: host.key, slot: { ...obs.slot },
+    alignSent: Boolean(state && state.alignSent), releasedAtMs: obs.nowMs, sawWarp: false, sawInWarp: false,
+    catchUpSent: false, hostActivatedAtMs: Number.isFinite(host.activatedAtMs) ? host.activatedAtMs : null,
+    joinAtStamp: null, syncMode: null } };
+}
+
+function syncHold(state, obs, cfg) {
+  if (obs.scrambled === true) return fallback("SCRAMBLED");
+  if (state.syncFailed === true) return release(state, obs);
+  const host = obs.host;
+  const since = Number.isFinite(state.syncSinceMs) ? state.syncSinceMs : obs.nowMs;
+  const elapsed = Number.isFinite(host.activatedAtMs) && Number.isFinite(obs.simNowMs)
+    ? obs.simNowMs - host.activatedAtMs : obs.nowMs - since;
+  if (elapsed >= Math.max(cfg.wingWarpStartTimeoutMs, SYNC_HOLD_MIN_MS)) {
+    return release(state, obs, { syncTimeout: true });
+  }
+  return hold(state.syncSinceMs === since ? state : { ...state, syncSinceMs: since }, "SYNC");
+}
+
+function decideSync(state, obs) {
+  const s = state || {};
+  const o = obs || {};
+  const wait = { action: "WAIT" };
+  if (!Number.isSafeInteger(o.stamp)) return wait;
+  if (s.phase === "JOIN") {
+    if (!Number.isSafeInteger(s.joinAtStamp)) return { action: "LATE" };
+    if (o.stamp < s.joinAtStamp) return wait;
+    if (o.stamp === s.joinAtStamp && o.budgetLeft > 0) return { action: "JOIN", joinAtStamp: s.joinAtStamp };
+    return { action: "LATE" };
+  }
+  if (s.phase !== "ALIGN") return wait;
+  if (Number.isSafeInteger(o.hostStamp)) {
+    const joinAtStamp = o.hostStamp + ENTITY_WARP_IN_LEAD_TICKS;
+    if (o.stamp > joinAtStamp) return { action: "LATE" };
+    if (o.stamp < joinAtStamp) return { action: "SCHEDULE_JOIN", joinAtStamp };
+    return o.budgetLeft > 0 ? { action: "JOIN", joinAtStamp } : { action: "LATE" };
+  }
+  if (o.hostQueued === true || o.hostAligned !== true) return wait;
+  return { action: "TOGETHER", snap: o.copyAligned !== true };
+}
+
+function decideQueued(state, obs, cfg) {
+  const o = obs || {};
+  if (state && (state.phase === "WARP" || state.syncFailed === true)) return { action: "SKIP", reason: "PHASE" };
+  if (o.hostQueuedWarp !== true) return { action: "SKIP", reason: "NOT_QUEUED" };
+  if (o.hostAligned !== true) return { action: "SKIP", reason: "HOST_ALIGNING" };
+  const refused = joinRefusal(null, { ...o, host: o.host || {} }, cfg);
+  if (refused) return { action: "SKIP", reason: refused };
+  if (o.scrambled === true) return { action: "SKIP", reason: "SCRAMBLED" };
+  if (!finiteVec(o.slot)) return { action: "SKIP", reason: "NO_PLAN" };
+  return { action: "TOGETHER", snap: o.copyAligned !== true };
+}
+
+function queuedKey(orderKey) {
+  return `${QUEUED_KEY_PREFIX}${orderKey}`;
+}
+
+function adoptOrderKey(state, host) {
+  if (!state || typeof state.orderKey !== "string" || !host || !host.key || state.key === host.key) return state;
+  return host.orderKey === state.orderKey ? { ...state, key: host.key, orderKey: null } : state;
+}
+
+module.exports = { WARP_COUNTER_NAMES, FALLBACK_REASONS, REFUSED_CODES, SYNC_PHASES, ENTITY_WARP_IN_LEAD_TICKS,
+  SYNC_HOLD_MIN_MS, landingSlots, refusedCode, decide, decideSync, decideQueued, queuedKey, adoptOrderKey };

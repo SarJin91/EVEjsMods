@@ -111,14 +111,16 @@ const killmailKeyOf = (skirmishId) => `${KEY_PREFIX}km:${skirmishId}`;
 const CONTRACTS_TABLE = "world_free_corp_contracts";
 const CONTRACT_KINDS = Object.freeze(["WTS", "COURIER"]);
 const CONTRACT_STATES = Object.freeze({ PLANNED: "PLANNED", ISSUING: "ISSUING", OPEN: "OPEN",
-  RETURNING: "RETURNING", SOLD: "SOLD", CLOSED: "CLOSED", CANCELLED: "CANCELLED", ACCEPTED: "ACCEPTED" });
-const CONTRACT_OPEN_STATES = Object.freeze(["PLANNED", "ISSUING", "OPEN", "RETURNING", "ACCEPTED"]);
+  RETURNING: "RETURNING", SOLD: "SOLD", CLOSED: "CLOSED", CANCELLED: "CANCELLED", ACCEPTED: "ACCEPTED",
+  NPC_HAUL: "NPC_HAUL" });
+const CONTRACT_OPEN_STATES = Object.freeze(["PLANNED", "ISSUING", "OPEN", "RETURNING", "ACCEPTED", "NPC_HAUL"]);
 const CONTRACT_GOODS = Object.freeze(["ORE", "MINERAL", "HULL", "GAS"]);
 const MAX_RETURN_PLAN = 2048;
 const MAX_CONTRACT_END_REASON = 40;
 const contractKeyOf = (corpId, seq) => `fcc:${corpId}:${seq}`;
 const contractOutboxKeyOf = (ventureId) => `${KEY_PREFIX}ct:${ventureId}`;
 const CONTRACT_TAG_PREFIX = "[LNE:fcc:";
+const CONTRACT_CHANNELS = Object.freeze(["CONTRACT", "MARKET"]);
 
 const MEMBERS_TABLE = "world_free_corp_members";
 const MEMBER_STATES = Object.freeze({ FREE: "FREE", JOINING: "JOINING", MEMBER: "MEMBER", LOST: "LOST" });
@@ -196,6 +198,14 @@ const COUNTER_NAMES = Object.freeze(["passes", "deferrals", "passTruncated", "pa
   "ctCourierIssued", "ctCourierAccepted", "ctCourierDelivered", "ctCourierFailed", "ctCourierFailCalls",
   "ctCourierFailEarly", "ctCourierOther", "ctCourierRewardIsk", "ctCourierRefundIsk", "ctCourierCollateralIsk",
   "ctCourierDefundShort",
+  "ctMarketIssued", "ctMarketIssueRetry", "ctMarketSoldUnits", "ctMarketRevenueIsk", "ctMarketBrokerFeeIsk",
+  "ctMarketBrokerFeeShort", "ctMarketSalesTaxIsk", "ctMarketSold", "ctMarketReturned", "ctMarketMissing",
+  "ctMarketOrphans", "ctMarketCallsExhausted", "ctMarketSkipOff", "ctMarketSkipSeam", "ctMarketSkipDuration",
+  "ctMarketSkipShare", "ctMarketSkipGoods", "ctMarketSkipLot", "ctMarketSkipCorpCap", "ctMarketSkipStationCap",
+  "ctMarketSkipNoIsk", "ctMarketRevenueClosedCorp", "ctMarketSeamWait", "ctMarketSeamTimeout",
+  "ctMarketOrphanVoidRetry", "ctMarketOrphanVoidDropped", "ctCourierSeamWait",
+  "ctCourierHub", "ctCourierNpcTaken", "ctCourierNpcDelivered", "ctCourierNpcLost", "ctCourierNpcRewardIsk",
+  "fcMarketHubContract",
   "whCorpsFounded", "whQuotaNoHome", "whQuotaRefused", "whQuotaWait", "whStockFull", "whStockCapped", "whHomeOrphan",
   "whHomeSwept", "whKindUnknown",
   "whHaulSold", "whHaulStagingSale", "whHaulNoCargo", "whHaulGone", "whHaulOffline", "whHaulRerouted",
@@ -218,8 +228,10 @@ const GAUGE_CONTRACTS_OPEN = "freeCorps.contractsOpen";
 const GAUGE_MEMBERS_FREE = "freeCorps.membersFree";
 const GAUGE_JOINS_PENDING = "freeCorps.joinsPending";
 const GAUGE_STRUCTURES_OPEN = "freeCorps.structuresOpen";
+const GAUGE_MARKET_ORDERS_OPEN = "freeCorps.marketOrdersOpen";
 const GAUGE_NAMES = Object.freeze([GAUGE_OPEN, GAUGE_FOUNDING, GAUGE_OPEN_VENTURES, GAUGE_OPEN_WARS,
-  GAUGE_KILLMAILS_PENDING, GAUGE_CONTRACTS_OPEN, GAUGE_MEMBERS_FREE, GAUGE_JOINS_PENDING, GAUGE_STRUCTURES_OPEN]);
+  GAUGE_KILLMAILS_PENDING, GAUGE_CONTRACTS_OPEN, GAUGE_MEMBERS_FREE, GAUGE_JOINS_PENDING, GAUGE_STRUCTURES_OPEN,
+  GAUGE_MARKET_ORDERS_OPEN]);
 const HISTOGRAM_PASS_MS = "freeCorps.passMs";
 const HISTOGRAM_CHATTER_READ_MS = "freeCorps.chatterReadMs";
 const HISTOGRAM_WH_INDEX_MS = "freeCorps.whIndexMs";
@@ -585,6 +597,20 @@ function upFreeCorpCouriers(db) {
     CHECK (refund_isk IS NULL OR refund_isk >= 0);`);
 }
 
+function upFreeCorpMarketOrders(db) {
+  db.exec(`ALTER TABLE world_free_corp_contracts ADD COLUMN channel TEXT NOT NULL DEFAULT 'CONTRACT'
+    CHECK (channel IN ('CONTRACT','MARKET'));
+  ALTER TABLE world_free_corp_contracts ADD COLUMN vendor_order_id TEXT
+    CHECK (vendor_order_id IS NULL OR (length(vendor_order_id) BETWEEN 1 AND 20
+           AND vendor_order_id NOT GLOB '*[^0-9]*' AND substr(vendor_order_id, 1, 1) <> '0'));
+  ALTER TABLE world_free_corp_contracts ADD COLUMN sold_quantity INTEGER NOT NULL DEFAULT 0
+    CHECK (sold_quantity >= 0);
+  CREATE UNIQUE INDEX world_free_corp_contracts_order ON world_free_corp_contracts (vendor_order_id)
+    WHERE vendor_order_id IS NOT NULL;
+  CREATE INDEX world_free_corp_contracts_market ON world_free_corp_contracts (corp_id, station_id)
+    WHERE open = 1 AND channel = 'MARKET';`);
+}
+
 function upFreeCorpWhCorps(db) {
   db.exec(`CREATE TABLE world_free_corp_wh_homes (
     corp_id           INTEGER PRIMARY KEY CHECK (corp_id > 0),
@@ -784,6 +810,9 @@ module.exports = {
   contractKeyOf,
   contractOutboxKeyOf,
   CONTRACT_TAG_PREFIX,
+  CONTRACT_CHANNELS,
+  upFreeCorpMarketOrders,
+  GAUGE_MARKET_ORDERS_OPEN,
   GAUGE_CONTRACTS_OPEN,
   HISTOGRAM_CONTRACT_ISSUE_MS,
   MAX_NAME_LENGTH,

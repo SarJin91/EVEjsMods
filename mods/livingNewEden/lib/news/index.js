@@ -6,6 +6,7 @@ const { weightOf } = require("./data/kinds");
 const { factsOfWarViews } = require("./collect/warFacts");
 const { factsOfGankRows, factOfGankPeriod, cycleKeyOf } = require("./collect/gankFacts");
 const { factsOfPopulationEvents } = require("./collect/populationCorpsFacts");
+const { factsOfPriceEvents } = require("./collect/priceFacts");
 const { createNewsRepository } = require("./repository");
 const { createNewsTail } = require("./tail");
 const { createEditions } = require("./editions");
@@ -322,6 +323,29 @@ function startNews(deps) {
     return { ok: true, events: r.events.length, facts: got.facts.length, skipped: got.skipped };
   }
 
+  let pricesCursor = 0;
+  function pricesStep(now) {
+    const feed = ctx.prices;
+    const minAt = Math.max(0, now - Math.min(s.maxFactAgeMs, s.factRetentionMs));
+    const r = feed && typeof feed.newsAfter === "function"
+      ? feed.newsAfter(pricesCursor, rowsCap(s.maxPriceFactsPerPass), minAt) : null;
+    if (!r || r.ok !== true || !Array.isArray(r.events)) {
+      bump("priceFeedUnavailable");
+      return { ok: true, deferred: true, reason: String((r && r.reason) || "FEED_UNAVAILABLE") };
+    }
+    const got = factsOfPriceEvents(r.events, { kinds: s.kinds, regionName });
+    if (got.facts.length > 0) {
+      const t = runTx(store, "news.prices", (db) => repo.upsertFactsInTx(db, got.facts, now));
+      if (!t.ok) return t;
+      if (t.value.inserted > 0) {
+        bump("factsInserted", t.value.inserted);
+        bump("priceFacts", t.value.inserted);
+      }
+    }
+    if (Number.isSafeInteger(r.next)) pricesCursor = r.next;
+    return { ok: true, events: r.events.length, facts: got.facts.length, skipped: got.skipped };
+  }
+
   function runPass(now) {
     if (state !== STATE.RUNNING) return { ok: false, reason: "NEWS_UNAVAILABLE" };
     if (!governorAdmits()) {
@@ -335,6 +359,7 @@ function startNews(deps) {
       const parts = [["tail", () => tail.runPass(now)]];
       if (s.ganksEnabled) parts.push(["ganks", () => gankStep(now)]);
       if (s.populationCorpsEnabled) parts.push(["populationCorps", () => populationCorpsStep(now)]);
+      if (s.pricesOn) parts.push(["prices", () => pricesStep(now)]);
       parts.push(["editions", () => editions.runStep(now)]);
       if (dispatcher) parts.push(["mail", () => mailStep(now)]);
       parts.push(["prune", () => prune(now)]);

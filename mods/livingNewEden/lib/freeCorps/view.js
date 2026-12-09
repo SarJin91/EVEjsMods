@@ -134,7 +134,9 @@ function buildFreeCorpsView(deps) {
       last24h: { sold: k.stats.soldSince, closed: k.stats.closedSince, revenueIsk: k.stats.revenueSince },
       recent: k.recent.map((r) => ({ contractKey: r.contract_key, corpId: r.corp_id, goods: r.goods, typeId: r.type_id,
         quantity: r.quantity, priceIsk: r.price_isk, state: r.state, vendorContractId: r.vendor_contract_id,
-        endReason: r.end_reason, createdAt: r.created_at })),
+        endReason: r.end_reason, createdAt: r.created_at,
+        ...(r.channel === "MARKET" ? { channel: r.channel, vendorOrderId: r.vendor_order_id,
+          soldQuantity: r.sold_quantity } : {}) })),
       courier: k.courier ? { enabled: true, mode: call(courierMode, null), open: k.courier.open,
         last24h: { delivered: k.courier.delivered, failed: k.courier.failed, rewardIsk: k.courier.rewardIsk } }
         : { enabled: false } };

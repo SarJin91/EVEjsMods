@@ -59,4 +59,50 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(pending.map((e) => e.done), [true, false]);
     assert.strictEqual(logger.errors.length, 1);
   });
+
+  test("missed-hooks: a target compiled by an outer transform is reported once, applied hooks never", () => {
+    const { reportMissedHooks, scheduleMissedHookRecheck } = require("../../loader");
+    const target = "/srv/server/src/services/ship/beyonceService.js";
+    const Beyonce = function BeyonceService() {};
+    Beyonce.prototype.Handle_CmdWarpToStuff = function warp() {};
+    const moduleApi = { _load: (request) => ({ request }), _cache: {} };
+    const hooks = [
+      spyHook("applied", "a", []),
+      { name: "bookmarkSiteWarp", match: (request, exports) => request.includes("beyonceService")
+        && typeof exports === "function" && typeof exports.prototype.Handle_CmdWarpToStuff === "function", run() {} },
+      { name: "unloaded", match: (request) => request.includes("neverLoaded"), run() {} },
+      { name: "throwing", match: () => { throw new Error("bad match"); }, run() {} },
+    ];
+    const pending = installModuleHook(moduleApi, hooks, silentLogger());
+    moduleApi._load("a", PARENT);
+    moduleApi._cache["/srv/a.js"] = { loaded: true, exports: { request: "a" } };
+    moduleApi._cache["/srv/partial.js"] = { loaded: false, exports: {} };
+    const outer = moduleApi._load;
+    moduleApi._load = function outerTransform(request) {
+      if (request.includes("beyonceService")) {
+        moduleApi._cache[target] = { loaded: true, exports: Beyonce };
+        return Beyonce;
+      }
+      return outer.apply(this, arguments);
+    };
+    moduleApi._load("./beyonceService", PARENT);
+    moduleApi._load("b", PARENT);
+    assert.deepStrictEqual(pending.map((e) => e.done), [true, false, false, true]);
+
+    const lines = [];
+    const ctx = { moduleApi, moduleHooks: pending, logger: { log: (m) => lines.push(m), logError: (m) => lines.push(m) } };
+    const missed = reportMissedHooks(ctx);
+    assert.deepStrictEqual(missed, [{ name: "bookmarkSiteWarp", filename: target }]);
+    assert.strictEqual(lines.length, 1);
+    assert.match(lines[0], /^hook "bookmarkSiteWarp" not installed: beyonceService\.js is loaded/);
+    assert.match(lines[0], /load livingNewEden after autopilotjumpzero, moonoreanomalies, soloprogressionbalance$/);
+    assert.deepStrictEqual(reportMissedHooks(ctx), []);
+    assert.strictEqual(lines.length, 1);
+
+    let armed = null;
+    scheduleMissedHookRecheck(ctx, (fn, ms) => { armed = { fn, ms }; return { cancel() {} }; });
+    assert.strictEqual(armed.ms, 60000);
+    armed.fn();
+    assert.strictEqual(lines.length, 1);
+  });
 };

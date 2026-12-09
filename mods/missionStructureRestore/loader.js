@@ -5,13 +5,15 @@ const Module = require("node:module");
 const path = require("node:path");
 const { isMainThread } = require("node:worker_threads");
 
-const MOD_VERSION = "1.0.2";
+const MOD_VERSION = "1.0.3";
 const MOD_DIR = __dirname;
 const RUNTIME_ROOT = path.resolve(MOD_DIR, "../..");
 const LOG_PREFIX = "[missionStructureRestore]";
 const INSTALL_FLAG = "__missionStructureRestoreLoaderInstalled";
 const API_SYMBOL = "evejs.missionStructureRestore";
 const NO_INSTALL_ENV = "EVEJS_MISSION_STRUCTURE_RESTORE_NO_INSTALL";
+const PROBE_DELAY_MS = 60_000;
+const TRANSFORMING_MODS = "moonoreanomalies";
 
 const TARGETS = Object.freeze({
   service: "server/src/services/dungeon/dungeonUniverseSiteService.js",
@@ -51,6 +53,14 @@ function canonicalize(filename) {
     return path.win32.normalize(canonical.replace(/\//gu, "\\")).toLowerCase();
   }
   return path.posix.normalize(canonical.replace(/\\/gu, "/"));
+}
+
+function realRoot(root) {
+  try {
+    return (fs.realpathSync.native || fs.realpathSync)(path.resolve(root));
+  } catch (_error) {
+    return path.resolve(root);
+  }
 }
 
 function missingServiceMember(exports) {
@@ -168,6 +178,13 @@ function installModuleHook(runtime, runtimeRoot, logErrorFn = logError) {
   const pending = new Set(Object.keys(TARGETS));
   const identities = new Map();
   const memo = createRequestMemo();
+  const directKeys = [];
+  for (const root of new Set([path.resolve(runtimeRoot), realRoot(runtimeRoot)])) {
+    for (const [kind, relative] of Object.entries(TARGETS)) directKeys.push([kind, path.resolve(root, ...relative.split("/"))]);
+  }
+  const observed = new Map();
+  const attempted = new WeakSet();
+  const seenLoaded = new Set();
 
   function apply(kind, exports, filename) {
     const result = runtime.applyService(exports, filename);
@@ -179,37 +196,107 @@ function installModuleHook(runtime, runtimeRoot, logErrorFn = logError) {
     return identities.get(filename);
   }
 
+  function applyCached(kind, cached, filename) {
+    if (!cached || cached.loaded !== true) return;
+    seenLoaded.add(kind);
+    if (attempted.has(cached)) return;
+    attempted.add(cached);
+    apply(kind, cached.exports, filename);
+  }
+
+  function sweepKnown() {
+    for (const [kind, key] of directKeys) {
+      if (pending.has(kind)) applyCached(kind, Module._cache[key], key);
+    }
+    for (const [kind, cached] of observed) {
+      if (pending.has(kind)) applyCached(kind, cached, cached.filename);
+    }
+  }
+
+  function sweepAll() {
+    for (const filename of Object.keys(Module._cache)) {
+      const kind = kindOf(filename);
+      if (kind && pending.has(kind)) applyCached(kind, Module._cache[filename], filename);
+    }
+  }
+
+  function observeParent(parent) {
+    if (parent === null || typeof parent !== "object" || typeof parent.filename !== "string") return;
+    const kind = kindOf(parent.filename);
+    if (kind && pending.has(kind) && !observed.has(kind)) observed.set(kind, parent);
+  }
+
   for (const filename of Object.keys(Module._cache)) {
     const kind = kindOf(filename);
-    if (kind && Module._cache[filename]) apply(kind, Module._cache[filename].exports, filename);
+    if (kind && Module._cache[filename]) {
+      if (Module._cache[filename].loaded === true) seenLoaded.add(kind);
+      attempted.add(Module._cache[filename]);
+      apply(kind, Module._cache[filename].exports, filename);
+    }
+  }
+
+  function probe() {
+    if (runtime.state.inert || pending.size === 0) return { ok: true, pending: [], unpatched: [] };
+    sweepAll();
+    const left = [...pending];
+    const unpatched = left.filter((kind) => seenLoaded.has(kind));
+    return { ok: unpatched.length === 0, pending: left, unpatched };
   }
 
   const previousLoad = Module._load;
+  function requestedTarget(request, parent, isMain) {
+    if (typeof request !== "string") return null;
+    const memoOk = parent !== null && typeof parent === "object" && !isMain;
+    if (memoOk && memo.get(parent, request) === null) return null;
+    if (Module.isBuiltin(request)) {
+      if (memoOk) memo.set(parent, request, null);
+      return null;
+    }
+    const filename = Module._resolveFilename(request, parent, isMain);
+    const kind = kindOf(filename);
+    if (!kind) {
+      if (memoOk) memo.set(parent, request, null);
+      return null;
+    }
+    return { kind, filename };
+  }
+
   function hookedLoad(request, parent, isMain) {
     const exports = previousLoad.apply(this, arguments);
     if (pending.size === 0 || runtime.state.inert) return exports;
     try {
-      if (typeof request !== "string") return exports;
-      const memoOk = parent !== null && typeof parent === "object" && !isMain;
-      if (memoOk && memo.get(parent, request) === null) return exports;
-      if (Module.isBuiltin(request)) {
-        if (memoOk) memo.set(parent, request, null);
+      observeParent(parent);
+      const target = requestedTarget(request, parent, isMain);
+      if (!target) {
+        sweepKnown();
         return exports;
       }
-      const filename = Module._resolveFilename(request, parent, isMain);
-      const kind = kindOf(filename);
-      if (!kind) {
-        if (memoOk) memo.set(parent, request, null);
-        return exports;
+      const cached = Module._cache[target.filename];
+      if (cached && cached.loaded === true) {
+        seenLoaded.add(target.kind);
+        attempted.add(cached);
       }
-      if (pending.has(kind)) apply(kind, exports, filename);
+      if (pending.has(target.kind)) apply(target.kind, exports, target.filename);
     } catch (error) {
       logErrorFn(`hook error on ${String(request)} - ignored`, error);
     }
     return exports;
   }
   Module._load = hookedLoad;
-  return { hookedLoad, previousLoad, pending };
+  return { hookedLoad, previousLoad, pending, probe };
+}
+
+function reportProbe(result, logFn = log, logErrorFn = logError) {
+  if (result.unpatched.length > 0) {
+    logErrorFn(`NOT PATCHED: ${result.unpatched.map((kind) => TARGETS[kind]).join(", ")} was loaded but not wrapped`
+      + ` (compiled by another mod without passing the load down) - vanilla mission structures; load missionStructureRestore after ${TRANSFORMING_MODS}`);
+    return "unpatched";
+  }
+  if (result.pending.length > 0) {
+    logFn(`waiting: ${result.pending.map((kind) => TARGETS[kind]).join(", ")} not loaded yet`);
+    return "waiting";
+  }
+  return "patched";
 }
 
 function install(options = {}) {
@@ -255,7 +342,17 @@ function install(options = {}) {
   globalThis[Symbol.for(API_SYMBOL)] = api;
   const installState = Object.freeze({ active: true, api, config, viable, runtimeRoot, runtime, hookState });
   globalThis[INSTALL_FLAG] = installState;
-  logFn(`v${MOD_VERSION} active - mission objective structures restored after restart, log ${config.log ? "on" : "off"}`);
+  logFn(`v${MOD_VERSION} armed - restores mission objective structures after restart once DungeonUniverseSiteService is wrapped, log ${config.log ? "on" : "off"}`);
+  if (options.probeDelayMs !== null) {
+    const timer = setTimeout(() => {
+      try {
+        reportProbe(hookState.probe(), logFn, logErrorFn);
+      } catch (error) {
+        logErrorFn("load probe failed - ignored", error);
+      }
+    }, options.probeDelayMs === undefined ? PROBE_DELAY_MS : options.probeDelayMs);
+    if (timer && typeof timer.unref === "function") timer.unref();
+  }
   return installState;
 }
 
@@ -279,5 +376,5 @@ module.exports = {
   TARGETS,
   install,
   installResult,
-  _testing: Object.freeze({ canonicalize, createLazyDeps, createRuntime, exportHas, installModuleHook, missingServiceMember }),
+  _testing: Object.freeze({ canonicalize, createLazyDeps, createRuntime, exportHas, installModuleHook, missingServiceMember, reportProbe }),
 };

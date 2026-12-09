@@ -3,16 +3,18 @@
 const { createSentryHostility } = require("../sentries/hostility");
 const { isPassiveKind } = require("../adapter/data/sentryTypes");
 const { defendTargets, DEFEND_KINDS } = require("../sentries/defendTargets");
+const { SCHEMA } = require("../../config");
 
 const COUNTER_NAMES = Object.freeze(["engaged", "released", "engageFailed", "proxyHits", "proxyDeferred", "proxyKills",
   "liveKills", "standingDeferred", "proxyCatalogShips", "proxyFlatShips", "engagedLne", "engagedRat",
   "engagedAggressor", "defendScanTruncated", "defendRefuseSkipped", "engagedPlayer", "defendPlayerDeferred",
   "defendPlayerReadFailed"]);
 const FIRE_COUNTER_NAMES = Object.freeze(["engagePending", "activated", "engageNoAmmo", "cycles", "targetHpDrop"]);
-const FIRE_PROBE_DEFAULT = 64;
-const FIRE_PROBE_MAX = 512;
+const FIRE_PROBE_ROW = SCHEMA.find((r) => r.key === "sentries.live.fireProbeMaxPerPass");
+const FIRE_PROBE_DEFAULT = FIRE_PROBE_ROW.default;
+const FIRE_PROBE_MAX = FIRE_PROBE_ROW.max;
 const NO_AMMO = "NO_AMMO";
-const KIND_COUNTER =Object.freeze({ [DEFEND_KINDS.LNE]: "engagedLne", [DEFEND_KINDS.RAT]: "engagedRat",
+const KIND_COUNTER = Object.freeze({ [DEFEND_KINDS.LNE]: "engagedLne", [DEFEND_KINDS.RAT]: "engagedRat",
   [DEFEND_KINDS.AGGRESSOR]: "engagedAggressor", [DEFEND_KINDS.PLAYER]: "engagedPlayer" });
 const LE_DEFERRED = "deferred";
 const PLAYER = "player";
@@ -49,6 +51,8 @@ function createSentryStep(deps) {
   const counters = Object.fromEntries((fireOn ? [...COUNTER_NAMES, ...FIRE_COUNTER_NAMES] : COUNTER_NAMES)
     .map((n) => [n, 0]));
   const fireMemo = new Map();
+  const pendingCounted = fireOn ? new Set() : null;
+  let fireCursorSystemId = 0;
   const catalogOn = L.proxyDpsFromCatalog === true && isObj(d.strengthGroups);
   const splitOn = L.proxySplitEnabled === true;
   const defendOn = L.defendEnabled === true;
@@ -138,14 +142,45 @@ function createSentryStep(deps) {
     return isObj(row) && Number.isFinite(row.dps) && row.dps > 0 ? row.dps : 0;
   }
 
-  function classifyEngage(r) {
-    if (!fireOn || !isObj(r)) return;
+  function classifyEngage(r, itemId, targetId) {
+    if (!fireOn) return;
+    const key = `${itemId}:${targetId}`;
+    if (isObj(r) && r.ok === true && r.pending === true) {
+      if (!pendingCounted.has(key)) {
+        pendingCounted.add(key);
+        bump("engagePending");
+      }
+      return;
+    }
+    pendingCounted.delete(key);
+    if (!isObj(r)) return;
     if (r.ok === true) {
-      if (r.pending === true) bump("engagePending");
-      else if (r.alreadyActive !== true) bump("activated");
+      if (r.alreadyActive !== true) bump("activated");
     } else if (r.reason === NO_AMMO) {
       bump("engageNoAmmo");
     }
+  }
+
+  function forgetPending(keep) {
+    if (pendingCounted === null || pendingCounted.size === 0) return;
+    for (const key of [...pendingCounted]) {
+      if (!keep(Number(key.slice(0, key.indexOf(":"))))) pendingCounted.delete(key);
+    }
+  }
+
+  function fireProbeBudgets(systems) {
+    const budgets = new Map();
+    if (fireMax <= 0) return budgets;
+    const start = systems.findIndex((s) => s.systemId > fireCursorSystemId);
+    const first = start < 0 ? 0 : start;
+    let left = fireMax;
+    for (let i = 0; i < systems.length && left > 0; i += 1) {
+      const { systemId, refs } = systems[(first + i) % systems.length];
+      budgets.set(systemId, left);
+      left -= Math.min(left, refs.length);
+      if (left === 0) fireCursorSystemId = systemId;
+    }
+    return budgets;
   }
 
   function measureFire(view, seen) {
@@ -171,6 +206,7 @@ function createSentryStep(deps) {
     const t0 = nowMs();
     let worked = false;
     const fireSeen = new Set();
+    const viewSeen = new Set();
     try {
       const sentries = typeof d.getSentries === "function" ? safeCall(() => d.getSentries()) : null;
       if (!isObj(sentries) || safeCall(() => sentries.getMode()) !== "ready") return;
@@ -197,6 +233,7 @@ function createSentryStep(deps) {
           res.released += 1;
           bump("released");
         }
+        forgetPending((id) => id !== itemId);
       };
 
       const target = (systemId, ref, view, hostiles, remember = false) => {
@@ -206,7 +243,7 @@ function createSentryStep(deps) {
           budget.engages -= 1;
           const r = safeCall(() => seam.engage(systemId, ref.itemId, view.targetId));
           if (!isObj(r) || r.ok !== true) bump("engageFailed");
-          classifyEngage(r);
+          classifyEngage(r, ref.itemId, view.targetId);
           return;
         }
         if (view.targetId !== null || view.active) {
@@ -224,7 +261,7 @@ function createSentryStep(deps) {
           tries += 1;
           budget.engages -= 1;
           const r = safeCall(() => seam.engage(systemId, ref.itemId, c.entityId));
-          classifyEngage(r);
+          classifyEngage(r, ref.itemId, c.entityId);
           if (isObj(r) && r.ok === true) {
             if (key !== null) refused.delete(key);
             res.engaged += 1;
@@ -362,19 +399,21 @@ function createSentryStep(deps) {
         return out;
       };
 
-      let fireLeft = fireMax;
+      const fireBudgets = fireProbeBudgets(systems);
       for (const { systemId, refs } of systems) {
         const lne = lneBySystem.get(systemId) || [];
+        const fireLeft = fireBudgets.get(systemId) || 0;
         const readOpts = fireLeft > 0 ? { ...(scanOpts || {}), fireProbeMax: fireLeft } : scanOpts;
         const scene = safeCall(() => (readOpts === undefined
           ? seam.readSentryScene(systemId, refs.map((r) => r.itemId), lne.map((e) => e.entityId))
           : seam.readSentryScene(systemId, refs.map((r) => r.itemId), lne.map((e) => e.entityId), readOpts)));
-        if (fireLeft > 0 && isObj(scene) && Number.isSafeInteger(scene.fireProbed) && scene.fireProbed > 0) {
-          fireLeft -= scene.fireProbed;
-        }
         if (!isObj(scene) || scene.ok !== true || scene.loaded !== true) continue;
         if (fireOn && Array.isArray(scene.sentries)) {
-          for (const v of scene.sentries) if (isObj(v)) measureFire(v, fireSeen);
+          for (const v of scene.sentries) {
+            if (!isObj(v)) continue;
+            if (isId(v.itemId)) viewSeen.add(v.itemId);
+            measureFire(v, fireSeen);
+          }
         }
         res.systems += 1;
         if (defendOn && scene.npcScanTruncated === true) bump("defendScanTruncated");
@@ -475,6 +514,7 @@ function createSentryStep(deps) {
       if (fireMemo.size > 0) {
         for (const id of [...fireMemo.keys()]) if (!fireSeen.has(id)) fireMemo.delete(id);
       }
+      forgetPending((id) => viewSeen.has(id));
       if (worked) observe(nowMs() - t0);
     }
   }

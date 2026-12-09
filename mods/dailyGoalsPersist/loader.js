@@ -5,7 +5,7 @@ const Module = require("node:module");
 const path = require("node:path");
 const { isMainThread } = require("node:worker_threads");
 
-const MOD_VERSION = "1.0.2";
+const MOD_VERSION = "1.0.3";
 const MOD_DIR = __dirname;
 const RUNTIME_ROOT = path.resolve(MOD_DIR, "../..");
 const LOG_PREFIX = "[dailyGoalsPersist]";
@@ -47,10 +47,10 @@ function canonicalize(filename) {
   return path.posix.normalize(canonical.replace(/\\/gu, "/"));
 }
 
-function createRuntime({ config, now = Date.now, logFn = log, logErrorFn = logError }) {
+function createRuntime({ config, persist = true, now = Date.now, logFn = log, logErrorFn = logError }) {
   const wraps = require("./lib/wraps");
   const { createRedeemLog } = require("./lib/redeemLog");
-  const state = { inert: false, storeWrapped: false, goalsWrapped: false };
+  const state = { inert: false, persist, storeWrapped: false, goalsWrapped: false };
   const stats = { forcedWrites: 0 };
   const redeemLog = createRedeemLog({ config, now, logFn });
 
@@ -61,7 +61,7 @@ function createRuntime({ config, now = Date.now, logFn = log, logErrorFn = logEr
   }
 
   function applyStore(exports) {
-    if (state.storeWrapped) return { ok: true };
+    if (!state.persist || state.storeWrapped) return { ok: true };
     if (state.inert) return { ok: false, reason: "inert" };
     if (!exportHas(exports, "read", "function")) return { ok: false, reason: "pending" };
     if (!exportHas(exports, "write", "function")) return drift("gameStore.write");
@@ -178,11 +178,20 @@ function install(options = {}) {
     return { active: false, reason: "invalid-config", config };
   }
   if (!config.enabled) {
-    logFn("disabled - vanilla daily goals (state not persisted by EveJS)");
+    logFn("disabled - vanilla daily goals");
     return { active: false, reason: "disabled", config };
   }
 
-  const viable = require("./lib/viability").inspect(runtimeRoot);
+  const viability = require("./lib/viability");
+  const native = viability.detectNativePersistence(runtimeRoot);
+  if (native.native && !config.redeemLog) {
+    logFn("EveJS already writes daily goals to disk - mod idle (redeem 404 log off)");
+    return { active: false, reason: "vendor-native", config, native };
+  }
+  const requirements = native.native
+    ? viability.SOURCE_REQUIREMENTS.filter((entry) => entry.key !== "gameStore")
+    : viability.SOURCE_REQUIREMENTS;
+  const viable = viability.inspect(runtimeRoot, requirements);
   if (!viable.ok) {
     for (const report of viable.reports.filter((entry) => !entry.ok)) {
       logErrorFn(`DRIFT ${report.key}: ${report.reason}`);
@@ -191,7 +200,7 @@ function install(options = {}) {
     return { active: false, reason: "not-viable", config, viable };
   }
 
-  const runtime = createRuntime({ config, logFn, logErrorFn });
+  const runtime = createRuntime({ config, persist: !native.native, logFn, logErrorFn });
   const hookState = installModuleHook(runtime, runtimeRoot, logErrorFn);
   const api = Object.freeze({
     version: MOD_VERSION,
@@ -200,15 +209,19 @@ function install(options = {}) {
       ...runtime.stats,
       redeemLog: runtime.redeemLog.stats(),
       inert: runtime.state.inert,
+      vendorNative: native.native,
       storeWrapped: runtime.state.storeWrapped,
       goalsWrapped: runtime.state.goalsWrapped,
     }),
   });
   globalThis[Symbol.for(API_SYMBOL)] = api;
-  const installState = Object.freeze({ active: true, api, config, viable, runtimeRoot, runtime, hookState });
+  const installState = Object.freeze({ active: true, api, config, native, viable, runtimeRoot, runtime, hookState });
   globalThis[INSTALL_FLAG] = installState;
+  const persistText = native.native
+    ? "EveJS already writes daily goals to disk, persistence wrap idle"
+    : "dailyGoals root writes forced to disk";
   logFn(
-    `v${MOD_VERSION} active - dailyGoals root writes forced to disk, redeem 404 log ` +
+    `v${MOD_VERSION} active - ${persistText}, redeem 404 log ` +
       (config.redeemLog ? `on (1 line/key per ${config.logIntervalMs} ms, max ${config.logMaxPerInterval})` : "off"),
   );
   return installState;

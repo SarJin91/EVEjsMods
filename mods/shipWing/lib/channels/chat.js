@@ -111,6 +111,9 @@ function runBoard(board, core, session, charId, filter, lang) {
   if (flying.length === 0) {
     return filter ? t(lang, "chat.wing.board.noneMatching", { filter }) : t(lang, "chat.wing.noCopyOut");
   }
+  if (filter && flying.length > 1) {
+    return t(lang, "chat.wing.board.ambiguous", { count: flying.length, filter });
+  }
   const dist = (s) => (Number.isFinite(s.distanceM) ? s.distanceM : Infinity);
   const target = filter ? flying[0] : flying.reduce((best, s) => (dist(s) < dist(best) ? s : best));
   let result;
@@ -377,14 +380,21 @@ function runUiAuto(uiAuto, charId, word, trigger, lang) {
   return windowText("FAILED", lang);
 }
 
-function formatOutcome(kind, outcome, lang = "en") {
+function formatOutcome(kind, outcome, lang = "en", extra = []) {
   const parts = [];
   if (outcome.done.length > 0) parts.push(t(lang, `chat.wing.outcome.${kind}.done`, { names: outcome.done.join(", ") }));
   if (outcome.refused.length > 0) {
     const refused = outcome.refused.map(([name, code]) => `${name} (${refusalText(code, lang)})`);
     parts.push(t(lang, `chat.wing.outcome.${kind}.refused`, { names: refused.join(", ") }));
   }
+  parts.push(...extra);
   return line(lang, parts.join("; "));
+}
+
+function activeSetOf(view) {
+  const sets = view && view.wingSets && typeof view.wingSets === "object" ? view.wingSets : null;
+  if (!sets || typeof sets.active !== "string" || !Array.isArray(sets.sets)) return null;
+  return sets.sets.find((s) => s.id === sets.active) || null;
 }
 
 function activeText(active, lang) {
@@ -413,7 +423,9 @@ function activeText(active, lang) {
 }
 
 function formatStatus(view, lang = "en") {
+  const activeSet = activeSetOf(view);
   const head = t(lang, "chat.wing.status.head", { deployed: view.deployedCount, limit: view.limit })
+    + `${activeSet ? t(lang, "chat.wing.set.statusTag", { name: activeSet.name }) : ""}`
     + `${view.refusal ? ` (${refusalText(view.refusal, lang)})` : ""}`;
   if (!Array.isArray(view.ships) || view.ships.length === 0) return t(lang, "chat.wing.status.empty", { head });
   const rows = view.ships.map((s) => {
@@ -439,29 +451,38 @@ function formatStatus(view, lang = "en") {
 
 function runLaunch(core, charId, filter, commandId, lang) {
   const view = core.listWing(charId);
-  const inBay = view.ships.filter((s) => s.state === "IN_BAY" && matches(s, filter));
+  const activeSet = filter ? null : activeSetOf(view);
+  const inBay = view.ships.filter((s) => s.state === "IN_BAY" && matches(s, filter)
+    && (activeSet === null || (Array.isArray(s.sets) && s.sets.includes(activeSet.id))));
   let targets = inBay.filter((s) => s.eligible);
   if (filter) targets = targets.slice(0, 1);
   if (targets.length === 0) {
     if (view.refusal) return line(lang, refusalText(view.refusal, lang));
     if (inBay.length === 0) {
+      if (activeSet) return t(lang, "chat.wing.set.emptyInBay", { name: activeSet.name });
       return filter ? t(lang, "chat.wing.bay.noneMatching", { filter }) : t(lang, "chat.wing.bay.empty");
     }
     const first = filter ? inBay.slice(0, 1) : inBay;
     return formatOutcome("launch", { done: [], refused: first.map((s) => [label(s, lang), s.refusal]) }, lang);
   }
   const outcome = { done: [], refused: [] };
-  for (const ship of targets) {
+  const extra = [];
+  for (let i = 0; i < targets.length; i += 1) {
+    const ship = targets[i];
     const result = core.orderCopy(charId, ship.shipItemId, "launch", { commandId });
     if (result && result.ok) {
       outcome.done.push(label(ship, lang));
       continue;
     }
     const code = result ? result.reason : "SPAWN_FAILED";
+    if (activeSet && code === "LIMIT") {
+      extra.push(t(lang, "chat.wing.set.overLimit", { count: targets.length - i, limit: view.limit }));
+      break;
+    }
     outcome.refused.push([label(ship, lang), code]);
     if (!PER_SHIP.includes(code)) break;
   }
-  return formatOutcome("launch", outcome, lang);
+  return formatOutcome("launch", outcome, lang, extra);
 }
 
 function runReturn(core, charId, filter, lang) {

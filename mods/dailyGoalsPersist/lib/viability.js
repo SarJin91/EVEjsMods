@@ -67,8 +67,39 @@ function inspect(runtimeRoot, requirements = SOURCE_REQUIREMENTS) {
   return { ok: reports.every((report) => report.ok), reports };
 }
 
+const NATIVE_PERSISTENCE = Object.freeze({
+  file: "server/src/services/dailyGoals/dailyGoalsState.js",
+  functionStart: "function writeRoot(",
+  functionEnd: "\n}\n",
+  callStart: "database.write(",
+  callEnd: ");",
+  force: /\bforce\s*:\s*true\b/u,
+});
+
+function detectNativePersistence(runtimeRoot, probe = NATIVE_PERSISTENCE) {
+  const filename = path.join(runtimeRoot, ...probe.file.split("/"));
+  let source = "";
+  try {
+    source = fs.readFileSync(filename, "utf8").replace(/\r\n/gu, "\n");
+  } catch (error) {
+    return { native: false, filename, reason: error.message };
+  }
+  const start = source.indexOf(probe.functionStart);
+  if (start < 0) return { native: false, filename, reason: "writeRoot not found" };
+  const end = source.indexOf(probe.functionEnd, start);
+  const body = source.slice(start, end < 0 ? source.length : end);
+  const callAt = body.indexOf(probe.callStart);
+  if (callAt < 0) return { native: false, filename, reason: "writeRoot has no database.write call" };
+  const callEndAt = body.indexOf(probe.callEnd, callAt);
+  const call = body.slice(callAt, callEndAt < 0 ? body.length : callEndAt);
+  const native = probe.force.test(call);
+  return { native, filename, reason: native ? null : "writeRoot does not force its write" };
+}
+
 module.exports = {
+  NATIVE_PERSISTENCE,
   SOURCE_REQUIREMENTS,
+  detectNativePersistence,
   inspect,
   inspectSourceShape,
 };

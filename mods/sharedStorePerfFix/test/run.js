@@ -17,6 +17,8 @@ const Database = Module.createRequire(path.join(gameStoreDir, "sqliteStore.js"))
 const { APPLICATION_ID, TYPED_TABLES } = require(path.join(schemaDir, "version.js"));
 const { installRuntimeTable } = require(path.join(schemaDir, "install.js"));
 const { structuresSchema } = require(path.join(schemaDir, "structureSchema.js"));
+const { killmailSchema } = require(path.join(schemaDir, "killmailSchema.js"));
+const { inventorySchema } = require(path.join(schemaDir, "inventorySchema.js"));
 
 const config = require("../config");
 const loader = require("../loader");
@@ -26,6 +28,8 @@ const { probeTriggerPlan, resolveTarget } = require("../lib/triggerProbe");
 const mirrorSkip = require("../lib/mirrorSkip");
 const leaseGuardLib = require("../lib/leaseGuard");
 const writeTimingLib = require("../lib/writeTiming");
+const structureDelta = require("../lib/structureDelta");
+const deltaFixture = require("../lib/structureDeltaFixture");
 
 const results = [];
 let failed = 0;
@@ -145,7 +149,36 @@ function statRows(db) {
   return db.prepare("SELECT tbl, idx, stat FROM sqlite_stat1 ORDER BY tbl, idx").all();
 }
 
-test("pin-happy-path: plan goes from bad to good, writes get faster, round trip is identical", () => {
+const SEEK_OPCODES = new Set(["SeekGE", "SeekGT", "SeekLE", "SeekLT"]);
+const STEP_OPCODES = new Set(["Next", "Prev"]);
+
+// EXPLAIN of the write also lists the trigger programs, so this sees the plan the trigger really runs.
+function childIndexAccess(db, indexName) {
+  const { rootpage } = db.prepare("SELECT rootpage FROM sqlite_schema WHERE type = 'index' AND name = ?").get(indexName);
+  const keyColumns = db.prepare("SELECT count(*) AS n FROM pragma_index_info(?)").get(indexName).n;
+  const program = db.prepare("EXPLAIN INSERT INTO \"structures\"(key, json) VALUES (?, jsonb(?))").all("structures", "[]");
+  const open = new Map();
+  const loops = [];
+  for (const op of program) {
+    if (op.opcode.startsWith("Open")) {
+      const loop = op.opcode === "OpenRead" && op.p2 === rootpage ? { seekKeys: 0, steps: 0 } : null;
+      open.set(op.p1, loop);
+      if (loop) loops.push(loop);
+      continue;
+    }
+    const loop = open.get(op.p1);
+    if (!loop) continue;
+    if (SEEK_OPCODES.has(op.opcode)) loop.seekKeys = Math.max(loop.seekKeys, Number(op.p4));
+    if (STEP_OPCODES.has(op.opcode)) loop.steps += 1;
+  }
+  return {
+    rangeScans: loops.filter((loop) => loop.steps > 0).length,
+    pointLookups: loops.filter((loop) => loop.steps === 0 && loop.seekKeys === keyColumns).length,
+    total: loops.length,
+  };
+}
+
+test("pin-happy-path: plan goes from bad to good, child rows are looked up by full key, round trip is identical", () => {
   const vanilla = cloneDb();
   const pinned = cloneDb();
   assert.strictEqual(liveProbe(vanilla).reason, "BAD");
@@ -160,10 +193,16 @@ test("pin-happy-path: plan goes from bad to good, writes get faster, round trip 
   assert.strictEqual(liveProbe(pinned).reason, "GOOD");
   assert.deepStrictEqual(statRows(pinned), [{ tbl: "structure_records", idx: result.indexName, stat: pinStatOf(PIN_ROWS) }]);
 
+  const before = childIndexAccess(vanilla, result.indexName);
+  const after = childIndexAccess(pinned, result.indexName);
+  assert.strictEqual(before.pointLookups, 0, JSON.stringify(before));
+  assert.ok(after.pointLookups >= result.probe.total, JSON.stringify({ after, probe: result.probe }));
+  assert.strictEqual(after.total, before.total, JSON.stringify({ before, after }));
+  assert.strictEqual(after.rangeScans + after.pointLookups, before.rangeScans, JSON.stringify({ before, after }));
+
   const fast = writeStructures(pinned);
   const slow = writeStructures(vanilla);
-  console.log(`     ${RECORD_COUNT} structures: vanilla ${slow.ms.toFixed(0)} ms, pinned ${fast.ms.toFixed(0)} ms`);
-  assert.ok(fast.ms * 5 <= slow.ms, `pinned ${fast.ms} ms vs vanilla ${slow.ms} ms`);
+  console.log(`     ${RECORD_COUNT} structures: vanilla ${slow.ms.toFixed(0)} ms, pinned ${fast.ms.toFixed(0)} ms (informational)`);
   assert.strictEqual(fast.view, slow.view);
   assert.strictEqual(JSON.parse(fast.view).length, RECORD_COUNT);
   assert.deepStrictEqual(pinned.pragma("foreign_key_check"), []);
@@ -393,6 +432,7 @@ test("loader-wrap: init result and arguments pass through, failures stay inside,
     config: { ...config.DEFAULTS, pinRows: PIN_ROWS, leaseGuard: false, slowWriteLogMs: 0 },
     leaseMsFn: () => 30000,
     vendorFacts: { ok: true, applicationId: APPLICATION_ID, vendorSchemaSql: structuresSchema, vendorVersion: "test" },
+    applyDelta: () => ({ ok: true, reason: "NOT_SHARED", ms: 0 }),
     applyPin: (db, pinDeps) => {
       seen.push(pinDeps.readOnly);
       if (seen.length === 2) throw new Error("boom");
@@ -432,8 +472,9 @@ test("config: defaults, environment wins, invalid values and disabled switch", (
   assert.deepStrictEqual({ ...defaults, problems: [...defaults.problems] }, {
     enabled: true, pinRows: 100000, busyTimeoutMs: 15000, ownerBusyTimeoutMs: 15000, mirrorSkip: true,
     leaseMarginMs: 5000, workerBusyTimeoutMs: 9000, leaseGuard: true, leaseSkipPermille: 0,
-    slowWriteLogMs: 2000, slowWriteLogPerMinute: 60, problems: [],
+    slowWriteLogMs: 2000, slowWriteLogPerMinute: 60, structureDelta: true, problems: [],
   });
+  assert.strictEqual(config.load(modDir, { EVEJS_SSPF_STRUCTURE_DELTA: "0" }, missing).structureDelta, false);
   const tuned = config.load(modDir, {
     EVEJS_SSPF_LEASE_GUARD: "off", EVEJS_SSPF_LEASE_SKIP_PERMILLE: "500", EVEJS_SSPF_SLOW_WRITE_LOG_MS: "0",
     EVEJS_SSPF_WORKER_BUSY_TIMEOUT_MS: "0", EVEJS_SSPF_LEASE_MARGIN_MS: "1000", EVEJS_SSPF_SLOW_WRITE_LOG_PER_MINUTE: "1",
@@ -654,6 +695,28 @@ test("lease-guard-scope: worker, non-production role, switch off, double wrap an
   assert.strictEqual(drifted.stats.drift, 1);
   assert.ok(leaseGuardLib.isBusy(busyError()));
   assert.ok(leaseGuardLib.isBusy({ code: "SQLITE_BUSY_SNAPSHOT" }));
+});
+
+test("lease-guard-obsolete: this EveJS renews production leases only in the worker, the guard stays off and says so", () => {
+  assert.strictEqual(loader._testing.loadLeaseRenewalInert(runtimeRoot), true, "vendor main thread renewal returns the fence");
+  assert.strictEqual(loader._testing.loadLeaseRenewalInert(path.join(tmpRoot, "missing-root")), false);
+  const older = "function renewPersistenceOwnerLeaseNow() { persistenceOwnerFence = persistenceWorker.renewOwner(); }\n"
+    + "persistenceOwnerRenewTimer = setInterval(renewPersistenceOwnerLease, PERSISTENCE_OWNER_RENEW_MS);";
+  assert.strictEqual(leaseGuardLib.mainThreadRenewalIsInert(older), false);
+  assert.strictEqual(leaseGuardLib.mainThreadRenewalIsInert(undefined), false);
+
+  const exportsObject = {
+    renewPersistenceOwner() { return null; },
+    assertPersistenceOwner() { return null; },
+  };
+  const raw = exportsObject.renewPersistenceOwner;
+  const guard = leaseGuardLib.createLeaseGuard({ config: guardConfig(), mainThread: true, obsolete: true });
+  assert.deepStrictEqual(guard.wrapExports(exportsObject), { ok: false, reason: "obsolete" });
+  assert.strictEqual(exportsObject.renewPersistenceOwner, raw);
+  assert.strictEqual(guard.stats.obsolete, true);
+  const off = leaseGuardLib.createLeaseGuard({ config: guardConfig({ leaseGuard: false }), mainThread: true, obsolete: true });
+  assert.deepStrictEqual(off.wrapExports(exportsObject), { ok: false, reason: "disabled" });
+  assert.strictEqual(off.stats.obsolete, false);
 });
 
 test("wrap-order: main thread puts the lease guard outside write timing, the worker thread gets timing only", () => {
@@ -1211,6 +1274,447 @@ test("mirror-vendor-facts: wrapped seam, its caller and the stamped state start"
   const destructuring = listJs(path.join(runtimeRoot, "server", "src"))
     .filter((file) => /\{[^}]*\bupsertStructureRecord\b[^}]*\}\s*=\s*require/u.test(fs.readFileSync(file, "utf8")));
   assert.deepStrictEqual(destructuring, [], "nobody destructures upsertStructureRecord");
+});
+
+const DELTA_CACHE = {};
+
+function deltaDependencies() {
+  return [killmailSchema(), inventorySchema()];
+}
+
+function deltaDeps(extra = {}) {
+  return {
+    enabled: true,
+    readOnly: false,
+    applicationId: APPLICATION_ID,
+    vendorSchemaSql: structuresSchema,
+    dependencySql: deltaDependencies,
+    openMemoryDb: () => new Database(":memory:"),
+    cache: DELTA_CACHE,
+    ...extra,
+  };
+}
+
+let currentImageBuffer = null;
+
+function currentImage() {
+  if (!currentImageBuffer) {
+    const db = new Database(":memory:");
+    for (const table of ["killmails", "items", "structures"]) installRuntimeTable(db, table, TYPED_TABLES.get(table));
+    db.pragma(`application_id = ${APPLICATION_ID}`);
+    currentImageBuffer = db.serialize();
+    db.close();
+  }
+  return currentImageBuffer;
+}
+
+function currentDb() {
+  const db = new Database(currentImage());
+  db.pragma("foreign_keys = ON");
+  return db;
+}
+
+function currentFile(name) {
+  const file = path.join(tmpRoot, name);
+  fs.writeFileSync(file, currentImage());
+  return file;
+}
+
+function liveTrigger(db) {
+  const row = db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?").get(structureDelta.TRIGGER);
+  return row ? row.sql : null;
+}
+
+function replaceTrigger(db, sql) {
+  db.transaction(() => {
+    db.exec(`DROP TRIGGER ${structureDelta.TRIGGER}`);
+    db.exec(sql);
+  })();
+}
+
+// Preparing a statement on the structures view costs about 100 ms, so each connection prepares it once.
+const preparedByDb = new WeakMap();
+
+function prepared(db, sql) {
+  if (!preparedByDb.has(db)) preparedByDb.set(db, new Map());
+  const statements = preparedByDb.get(db);
+  if (!statements.has(sql)) statements.set(sql, db.prepare(sql));
+  return statements.get(sql);
+}
+
+function saveStructures(db, json) {
+  try {
+    prepared(db, "INSERT INTO \"structures\"(key, json) VALUES (?, jsonb(?))").run("structures", json);
+    return null;
+  } catch (error) {
+    return String(error.message);
+  }
+}
+
+function storedProjection(db) {
+  const row = prepared(db, "SELECT json FROM structures WHERE key = 'structures'").get();
+  return row ? row.json : null;
+}
+
+function structureCounts(db) {
+  const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'structure%' ORDER BY name").all();
+  return Object.fromEntries(tables.map(({ name }) => [name, db.prepare(`SELECT count(*) AS n FROM "${name}"`).get().n]));
+}
+
+function countRows(db, table) {
+  return db.prepare(`SELECT count(*) AS n FROM "${table}"`).get().n;
+}
+
+function modTables(db) {
+  return db.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'sspf%' ORDER BY name").all().map((row) => row.name);
+}
+
+function recordRowIds(db) {
+  return db.prepare("SELECT ordinal, row_id FROM structure_records ORDER BY ordinal").all();
+}
+
+test("structure-delta-equivalence: every fixture step stores the rows of the vendor trigger, a bad shape fails the same way", () => {
+  const vendorDb = currentDb();
+  const deltaDb = currentDb();
+  try {
+    const installed = structureDelta.applyStructureDelta(deltaDb, deltaDeps());
+    assert.strictEqual(installed.reason, "INSTALLED", JSON.stringify(installed));
+    assert.strictEqual(DELTA_CACHE.structureDelta.probe.reason, "EQUAL", JSON.stringify(DELTA_CACHE.structureDelta.probe));
+    for (const step of deltaFixture.steps()) {
+      const before = storedProjection(vendorDb);
+      const vendorError = saveStructures(vendorDb, step.json);
+      const deltaError = saveStructures(deltaDb, step.json);
+      assert.strictEqual(deltaError, vendorError, step.name);
+      if (step.fails) {
+        assert.ok(String(vendorError).includes(step.error), `${step.name}: ${vendorError}`);
+        assert.strictEqual(storedProjection(vendorDb), before, step.name);
+      } else {
+        assert.strictEqual(vendorError, null, step.name);
+      }
+      assert.strictEqual(storedProjection(deltaDb), storedProjection(vendorDb), step.name);
+      assert.deepStrictEqual(structureCounts(deltaDb), structureCounts(vendorDb), step.name);
+      assert.strictEqual(countRows(deltaDb, structureDelta.PRINTS_TABLE), countRows(deltaDb, "structure_records"), step.name);
+      assert.strictEqual(countRows(deltaDb, structureDelta.CHANGES_TABLE), 0, step.name);
+    }
+
+    const vendor = structureDelta.vendorTriggerOf(deltaDeps());
+    const blind = vendor.deltaSql.replace("OR print.json IS NOT entry.value", "");
+    assert.notStrictEqual(blind, vendor.deltaSql);
+    const probe = structureDelta.probeEquivalence({ ...deltaDeps(), vendorTriggerSql: vendor.vendorTriggerSql, deltaSql: blind });
+    assert.deepStrictEqual([probe.ok, probe.reason, probe.step], [false, "DIFFERENT", "change"], JSON.stringify(probe));
+  } finally {
+    vendorDb.close();
+    deltaDb.close();
+  }
+});
+
+test("structure-delta-incremental: unchanged records keep their rows, a change rewrites only its ordinal, shortening cascades prints", () => {
+  const db = currentDb();
+  try {
+    assert.strictEqual(structureDelta.applyStructureDelta(db, deltaDeps()).reason, "INSTALLED");
+    const rows = deltaFixture.records();
+    saveStructures(db, JSON.stringify(rows));
+    const first = recordRowIds(db);
+    assert.strictEqual(first.length, rows.length);
+    saveStructures(db, JSON.stringify(rows));
+    assert.deepStrictEqual(recordRowIds(db), first);
+
+    const changed = rows.slice();
+    changed[3] = deltaFixture.record(3, { name: "Renamed" });
+    saveStructures(db, JSON.stringify(changed));
+    const after = recordRowIds(db);
+    after.forEach((row, index) => {
+      if (index === 3) assert.notStrictEqual(row.row_id, first[index].row_id);
+      else assert.strictEqual(row.row_id, first[index].row_id, `ordinal ${index}`);
+    });
+    assert.strictEqual(JSON.parse(storedProjection(db))[3].name, "Renamed");
+
+    saveStructures(db, JSON.stringify(changed.slice(0, 5)));
+    assert.deepStrictEqual(recordRowIds(db), after.slice(0, 5));
+    assert.strictEqual(countRows(db, structureDelta.PRINTS_TABLE), 5);
+    assert.deepStrictEqual(db.pragma("foreign_key_check"), []);
+  } finally {
+    db.close();
+  }
+});
+
+test("structure-delta-states: install, already, foreign, stale, lock, off and the offline tool", () => {
+  const file = currentFile("delta-states.sqlite");
+  const db = new Database(file);
+  db.pragma("foreign_keys = ON");
+  let other = null;
+  try {
+    const vendorSql = liveTrigger(db);
+    const installed = structureDelta.applyStructureDelta(db, deltaDeps());
+    assert.strictEqual(installed.reason, "INSTALLED", JSON.stringify(installed));
+    assert.ok(Number.isFinite(installed.probeMs));
+    const deltaSql = liveTrigger(db);
+    assert.notStrictEqual(deltaSql, vendorSql);
+    assert.strictEqual(structureDelta.classifyTrigger(deltaSql, vendorSql, deltaSql), "DELTA");
+    assert.strictEqual(structureDelta.applyStructureDelta(db, deltaDeps()).reason, "ALREADY");
+    saveStructures(db, JSON.stringify(deltaFixture.records()));
+
+    replaceTrigger(db, deltaSql.replace(/END\s*$/u, "SELECT 1;\n    END"));
+    assert.strictEqual(structureDelta.classifyTrigger(liveTrigger(db), vendorSql, deltaSql), "DELTA_STALE");
+    const reinstalled = structureDelta.applyStructureDelta(db, deltaDeps());
+    assert.deepStrictEqual([reinstalled.reason, reinstalled.replacedStale], ["INSTALLED", true]);
+    assert.strictEqual(liveTrigger(db), deltaSql);
+    assert.strictEqual(countRows(db, structureDelta.PRINTS_TABLE), 0);
+
+    other = new Database(file);
+    other.exec("BEGIN IMMEDIATE");
+    db.pragma("busy_timeout = 50");
+    const busy = structureDelta.applyStructureDelta(db, deltaDeps({ enabled: false }));
+    other.exec("ROLLBACK");
+    assert.strictEqual(busy.reason, "BUSY", JSON.stringify(busy));
+    assert.strictEqual(liveTrigger(db), deltaSql);
+    assert.deepStrictEqual(modTables(db), [structureDelta.CHANGES_TABLE, structureDelta.PRINTS_TABLE].sort());
+
+    const off = structureDelta.applyStructureDelta(db, deltaDeps({ enabled: false }));
+    assert.strictEqual(off.reason, "RESTORED", JSON.stringify(off));
+    assert.strictEqual(liveTrigger(db), vendorSql);
+    assert.deepStrictEqual(modTables(db), []);
+    assert.strictEqual(structureDelta.applyStructureDelta(db, deltaDeps({ enabled: false })).reason, "DISABLED");
+
+    const foreignSql = vendorSql.replace(" BEGIN\n", " BEGIN\n      SELECT 1;\n");
+    assert.notStrictEqual(foreignSql, vendorSql);
+    replaceTrigger(db, foreignSql);
+    const drift = structureDelta.applyStructureDelta(db, deltaDeps());
+    assert.deepStrictEqual([drift.ok, drift.reason], [false, "DRIFT"]);
+    assert.strictEqual(liveTrigger(db), foreignSql);
+    assert.deepStrictEqual(modTables(db), []);
+    replaceTrigger(db, vendorSql);
+    assert.strictEqual(structureDelta.applyStructureDelta(db, deltaDeps()).reason, "INSTALLED");
+  } finally {
+    if (other) other.close();
+    db.close();
+  }
+
+  const lines = [];
+  const print = (line) => lines.push(line);
+  assert.strictEqual(cli.main(["--delta-status", file], print), 0, lines.join("\n"));
+  assert.ok(lines.includes("trigger: DELTA") && lines.includes("mod tables: present"), lines.join("\n"));
+  lines.length = 0;
+  assert.strictEqual(cli.main(["--delta-remove", file], print), 0, lines.join("\n"));
+  assert.deepStrictEqual(lines, ["delta-remove: RESTORED"]);
+  lines.length = 0;
+  assert.strictEqual(cli.main(["--delta-remove", file], print), 0, lines.join("\n"));
+  assert.deepStrictEqual(lines, ["delta-remove: NOT_INSTALLED"]);
+  lines.length = 0;
+  cli.main(["--delta-status", file], print);
+  assert.ok(lines.includes("trigger: VENDOR") && lines.includes("mod tables: absent"), lines.join("\n"));
+  const reopened = new Database(file, { readonly: true });
+  assert.ok(mirrorSkip.sameValue(JSON.parse(storedProjection(reopened)), deltaFixture.records()), "rows survive the restore");
+  reopened.close();
+});
+
+function updatedStructuresSchema() {
+  return structuresSchema().split(structureDelta.DELETE_ALL).join(structureDelta.DELETE_ALL.replace("DELETE FROM", "DELETE  FROM"));
+}
+
+function noTriggerSchema() {
+  return "SELECT 1";
+}
+
+function deltaRuntimeErrors(file, vendorSchemaSql) {
+  const errors = [];
+  const runtime = loader._testing.createRuntime({
+    config: { ...config.DEFAULTS, leaseGuard: false, slowWriteLogMs: 0 },
+    leaseMsFn: () => 30000,
+    vendorFacts: {
+      ok: true, applicationId: APPLICATION_ID, vendorSchemaSql, dependencySql: deltaDependencies, vendorVersion: "test",
+    },
+    roleFn: () => "world",
+    mainThread: true,
+    logFn: () => {},
+    warnFn: () => {},
+    logErrorFn: (line) => errors.push(line),
+  });
+  let connection = null;
+  const exportsObject = {
+    init(target) {
+      connection = new Database(target);
+      connection.pragma("foreign_keys = ON");
+      return connection;
+    },
+  };
+  try {
+    runtime.wrapInit(exportsObject);
+    exportsObject.init(file);
+    return { errors: errors.filter((line) => line.includes("structures incremental save")), state: runtime.stats.structureDelta };
+  } finally {
+    if (connection) connection.close();
+  }
+}
+
+test("structure-delta-untransformable-vendor: off, the offline tool and on restore the EveJS trigger, the log tells what stays", () => {
+  const file = currentFile("delta-untransformable.sqlite");
+  const updatedDeps = (extra = {}) => deltaDeps({ vendorSchemaSql: updatedStructuresSchema, cache: {}, ...extra });
+  const generated = structureDelta.vendorTriggerOf(updatedDeps());
+  assert.deepStrictEqual([generated.ok, generated.detail], [false, "transform NO_DELETE_ALL"]);
+  assert.ok(generated.vendorTriggerSql.includes("DELETE  FROM structure_records"), generated.vendorTriggerSql);
+  const updatedSql = generated.vendorTriggerSql;
+  const rows = deltaFixture.records();
+  let oldVendorSql = null;
+  let deltaSql = null;
+  const withDb = (operation) => {
+    const db = new Database(file);
+    db.pragma("foreign_keys = ON");
+    try {
+      return operation(db);
+    } finally {
+      db.close();
+    }
+  };
+  const installOld = (db) => {
+    if (liveTrigger(db) !== oldVendorSql) replaceTrigger(db, oldVendorSql);
+    assert.strictEqual(structureDelta.applyStructureDelta(db, deltaDeps()).reason, "INSTALLED");
+    assert.strictEqual(liveTrigger(db), deltaSql);
+  };
+  const assertVendor = (db, sql) => {
+    assert.strictEqual(liveTrigger(db), sql);
+    assert.deepStrictEqual(modTables(db), []);
+    assert.ok(mirrorSkip.sameValue(JSON.parse(storedProjection(db)), rows), "rows survive the restore");
+  };
+
+  withDb((db) => {
+    oldVendorSql = liveTrigger(db);
+    assert.strictEqual(structureDelta.applyStructureDelta(db, deltaDeps()).reason, "INSTALLED");
+    deltaSql = liveTrigger(db);
+    assert.strictEqual(saveStructures(db, JSON.stringify(rows)), null);
+
+    const off = structureDelta.applyStructureDelta(db, updatedDeps({ enabled: false }));
+    assert.deepStrictEqual([off.ok, off.reason], [true, "RESTORED"], JSON.stringify(off));
+    assertVendor(db, updatedSql);
+
+    installOld(db);
+    const on = structureDelta.applyStructureDelta(db, updatedDeps());
+    assert.deepStrictEqual([on.ok, on.reason, on.restored, on.detail], [false, "DRIFT", true, "transform NO_DELETE_ALL"], JSON.stringify(on));
+    assertVendor(db, updatedSql);
+    const again = structureDelta.applyStructureDelta(db, updatedDeps());
+    assert.deepStrictEqual([again.reason, again.restored], ["DRIFT", undefined], JSON.stringify(again));
+
+    installOld(db);
+    const lost = structureDelta.applyStructureDelta(db, deltaDeps({ vendorSchemaSql: noTriggerSchema, cache: {} }));
+    assert.deepStrictEqual([lost.reason, lost.deltaLeft], ["DRIFT", true], JSON.stringify(lost));
+    assert.strictEqual(liveTrigger(db), deltaSql);
+  });
+
+  const lines = [];
+  const print = (line) => lines.push(line);
+  const api = (schema) => ({ Database, applicationId: APPLICATION_ID, structuresSchema: schema });
+  assert.strictEqual(cli.main(["--delta-remove", file], print, api(noTriggerSchema)), 1);
+  assert.deepStrictEqual(lines, ["delta-remove: DRIFT (vendor generator: generator has no structures trigger); nothing changed"]);
+  lines.length = 0;
+  assert.strictEqual(cli.main(["--delta-remove", file], print, api(updatedStructuresSchema)), 0, lines.join("\n"));
+  assert.deepStrictEqual(lines, ["delta-remove: RESTORED"]);
+  withDb((db) => {
+    assertVendor(db, updatedSql);
+    installOld(db);
+  });
+
+  const restored = deltaRuntimeErrors(file, updatedStructuresSchema);
+  assert.deepStrictEqual(restored.errors, [
+    "v1.4.2 structures incremental save DRIFT vendor trigger restored (transform NO_DELETE_ALL) - structures writes stay as vanilla",
+  ]);
+  assert.deepStrictEqual([restored.state.state, restored.state.restores, restored.state.drift], ["DRIFT", 1, 1]);
+  withDb((db) => {
+    assertVendor(db, updatedSql);
+    installOld(db);
+  });
+  const left = deltaRuntimeErrors(file, noTriggerSchema);
+  assert.strictEqual(left.errors.length, 1, left.errors.join("\n"));
+  assert.ok(left.errors[0].startsWith("v1.4.2 structures incremental save DRIFT (generator has no structures trigger) - "), left.errors[0]);
+  assert.ok(left.errors[0].includes("trigger stays in the database") && !left.errors[0].includes("vanilla"), left.errors[0]);
+  withDb((db) => assert.strictEqual(liveTrigger(db), deltaSql));
+});
+
+test("structure-delta-self-heal: a vendor rebuild drops the prints by cascade and the next open installs again", () => {
+  const vendorDb = currentDb();
+  const db = currentDb();
+  try {
+    assert.strictEqual(structureDelta.applyStructureDelta(db, deltaDeps()).reason, "INSTALLED");
+    const deltaSql = liveTrigger(db);
+    const rows = deltaFixture.records();
+    for (const target of [vendorDb, db]) saveStructures(target, JSON.stringify(rows));
+    assert.strictEqual(countRows(db, structureDelta.PRINTS_TABLE), rows.length);
+
+    replaceTrigger(db, liveTrigger(vendorDb));
+    const changed = rows.slice(0, 6);
+    changed[1] = deltaFixture.record(1, { name: "Rebuilt" });
+    for (const target of [vendorDb, db]) saveStructures(target, JSON.stringify(changed));
+    assert.strictEqual(countRows(db, structureDelta.PRINTS_TABLE), 0);
+
+    assert.strictEqual(structureDelta.applyStructureDelta(db, deltaDeps()).reason, "INSTALLED");
+    assert.strictEqual(liveTrigger(db), deltaSql);
+    const grown = [...changed, deltaFixture.record(9)];
+    for (const target of [vendorDb, db]) assert.strictEqual(saveStructures(target, JSON.stringify(grown)), null);
+    assert.strictEqual(storedProjection(db), storedProjection(vendorDb));
+    assert.deepStrictEqual(structureCounts(db), structureCounts(vendorDb));
+    assert.strictEqual(countRows(db, structureDelta.PRINTS_TABLE), grown.length);
+  } finally {
+    vendorDb.close();
+    db.close();
+  }
+});
+
+test("structure-delta-vendor-facts: trigger anchors, upsert shape, foreign keys, and the planner pin treats the delta as vendor", () => {
+  const memory = new Database(":memory:");
+  memory.exec(structuresSchema());
+  const generated = liveTrigger(memory);
+  memory.close();
+  assert.strictEqual(generated.split(structureDelta.DELETE_ALL).length - 1, 1, "one delete of all records");
+  assert.ok(generated.split(structureDelta.EACH).length - 1 >= 1, "records are walked from the root document");
+  assert.ok(generated.includes(structureDelta.ROOT), "root document expression");
+  const transformed = structureDelta.transformStructuresTrigger(generated);
+  assert.strictEqual(transformed.ok, true, transformed.reason);
+  assert.strictEqual(structureDelta.transformStructuresTrigger(transformed.sql).reason, "NO_DELETE_ALL");
+  const store = readVendor("src/gameStore/sqliteStore.js");
+  assert.ok(store.includes("`INSERT INTO \"${table}\"(key, json) VALUES (?, jsonb(?))`"), "typed upsert statement");
+  assert.ok(store.includes("db.pragma(\"foreign_keys = ON\");"), "writing connections enforce foreign keys");
+
+  const file = currentFile("delta-runtime.sqlite");
+  const lines = [];
+  const errors = [];
+  const runtime = loader._testing.createRuntime({
+    config: { ...config.DEFAULTS, leaseGuard: false, slowWriteLogMs: 0 },
+    leaseMsFn: () => 30000,
+    vendorFacts: {
+      ok: true, applicationId: APPLICATION_ID, vendorSchemaSql: structuresSchema, dependencySql: deltaDependencies, vendorVersion: "test",
+    },
+    roleFn: () => "world",
+    mainThread: true,
+    logFn: (line) => lines.push(line),
+    warnFn: (line) => lines.push(line),
+    logErrorFn: (line) => errors.push(line),
+  });
+  const opened = [];
+  const exportsObject = {
+    init(target) {
+      const connection = new Database(target);
+      connection.pragma("foreign_keys = ON");
+      opened.push(connection);
+      return connection;
+    },
+  };
+  runtime.state.cache.structureDelta = DELTA_CACHE.structureDelta;
+  try {
+    runtime.wrapInit(exportsObject);
+    exportsObject.init(file);
+    exportsObject.init(file);
+    assert.deepStrictEqual(errors, []);
+    assert.strictEqual(runtime.stats.vendorFixed, 2);
+    assert.strictEqual(runtime.stats.structureDelta.installs, 1);
+    assert.strictEqual(runtime.stats.structureDelta.state, "ALREADY");
+    assert.ok(lines.some((line) => /^v1.4.2 structures incremental save INSTALLED \(probe \d+ms\)$/u.test(line)), lines.join("\n"));
+    assert.ok(liveTrigger(opened[1]).includes(structureDelta.CHANGES_TABLE));
+    const stat = opened[1].prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name = 'sqlite_stat1'").get().n
+      ? opened[1].prepare("SELECT count(*) AS n FROM sqlite_stat1").get().n
+      : 0;
+    assert.strictEqual(stat, 0);
+  } finally {
+    for (const connection of opened) connection.close();
+  }
 });
 
 try {

@@ -56,7 +56,7 @@ function syntheticInput(scenarios, seed, i) {
 
 function runPure(n, seed) {
   const config = defaults();
-  const scenarios = require("../test/battle/scenarios");
+  const scenarios = require("./battleScenarios").loadBattleScenarios();
   const made = createStrengthCatalog(undefined, { groupConfidence: config.battle.strengthGroupConfidence,
     unknownTypeConfidence: config.battle.strengthUnknownTypeConfidence });
   const built = buildResolverParams(config);

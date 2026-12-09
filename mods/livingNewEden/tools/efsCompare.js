@@ -10,7 +10,7 @@ const { buildResolverParams } = require("../lib/battle/resolverParams");
 const resolver = require("../lib/battle/resolverInternalV1");
 const { createRng, deriveSeed } = require("../lib/util/rng");
 const { BENCH_COMPOSITIONS } = require("../lib/fleets/data/benchProfile");
-const scenarios = require("../test/battle/scenarios");
+const scenarios = require("./battleScenarios").loadBattleScenarios();
 
 const MOD_DIR = path.resolve(__dirname, "..");
 const RESULTS_VERSION = 1;

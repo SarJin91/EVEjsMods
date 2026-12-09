@@ -68,7 +68,8 @@ const COUNTER_NAMES = Object.freeze(["deferred.GOVERNOR", "deferred.ROUTE_BUDGET
   "identity.refused", "identity.released", "identity.adopted", "identity.nameTaken", "identity.noStation",
   "identity.noPlace", "identity.budgetFull", "registry.identityPilots", "identity.allianceBound",
   "identity.allianceLinked", "identity.allianceReleased", "identity.allianceJoin", "identity.allianceLeave",
-  "identity.allianceNameTaken"]);
+  "identity.allianceNameTaken", "governorTrickle", "trickleEvents", "nearFirstEvents", "lagWarn",
+  "catchUp.coalesced"]);
 const LIVE_OUTCOMES = Object.freeze(["JUMPED", "DOCKED", "LEFT", "EXPIRED", "STUCK", "REFUSED", "KILLED"]);
 const TRAFFIC_MODES = Object.freeze(["replace", "mix"]);
 
@@ -183,6 +184,11 @@ function corpsWithObserver(C) {
     refreshMs: Number.isSafeInteger(O.refreshMs) && O.refreshMs >= 1 ? O.refreshMs : 60000 }) });
 }
 
+function hubsOf(P) {
+  const H = P.hubs && typeof P.hubs === "object" ? P.hubs : {};
+  return Object.freeze({ ...H, fromRegistry: H.fromRegistry === true });
+}
+
 function settingsOf(config) {
   const P = config && config.population;
   if (!P || typeof P !== "object") return null;
@@ -197,7 +203,18 @@ function settingsOf(config) {
     : Object.freeze({ trafficEnabled: false });
   const context = P.context && typeof P.context === "object"
     ? Object.freeze({ ...P.context, enabled: P.context.enabled === true }) : Object.freeze({ enabled: false });
-  return Object.freeze({ ...P, dwellMaxMs, hopMaxMs, near, observer, live, context, activeLife: activeLifeOf(P),
+  const nearFirst = P.nearFirst && typeof P.nearFirst === "object"
+    ? Object.freeze({ enabled: P.nearFirst.enabled === true,
+      maxScanPerPass: Number.isSafeInteger(P.nearFirst.maxScanPerPass) && P.nearFirst.maxScanPerPass > 0
+        ? P.nearFirst.maxScanPerPass : 1 })
+    : Object.freeze({ enabled: false, maxScanPerPass: 1 });
+  const numberOr0 = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  return Object.freeze({ ...P, dwellMaxMs, hopMaxMs, near, observer, live, context, nearFirst,
+    governorTrickleMsPerSec: numberOr0(P.governorTrickleMsPerSec),
+    governorTrickleMaxPassMs: numberOr0(P.governorTrickleMaxPassMs), lagWarnMs: numberOr0(P.lagWarnMs),
+    maxRouteMsPerPass: numberOr0(P.maxRouteMsPerPass), routeBudgetHoldsHead: P.routeBudgetHoldsHead === true,
+    catchUp: Object.freeze({ coalesceLagMs: numberOr0(P.catchUp && P.catchUp.coalesceLagMs) }),
+    activeLife: activeLifeOf(P),
     standings: standingsOf(P),
     corps: corpsWithObserver(require("./corps/schema").corpsSettingsOf(P)),
     alliances: require("./alliances/schema").alliancesSettingsOf(P),
@@ -206,7 +223,7 @@ function settingsOf(config) {
     lifecycle: require("./lifecycle/schema").lifecycleSettingsOf(P),
     hopMeanMs: Math.max(1, Math.floor((P.hopMinMs + hopMaxMs) / 2)),
     flushMaxDeferMs: Math.max(P.flushIntervalMs, P.flushMaxDeferMs),
-    hubSystemIds: parseSystemIdList(P.hubSystemIds) || Object.freeze([]),
+    hubSystemIds: parseSystemIdList(P.hubSystemIds) || Object.freeze([]), hubs: hubsOf(P),
     bandPermille: parsePermilleList(P.bandPermille, BANDS.length) || Object.freeze([700, 150, 150]),
     archetypePermille: parsePermilleList(P.archetypePermille, ARCHETYPE_NAMES.length)
       || Object.freeze([300, 200, 200, 100, 200]) });

@@ -3,7 +3,8 @@
 const { decideHuntStep, PHASES } = require("../playerHunt/phases");
 const { relationOf, sweepOrder, dscanOrder, placeAnomalies, pickCandidate, pickClaimCandidates,
   compareHuntCandidates, hasScanner, buildGroupIndex, hullClassOf, huntSizeFor, huntThresholds, currentObjectOf,
-  HULL_RANK, compareHeavyCandidates, heatOf, escalatedApproachJumps, escalatedCap }
+  HULL_RANK, compareHeavyCandidates, heatOf, escalatedApproachJumps, escalatedCap, parseCooldownTable, cooldownFor,
+  carryNotice }
   = require("../playerHunt/policy");
 const { QUIET_REASONS } = require("../playerHunt/repel");
 const { membersOf, pickDetachment, pickMatchedDetachment } = require("../playerHunt/huntRepository");
@@ -20,6 +21,7 @@ const { createSpawnBackoff, failureReasonOf } = require("./spawnBackoff");
 const { sceneRefusalOf, isSceneRefusal } = require("./sceneBudget");
 const { NO_FIT_PILOTS } = require("./fitPilots");
 const { assignHuntTargets, CLS_NPC } = require("../npcHostility/assign");
+const { createSortieStep } = require("./sortieStep");
 
 const SCENE_SOURCE = "npcSpawn";
 
@@ -47,7 +49,10 @@ const COUNTER_NAMES = Object.freeze(["started", "refusedBudget", "refusedStandin
   "officerSpawned", "officerRefused",
   "refusedBackoff",
   "npcHostilitySynced", "npcHostilityAssigned", "npcHostilityFailed",
-  "grudgeTargeted"]);
+  "grudgeTargeted",
+  "skippedNoProfile", "trailCarried", "cooldownByReason",
+  "sortiePlanned", "sortieSpawned", "sortieRetargeted", "sortieExpired", "sortieNoSource", "sortieTooSmall",
+  "sortieRefused", "sortieGateFallback", "sortieCooldown"]);
 const { QUIET_REASONS: OFFICER_QUIET } = require("../officers/schema");
 
 const WORK_CLASS_NEW = "OPERATIONAL";
@@ -128,6 +133,7 @@ function createHuntStep(deps) {
   const getHuntScene = typeof deps.getHuntScene === "function" ? deps.getHuntScene : () => null;
   const getGraph = typeof deps.getGraph === "function" ? deps.getGraph : () => null;
   const getOccupation = typeof deps.getOccupation === "function" ? deps.getOccupation : () => null;
+  const getWorld = typeof deps.getWorld === "function" ? deps.getWorld : () => null;
   const getNotices = typeof deps.getNotices === "function" ? deps.getNotices : () => null;
   const getOfficerSpawns = typeof deps.getOfficerSpawns === "function" ? deps.getOfficerSpawns : () => null;
   const readStanding = typeof deps.readStanding === "function" ? deps.readStanding : null;
@@ -160,6 +166,12 @@ function createHuntStep(deps) {
   const escalationOn = S.escalationEnabled === true;
   const matchOn = S.detachmentMatchEnabled === true;
   const heatParams = Object.freeze({ lossPermille: S.claimRepelLossPermille, maxHeat: S.escalationMaxHeat });
+  const invaders = deps.invaderProfilesEnabled === true;
+  const profileCheckOn = S.profileCheckEnabled === true;
+  const profileCacheMax = Number.isSafeInteger(S.profileCacheMax) && S.profileCacheMax > 0 ? S.profileCacheMax : 0;
+  const trailOn = S.trailEnabled === true;
+  const trailSecClasses = PH.parseSecClassList(S.trailSecClasses) || [];
+  const cooldownTable = parseCooldownTable(S.cooldownByEndReason) || new Map();
 
   const counters = Object.fromEntries(COUNTER_NAMES.map((n) => [n, 0]));
   const entries = new Map();
@@ -178,6 +190,9 @@ function createHuntStep(deps) {
   let pass = newPass(null);
   const armedIds = new Set();
   const grudgeCounted = new Set();
+  const profileOk = new Map();
+  const noProfileLogged = new Set();
+  const trail = new Map();
 
   function newPass(at) {
     return { at, standing: new Map(), reads: 0, players: new Map(), routes: new Map(), lneShips: null,
@@ -219,6 +234,7 @@ function createHuntStep(deps) {
       gauge("playerHunt.pursuits", pursuits.size);
     }
     if (S.warningEnabled === true || warnings.size > 0) gauge("playerHunt.warnings", warnings.size);
+    if (sortie.enabled() || sortie.pendingCount() > 0) gauge("playerHunt.sortiePending", sortie.pendingCount());
   }
 
   function logOnce(key, line) {
@@ -550,7 +566,7 @@ function createHuntStep(deps) {
     despawnAndRelease(e);
     e.state = "ENDING";
     e.endReason = reason;
-    const target = returnTargetOf(e, reason);
+    const target = e.sortie ? null : returnTargetOf(e, reason);
     if (target === null) {
       tryEnd(e, now, out);
       return;
@@ -803,7 +819,7 @@ function createHuntStep(deps) {
     if (quarryShip && quarryShip.position) e.lastQuarryPos = { ...quarryShip.position };
     const exiting = e.phase === PHASES.EXITING;
     if (quarryShip === null && ownAlive.length > 0 && S.pursuitEnabled === true && !exiting && !e.claim
-      && e.oversize !== true) {
+      && e.oversize !== true && !e.sortie) {
       facts.pursuitTarget = pursuitTargetOf(e, presence, now);
     }
     if (quarryShip === null && ownAlive.length > 0 && S.dockCampEnabled === true && !exiting) {
@@ -1301,7 +1317,8 @@ function createHuntStep(deps) {
       if (d.end && d.exitWarp === "landed") bump("exitLanded");
       else if (d.end && (d.exitWarp === "grace" || d.exitWarp === "timeout")) bump("exitForced");
       if (d.end && d.end.reason === PURSUIT) {
-        if (pursuits.size < S.pursuitMaxActive) pursueHunt(e, d.pursuitTarget, now, out);
+        if (e.sortie) finishEnd(e, TARGET_GONE, now, out);
+        else if (pursuits.size < S.pursuitMaxActive) pursueHunt(e, d.pursuitTarget, now, out);
         else {
           bump("pursuitRefused");
           finishEnd(e, TARGET_GONE, now, out);
@@ -1341,16 +1358,37 @@ function createHuntStep(deps) {
     return at <= 0 ? systems : [...systems.slice(at), ...systems.slice(0, at)];
   }
 
+  function secClassOf(systemId) {
+    const graph = graphOf();
+    const v = graph && typeof graph.getSystem === "function" ? safeCall(() => graph.getSystem(systemId)) : null;
+    return v && typeof v.secClass === "string" ? v.secClass : null;
+  }
+
+  function noticedAt(systemId, characterId, now) {
+    const prev = trailOn ? trail.get(characterId) : null;
+    if (!prev || prev.systemId === systemId) return now;
+    const cls = secClassOf(systemId);
+    const carried = carryNotice(prev, now, { gapMs: S.trailGapMs, maxCarryMs: S.trailMaxCarryMs,
+      secClassOk: cls !== null && trailSecClasses.includes(cls) });
+    if (carried === null) return now;
+    bump("trailCarried");
+    return carried;
+  }
+
   function notice(systems, now) {
     const next = new Map();
     for (const s of systems) {
       for (const c of Array.isArray(s.presence.characters) ? s.presence.characters : []) {
         if (!c || c.state !== "space" || !Number.isSafeInteger(c.characterId)) continue;
         const key = `${s.systemId}:${c.characterId}`;
-        next.set(key, firstSeen.has(key) ? firstSeen.get(key) : now);
+        const at = firstSeen.has(key) ? firstSeen.get(key) : noticedAt(s.systemId, c.characterId, now);
+        next.set(key, at);
+        if (trailOn) trail.set(c.characterId, { systemId: s.systemId, firstSeenAt: at, lastAt: now });
       }
     }
     firstSeen = next;
+    if (!trailOn) trail.clear();
+    for (const [characterId, t] of [...trail]) if (now - t.lastAt > S.trailGapMs) trail.delete(characterId);
     for (const key of [...warnings.keys()]) {
       if (firstSeen.has(key)) continue;
       warnings.delete(key);
@@ -1457,8 +1495,7 @@ function createHuntStep(deps) {
           held = true;
           continue;
         }
-        const last = read.lastEnded.get(`${w.characterId}:${c.fleet.factionId}`);
-        if (last !== null && last !== undefined && now - last < S.cooldownMs) continue;
+        if (inCooldown(read.lastEnded.get(`${w.characterId}:${c.fleet.factionId}`), now)) continue;
         const t = targetByStanding(w.characterId, c.fleet.factionId, c.fleet);
         if (t.target) {
           pick = { ...c, standing: t.standing };
@@ -1542,11 +1579,63 @@ function createHuntStep(deps) {
     return Number.isSafeInteger(v) ? v : 0;
   }
 
+  function profileCheckOf(fleet, systemId) {
+    if (!profileCheckOn || typeof npcSpawn.resolveProfiles !== "function") return null;
+    const members = safeCall(() => membersOf(fleet.fleetId, fleet.composition));
+    if (!Array.isArray(members) || members.length === 0) return null;
+    const key = `${fleet.factionId}|${members.map((m) => `${m.hullGroup}:${m.typeId === null ? "" : m.typeId}`)
+      .sort().join(",")}`;
+    if (profileOk.has(key)) return profileOk.get(key);
+    let r;
+    try {
+      r = npcSpawn.resolveProfiles(members.map((m) => ({ memberKey: m.memberKey, factionId: fleet.factionId,
+        hullGroup: m.hullGroup, typeId: m.typeId })),
+      { seedPrefix: PH.huntIdOf(fleet.fleetId, fleet.version), invaders, ...fitPilots.optionsFor(systemId) });
+    } catch (_err) {
+      return null;
+    }
+    if (!r || (r.ok !== true && r.reason !== "NO_PROFILE")) return null;
+    const checked = Object.freeze({ ok: r.ok === true, hullGroup: r.ok === true ? null : r.hullGroup });
+    if (r.ok !== true && r.detail !== undefined) return checked;
+    if (profileOk.size >= profileCacheMax) profileOk.clear();
+    profileOk.set(key, checked);
+    return checked;
+  }
+
+  function fieldable(fleet, systemId) {
+    const checked = profileCheckOf(fleet, systemId);
+    if (checked === null || checked.ok) return true;
+    bump("skippedNoProfile");
+    if (!noProfileLogged.has(fleet.factionId)) {
+      if (noProfileLogged.size >= profileCacheMax) noProfileLogged.clear();
+      noProfileLogged.add(fleet.factionId);
+      logger.log(`playerHunt: faction ${fleet.factionId} skipped - NO_PROFILE`
+        + `${checked.hullGroup ? ` ${checked.hullGroup}` : ""} (no hunt candidate)`);
+    }
+    return false;
+  }
+
+  function inCooldown(last, now) {
+    if (last === null || last === undefined) return false;
+    const at = typeof last === "object" ? last.at : last;
+    if (typeof at !== "number" || !Number.isFinite(at)) return false;
+    const reason = typeof last === "object" ? last.reason : null;
+    const limit = cooldownFor(reason, cooldownTable, S.cooldownMs);
+    const hold = now - at < limit;
+    if (!hold && now - at < S.cooldownMs) bump("cooldownByReason");
+    return hold;
+  }
+
+  function lastEndedOf(ph, db, characterId, factionId) {
+    return typeof ph.lastEndedInTx === "function" ? ph.lastEndedInTx(db, characterId, factionId)
+      : ph.lastEndedAtInTx(db, characterId, factionId);
+  }
+
   function readCandidates(ph, systemId, characters, now) {
     const fleets = safeCall(getFleets);
     const repo = fleets && fleets.repository;
     if (!repo || typeof repo.listFleetsInSystem !== "function") return { ok: false, reason: "FLEETS_UNAVAILABLE" };
-    return tx("huntRead", (db) => {
+    const read = tx("huntRead", (db) => {
       const claim = claimOf(db, systemId);
       const listed = repo.listFleetsInSystem(db, systemId, { states: claim ? ["IDLE", "STAGED"] : ["IDLE"],
         limit: S.fleetScanMax });
@@ -1562,12 +1651,15 @@ function createHuntStep(deps) {
       const lastEnded = new Map();
       for (const factionId of new Set([...claimCandidates, ...candidates].map((f) => f.factionId))) {
         for (const characterId of characters) {
-          lastEnded.set(`${characterId}:${factionId}`, ph.lastEndedAtInTx(db, characterId, factionId));
+          lastEnded.set(`${characterId}:${factionId}`, lastEndedOf(ph, db, characterId, factionId));
         }
       }
       if (maxHeatInTx(ph, db, characters, candidates, now) >= 1) candidates.sort(compareHeavyCandidates);
       return { ok: true, candidates, claimCandidates, claim, claimOversize, lastEnded };
     });
+    if (!read || read.ok !== true || !profileCheckOn) return read;
+    return { ...read, candidates: read.candidates.filter((f) => fieldable(f, systemId)),
+      claimCandidates: read.claimCandidates.filter((f) => fieldable(f, systemId)) };
   }
 
   function spawnAndGoLive(e, members, profiles, ph, now) {
@@ -1635,13 +1727,15 @@ function createHuntStep(deps) {
     const huntId = PH.huntIdOf(fleet.fleetId, fleet.version);
     const all = membersOf(fleet.fleetId, fleet.composition);
     const isClaim = Boolean(opts && opts.claim);
-    const heat = escalationOn && !isClaim ? heatOfPair(ph, characterId, fleet.factionId, now) : 0;
-    const baseCap = S.scaleEnabled === true && !isClaim ? huntCapOf(systemId, characterId, seam, all.length) : null;
+    const sortie = opts && opts.sortie ? opts.sortie : null;
+    const plain = !isClaim && sortie === null;
+    const heat = escalationOn && plain ? heatOfPair(ph, characterId, fleet.factionId, now) : 0;
+    const baseCap = S.scaleEnabled === true && plain ? huntCapOf(systemId, characterId, seam, all.length) : null;
     const scaleCap = baseCap !== null && heat >= 1
       ? escalatedCap(baseCap, heat, S.escalationScalePermille, S.maxShipsPerHunt) : baseCap;
-    const limit = oversizeOk ? (isClaim ? S.claimMaxShips : S.maxShipsPerHunt) : null;
+    const limit = oversizeOk && sortie === null ? (isClaim ? S.claimMaxShips : S.maxShipsPerHunt) : null;
     const oversizeCut = limit !== null && limit < all.length && (scaleCap === null || limit < scaleCap);
-    const cap = oversizeCut ? limit : scaleCap;
+    const cap = sortie !== null ? sortie.maxMembers : oversizeCut ? limit : scaleCap;
     const quarryClass = matchOn && !isClaim && cap !== null && cap < all.length
       ? quarryClassOf(systemId, characterId, seam) : null;
     const members = cap !== null && cap < all.length
@@ -1650,7 +1744,7 @@ function createHuntStep(deps) {
     const mode = hasScanner(compositionOf(members), scannerHullGroups) ? MODE_SCAN : MODE_SWEEP;
     const profiles = npcSpawn.resolveProfiles(members.map((m) => ({ memberKey: m.memberKey,
       factionId: fleet.factionId, hullGroup: m.hullGroup, typeId: m.typeId })),
-    { seedPrefix: huntId, ...fitPilots.optionsFor(systemId) });
+    { seedPrefix: huntId, invaders, ...fitPilots.optionsFor(systemId) });
     if (!profiles || profiles.ok !== true) {
       capital.noteRefused(profiles, `hunt ${fleet.fleetId}`);
       refuse(out, (profiles && profiles.reason) || "NO_PROFILE", "refusedProfile", fleet.fleetId);
@@ -1684,7 +1778,8 @@ function createHuntStep(deps) {
       const c = ph.claimInTx(db, { fleetId: fleet.fleetId, expectedVersion: fleet.version, characterId, systemId,
         mode, standing, at: clock.now(), ...(claim ? { unstage: fleet.state === "STAGED" } : {}),
         ...(trimmed ? { maxMembers: members.length } : {}),
-        ...(trimmed && quarryClass !== null ? { quarryClass } : {}) });
+        ...(trimmed && quarryClass !== null ? { quarryClass } : {}),
+        ...(sortie !== null ? { originSystemId: sortie.originSystemId } : {}) });
       if (!c || c.ok !== true || c.duplicate === true) return c;
       const read = ph.readInTx(db, c.huntId);
       return { ...c, seed: read && read.ok === true && read.hunt ? read.hunt.seed : 0 };
@@ -1714,7 +1809,8 @@ function createHuntStep(deps) {
       npcSeen: new Set(), npcNow: null,
       lneSeen: new Set(),
       capitalIds: new Set(),
-      claim };
+      claim,
+      sortie: sortie !== null ? { originSystemId: sortie.originSystemId, gateItemId: null } : null };
     entries.set(e.huntId, e);
     const byKey = new Map(listed.objects.map((o) => [`${o.kind}:${o.itemId}`, o]));
     e.objects = sweepOrder(listed.objects, objectKinds, claimed.seed).map((o) => byKey.get(`${o.kind}:${o.itemId}`));
@@ -1725,12 +1821,21 @@ function createHuntStep(deps) {
       e.chain = { chainId: pursuit.chainId, hops: pursuit.hops,
         originSystemId: Number.isSafeInteger(pursuit.originSystemId) ? pursuit.originSystemId : null };
     }
+    if (sortie !== null) {
+      let i = arrivalGateIndex(e.objects, sortie.entryFromSystemId);
+      if (i < 0) {
+        i = e.objects.findIndex((o) => o && o.kind === "stargate");
+        if (i >= 0) bump("sortieGateFallback");
+      }
+      if (i > 0) e.objects = [e.objects[i], ...e.objects.slice(0, i), ...e.objects.slice(i + 1)];
+      if (i >= 0) e.sortie.gateItemId = e.objects[0].itemId;
+    }
     const placed = placeAnomalies(e.objects, (opts && opts.quarryPos) || null, S.maxAnomaliesPerHunt);
     if (placed.anchorless !== true) e.objects = placed.objects;
     if (e.objects.some((o) => o && o.kind === "anomaly")) bump("anomaliesInSweep");
     const inSweep = new Set(e.objects);
     e.retargetExtra = listed.objects.filter((o) => o && o.kind === "anomaly" && !inSweep.has(o));
-    if (S.dscanEnabled === true && opts && opts.quarryPos) {
+    if (S.dscanEnabled === true && opts && opts.quarryPos && sortie === null) {
       const ranked = dscanOrder(e.objects, opts.quarryPos, e.seed,
         { rangeMeters: S.dscanRangeAu * ONE_AU_M, noisePermille: S.dscanNoisePermille });
       if (ranked.length === e.objects.length && ranked.some((o, i) => o !== e.objects[i])) {
@@ -1782,11 +1887,11 @@ function createHuntStep(deps) {
     approachNextAt.set(systemId, now + S.approachRetryMs);
   }
 
-  function readApproachCandidates(ph, jumpsOf, characters, now) {
+  function readApproachCandidates(ph, jumpsOf, characters, now, targetSystemId) {
     const fleets = safeCall(getFleets);
     const repo = fleets && fleets.repository;
     if (!repo || typeof repo.listFleetsInSystems !== "function") return { ok: false, reason: "FLEETS_UNAVAILABLE" };
-    return tx("huntApproachRead", (db) => {
+    const read = tx("huntApproachRead", (db) => {
       const listed = repo.listFleetsInSystems(db, [...jumpsOf.keys()], { states: ["IDLE"],
         limitPerSystem: S.fleetScanMax });
       if (!listed || listed.ok !== true) return listed;
@@ -1800,11 +1905,13 @@ function createHuntStep(deps) {
       const lastEnded = new Map();
       for (const factionId of new Set(candidates.map((f) => f.factionId))) {
         for (const characterId of characters) {
-          lastEnded.set(`${characterId}:${factionId}`, ph.lastEndedAtInTx(db, characterId, factionId));
+          lastEnded.set(`${characterId}:${factionId}`, lastEndedOf(ph, db, characterId, factionId));
         }
       }
       return { ok: true, candidates, lastEnded, heat: maxHeatInTx(ph, db, characters, candidates, now) };
     });
+    if (!read || read.ok !== true || !profileCheckOn) return read;
+    return { ...read, candidates: read.candidates.filter((f) => fieldable(f, targetSystemId)) };
   }
 
   function tryApproach(ph, s, characters, now, out) {
@@ -1833,7 +1940,7 @@ function createHuntStep(deps) {
       return false;
     }
     const jumpsOf = new Map(found.systems.map((x) => [x.systemId, x.jumps]));
-    const read = readApproachCandidates(ph, jumpsOf, characters, now);
+    const read = readApproachCandidates(ph, jumpsOf, characters, now, sys);
     if (!read || read.ok !== true) {
       approachRefuse(out, sys, now, (read && read.reason) || "READ_FAILED", "readFailed");
       return false;
@@ -1846,8 +1953,7 @@ function createHuntStep(deps) {
     let cooled = false;
     for (const fleet of inReach) {
       for (const characterId of characters) {
-        const last = read.lastEnded.get(`${characterId}:${fleet.factionId}`);
-        if (last !== null && last !== undefined && now - last < S.cooldownMs) {
+        if (inCooldown(read.lastEnded.get(`${characterId}:${fleet.factionId}`), now)) {
           cooled = true;
           continue;
         }
@@ -1912,6 +2018,7 @@ function createHuntStep(deps) {
       return false;
     }
     beginPass(now);
+    if (sortie.stepArrivals(ph, seam, presence, now, out)) return true;
     const systems = candidateSystems(presence);
     notice(systems, now);
     const warnOn = S.warningEnabled === true;
@@ -1944,9 +2051,11 @@ function createHuntStep(deps) {
       if (read.claimOversize === true) bump("claimRefusedSize");
       if (read.candidates.length === 0 && read.claimCandidates.length === 0) {
         refuse(out, "NO_CANDIDATE", "refusedNoCandidate");
-        if (approaches < S.approachMaxPerPass && approachOn() && tryApproach(ph, s, characters, now, out)) {
+        const free = sortie.without(characters);
+        if (free.length === 0) continue;
+        if (approaches < S.approachMaxPerPass && approachOn() && tryApproach(ph, s, free, now, out)) {
           approaches += 1;
-        }
+        } else sortie.considerSystem(ph, s, free, now);
         continue;
       }
       let pick = null;
@@ -1961,8 +2070,7 @@ function createHuntStep(deps) {
           continue;
         }
         for (const characterId of characters) {
-          const last = read.lastEnded.get(`${characterId}:${fleet.factionId}`);
-          if (last !== null && last !== undefined && now - last < S.cooldownMs) {
+          if (inCooldown(read.lastEnded.get(`${characterId}:${fleet.factionId}`), now)) {
             cooled = true;
             continue;
           }
@@ -2056,6 +2164,23 @@ function createHuntStep(deps) {
     }
     return out;
   }
+
+  const sortie = createSortieStep({ settings: S, excluded, bump, log: logLimited, tx, graphOf, secClassOf, getWorld,
+    getFleets, kindOf, targetByStanding, sendWarning, inCooldown, lastEndedOf,
+    huntCapOf: (systemId, characterId) => {
+      const seam = safeCall(getHuntScene);
+      return seam ? huntCapOf(systemId, characterId, seam) : null;
+    },
+    hasHunt: (huntId) => entries.has(huntId),
+    isHunted: (characterId) => [...entries.values()].some((e) => e.characterId === characterId),
+    canStart: (systemId) => admits(WORK_CLASS_NEW) && entries.size < S.maxActiveHunts
+      && huntsInSystem(systemId) < S.maxHuntsPerSystem && npcSpawn.isSceneLoaded(systemId) === true,
+    startHunt: (ph, seam, fleet, characterId, standing, systemId, now, out, quarryName, plan) => {
+      const before = counters.started;
+      const aborted = startHunt(ph, seam, fleet, characterId, standing, systemId, now, out, quarryName,
+        { sortie: plan, quarryPos: quarryPosOf(systemId, characterId, seam) });
+      return { started: counters.started > before, aborted };
+    } });
 
   return Object.freeze({ stepPending, stepHunts, stepNewHunts, step, getStatus, addLiveLosses, relationGroups,
     releaseHostility });

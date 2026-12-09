@@ -30,6 +30,7 @@ const COUNTER_NAMES = Object.freeze(["anchored", "anchorRefused", "anchorDuplica
   "battleGridFallback", "battleGridNoAnchor", "battleGridMiss", "gridArrivalQueued",
   "reconcileChainJoined",
   "postOwnerOffline", "kindRefused",
+  "playerOwnerOffline", "battleKillsPlayer", "battleDamageOff",
   "heavyAnchored",
   "freeAnchored",
   "lookRefused"]);
@@ -271,26 +272,40 @@ function createSentryService(deps) {
 
   function ownerOnlineOf(ref, at) {
     if (!ref || typeof ref !== "object" || !isPassiveKind(kindOf(ref))) return true;
-    if (!isId(ref.ownerCorpId)) return false;
+    return corpOnline(ref.ownerCorpId, at);
+  }
+
+  function corpOnline(ownerCorpId, at) {
+    if (!isId(ownerCorpId)) return false;
     const o = typeof deps.getOwnerOnline === "function" ? call(deps.getOwnerOnline, null) : null;
     if (!o || typeof o.ownerOnline !== "function") return false;
-    const r = call(() => o.ownerOnline(ref.ownerCorpId, isTime(at) ? at : now()), null);
+    const r = call(() => o.ownerOnline(ownerCorpId, isTime(at) ? at : now()), null);
     return isPlain(r) && r.online === true;
   }
 
-  function postGateOf(at) {
+  function battleGateOf(at, protectPlayers) {
     const memo = new Map();
-    let offline = 0;
+    let posts = 0;
+    let players = 0;
+    const onlineOf = (ref) => {
+      const key = isId(ref.ownerCorpId) ? ref.ownerCorpId : 0;
+      if (!memo.has(key)) memo.set(key, corpOnline(ref.ownerCorpId, at));
+      return memo.get(key);
+    };
     return {
       allow(ref) {
-        if (!isPassiveKind(kindOf(ref))) return true;
-        const key = isId(ref.ownerCorpId) ? ref.ownerCorpId : 0;
-        if (!memo.has(key)) memo.set(key, ownerOnlineOf(ref, at));
-        const online = memo.get(key);
-        if (!online) offline += 1;
+        if (!ref || typeof ref !== "object") return true;
+        if (isPassiveKind(kindOf(ref))) {
+          const online = onlineOf(ref);
+          if (!online) posts += 1;
+          return online;
+        }
+        if (ref.ownerKind !== "player" || protectPlayers !== true) return true;
+        const online = onlineOf(ref);
+        if (!online) players += 1;
         return online;
       },
-      offline: () => offline,
+      offline: () => ({ posts, players }),
     };
   }
 
@@ -1056,9 +1071,9 @@ function createSentryService(deps) {
       return { ok: true, outcome: "BATTLE_OFF", onCommitted: () => bump("battleRounds") };
     }
     const at = hctx && isTime(hctx.anchorAt) ? hctx.anchorAt : ev.dueAt;
-    const gate = postGateOf(at);
+    const gate = battleGateOf(at, B.protectOfflineOwners === true);
     const refs = live.filter((r) => gate.allow(r));
-    const offlinePosts = gate.offline();
+    const { posts: offlinePosts, players: offlinePlayers } = gate.offline();
     const jkey = S.attritionJournalKey(p.systemId, p.round);
     const read = tx("sentries.battleRead", (db) => {
       const seen = journal.findByKey(db, jkey);
@@ -1084,11 +1099,12 @@ function createSentryService(deps) {
         damageTakenPermille: B.damageTakenPermille, attackerRetreatLossPermille: B.attackerRetreatLossPermille },
       ...(scope.grid !== null ? { grid: scope.grid } : {}) };
     const withScope = (r) => {
-      if (B.gridEnabled !== true && offlinePosts === 0) return r;
+      if (B.gridEnabled !== true && offlinePosts === 0 && offlinePlayers === 0) return r;
       const inner = r.onCommitted;
       return { ...r, onCommitted: (v) => {
         if (B.gridEnabled === true) noteScope();
         bump("postOwnerOffline", offlinePosts);
+        bump("playerOwnerOffline", offlinePlayers);
         if (typeof inner === "function") inner(v);
       } };
     };
@@ -1215,6 +1231,11 @@ function createSentryService(deps) {
         return { ok: false, reason: "SENTRY_PAYLOAD_INVALID", permanent: true };
       }
       if (stopped()) return { ok: false, reason: "SENTRIES_STOPPED" };
+      if (B.enabled !== true) {
+        lastRefusal = "battleDamage:BATTLE_OFF";
+        bump("battleDamageOff");
+        return { ok: true, outcome: "BATTLE_OFF" };
+      }
       const battleId = p.battleId;
       const systemId = p.systemId;
       const hits = p.hits;
@@ -1291,8 +1312,9 @@ function createSentryService(deps) {
           if (j.duplicate) return { ok: true, stale: true, ended: [] };
           const ended = [];
           for (const sentryId of destroyed) {
+            const ownerKind = liveRefs.has(sentryId) ? liveRefs.get(sentryId).ownerKind : null;
             const m = markEndedInTx(db, sentryId, "BATTLE", atMs);
-            if (m.ok) ended.push({ sentryId, itemId: m.itemId });
+            if (m.ok) ended.push({ sentryId, itemId: m.itemId, ownerKind });
             else if (m.reason !== STALE) return m;
           }
           return { ok: true, stale: false, ended };
@@ -1309,6 +1331,7 @@ function createSentryService(deps) {
             unindex(e.sentryId);
           }
           bump("battleKills", v.ended.length);
+          bump("battleKillsPlayer", v.ended.filter((e) => e.ownerKind === "player").length);
           bump("destroyed", v.ended.length);
           if (v.ended.length > 0) {
             setActiveGauge();

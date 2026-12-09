@@ -27,7 +27,7 @@ module.exports = ({ test, skip }) => {
     else skip(name, `better-sqlite3 unavailable (${driver.detail})`);
   };
 
-  function rig(reopen, count) {
+  function rig(reopen, count, players = []) {
     const opened = reopen();
     const shared = H.sharedOf();
     const clock = shared.clock;
@@ -56,7 +56,9 @@ module.exports = ({ test, skip }) => {
       v.items.set(itemId, Object.freeze({ itemID: itemId, typeID: 340501, ownerID: CORP, locationID: SYS, flagID: 0,
         categoryID: 23, groupID: 449, singleton: 1, quantity: 1,
         spaceState: { systemID: SYS, anchorState: "anchored", onlineState: "online" } }));
-      tx((db) => assert.ok(repository.insertActive(db, { sentryId: `sf-${n}`, ownerKind: "faction", factionId: 500020,
+      const owner = players.includes(n) ? { ownerKind: "player", factionId: null }
+        : { ownerKind: "faction", factionId: 500020 };
+      tx((db) => assert.ok(repository.insertActive(db, { sentryId: `sf-${n}`, ...owner,
         ownerCorpId: CORP, characterId: null, itemId, typeId: 340501, systemId: SYS, anchorKind: "gate",
         anchorId: 50000001, armedAt: 0, at: 0 }).ok));
     }
@@ -158,10 +160,21 @@ module.exports = ({ test, skip }) => {
     const r = env.run("b-4", [env.hit(1, 0)]);
     assert.deepStrictEqual([r.ok, r.outcome], [true, "DAMAGE"]);
     const value = env.commit(r);
-    assert.deepStrictEqual(value.ended, [{ sentryId: "sf-1", itemId: 7001 }]);
+    assert.deepStrictEqual(value.ended, [{ sentryId: "sf-1", itemId: 7001, ownerKind: "faction" }]);
     assert.deepStrictEqual([env.row(1), env.hpOf(1), env.sentries.listLiveInSystem(SYS).length,
       env.counters().battleKills], [{ state: S.DESTROYED, end_reason: "BATTLE" }, 0, 0, 1]);
     assert.deepStrictEqual(env.run("b-4", [env.hit(1, 0)]), { ok: true, outcome: "STALE" });
+    env.sentries.stop("test");
+  }));
+
+  needsDriver("FD-D8 a player sentry and a faction sentry killed in one battle -> battleKills 2, battleKillsPlayer 1",
+    () => H.withStore(driver, async (reopen) => {
+    const env = rig(reopen, 2, [2]);
+    const r = env.run("b-8", [env.hit(1, 0), env.hit(2, 0)]);
+    assert.deepStrictEqual([r.ok, r.outcome], [true, "DAMAGE"], JSON.stringify(r));
+    env.commit(r);
+    assert.deepStrictEqual([env.row(1).state, env.row(2).state, env.counters().battleKills,
+      env.counters().battleKillsPlayer, env.counters().battleDamageOff], [S.DESTROYED, S.DESTROYED, 2, 1, 0]);
     env.sentries.stop("test");
   }));
 

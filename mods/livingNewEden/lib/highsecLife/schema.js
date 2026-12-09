@@ -118,7 +118,8 @@ const TRAFFIC_COUNTER_NAMES = Object.freeze(["passes", "spawned", "arrived", "ex
   "ownerApplied", "ownerUnbound", "ownerCharacter", "ownerNoCorporation", "ownerUnverified", "ownerSpawnRefused",
   "ownerCacheCleared", "corpApplied",
   "cargoFilled", "cargoUnits", "cargoIsk", "cargoRefused", "cargoNoProfile", "cargoBudgetEmpty", "cargoBudgetCut",
-  "cargoZeroUnits", "cargoSeamMissing", "cargoFreighterFilled", "cargoFreighterBudgetEmpty", "gankHolds"]);
+  "cargoZeroUnits", "cargoSeamMissing", "cargoFreighterFilled", "cargoFreighterBudgetEmpty", "gankHolds",
+  "routeCargo", "routeCargoSkipped"]);
 
 const TRAFFIC_STATE = Object.freeze({ OFF: "off", RUNNING: "running", STOPPED: "stopped" });
 
@@ -146,12 +147,13 @@ const GANK_LIVE_COUNTER_NAMES = Object.freeze(["livePasses", "livePending", "liv
   "liveConcordSpawned", "liveConcordRefused", ...GANK_LIVE_OUTCOMES.map((o) => `liveSettled.${o}`), "liveSettleRetry",
   ...GANK_LIVE_ABORTS.map((r) => `liveAborted.${r}`), "liveRecovered", "livePlayerTargets", "liveNewGangVirtual",
   "liveNoGangCorp", "liveGangSlotAssigned", "liveGangSlotFull", "liveGangCorpEnsured", "liveGangCorpRefused",
-  "liveFailed"]);
+  "liveFailed", "liveRecoverSkipped", "liveEnsureSkipped"]);
 
 const GANK_COUNTER_NAMES = Object.freeze(["passes", "created", "duplicate", "quiet", "tooLate", "notHighsec",
   "noFaction", "failed", "refused.WRECKS", "deferred.GOVERNOR", "rumoursAdded", "noPopulation", "noVictim", "noGang",
   "observedVirtual", "valueFallback", "concordFallback", "gangCreated", "gangRetired", "victimKilled",
-  "victimSurvived", "bucketTaken", "podApplied", ...GANK_POD_REFUSALS.map((r) => `podRefused.${r}`),
+  "victimSurvived", "bucketTaken", "podApplied", "routeBonusApplied",
+  ...GANK_POD_REFUSALS.map((r) => `podRefused.${r}`),
   ...GANK_LIVE_COUNTER_NAMES]);
 
 const GANK_STATE = Object.freeze({ OFF: "off", RUNNING: "running", STOPPED: "stopped" });
@@ -334,6 +336,34 @@ const FREIGHTER_CARGO_KEYS = Object.freeze({
   cargoMaxIskFreightersPerWindow: [1000000000, 1, 50000000000],
 });
 
+const ROUTE_FLOW_REF_ISK = Object.freeze([2000000000, 1, 1000000000000]);
+const TRAFFIC_ROUTE_KEYS = Object.freeze({
+  routeCargoPermille: [600, 0, 1000],
+  routeFillBonusPermille: [200, 0, 1000],
+});
+const GANK_ROUTE_KEYS = Object.freeze({
+  routeGankBonusPermille: [500, 0, 5000],
+  routeValueBonusPermille: [300, 0, 5000],
+  routeSystemsMax: [0, 0, MAX_HUB_IDS],
+});
+
+function routeSettingsOf(H, X, section, flag, keys) {
+  const on = X[flag];
+  if (on !== undefined && typeof on !== "boolean") {
+    return { ok: false, reason: "INVALID_SETTINGS", detail: `${section}.${flag}` };
+  }
+  const settings = { [flag]: on === true };
+  if (on !== true) return { ok: true, settings };
+  const rows = Object.entries(keys).map(([k, range]) => [k, X[k], range, `${section}.${k}`]);
+  rows.push(["routeFlowRefIsk", H.routeFlowRefIsk, ROUTE_FLOW_REF_ISK, "highsecLife.routeFlowRefIsk"]);
+  for (const [k, raw, [def, min, max], detail] of rows) {
+    const v = raw === undefined ? def : raw;
+    if (!Number.isSafeInteger(v) || v < min || v > max) return { ok: false, reason: "INVALID_SETTINGS", detail };
+    settings[k] = v;
+  }
+  return { ok: true, settings };
+}
+
 function trafficSettingsOf(config) {
   const T = config && config.highsecLife && config.highsecLife.traffic;
   if (!T || typeof T !== "object") return { ok: false, reason: "INVALID_SETTINGS", detail: "traffic" };
@@ -395,6 +425,9 @@ function trafficSettingsOf(config) {
       settings[k] = v;
     }
   }
+  const route = routeSettingsOf(config.highsecLife, T, "traffic", "routeCargoEnabled", TRAFFIC_ROUTE_KEYS);
+  if (!route.ok) return route;
+  Object.assign(settings, route.settings);
   return { ok: true, settings: Object.freeze(settings) };
 }
 
@@ -693,6 +726,9 @@ function gankSettingsOf(config) {
       Object.assign(settings, live.settings);
     }
   }
+  const route = routeSettingsOf(config.highsecLife, G, "gank", "routeBonusEnabled", GANK_ROUTE_KEYS);
+  if (!route.ok) return route;
+  Object.assign(settings, route.settings);
   return { ok: true, settings: Object.freeze(settings) };
 }
 
@@ -714,6 +750,8 @@ const GANK_LIVE_KEYS = Object.freeze({
   gankerCorpSlots: [16, 1, 64],
   gankerCorpEnsurePerPass: [1, 1, 4],
   gankerCorpEnsureStaleMs: [600000, 60000, 86400000],
+  liveRecoverIntervalMs: [60000, 0, 3600000],
+  gankerCorpEnsureIntervalMs: [60000, 0, 3600000],
 });
 const GANK_LIVE_DEFAULT_GROUP_IDS = "28,380,513,902";
 const GANKER_OWNER_MODES = Object.freeze(["npcOwner", "corp"]);

@@ -11,7 +11,7 @@ const { resolveConfig } = require("../../config");
 const { createStrengthCatalog, applyTypeOverlay, OVERLAY_FIELDS } = require("../../lib/battle/strength");
 const resolver = require("../../lib/battle/resolverInternalV1");
 const { BUILDERS } = require("../efsCompare");
-const scenarios = require("../../test/battle/scenarios");
+const scenarios = require("../battleScenarios").loadBattleScenarios();
 
 const MOD_DIR = path.join(__dirname, "..", "..");
 const REPO_ROOT = path.join(MOD_DIR, "..", "..");

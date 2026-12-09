@@ -83,7 +83,7 @@ function wireRuntime(world, overrides) {
   return ctx;
 }
 
-test("T1 viability: real v0.12.9 server files have every seam token once", () => {
+test("T1 viability: real server files have every seam token once", () => {
   const report = viability.inspect(runtimeRoot);
   assert.strictEqual(report.ok, true, JSON.stringify(report.reports.filter((entry) => !entry.ok)));
   const broken = viability.inspect(runtimeRoot, [

@@ -8,7 +8,7 @@ const { createSentryStep, COUNTER_NAMES, FIRE_COUNTER_NAMES } = require("../../l
 const combat = require("../../lib/adapter/sentryCombat");
 const { createSentrySeam, PATHS } = require("../../lib/adapter/sentrySeams");
 const { GAME_MODULES } = require("../../lib/adapter/gameModules");
-const { resolveConfig } = require("../../config");
+const { resolveConfig, SCHEMA } = require("../../config");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const ENV = "EVEJS_LNE_SENTRIES_LIVE_";
@@ -270,5 +270,73 @@ module.exports = ({ test }) => {
     assert.ok(FIRE_COUNTER_NAMES.every((n) => !(n in fires)));
     assert.deepStrictEqual(Object.keys(createSentryStep({ settings: low }).stats().counters),
       [...COUNTER_NAMES, ...FIRE_COUNTER_NAMES]);
+  });
+
+  test("SF6 a lock that stays pending counts once per sentry and target", () => {
+    const w = fireWorld();
+    w.scene.addTarget = () => ({ success: true, data: { pending: true } });
+    const env = rig(w, FIRE_LIVE);
+    env.run();
+    env.run();
+    env.run();
+    assert.deepStrictEqual(env.calls.map((c) => c[2]), ["pending", "pending", "pending"]);
+    assert.strictEqual(env.counters().engagePending, 1);
+    w.scene.dynamicEntities.delete(RAT);
+    env.run();
+    env.run();
+    assert.deepStrictEqual(env.calls.slice(3).map((c) => c[0] === "engage" ? c[1] : c[0]), ["release", RAT_B, RAT_B]);
+    assert.strictEqual(env.counters().engagePending, 2);
+  });
+
+  test("SF7 probe limit below the active sentries rotates the probed system each pass", () => {
+    const systemIds = [30002001, 30002002, 30002003];
+    const probed = [];
+    const seam = Object.freeze({
+      readSentryScene(systemId, ids, lneIds, opts) {
+        const max = opts && opts.fireProbeMax > 0 ? opts.fireProbeMax : 0;
+        if (max > 0) probed.push(systemId);
+        return { ok: true, loaded: true, sentries: [], players: [], positions: new Map(), npcs: [],
+          ...(max > 0 ? { fireProbed: Math.min(max, ids.length) } : {}) };
+      },
+    });
+    const refOf = (systemId) => Object.freeze({ sentryId: `sp-${systemId}`, itemId: systemId - 30000000,
+      ownerKind: "player", characterId: CHAR, ownerCorpId: CORP, systemId });
+    const sentries = Object.freeze({ getMode: () => "ready", listLiveInSystem: (id) => [refOf(id)],
+      markEnded: () => ({ ok: true }), isArmed: () => false });
+    const step = createSentryStep({ getSentries: () => sentries, getSeam: () => seam, relationGroups: () => [],
+      settings: { ...FIRE_LIVE, fireProbeMaxPerPass: 1 }, pumpMs: 2000 });
+    const presence = Object.freeze({ observedSystems: () => [...systemIds].reverse() });
+    for (let i = 0; i < 4; i += 1) step.step(1000 + i, presence, {});
+    assert.deepStrictEqual(probed, [...systemIds, systemIds[0]]);
+  });
+
+  test("SF8 adapter wires the sentry seam fire switch to the sentryFire drift consumer", () => {
+    const src = fs.readFileSync(path.join(MOD_DIR, "lib", "adapter", "index.js"), "utf8").replace(/\r\n/g, "\n");
+    const start = src.indexOf("sentrySeamsModule.createSentrySeam({");
+    assert.ok(start >= 0, "createSentrySeam call not found");
+    const call = src.slice(start, src.indexOf("} });", start));
+    assert.ok(/fireDisabled: \(\) => \{/.test(call), call);
+    assert.ok(call.includes("state.report ? state.report.disabledModules : null"), call);
+    assert.ok(call.includes('hasOwn(d, "sentryFire")'), call);
+    const consumers = new Set(GAME_MODULES.flatMap((m) => m.symbols.flatMap((s) => s.consumers || [])));
+    assert.ok(consumers.has("sentryFire"));
+  });
+
+  test("SF9 probe default and ceiling follow the config schema row", () => {
+    const row = SCHEMA.find((r) => r.key === "sentries.live.fireProbeMaxPerPass");
+    const seen = [];
+    const seam = Object.freeze({ readSentryScene(systemId, ids, lneIds, opts) {
+      seen.push(opts.fireProbeMax);
+      return { ok: true, loaded: false };
+    } });
+    const ids = Array.from({ length: row.max + 8 }, (_v, i) => i + 1);
+    const sentries = Object.freeze({ getMode: () => "ready",
+      listLiveInSystem: () => ids.map((itemId) => Object.freeze({ sentryId: `s${itemId}`, itemId })) });
+    const presence = Object.freeze({ observedSystems: () => [SYS] });
+    for (const probe of [undefined, row.max + 1]) {
+      const settings = { ...FIRE_LIVE, fireProbeMaxPerPass: probe };
+      createSentryStep({ getSentries: () => sentries, getSeam: () => seam, settings }).step(1000, presence, {});
+    }
+    assert.deepStrictEqual(seen, [row.default, row.max]);
   });
 };

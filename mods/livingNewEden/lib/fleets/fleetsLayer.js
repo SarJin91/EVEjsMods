@@ -14,6 +14,9 @@ const LEGEND = Object.freeze([
   Object.freeze(["travelling", "in transit", "#ffb000", "solid"]),
   Object.freeze(["retreating", "retreating", "#ff5a5a", "dashed"]),
 ]);
+const VIRTUAL_HINT = "Fleets on this map are virtual. To see them as ships in space near a player, turn on the three "
+  + "switches of the launcher group NPC ships in space (Live fleets, Live convoys and miners, Live fleets at rest or "
+  + "passing through).";
 
 function call(obj, name) {
   try {
@@ -104,7 +107,7 @@ function buildFleetsLayerView(deps) {
       }
     }
     return { available: true, key: keyAt(now), legend: LEGEND.map((l) => [...l]), items,
-      note: `${items.length} fleets in flight${read.truncated ? " (truncated)" : ""}` };
+      note: `${items.length} fleets in flight${read.truncated ? " (truncated)" : ""}`, hint: VIRTUAL_HINT };
   }
 
   function cacheKey() {
@@ -115,4 +118,4 @@ function buildFleetsLayerView(deps) {
   return { title: "Fleets", listed: false, mapLayer: { kind: "paths", order: LAYER_ORDER }, cacheKey, getData };
 }
 
-module.exports = { LAYER_ID, LEGEND, buildFleetsLayerView };
+module.exports = { LAYER_ID, LEGEND, VIRTUAL_HINT, buildFleetsLayerView };

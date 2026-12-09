@@ -5,6 +5,7 @@ const PERF_NAMES = Object.freeze([
   "rpc.GetCargo", "rpc.MoveCargo", "rpc.CollectCargo",
   "notify.OnShipWingState", "notify.OnShipWingOpen",
   "tick.total", "tick.twins", "tick.relaunch", "tick.lossSweep", "tick.pending", "tick.flush", "tick.onTick",
+  "launch",
 ]);
 
 const MS_PER_MIN = 60000;

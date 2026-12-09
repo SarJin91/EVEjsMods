@@ -10,7 +10,8 @@ const { resolveSqliteDriver } = require("../../lib/adapter/sqliteDriver");
 const { MIGRATIONS } = require("../../lib/persistence/migrations");
 const { openStore } = require("../../lib/persistence/store");
 const { createVendorTagStore } = require("../../lib/persistence/vendorTags");
-const { attachBuyEscrowFrom, findBuyOrderFrom, detachEscrowFrom } = require("../../lib/adapter/tradeMarket");
+const { attachBuyEscrowFrom, findBuyOrderFrom, detachEscrowFrom, listTaggedEscrowsFrom } =
+  require("../../lib/adapter/tradeMarket");
 const { createTaggedEscrowState } = require("../../lib/adapter/vendorTagViews");
 const { seedDbFile } = require("../_support/dbTemplate");
 
@@ -91,5 +92,39 @@ module.exports = ({ test }) => {
       store.close("test");
       fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
+  });
+
+  test("SDP45 free corp lot tags stay apart from trade offer tags in the escrow view", () => {
+    const tags = new Map();
+    const tagStore = {
+      legacyRead: false, pruneMax: 0, pruneGraceMs: GRACE, now: () => T0,
+      getEscrowTag: (id) => ({ ok: true, tag: tags.get(id) || null }),
+      listEscrowTags: () => ({ ok: true, tags: [...tags.values()] }),
+      putEscrowTag: ({ orderId, offerId, at }) => {
+        tags.set(orderId, { orderId, offerId, createdAt: at });
+        return { ok: true, outcome: "WRITTEN" };
+      },
+      deleteEscrowTags: (ids) => ({ ok: true, deleted: ids.filter((id) => tags.delete(id)).length }),
+      getWreckTag: () => ({ ok: true, tag: null }), listWreckTags: () => ({ ok: true, tags: [] }),
+      putWreckTag: () => ({ ok: true, outcome: "WRITTEN" }), deleteWreckTags: () => ({ ok: true, deleted: 0 }),
+    };
+    const vendor = strictEscrow();
+    const view = createTaggedEscrowState(vendor, tagStore).view;
+    const base = { orderId: "701", escrowType: "sell", ownerId: 98000003, stationId: 60003760, typeId: 34 };
+    assert.deepStrictEqual(view.putEscrowRecordDurable({ ...base, lneFreeCorpLot: "fcc:2:1" }), { success: true });
+    const raw = vendor.records.get("701");
+    assert.strictEqual("lneFreeCorpLot" in raw || "lneOfferId" in raw, false, "the vendor record carries no tag");
+    assert.strictEqual(tags.get("701").offerId, "fcc:2:1");
+    const rec = view.getEscrowRecord("701");
+    assert.deepStrictEqual([rec.lneFreeCorpLot, "lneOfferId" in rec], ["fcc:2:1", false]);
+    assert.deepStrictEqual(listTaggedEscrowsFrom(view, { limit: 10 }).escrows, []);
+    const lots = listTaggedEscrowsFrom(view, { limit: 10, tagField: "lneFreeCorpLot" }).escrows;
+    assert.deepStrictEqual(lots.map((e) => [e.orderId, e.lneFreeCorpLot]), [["701", "fcc:2:1"]]);
+    for (const bad of [{ lneOfferId: "fcc:2:2" }, { lneFreeCorpLot: "trade:a" },
+      { lneOfferId: "trade:a", lneFreeCorpLot: "fcc:2:3" }]) {
+      assert.deepStrictEqual(view.putEscrowRecordDurable({ ...base, orderId: "702", ...bad }),
+        { success: false, errorMsg: "VENDOR_TAG_FIELD" }, JSON.stringify(bad));
+    }
+    assert.strictEqual(vendor.records.has("702"), false);
   });
 };

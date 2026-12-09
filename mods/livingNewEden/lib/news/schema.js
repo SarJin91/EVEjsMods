@@ -63,7 +63,10 @@ const KIND = Object.freeze({
   POP_CORP_BANKRUPT: "POP_CORP_BANKRUPT",
   CORP_VENDETTA: "CORP_VENDETTA",
   FACTION_HONORED: "FACTION_HONORED",
+  PRICE_SPIKE: "PRICE_SPIKE",
+  PRICE_CRASH: "PRICE_CRASH",
 });
+const PRICE_KINDS = Object.freeze([KIND.PRICE_SPIKE, KIND.PRICE_CRASH]);
 const CORP_MEMORY_KINDS = Object.freeze([KIND.CORP_VENDETTA, KIND.FACTION_HONORED]);
 const SEASON_KINDS = Object.freeze([KIND.SEASON_STARTED, KIND.SEASON_STAGE, KIND.SEASON_FINALE, KIND.SEASON_ENDED]);
 const GM_KINDS = Object.freeze([KIND.GM_THREAD_STARTED, KIND.GM_THREAD_ENDED]);
@@ -92,7 +95,8 @@ const COUNTER_NAMES = Object.freeze(["tailRows", "tailSkippedLag", "warFacts", "
   "aiRequests", "aiAccepted", "aiRejected",
   "readersTouched", "deliveriesQueued", "mailsSent", "mailsFailed", "mailsLost", "mailsExpired", "recipientsTruncated",
   "chatReplies", "chatErrors", "optOuts", "gankFacts", "gankCycleFacts", "gankScanTruncated", "gankFeedUnavailable",
-  "populationCorpsFacts", "populationCorpsDropped", "populationCorpsFeedUnavailable"]);
+  "populationCorpsFacts", "populationCorpsDropped", "populationCorpsFeedUnavailable", "priceFacts",
+  "priceFeedUnavailable"]);
 const OBSERVE_NAMES = Object.freeze(["passMs", "tailMs"]);
 const NEWS_METHODS = Object.freeze(["getStatus", "stop", "runPassNow", "listEditions", "latestHeadline",
   "listRecentFacts"]);
@@ -124,6 +128,8 @@ const GANK_INT_RULES = Object.freeze([
 ]);
 const POP_CORPS_DEFAULTS = Object.freeze({ maxPopulationCorpsEventsPerPass: 50 });
 const POP_CORPS_INT_RULES = Object.freeze([["maxPopulationCorpsEventsPerPass", 1, 1000]]);
+const PRICE_DEFAULTS = Object.freeze({ maxPriceFactsPerPass: 20 });
+const PRICE_INT_RULES = Object.freeze([["maxPriceFactsPerPass", 1, 500]]);
 const MAIL_INT_RULES = Object.freeze([
   ["readerActiveMs", 3600000, 2592000000], ["readerTouchMs", 60000, 86400000], ["maxRecipientsPerEdition", 1, 500],
   ["maxMailsPerPass", 1, 50], ["maxDeliveryAgeMs", 3600000, 2592000000], ["senderId", 0, 2147483647],
@@ -172,6 +178,11 @@ function newsSettingsOf(config) {
   out.populationCorpsEnabled = n.populationCorpsEnabled === true;
   for (const [key, min, max] of POP_CORPS_INT_RULES) {
     const v = n[key] === undefined ? POP_CORPS_DEFAULTS[key] : n[key];
+    if (!Number.isSafeInteger(v) || v < min || v > max) return bad(`news.${key}: integer ${min}..${max}`);
+    out[key] = v;
+  }
+  for (const [key, min, max] of PRICE_INT_RULES) {
+    const v = n[key] === undefined ? PRICE_DEFAULTS[key] : n[key];
     if (!Number.isSafeInteger(v) || v < min || v > max) return bad(`news.${key}: integer ${min}..${max}`);
     out[key] = v;
   }
@@ -230,6 +241,7 @@ function newsSettingsOf(config) {
   const cmem = config.corpMemory;
   const corpMemoryOn = Boolean(cmem && cmem.enabled === true && cmem.reactions
     && cmem.reactions.newsEnabled === true);
+  const pricesNewsOn = Boolean(config.prices && config.prices.enabled === true && config.prices.newsEnabled === true);
   out.kinds = Object.freeze((kinds.length === 0 ? [...KINDS] : [...new Set(kinds)])
     .filter((k) => gmOn || !GM_KINDS.includes(k))
     .filter((k) => fameOn || !FAME_TIER_KINDS.includes(k))
@@ -247,7 +259,9 @@ function newsSettingsOf(config) {
     .filter((k) => popAlliancesOn || !POP_ALLIANCE_KINDS.includes(k))
     .filter((k) => popClaimsOn || !POP_CLAIM_KINDS.includes(k))
     .filter((k) => popBankruptOn || k !== KIND.POP_CORP_BANKRUPT)
-    .filter((k) => corpMemoryOn || !CORP_MEMORY_KINDS.includes(k)));
+    .filter((k) => corpMemoryOn || !CORP_MEMORY_KINDS.includes(k))
+    .filter((k) => pricesNewsOn || !PRICE_KINDS.includes(k)));
+  out.pricesOn = out.kinds.some((k) => PRICE_KINDS.includes(k));
   if (typeof n.capitalClasses !== "string" || !isCapitalClassList(n.capitalClasses)) {
     return bad("news.capitalClasses: a CSV of the capital hull groups");
   }
@@ -328,6 +342,6 @@ function upNewsMail(db) {
 
 module.exports = { STATE_TABLE, FACTS_TABLE, EDITIONS_TABLE, READERS_TABLE, DELIVERIES_TABLE, DELIVERY_STATE, OPEN_SQL,
   KIND, KINDS, WAR_KINDS, GANK_KINDS, GANK_DEFAULTS, POP_CORPS_KINDS, POP_ALLIANCE_KINDS, POP_CLAIM_KINDS,
-  POP_CORPS_DEFAULTS, CORP_MEMORY_KINDS, EDITION_STATE, SOURCE, COUNTER_NAMES, OBSERVE_NAMES, NEWS_METHODS, LANGUAGES, CAPITAL_CLASSES,
+  POP_CORPS_DEFAULTS, CORP_MEMORY_KINDS, PRICE_KINDS, PRICE_DEFAULTS, EDITION_STATE, SOURCE, COUNTER_NAMES, OBSERVE_NAMES, NEWS_METHODS, LANGUAGES, CAPITAL_CLASSES,
   MAX_FACT_KEY, MAX_DATA_BYTES, MAX_NAME_CHARS, DATA_VERSION, MS_PER_HOUR, csvOf, isKindList, isCapitalClassList,
   newsSettingsOf, upNewsTables, upNewsMail };

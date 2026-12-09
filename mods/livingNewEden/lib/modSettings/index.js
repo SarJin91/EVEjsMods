@@ -144,6 +144,8 @@ function startModSettings(deps) {
     getStatus: () => ({ state, mods: enabledMods.length, providers: [...entries.values()].filter((e) => e.provider)
       .length, loadedMods: loadedDirs === null ? null : loadedDirs.length, describes,
     web: web ? web.status() : null }),
+    canUseChat: (characterId, modId) => state === STATE.RUNNING && web !== null
+      && Boolean((entries.get(modId) || {}).provider) && web.canUseChat(characterId) === true,
     stop,
   });
   try {

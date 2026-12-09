@@ -9,6 +9,7 @@ const factionLoot = require("./lib/factionLoot");
 const { shouldRollBlueprint } = require("./lib/lootRoll");
 const { isDropPoolBlueprint } = require("./lib/blueprintPool");
 const { createSalvageCopiesWrapper } = require("./lib/salvageCopies");
+const seamProbe = require("./lib/seamProbe");
 
 const LOG = "[blueprintDrops]";
 const RUNTIME_ROOT = path.resolve(__dirname, "../..");
@@ -37,8 +38,20 @@ function getItemTypes() {
 }
 
 let pool = null;
+let poolError = null;
 function getPool() {
   if (pool) return pool;
+  if (poolError) return null;
+  try {
+    return buildPool();
+  } catch (error) {
+    poolError = error.message;
+    log(`blueprint pool unavailable: ${poolError} - blueprint drops off until restart`);
+    return null;
+  }
+}
+
+function buildPool() {
   const { resolveDataDir } = require(path.join(SRC, "gameStore", "storeRoot"));
   const file = path.join(resolveDataDir(), "industryBlueprints", "data.json");
   const defs = JSON.parse(fs.readFileSync(file, "utf8")).blueprintDefinitions || [];
@@ -66,8 +79,9 @@ function chanceFor(lootTable) {
 }
 
 function rollBlueprint(lootTable) {
-  if (!lootTable || Math.random() >= chanceFor(lootTable)) return null;
+  if (dropsInert || !lootTable || Math.random() >= chanceFor(lootTable)) return null;
   const p = getPool();
+  if (!p) return null;
   const total = settings.copyShare + settings.t1OriginalShare + settings.t2OriginalShare;
   let r = Math.random() * total;
   let kind = "copy";
@@ -381,14 +395,60 @@ function patchSalvageCustody(exp) {
 }
 
 const DROP_PATCHERS = [
-  [path.normalize(TARGETS.npcLoot), patchNpcLoot],
-  [path.normalize(TARGETS.nativeNpcStore), patchNativeNpcStore],
-  [path.normalize(TARGETS.wreckService), patchWreckService],
+  [path.normalize(TARGETS.npcLoot), { patch: patchNpcLoot, symbol: "rollNpcLootEntries", kind: "roll",
+    effect: "blueprint drops, resonators and faction loot off" }],
+  [path.normalize(TARGETS.nativeNpcStore), { patch: patchNativeNpcStore, symbol: "upsertNativeWreckItem", kind: "copy",
+    effect: "blueprint drops off" }],
+  [path.normalize(TARGETS.wreckService), { patch: patchWreckService, symbol: "transferNativeWreckItemToCharacterLocation", kind: "copy",
+    effect: "blueprint drops off" }],
 ];
-const PATCHERS = new Map([
-  ...(settings.enabled ? DROP_PATCHERS : []),
-  ...(settings.salvageCopyFix ? [[path.normalize(TARGETS.salvageCustody), patchSalvageCustody]] : []),
-]);
+const SALVAGE_PATCHER = [path.normalize(TARGETS.salvageCustody), { patch: patchSalvageCustody,
+  symbol: "transferNativeWreckLootToContainer", kind: "salvage", effect: "salvage copy fix off" }];
+let patchers = new Map();
+let dropsInert = false;
+let rollMissing = false;
+
+function applyPatcher(filename, spec, exp) {
+  const name = path.basename(filename);
+  if (spec.kind === "copy" && rollMissing) {
+    log(`skipped ${name} (${spec.effect})`);
+    return;
+  }
+  if (!exp || typeof exp[spec.symbol] !== "function") {
+    if (spec.kind === "roll") rollMissing = true;
+    if (spec.kind !== "salvage") dropsInert = true;
+    log(`DRIFT ${name}.${spec.symbol} missing - ${spec.effect}`);
+    return;
+  }
+  try {
+    spec.patch(exp);
+    log(`hooked ${name}`);
+  } catch (error) {
+    if (spec.kind === "copy") dropsInert = true;
+    log(`could not hook ${name}: ${error.message} - ${spec.effect}`);
+  }
+}
+
+function runSeamProbe() {
+  try {
+    return seamProbe.inspect({ srcRoot: SRC });
+  } catch (error) {
+    return { ok: false, failed: error.message, byKey: {} };
+  }
+}
+
+function probeOk(probe, key) {
+  return !probe.failed && Boolean(probe.byKey[key] && probe.byKey[key].ok);
+}
+
+function logProbeDrift(probe, key) {
+  if (probe.failed) {
+    log(`DRIFT probe failed: ${probe.failed}`);
+    return;
+  }
+  const report = probe.byKey[key];
+  if (report && !report.ok) log(`DRIFT ${report.problems.join("; ")} - ${report.effect}`);
+}
 
 function createRequestMemo() {
   const byParent = new WeakMap();
@@ -411,42 +471,57 @@ function createRequestMemo() {
 function install() {
   if (global.__blueprintDropsInstalled) return;
   global.__blueprintDropsInstalled = true;
+  const probe = runSeamProbe();
+  const dropsOn = settings.enabled && probeOk(probe, "drops");
+  const salvageOn = settings.salvageCopyFix && probeOk(probe, "salvage");
+  patchers = new Map([...(dropsOn ? DROP_PATCHERS : []), ...(salvageOn ? [SALVAGE_PATCHER] : [])]);
+  if (!dropsOn) dropsInert = true;
+
+  if (settings.salvageCopyFix && !salvageOn) logProbeDrift(probe, "salvage");
+  else log(`salvage copy fix: ${settings.salvageCopyFix ? "on" : "off"}`);
+  if (!settings.enabled) log("drops off (enabled: false)");
+  else if (!dropsOn) logProbeDrift(probe, "drops");
+  else {
+    log(`active - chance per wreck: small ${settings.chanceSmall * 100}%, medium ${settings.chanceMedium * 100}%, large ${settings.chanceLarge * 100}%, other ${settings.chanceOther * 100}%`);
+    const sourceOk = probeOk(probe, "npcSource");
+    if (!sourceOk && (settings.resonatorsEnabled || settings.factionLootEnabled)) {
+      resonatorState = { on: false };
+      factionLootState = { on: false };
+      logProbeDrift(probe, "npcSource");
+    } else {
+      const rep = resonators.startupReport(settings, resonatorData);
+      if (rep.forceOff) resonatorState = { on: false };
+      log(rep.line);
+      const flRep = factionLoot.startupReport(settings, factionLootData);
+      if (flRep.forceOff) factionLootState = { on: false };
+      log(flRep.line);
+      if (settings.factionLootEnabled && !flRep.forceOff && !probeOk(probe, "nativeCopies")) {
+        copyStateFn = null;
+        logProbeDrift(probe, "nativeCopies");
+      }
+    }
+  }
+  if (patchers.size === 0) return;
+
   const patched = new Set();
   const memo = createRequestMemo();
   const origLoad = Module._load;
   Module._load = function blueprintDropsLoad(request, parent, isMain) {
     const exp = origLoad.apply(this, arguments);
-    if (patched.size < PATCHERS.size) {
+    if (patched.size < patchers.size) {
       const memoOk = typeof request === "string" && parent !== null && typeof parent === "object" && !isMain;
       if (memoOk && memo.get(parent, request) === null) return exp;
       let filename = null;
       try { filename = path.normalize(Module._resolveFilename(request, parent, isMain)); } catch (_error) {}
-      const patcher = filename && PATCHERS.get(filename);
-      if (filename && !patcher && memoOk) memo.set(parent, request, null);
-      if (patcher && !patched.has(filename)) {
+      const spec = filename && patchers.get(filename);
+      if (filename && !spec && memoOk) memo.set(parent, request, null);
+      if (spec && !patched.has(filename)) {
         patched.add(filename);
-        try {
-          patcher(exp);
-          log(`hooked ${path.basename(filename)}`);
-        } catch (error) {
-          log(`could not hook ${path.basename(filename)}: ${error.message}`);
-        }
+        applyPatcher(filename, spec, exp);
       }
     }
     return exp;
   };
-  log(`salvage copy fix: ${settings.salvageCopyFix ? "on" : "off"}`);
-  if (!settings.enabled) {
-    log("drops off (enabled: false)");
-    return;
-  }
-  log(`active - chance per wreck: small ${settings.chanceSmall * 100}%, medium ${settings.chanceMedium * 100}%, large ${settings.chanceLarge * 100}%, other ${settings.chanceOther * 100}%`);
-  const rep = resonators.startupReport(settings, resonatorData);
-  if (rep.forceOff) resonatorState = { on: false };
-  log(rep.line);
-  const flRep = factionLoot.startupReport(settings, factionLootData);
-  if (flRep.forceOff) factionLootState = { on: false };
-  log(flRep.line);
 }
 
 global.__blueprintDropsGetPool = getPool;

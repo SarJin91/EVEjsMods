@@ -2,9 +2,11 @@
 
 const assert = require("node:assert");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 
 const config = require("../../config");
+const { settingsOf } = require("../../lib/population/schema");
 const { startPopulation, createUnavailablePopulation, POPULATION_METHODS } = require("../../lib/population");
 const { MIGRATIONS } = require("../../lib/persistence/migrations");
 const { TABLE_POLICY, ACTION } = require("../../lib/persistence/worldReset");
@@ -48,7 +50,7 @@ module.exports = ({ test }) => {
     assert.strictEqual(stub.countIn(1), 0);
 
     const rows = config.SCHEMA.filter((row) => row.key.startsWith("population."));
-    assert.strictEqual(rows.length, 243,`population.* SCHEMA rows: ${rows.length}`);
+    assert.strictEqual(rows.length, 257,`population.* SCHEMA rows: ${rows.length}`);
     const envText = fs.readFileSync(path.join(MOD_DIR, ".env.example"), "utf8");
     const noEnv = rows.filter((row) => !envText.includes(`# ${row.env}=`)).map((row) => row.env);
     assert.deepStrictEqual(noEnv, [], `missing in .env.example: ${noEnv.join(", ")}`);
@@ -79,5 +81,23 @@ module.exports = ({ test }) => {
       if (/Math\.random|setTimeout|setInterval/.test(text)) offenders.push(`${path.basename(file)}: timer / random`);
     }
     assert.deepStrictEqual(offenders, []);
+  });
+
+  test("PA5c config / pass budget keys: defaults, clamped ranges, settingsOf normalizes the off values", () => {
+    const resolve = (e) => config.resolveConfig({ modDir: MOD_DIR, env: { EVEJS_DATA_ROOT: os.tmpdir(), ...e } }).config;
+    const pick = (P) => [P.governorTrickleMsPerSec, P.governorTrickleMaxPassMs, P.nearFirst.enabled,
+      P.nearFirst.maxScanPerPass, P.lagWarnMs];
+    assert.deepStrictEqual(pick(resolve({}).population), [1, 6, true, 64, 900000]);
+    const high = resolve({ EVEJS_LNE_POPULATION_GOVERNOR_TRICKLE_MS_PER_SEC: "99",
+      EVEJS_LNE_POPULATION_GOVERNOR_TRICKLE_MAX_PASS_MS: "999", EVEJS_LNE_POPULATION_NEAR_FIRST_ENABLED: "0",
+      EVEJS_LNE_POPULATION_NEAR_FIRST_MAX_SCAN_PER_PASS: "99999", EVEJS_LNE_POPULATION_LAG_WARN_MS: "999999999" });
+    assert.deepStrictEqual(pick(high.population), [20, 50, false, 2000, 86400000]);
+    const low = resolve({ EVEJS_LNE_POPULATION_GOVERNOR_TRICKLE_MS_PER_SEC: "-1",
+      EVEJS_LNE_POPULATION_GOVERNOR_TRICKLE_MAX_PASS_MS: "0", EVEJS_LNE_POPULATION_NEAR_FIRST_MAX_SCAN_PER_PASS: "0",
+      EVEJS_LNE_POPULATION_LAG_WARN_MS: "-5" });
+    assert.deepStrictEqual(pick(low.population), [0, 0.5, true, 1, 0]);
+    const S = settingsOf({ population: { ...F.populationConfig(), nearFirst: undefined,
+      governorTrickleMsPerSec: undefined, lagWarnMs: Number.NaN } });
+    assert.deepStrictEqual([S.governorTrickleMsPerSec, S.lagWarnMs, S.nearFirst.enabled], [0, 0, false]);
   });
 };

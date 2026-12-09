@@ -1,11 +1,34 @@
-# Daily Goals Persist (EveJS 0.12.9 loader mod)
+# Daily Goals Persist (EveJS loader mod)
 
-Daily goal progress, claimed (`redeemed`) goals, pending reward settlements and
-the Monthly Reward Track survive a server restart. Without this mod EveJS
-0.12.9 writes the `dailyGoals` table to disk only once (the first write on an
-empty table); everything after that lives only in memory.
+## For players
 
-## Why vanilla loses the state
+- **What you see:** nothing new. On EveJS 261130.2 and newer the game already keeps your daily goal progress across a server restart, and this mod stays idle.
+- **Where:** daily goals and the Monthly Reward Track, only on older EveJS builds.
+- **What to turn on:** only the mod in the launcher. You can also leave it off on EveJS 261130.2 and newer.
+
+## Overview
+
+**Not needed on EveJS 261130.2 and newer.** From 261130.2 EveJS forces its own
+`dailyGoals` root writes (`writeRoot` passes `{ force: true }`), so daily goal
+progress survives a restart without this mod. The mod is kept as a safety net
+for older builds. On startup it reads `dailyGoalsState.js`; when `writeRoot`
+already forces its write, the persistence wrap stays idle and the log says so:
+
+```text
+[dailyGoalsPersist] v1.0.3 active - EveJS already writes daily goals to disk, persistence wrap idle, redeem 404 log on (1 line/key per 60000 ms, max 20)
+```
+
+The 404 diagnostics line (S2 below) still works on every version. With
+`EVEJS_DAILY_GOALS_PERSIST_REDEEM_LOG=0` on a build that saves daily goals
+itself, the mod installs nothing and logs that it is idle.
+
+On older builds (0.12.9 to 261126.2) daily goal progress, claimed (`redeemed`)
+goals, pending reward settlements and the Monthly Reward Track survive a
+server restart only with this mod. Without it those builds write the
+`dailyGoals` table to disk only once (the first write on an empty table);
+everything after that lives only in memory.
+
+## Why older builds lose the state
 
 - `gameStore.read("dailyGoals", "/")` returns the cache object itself
   (`server/src/gameStore/index.js`, `read`).
@@ -18,7 +41,7 @@ empty table); everything after that lives only in memory.
 
 ## What it does
 
-1. **Persistence (S1).** Wraps the `write` export of `gameStore`: a root write
+1. **Persistence (S1, older builds only).** Wraps the `write` export of `gameStore`: a root write
    (`"/"`) of the `dailyGoals` table gets `force: true`. That is the vanilla
    "value changed" branch: the table is marked dirty and flushed (2 s debounce,
    or at once where `dailyGoalsState` already calls `flushTableSync`). Every
@@ -38,7 +61,8 @@ empty table); everything after that lives only in memory.
 
 No game code is required at preload. A `Module._load` hook wraps the exports
 when `gameStore/index.js` and `dailyGoalsState.js` load. A text probe of the
-three vendor files runs first; if a seam changed (DRIFT) or an export is
+three vendor files runs first (two when EveJS saves daily goals itself:
+`gameStore` is then not wrapped); if a seam changed (DRIFT) or an export is
 missing at load, the mod logs `DRIFT ...` and stays inert: vanilla EveJS.
 
 ## Cost
@@ -52,8 +76,10 @@ No extra throttle: skipping a forced write would lose that change again.
 
 ## Settings
 
-Environment variables (a real variable wins over `mods/dailyGoalsPersist/.env`;
-see `.env.example` for every key, default and range):
+Environment variables (a value saved in the launcher's mod settings panel,
+`settings.override.json` in the data folder, wins over a real variable, which
+wins over `mods/dailyGoalsPersist/.env`; see
+`.env.example` for every key, default and range):
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -71,8 +97,11 @@ Native launcher: activate as a loader mod (`loader_rename`).
 
 ## Tests
 
+Source repository only: the release zip has no `test/` folder or `RunTests.bat`.
+
 `node mods/dailyGoalsPersist/test/run.js` (or `RunTests.bat`). No server needed;
-T1 checks the seam tokens against the real `server/src` files.
+T1 checks the seam tokens and T10 the native persistence probe against the real
+`server/src` files.
 
 ## Not covered
 

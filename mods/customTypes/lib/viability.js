@@ -214,6 +214,30 @@ const SHOP_REQUIREMENTS = Object.freeze([
   }),
 ]);
 
+const MARKET = "server/src/services/market";
+
+const MARKET_REQUIREMENTS = Object.freeze([
+  Object.freeze({
+    key: "marketProxySeedSell",
+    file: `${MARKET}/marketProxyService.js`,
+    required: Object.freeze([
+      "String(sellOrder && sellOrder.source || \"\").toLowerCase() === \"seed\";",
+      "function deliverSeedItemToCharacter(",
+      "function buildSeedSellFillSaga({",
+    ]),
+  }),
+  Object.freeze({
+    key: "marketDaemonClient",
+    file: `${MARKET}/marketDaemonClient.js`,
+    required: Object.freeze([
+      "  async call(method, params = {}, options = {}) {",
+      "const marketDaemonClient = new MarketDaemonClient();",
+      "  marketDaemonClient,\n",
+    ]),
+  }),
+  SHOP_REQUIREMENTS.find((definition) => definition.key === "worldData"),
+]);
+
 const MONITOR_REQUIREMENTS = Object.freeze([
   Object.freeze({
     key: "industryMonitorService",
@@ -340,6 +364,10 @@ function inspectShop(runtimeRoot) {
   return inspect(runtimeRoot, SHOP_REQUIREMENTS);
 }
 
+function inspectMarket(runtimeRoot) {
+  return inspect(runtimeRoot, MARKET_REQUIREMENTS);
+}
+
 function inspectMonitor(runtimeRoot) {
   return inspect(runtimeRoot, MONITOR_REQUIREMENTS);
 }
@@ -350,12 +378,14 @@ function inspectShips(runtimeRoot) {
 
 module.exports = {
   ACTIVITY_BLOCK,
+  MARKET_REQUIREMENTS,
   MONITOR_REQUIREMENTS,
   SHIP_REQUIREMENTS,
   SHOP_REQUIREMENTS,
   SOURCE_REQUIREMENTS,
   functionBodyOf,
   inspect,
+  inspectMarket,
   inspectMonitor,
   inspectShips,
   inspectShop,

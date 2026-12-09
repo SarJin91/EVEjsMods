@@ -155,6 +155,11 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual(warn({ [`${P}ENABLED`]: "1", [`${P}TRADE_ENABLED`]: "1",
       EVEJS_LNE_TRADE_PRIVATE_OFFERS_ENABLED: "1" }), ["corpMemory.trade.enabled without corpMemory.favorEnabled - "
       + "no favored supplier, only the grudge refusal works (W385)"]);
+    assert.deepStrictEqual(warn({ [`${P}ENABLED`]: "1", [`${P}TRADE_ENABLED`]: "1",
+      EVEJS_LNE_TRADE_PRIVATE_OFFERS_ENABLED: "1", EVEJS_LNE_TRADE_PRIVATE_CONTRACTS_ENABLED: "0" }),
+    ["corpMemory.trade.enabled with trade.privateContractsEnabled false - private offers are off, no effect (W385)"]);
+    assert.deepStrictEqual(warn({ [`${P}ENABLED`]: "1", [`${P}TRADE_ENABLED`]: "1" }),
+      ["corpMemory.trade.enabled without trade.privateOffersEnabled - no effect (W385)"]);
   });
 
   test("CPM42 createMarketSlot: VENDETTA station corporation raises tax and broker by 250 permille, capped at "

@@ -16,7 +16,7 @@ const { buildSdeWorld, loadPiratePolicy, loadSecurityBand } = require("./campaig
 const { createBenchAdapter } = require("./campaign/benchAdapter");
 const { fullDigest, semanticDigest, queryDigest, diffDigests } = require("./campaign/digest");
 const { checkCampaignInvariants, snapshotForChecks, formatCheck } = require("./campaign/checks");
-const { sampleDay, formatMd, OBSERVE_NAMES } = require("./campaign/metrics");
+const { sampleDay, formatMd, observeStat, OBSERVE_NAMES } = require("./campaign/metrics");
 const { createNotesTap } = require("./campaign/notesTap");
 const { createTxTap } = require("./campaign/txTap");
 const { CHECKPOINT_TIMING } = require("../lib/persistence/store");
@@ -41,7 +41,7 @@ const BOOT_ROWS_SQL = "SELECT * FROM world_scheduled_events WHERE created_at < ?
 const DANGER_MODULES = Object.freeze(["events", "sites", "materialization", "virtualCorps", "sovProjection",
   "structures"]);
 const BENCH_EXCLUSIONS = new Set(["presence", "standings", "trade", "observer", "beltNavy", "playerSiege", "sentries",
-  ...DANGER_MODULES]);
+  "modsHelp", ...DANGER_MODULES]);
 const SEED_TERMINAL = new Set(["done", "already_applied", "skipped", "disabled"]);
 const KEYS_05B = Object.freeze(["maxCapturedSystemsPerFaction", "captureRequiresAdjacency", "defenseEnabled",
   "maxDefensePerReview", "maxThreatsRead", "maxLostHomeRead", "territoryTrimEnabled"]);
@@ -223,7 +223,7 @@ function prepareEnv(opts, logger) {
     adapter: createBenchAdapter({ world: sde.world, driver: server.driver, policy: policy.policy, band: band.band }),
     clock: createManualClock(START_MS), dataDir, ownTmp, dbFile: path.join(dataDir, DB_FILE),
     nowMs: opts.budget === "fixed" ? () => 0 : () => performance.now(),
-    counts: {}, reviewBase: 0, crash: false, ownSpace: new Map(),
+    counts: {}, observeAll: {}, reviewBase: 0, crash: false, ownSpace: new Map(),
     samples: [], cursor: null, prevCounters: null, prevSnap: null, nextSampleAt: START_MS + MS_PER_DAY,
     dayRun: newDayRun(), checkAgg: null, checkFailures: [], passFailures: 0, totals: { passes: 0, events: 0 },
     restarted: false, claimedAfterFirstPass: 0, notesTap: createNotesTap(null),
@@ -329,6 +329,8 @@ function starters(env) {
       if (OBSERVE_KEPT.has(name) && typeof value === "number" && Number.isFinite(value)) {
         const day = env.dayRun.observe || (env.dayRun.observe = {});
         (day[name] || (day[name] = [])).push(value);
+        const all = env.observeAll || (env.observeAll = {});
+        (all[name] || (all[name] = [])).push(value);
       }
       return api.observe(name, value, ...rest);
     };
@@ -654,7 +656,8 @@ async function runSegmentOne(input, send) {
   const F1 = tx(s, "bench.digest", (db) => fullDigest(db));
   env.crash = true;
   await send({ type: "F1", F1, at: env.clock.now(), state: {
-    counts: env.counts, reviewBase: env.reviewBase + reviewLostHomeTruncated(s), samples: env.samples, cursor: env.cursor,
+    counts: env.counts, observeAll: env.observeAll, reviewBase: env.reviewBase + reviewLostHomeTruncated(s),
+    samples: env.samples, cursor: env.cursor,
     prevCounters: env.prevCounters, prevSnap: env.prevSnap, nextSampleAt: env.nextSampleAt, dayRun: env.dayRun,
     checkAgg: env.checkAgg, checkFailures: env.checkFailures, passFailures: env.passFailures, totals: env.totals,
     notesTap: env.notesTap.state(), txTap: env.txTap.state(), checkpointDrive: env.checkpointDrive.state() } });
@@ -825,6 +828,7 @@ async function runCampaignInner(opts, wallStart, input) {
     const report = { ok: failures.length === 0, failures, seed: opts.seed, days: opts.days, restart,
       header: header(env, s), samples: env.samples, checks, checksLine: checks ? formatCheck(checks) : "none", digest,
       passes: env.totals.passes, events: env.totals.events, txByName: env.txTap.totals(),
+      counts: { ...env.counts }, observe: observeAll(env.observeAll),
       wall: Math.round(performance.now() - wallStart) };
     if (opts.json) fs.writeFileSync(opts.json, JSON.stringify(report, jsonReplacer, 2));
     if (opts.md) fs.writeFileSync(opts.md, formatMd(report));
@@ -834,6 +838,12 @@ async function runCampaignInner(opts, wallStart, input) {
     if (s && s.registry) stopSession(env, s, "bench_done");
     cleanup(env);
   }
+}
+
+function observeAll(raw) {
+  const out = {};
+  for (const name of OBSERVE_NAMES) out[name] = observeStat(raw && raw[name]);
+  return out;
 }
 
 function jsonReplacer(_key, value) {

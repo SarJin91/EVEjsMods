@@ -946,6 +946,153 @@ test("R1 request memo: 10000 repeated non-target requires make 0 Module._resolve
   }
 });
 
+function bootWithFakes(fakesByRel, fn) {
+  const Module = require("node:module");
+  const fakes = {};
+  for (const [rel, exp] of Object.entries(fakesByRel)) fakes[path.normalize(path.join(srcRoot, ...rel.split("/")))] = exp;
+  const load = (rel) => Module._load(path.join(srcRoot, ...rel.split("/")), module, false);
+  const realLoad = Module._load;
+  const realRandom = Math.random;
+  const realLog = console.log;
+  const logs = [];
+  try {
+    Module._load = function stubLoad(request, parent, isMain) {
+      let file = null;
+      try { file = path.normalize(Module._resolveFilename(request, parent, isMain)); } catch (_e) {}
+      return file && fakes[file] ? fakes[file] : realLoad.apply(this, arguments);
+    };
+    console.log = (line) => logs.push(String(line));
+    const loaderPath = path.join(modDir, "loader.js");
+    delete require.cache[require.resolve(loaderPath)];
+    global.__blueprintDropsInstalled = false;
+    require(loaderPath);
+    fn({ load, logs });
+  } finally {
+    Module._load = realLoad;
+    Math.random = realRandom;
+    console.log = realLog;
+  }
+}
+
+test("BD-D1 seam probe: real source passes, missing export or file is drift", () => {
+  const P = require(path.join(modDir, "lib", "seamProbe.js"));
+  const real = P.inspect({ srcRoot });
+  assert.strictEqual(real.ok, true, JSON.stringify(real.reports.filter((r) => !r.ok)));
+  const readReal = (rel) => read(rel).replace(/\r\n/g, "\n");
+  const noExport = P.inspect({ readSource: (rel) => (rel === "space/npc/npcLoot.js"
+    ? readReal(rel).replace(/^ {2}rollNpcLootEntries,$/m, "  rollNpcLootEntriesV2,") : readReal(rel)) });
+  assert.strictEqual(noExport.byKey.drops.ok, false);
+  assert.deepStrictEqual(noExport.byKey.drops.problems, ["space/npc/npcLoot.js export rollNpcLootEntries missing"]);
+  assert.strictEqual(noExport.byKey.salvage.ok, true, "other groups unaffected");
+  const noFile = P.inspect({ readSource: (rel) => {
+    if (rel === "services/inventory/salvageItemCustody.js") throw Object.assign(new Error("gone"), { code: "ENOENT" });
+    return readReal(rel);
+  } });
+  assert.deepStrictEqual(noFile.byKey.salvage.problems, ["services/inventory/salvageItemCustody.js unreadable (ENOENT)"]);
+  assert.strictEqual(noFile.byKey.drops.ok, true);
+});
+
+test("BD-D2 missing vendor export: DRIFT log, no wrap, no hooked, copy hooks skipped", () => {
+  const upsert = (record) => record;
+  const npcLoot = { rollNpcLootEntriesV2: () => [] };
+  const store = { upsertNativeWreckItem: upsert, getNativeWreckItem: () => null };
+  bootWithFakes({ "space/npc/npcLoot.js": npcLoot, "space/npc/nativeNpcStore.js": store }, ({ load, logs }) => {
+    assert.strictEqual(load("space/npc/npcLoot.js"), npcLoot);
+    assert.deepStrictEqual(Object.keys(npcLoot), ["rollNpcLootEntriesV2"], "nothing added to the vendor exports");
+    assert.ok(logs.some((l) => l.includes("DRIFT npcLoot.js.rollNpcLootEntries missing")), logs.join("\n"));
+    assert.ok(!logs.some((l) => l.includes("hooked npcLoot.js")));
+    assert.strictEqual(load("space/npc/nativeNpcStore.js").upsertNativeWreckItem, upsert, "copy marker hook not installed");
+    assert.ok(logs.some((l) => l.includes("skipped nativeNpcStore.js")));
+    assert.ok(!logs.some((l) => l.includes("hooked nativeNpcStore.js")));
+  });
+});
+
+test("BD-M1 looted blueprint becomes a copy via the wreck item marker; pool error logged once", () => {
+  const os = require("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bpdrops-marker-"));
+  fs.mkdirSync(path.join(dir, "industryBlueprints"));
+  fs.writeFileSync(path.join(dir, "industryBlueprints", "data.json"),
+    JSON.stringify({ blueprintDefinitions: [{ blueprintTypeID: 691, maxProductionLimit: 5 }] }));
+  const records = new Map();
+  const updates = [];
+  const states = [];
+  let dataDir = dir;
+  const fakes = {
+    "services/_shared/referenceData.js": { TABLE: { ITEM_TYPES: "itemTypes" },
+      readStaticRows: () => [{ typeID: 691, categoryID: 9, name: "Rifter Blueprint", published: true }] },
+    "gameStore/storeRoot.js": { resolveDataDir: () => dataDir },
+    "space/npc/npcLoot.js": { rollNpcLootEntries: () => [{ typeID: 34, quantity: 5 }] },
+    "space/npc/nativeNpcStore.js": {
+      upsertNativeWreckItem(record) { records.set(record.wreckItemID, record); return { success: true }; },
+      getNativeWreckItem: (id) => records.get(id) || null,
+    },
+    "space/npc/nativeNpcWreckService.js": {
+      transferNativeWreckItemToCharacterLocation: (options) => ({ success: true, data: { destinationChanges: [
+        { item: { itemID: 9000 + options.wreckItemID, typeID: records.get(options.wreckItemID).typeID, singleton: 1, quantity: 1 } }] } }),
+    },
+    "services/inventory/itemStore.js": {
+      updateInventoryItem(itemID, fn) { const data = fn({ itemID, typeID: 691, singleton: 1, quantity: 1 }); updates.push(data); return { success: true, data }; },
+    },
+    "services/industry/industryRuntimeState.js": {
+      initializeBlueprintState(itemID, state) { states.push({ itemID, ...state }); return { success: true }; },
+    },
+  };
+  try {
+    bootWithFakes(fakes, ({ load, logs }) => {
+      const npcLoot = load("space/npc/npcLoot.js");
+      const store = load("space/npc/nativeNpcStore.js");
+      const wreck = load("space/npc/nativeNpcWreckService.js");
+      assert.ok(["npcLoot.js", "nativeNpcStore.js", "nativeNpcWreckService.js"].every((f) => logs.includes(`[blueprintDrops] hooked ${f}`)), logs.join("\n"));
+      Math.random = () => 0;
+      const entries = npcLoot.rollNpcLootEntries({ lootTableID: "loot_belt_normal_small" }, { source: { npcTypeID: 1 } });
+      const bp = entries.find((e) => e.typeID === 691);
+      assert.deepStrictEqual(bp.copySpec, { runs: 1, me: 0, te: 0 });
+      store.upsertNativeWreckItem({ wreckItemID: 1, sourceKind: "loot", typeID: 34 });
+      store.upsertNativeWreckItem({ wreckItemID: 2, sourceKind: "loot", typeID: 691 });
+      assert.strictEqual(records.get(1).customInfo, undefined, "only the blueprint gets a marker");
+      assert.deepStrictEqual(JSON.parse(records.get(2).customInfo), { evejsBlueprintDrop: { runs: 1, me: 0, te: 0 } });
+      const result = wreck.transferNativeWreckItemToCharacterLocation({ wreckItemID: 2 });
+      assert.deepStrictEqual(updates, [{ itemID: 9002, typeID: 691, singleton: 2, quantity: -2, stacksize: 1 }]);
+      assert.deepStrictEqual(states, [{ itemID: 9002, typeID: 691, original: false, runsRemaining: 1, materialEfficiency: 0, timeEfficiency: 0, jobID: null }]);
+      assert.strictEqual(result.data.destinationChanges[0].item.singleton, 2, "client sees the copy");
+      wreck.transferNativeWreckItemToCharacterLocation({ wreckItemID: 1 });
+      assert.strictEqual(updates.length, 1, "items without a marker stay untouched");
+    });
+    dataDir = path.join(dir, "missing");
+    fakes["space/npc/npcLoot.js"] = { rollNpcLootEntries: () => [{ typeID: 34, quantity: 5 }] };
+    bootWithFakes(fakes, ({ load, logs }) => {
+      const npcLoot = load("space/npc/npcLoot.js");
+      Math.random = () => 0;
+      for (let i = 0; i < 3; i += 1) assert.deepStrictEqual(npcLoot.rollNpcLootEntries({ lootTableID: "x_small" }, {}), [{ typeID: 34, quantity: 5 }]);
+      assert.strictEqual(logs.filter((l) => l.includes("blueprint pool unavailable")).length, 1, logs.join("\n"));
+      assert.ok(!logs.some((l) => l.includes("roll failed")));
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("BD-S1 invalid base numbers in settings.json fall back with a warning", () => {
+  const os = require("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bpdrops-settings-"));
+  try {
+    fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ chanceSmall: "0.5x", chanceLarge: 3, copyMaxRuns: 0, copyShare: 0,
+      t1OriginalShare: 0, t2OriginalShare: 0, enabled: "yes" }));
+    const { settings, warnings } = require(path.join(modDir, "config.js")).loadConfig({ env: {}, modDir: dir, overrideValues: {} });
+    assert.strictEqual(settings.chanceSmall, S.DEFAULTS.chanceSmall);
+    assert.strictEqual(settings.chanceLarge, 1);
+    assert.strictEqual(settings.copyMaxRuns, 1);
+    assert.deepStrictEqual([settings.copyShare, settings.t1OriginalShare, settings.t2OriginalShare],
+      [S.DEFAULTS.copyShare, S.DEFAULTS.t1OriginalShare, S.DEFAULTS.t2OriginalShare]);
+    assert.strictEqual(settings.enabled, true);
+    assert.strictEqual(warnings.length, 5, warnings.join("\n"));
+    assert.ok(warnings[0].startsWith("chanceSmall=\"0.5x\" is not a number"));
+    assert.deepStrictEqual(S.validateBaseSettings(S.mergeSettings({})).warnings, []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 let passed = 0;
 let failed = 0;
 const selected = tests.filter((t) => !only.length || only.some((o) => t.name.includes(o)));

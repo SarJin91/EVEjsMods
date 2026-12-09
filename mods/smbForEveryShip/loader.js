@@ -5,7 +5,7 @@ const Module = require("node:module");
 const path = require("node:path");
 const { isMainThread } = require("node:worker_threads");
 
-const MOD_VERSION = "1.0.0";
+const MOD_VERSION = "2.0.0";
 const MOD_DIR = __dirname;
 const RUNTIME_ROOT = path.resolve(MOD_DIR, "../..");
 const LOG_PREFIX = "[smbForEveryShip]";
@@ -22,9 +22,20 @@ const RIG_TARGETS = Object.freeze({
   invBrokerService: "server/src/services/inventory/invBrokerService.js",
 });
 const GM_DOGMA_TARGET = "server/src/services/dogma/gmDogmaOverrides.js";
+const BOOTSTRAP_TARGET = "server/bootstrap.js";
+const BOOT_WRAPPED = Symbol.for("evejs.smbForEveryShip.bootWorldWrapped");
+const NO_RIG_TYPES_LINE = "rig mode: no SMB rig type is loaded (customTypes pack hangar-fleet-rigs); no ship gets a "
+  + "bay from a rig";
 const ITEM_TYPE_REGISTRY = "server/src/services/inventory/itemTypeRegistry";
 const ITEM_STORE = "server/src/services/inventory/itemStore";
 const MACHO_ERRORS = "server/src/common/machoErrors";
+const REMOVED_SETTINGS_NOTE = "global mode was removed in 2.0.0, a ship gets a bay only from an SMB rig";
+const RIG_CLIENT_DATA_HINT = "client data: the client shows a bay only after its static data is patched: enable "
+  + "'Custom Types client data' in the launcher; without the launcher keep \"enabled\": \"auto\" (or true) in "
+  + "mods/customTypes/client/dogma-overlays.json, close the client and run "
+  + "mods/customTypes/client/ApplyClientData.bat apply. The client then lists a small marker bay (1 m3 by default, "
+  + "markerCapacityM3 in that file) on every ship without a bay of its own; the real size comes from the SMB rig on "
+  + "the server, nothing fits without a rig, and Show Info shows the marker size";
 
 function log(message) {
   console.log(`${LOG_PREFIX} ${message}`);
@@ -71,9 +82,8 @@ function findCachedTargets(targetMap, moduleApi) {
 
 function describe(config) {
   const groups = config.excludedGroupIds.length > 0 ? config.excludedGroupIds.join(",") : "none";
-  const base = `v${MOD_VERSION} active — volume ratio ${config.volumeRatio}, excluded groups ${groups}, `
-    + `max ${config.maxCapacityM3}, fitting service ${config.fittingService ? "on" : "off"}`;
-  return config.mode === "rig" ? `${base}, mode rig (${config.rigRatiosPermille.length} SMB rig types)` : base;
+  return `v${MOD_VERSION} active — excluded groups ${groups}, max ${config.maxCapacityM3}, `
+    + `fitting service ${config.fittingService ? "on" : "off"}, SMB rigs: ${config.rigRatiosPermille.length} rig types`;
 }
 
 function createResolveType(runtimeRoot) {
@@ -95,6 +105,10 @@ function createRigVendor(runtimeRoot) {
   return Object.freeze({
     findItemById: (itemID) => store().findItemById(itemID),
     listContainerItems: (...args) => store().listContainerItems(...args),
+    unitVolume: (item) => {
+      const read = store().getInventoryItemUnitVolume;
+      return typeof read === "function" ? read(item) : null;
+    },
     itemVersion: () => store().getItemMutationVersion(),
     throwUserError: (key, values) => {
       if (!machoErrors) machoErrors = require(path.join(runtimeRoot, MACHO_ERRORS));
@@ -104,20 +118,19 @@ function createRigVendor(runtimeRoot) {
 }
 
 function createRigState(config, deps) {
-  const { SHIP_HANGAR_FLAG, createRigCapacity } = require("./lib/rigCapacity");
+  const { createRigCapacity } = require("./lib/rigCapacity");
   const { createRigRuntime } = require("./lib/rigHooks");
   const vendor = deps.rigVendor;
   const ratiosByTypeId = new Map(config.rigRatiosPermille);
-  const ratioTypeIds = [...ratiosByTypeId.keys()];
   let typeBayCapacity = () => 0;
   const capacity = createRigCapacity({
     ratiosByTypeId,
     smb: config,
     resolveType: deps.resolveType,
-    listFittedRigs: (shipItemId) => vendor.listContainerItems(null, shipItemId, null, ratioTypeIds),
+    listShipContents: (shipItemId) => vendor.listContainerItems(null, shipItemId),
     itemVersion: () => vendor.itemVersion(),
     typeBayCapacity: (typeID) => typeBayCapacity(typeID),
-    listBayItems: (shipItemId) => vendor.listContainerItems(null, shipItemId, SHIP_HANGAR_FLAG),
+    unitVolume: (item) => vendor.unitVolume(item),
   });
   const runtime = createRigRuntime({
     rig: capacity,
@@ -125,9 +138,22 @@ function createRigState(config, deps) {
     throwUserError: (key, values) => vendor.throwUserError(key, values),
     log: (message) => logError(message),
   });
+  let typesChecked = false;
   return {
     capacity,
     runtime,
+    checkRigTypesLoaded() {
+      if (typesChecked) return;
+      typesChecked = true;
+      const loaded = config.rigRatiosPermille.some(([typeID]) => {
+        try {
+          return Boolean(deps.resolveType(typeID));
+        } catch (_error) {
+          return true;
+        }
+      });
+      if (!loaded) log(NO_RIG_TYPES_LINE);
+    },
     setTypeBayCapacity(reader) {
       typeBayCapacity = reader;
     },
@@ -140,17 +166,10 @@ function createRigState(config, deps) {
 }
 
 function createApi(config, deps) {
-  const { createSmbOverlay } = require("./lib/capacity");
-  const smb = createSmbOverlay({
-    smb: config,
-    resolveType: deps.resolveType,
-    log: config.verbose ? log : null,
-  });
-  const rig = config.mode === "rig" ? createRigState(config, deps) : null;
+  const rig = createRigState(config, deps);
   let yielded = null;
   return Object.freeze({
     config,
-    smb,
     rig,
     rigVendor: deps.rigVendor,
     legacyYield() {
@@ -167,20 +186,6 @@ function createApi(config, deps) {
 function createTargetHandler(api) {
   const hooks = require("./lib/hooks");
   const verbose = api.config.verbose === true;
-
-  // The vendor refit-provider check reads the wrapped attribute when this overlay is missing: with
-  // fittingService off the whole feature is switched off, with it on the extended bay is the intended provider.
-  function onEjectOverlayMissing(cause, error) {
-    if (api.config.fittingService === true) {
-      logError(`ejectRuntime overlay ${cause}; extended SMB stays a refit provider in space (fitting service on)`,
-        error);
-      return;
-    }
-    if (api.smb.disable(`ejectRuntime overlay ${cause}`)) {
-      logError(`ejectRuntime overlay ${cause}; SMB for every ship disabled, vanilla SMB and vanilla `
-        + "refit-provider check", error);
-    }
-  }
 
   function onRigCompiled(key, compiledModule) {
     const rig = api.rig;
@@ -219,38 +224,37 @@ function createTargetHandler(api) {
     }
   }
 
+  function onBootstrapCompiled(compiledModule) {
+    const exportsObject = compiledModule.exports;
+    const previous = exportsObject && exportsObject.bootWorld;
+    if (typeof previous !== "function" || previous[BOOT_WRAPPED]) return;
+    const check = () => {
+      try {
+        api.rig.checkRigTypesLoaded();
+      } catch (error) {
+        logError("rig type check failed", error);
+      }
+    };
+    const wrapped = function bootWorld() {
+      const result = previous.apply(this, arguments);
+      if (result && typeof result.then === "function") result.then(check, () => {});
+      else check();
+      return result;
+    };
+    Object.defineProperty(wrapped, BOOT_WRAPPED, { value: true });
+    exportsObject.bootWorld = wrapped;
+  }
+
   return function onCompiled(key, compiledModule) {
     if (api.legacyYield()) return;
-    if (api.rig) {
-      try {
-        onRigCompiled(key, compiledModule);
-      } catch (error) {
-        api.rig.off(`${key} hook failed: ${(error && error.message) || error}`);
-      }
+    if (key === "bootstrap") {
+      onBootstrapCompiled(compiledModule);
       return;
     }
-    if (key === "liveFittingState") {
-      try {
-        hooks.installShipBaseAttributeOverlay(compiledModule.exports, api);
-        if (verbose) log("overlay applied: liveFittingState.getShipBaseAttributeValue");
-      } catch (error) {
-        logError("getShipBaseAttributeValue overlay failed; vanilla SMB retained", error);
-      }
-      return;
-    }
-    if (key === "ejectRuntime") {
-      let installed = false;
-      try {
-        installed = hooks.installEjectRuntimeOverlay(compiledModule.exports, api);
-      } catch (error) {
-        onEjectOverlayMissing("failed", error);
-        return;
-      }
-      if (!installed) {
-        onEjectOverlayMissing("not installed");
-        return;
-      }
-      if (verbose) log("overlay applied: ejectRuntime.isShipMaintenanceBaySource");
+    try {
+      onRigCompiled(key, compiledModule);
+    } catch (error) {
+      api.rig.off(`${key} hook failed: ${(error && error.message) || error}`);
     }
   };
 }
@@ -270,6 +274,9 @@ function install(options = {}) {
   if (config.legacyKeysUsed.length > 0) {
     log(`legacy env keys used: ${config.legacyKeysUsed.join(", ")}; rename to EVEJS_SMB_*`);
   }
+  if (config.removedKeysUsed.length > 0) {
+    log(`removed settings ignored: ${config.removedKeysUsed.join(", ")}; ${REMOVED_SETTINGS_NOTE}`);
+  }
   const enabledProblem = config.problems.some((problem) => problem.startsWith("enabled "));
   if (!config.enabled && !enabledProblem) {
     log("inert — mod disabled; vanilla EveJS behavior retained");
@@ -280,28 +287,27 @@ function install(options = {}) {
     return { active: false, reason: "invalid-config", config };
   }
 
-  const rigMode = config.mode === "rig";
-  const targets = buildTargetMap(runtimeRoot, rigMode ? RIG_TARGETS : TARGETS);
+  const targets = buildTargetMap(runtimeRoot, RIG_TARGETS);
   const cached = findCachedTargets(targets, moduleApi);
   if (cached.length > 0) {
     logError(`target already loaded before the mod: ${cached.join(", ")}; vanilla SMB`);
     return { active: false, reason: "target-cached", config };
   }
 
+  const compileTargets = new Map([...targets, [canonicalize(targetFile(runtimeRoot, BOOTSTRAP_TARGET)), "bootstrap"]]);
   const hooks = require("./lib/hooks");
   const api = createApi(config, {
     resolveType: options.resolveType || createResolveType(runtimeRoot),
-    rigVendor: rigMode ? (options.rigVendor || createRigVendor(runtimeRoot)) : null,
+    rigVendor: options.rigVendor || createRigVendor(runtimeRoot),
   });
-  const createView = rigMode
-    ? (realExports) => (api.legacyYield() ? realExports : api.rig.runtime.createGmDogmaView(realExports))
-    : undefined;
+  const createView = (realExports) => (api.legacyYield() ? realExports
+    : api.rig.runtime.createGmDogmaView(realExports));
   const onError = (error) => logError("hook failed; vanilla SMB retained for this file", error);
   let compileHook = null;
   let loadHook = null;
   try {
     compileHook = hooks.installCompileHook({
-      targets,
+      targets: compileTargets,
       onCompiled: createTargetHandler(api),
       canonicalize,
       moduleApi,
@@ -310,7 +316,6 @@ function install(options = {}) {
     loadHook = hooks.installLoadHook({
       liveFittingCanonical: canonicalize(targetFile(runtimeRoot, TARGETS.liveFittingState)),
       gmDogmaCanonical: canonicalize(targetFile(runtimeRoot, GM_DOGMA_TARGET)),
-      api,
       createView,
       canonicalize,
       moduleApi,
@@ -337,6 +342,7 @@ function install(options = {}) {
   });
   globalThis[API_SYMBOL] = api;
   globalThis[INSTALL_SYMBOL] = state;
+  log(RIG_CLIENT_DATA_HINT);
   log(describe(config));
   return state;
 }
@@ -361,5 +367,5 @@ module.exports = {
   canonicalize,
   install,
   installResult,
-  _testing: Object.freeze({ buildTargetMap, describe, findCachedTargets }),
+  _testing: Object.freeze({ RIG_CLIENT_DATA_HINT, buildTargetMap, describe, findCachedTargets }),
 };

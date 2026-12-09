@@ -8,6 +8,15 @@ const needWith = (extra) => Object.freeze({ ...BASE_NEED, ...extra });
 const BOOLEANS_NEED = needWith({ BOOLEAN_FIELDS: "array" });
 const CLEANUP_WARNING = "Destroys the items of the custom types after the restart (EVEJS_CUSTOMTYPES_CLEANUP).";
 
+function customTypesShopFacts(r) {
+  const shop = r && r.shop !== null && typeof r.shop === "object" ? r.shop : {};
+  const market = shop.market !== null && typeof shop.market === "object" ? shop.market : {};
+  const out = {};
+  if (typeof shop.enabled === "boolean") out.shopEnabled = shop.enabled;
+  if (typeof market.enabled === "boolean") out.shopMarketEnabled = market.enabled;
+  return out;
+}
+
 const SPECS = Object.freeze({
   autopilotJumpZero: Object.freeze({ need: BASE_NEED }),
   dailyGoalsPersist: Object.freeze({ need: needWith({ BOOLEAN_FIELDS: "array", LIMITS: "object" }) }),
@@ -17,7 +26,7 @@ const SPECS = Object.freeze({
   skyhookOrphanFix: Object.freeze({ need: BOOLEANS_NEED }),
   planetaryDrill: Object.freeze({ need: needWith({ BOOLEAN_FIELDS: "array", INTEGER_RANGES: "object" }) }),
   customTypes: Object.freeze({ need: BOOLEANS_NEED, fields: (cfg) => [...cfg.BOOLEAN_FIELDS],
-    descriptions: Object.freeze({ cleanup: CLEANUP_WARNING }) }),
+    descriptions: Object.freeze({ cleanup: CLEANUP_WARNING }), facts: customTypesShopFacts }),
   moonOreAnomalies: Object.freeze({ need: BASE_NEED }),
 });
 const MOD_IDS = Object.freeze(Object.keys(SPECS));
@@ -79,7 +88,7 @@ function createSimpleModProvider(modId, deps) {
   const manifest = loaded.manifest || { displayName: null, fields: {} };
   const fields = typeof spec.fields === "function" ? spec.fields(cfg) : Object.keys(cfg.DEFAULTS);
   const rows = rowsOf(cfg, fields, manifest.fields, spec.descriptions);
-  return createFlatProvider({
+  const made = createFlatProvider({
     modId,
     title: manifest.displayName || modId,
     dataDir: cfg.resolveDataDir(env, modDir),
@@ -95,6 +104,9 @@ function createSimpleModProvider(modId, deps) {
     },
     locks: MOD_LOCKS[modId],
   });
+  if (!made.ok || typeof spec.facts !== "function") return made;
+  const facts = () => Object.freeze(spec.facts(cfg.load(modDir, env)));
+  return { ok: true, provider: Object.freeze({ ...made.provider, facts }) };
 }
 
 module.exports = { SPECS, MOD_IDS, createSimpleModProvider };

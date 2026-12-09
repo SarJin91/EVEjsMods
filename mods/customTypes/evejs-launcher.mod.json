@@ -2,8 +2,8 @@
   "schemaVersion": 3,
   "id": "customTypes",
   "displayName": "Custom Types",
-  "version": "1.2.0",
-  "description": "Server half of custom item types and their industry blueprints (data/*.json packs): adds the item type rows and blueprint definitions in memory at startup, without writing EveJS tables. The client needs the matching data from client/apply_client_data.py. Off by default (EVEJS_CUSTOMTYPES_ENABLED). Optional blueprint shop: public NPC item exchange contracts with the pack blueprints in the trade hubs (EVEJS_CUSTOMTYPES_SHOP_ENABLED).",
+  "version": "1.4.0",
+  "description": "Server half of custom item types and their industry blueprints (data/*.json packs): adds the item type rows and blueprint definitions in memory at startup, without writing EveJS tables. The client needs the matching data: enable 'Custom Types client data' in the launcher (it applies the client data and keeps it in sync). On as soon as the mod is turned on in the launcher; before turning it off read the README section Remove (items of the pack types become unknown, jobs of pack blueprints are never delivered). Optional blueprint shop: public NPC item exchange contracts with the pack blueprints in the trade hubs (shopEnabled or EVEJS_CUSTOMTYPES_SHOP_ENABLED).",
   "kind": "loader",
   "supportedBackends": [
     "native",
@@ -21,12 +21,68 @@
       "261130.2"
     ]
   },
+  "settings": {
+    "schemaVersion": 1,
+    "files": [
+      {
+        "id": "settings",
+        "base": "mod",
+        "path": "settings.json",
+        "format": "json"
+      }
+    ],
+    "fields": [
+      {
+        "id": "enabled",
+        "label": "Custom types and blueprints on the server",
+        "description": "The item types and industry blueprints of the packs in data/*.json exist on the server (also needed by smbForEveryShip, the shipWing rigs, planetaryDrill and the PI blueprints). The client needs the same packs: enable 'Custom Types client data' in the launcher (it applies the client data and keeps it in sync). WARNING: do not turn this or the mod off while industry jobs of custom blueprints run, or while players own custom items: the jobs are never delivered (materials already consumed) and the items become unknown to the server. Follow the README section Remove first. Default: on. Advanced: EVEJS_CUSTOMTYPES_ENABLED in the mod's .env file or in the environment overrides this setting.",
+        "group": "Custom Types",
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "enabled"
+        ]
+      },
+      {
+        "id": "shopEnabled",
+        "label": "Blueprint shop in the trade hubs",
+        "description": "Public item exchange contracts of an NPC corporation with the pack blueprints in Jita, Amarr, Dodixie, Rens and Hek. Needs enabled. To remove the shop contracts set EVEJS_CUSTOMTYPES_SHOP_DELIST=1 in the mod's .env file and restart (README section Blueprint shop). EVEJS_CUSTOMTYPES_SHOP_ENABLED in the mod's .env file or in the environment overrides this setting. Default: off.",
+        "group": "Custom Types",
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "shopEnabled"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "shopMarketEnabled",
+        "label": "Rig blueprints on the market",
+        "description": "NPC sell orders (blueprint originals at the shop price) in the Market window of the trade hubs for the pack blueprints that have a market group: the Ship Maintenance Bay and Hangar Wing Coordinator rig blueprints (T1, T2 and Elite). Sold orders are refilled every few minutes. Needs enabled; works without the blueprint shop contracts. Turning it off cancels these orders at the next server start. Before you remove or turn off the mod: turn this off, start the server once and wait for the log line 'market cleanup done, 0 orders left' (README section Remove). EVEJS_CUSTOMTYPES_SHOP_MARKET_ENABLED in the mod's .env file or in the environment overrides this setting. Default: on.",
+        "group": "Custom Types",
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "shopMarketEnabled"
+        ]
+      }
+    ]
+  },
   "updates": {
     "provider": "github",
     "repository": "SarJin91/EVEjsMods",
     "asset": "customTypes-{version}.zip",
     "channel": "stable",
     "tagPrefix": "customTypes-v",
-    "preserveFiles": []
+    "preserveFiles": [
+      ".env",
+      "client/dogma-overlays.json"
+    ]
   }
 }

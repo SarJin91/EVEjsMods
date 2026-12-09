@@ -32,6 +32,28 @@ const FACTION_LIVE_PROFILES = deepFreeze({
         behaviorProfileId: "retail_faction_warfare_entities_75365_federation_battleship" },
     },
   },
+  500029: {
+    corporationId: 1000441,
+    hardwareFamily: "angelCartel",
+    namePrefix: "Deathless Circle",
+    byClass: {
+      frigate: { typeId: 17932, presentationTypeId: 11593, label: "Dramiel",
+        loadoutId: "angel_small_autocannon_frigate",
+        behaviorProfileId: "retail_faction_warfare_entities_75366_republic_frigate" },
+      destroyer: { typeId: 85087, presentationTypeId: 75367, label: "Tholos",
+        loadoutId: "angel_small_autocannon_frigate",
+        behaviorProfileId: "retail_faction_warfare_entities_75367_republic_destroyer" },
+      cruiser: { typeId: 17720, presentationTypeId: 11669, label: "Cynabal",
+        loadoutId: "angel_medium_autocannon_cruiser",
+        behaviorProfileId: "retail_faction_warfare_entities_75368_republic_cruiser" },
+      battlecruiser: { typeId: 85086, presentationTypeId: 75369, label: "Cenotaph",
+        loadoutId: "angel_medium_autocannon_battlecruiser",
+        behaviorProfileId: "retail_faction_warfare_entities_75369_republic_battlecruiser" },
+      battleship: { typeId: 17738, presentationTypeId: 12464, label: "Machariel",
+        loadoutId: "angel_large_autocannon_battleship",
+        behaviorProfileId: "retail_faction_warfare_entities_75370_republic_battleship" },
+    },
+  },
 });
 
 const SPAWN_DISTANCE_METERS = 5000;

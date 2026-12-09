@@ -9,6 +9,7 @@ const LNE_LOCKS = Object.freeze({
     "shipAi.baseUrl", "shipAi.dailyTokenBudget", "shipAi.voicePiperUrl"]),
   keys: Object.freeze({
     enabled: LOCK.BOOT_CRITICAL,
+    preset: LOCK.BOOT_CRITICAL,
     "persistence.dbFile": LOCK.BOOT_CRITICAL,
     "observer.enabled": LOCK.BOOT_CRITICAL,
     "observer.host": LOCK.BOOT_CRITICAL,
@@ -18,13 +19,15 @@ const LNE_LOCKS = Object.freeze({
   prefixes: Object.freeze([["modSettings.", LOCK.SELF], ["testing.", LOCK.TEST_ONLY]]),
 });
 
-const SHIP_WING_LOCKS = Object.freeze({ secretKeys: Object.freeze([]), keys: Object.freeze({}),
+const NO_LOCKS = Object.freeze({ secretKeys: Object.freeze([]), keys: Object.freeze({}),
   prefixes: Object.freeze([]) });
 
-const NO_LOCKS = SHIP_WING_LOCKS;
+const SHIP_WING_LOCKS = Object.freeze({ secretKeys: Object.freeze([]),
+  keys: Object.freeze({ preset: LOCK.BOOT_CRITICAL }), prefixes: Object.freeze([]) });
 
 const MOD_LOCKS = Object.freeze({
-  hotPathPerf: NO_LOCKS,
+  hotPathPerf: Object.freeze({ secretKeys: Object.freeze([]),
+    keys: Object.freeze({ preset: LOCK.BOOT_CRITICAL }), prefixes: Object.freeze([]) }),
   scenePerfFix: Object.freeze({ secretKeys: Object.freeze([]),
     keys: Object.freeze({ inertKinds: LOCK.UNSUPPORTED_TYPE }), prefixes: Object.freeze([]) }),
   npcKillsGiveSp: NO_LOCKS,

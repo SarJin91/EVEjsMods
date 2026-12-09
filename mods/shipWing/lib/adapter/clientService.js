@@ -141,6 +141,7 @@ function createShipWingServiceClass(BaseService, channel, deps = {}) {
           ids: value(arg(args, 0), undefined),
           verb: value(arg(args, 1), undefined),
           targetId: value(arg(args, 2), Number.NaN),
+          origin: value(arg(args, 3), null),
         };
         const result = channel.command(characterIdOf(session), input);
         if (result && result.ok) return toWire(result.result);
@@ -262,6 +263,28 @@ function createShipWingServiceClass(BaseService, channel, deps = {}) {
         } catch (err) {
           debug("CollectCargo", err);
           return refusalWire({ reason: "INTERNAL", results: [] });
+        }
+      },
+    });
+  }
+
+  if (typeof channel.editWingSets === "function") {
+    Object.defineProperty(ShipWingService.prototype, "Handle_EditWingSets", {
+      configurable: true, writable: true,
+      value: function Handle_EditWingSets(args, session) {
+        try {
+          const input = {
+            op: value(arg(args, 0), undefined),
+            setId: value(arg(args, 1), Number.NaN),
+            name: value(arg(args, 2), Number.NaN),
+            ids: value(arg(args, 3), Number.NaN),
+          };
+          const result = channel.editWingSets(characterIdOf(session), input);
+          if (result && result.ok) return toWire(result.result);
+          return refusalWire({ reason: (result && result.reason) || "INTERNAL", op: null, active: null });
+        } catch (err) {
+          debug("EditWingSets", err);
+          return refusalWire({ reason: "INTERNAL", op: null, active: null });
         }
       },
     });

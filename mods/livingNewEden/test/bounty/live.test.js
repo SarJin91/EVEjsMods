@@ -887,6 +887,85 @@ module.exports = ({ test, skip }) => {
     });
   });
 
+  test("BTA7b: pre-align drift limit -> renewals carry the first align point and preAlignMaxDriftMeters, a held "
+    + "answer counts preAlignDriftHold once and shows in the status line; 0 -> renewals without a limit", () => {
+    withStore(driver, (opened) => {
+      const run = (P) => {
+        seed(opened, [{ systemId: 3, archetype: "RUNNER" }]);
+        const r = rig(opened, P);
+        addThreat(r.scene);
+        const origin = { x: 1, y: 2, z: 3 };
+        r.scene.alignToGate = (sys, id, to, o) => {
+          r.scene.calls.push(["alignToGate", sys, id, to, o]);
+          return { ok: true, gateId: GATE_BASE + to, mode: r.scene.held && o.origin ? "held" : "aligned",
+            position: r.scene.held ? { x: 40000, y: 0, z: 0 } : origin };
+        };
+        r.presence.space.set(3, 1);
+        let t = T0 + 10000;
+        r.pass(t);
+        r.pass((t += P.fleeRetryMs));
+        return { r, origin, next: () => r.pass((t += P.fleeRetryMs)) };
+      };
+      const P = settings();
+      assert.strictEqual(P.preAlignMaxDriftMeters, 30000, "on by default");
+      const { r, origin, next } = run(P);
+      const align = r.scene.of("alignToGate");
+      assert.strictEqual(align.length, 2);
+      assert.strictEqual(align[0][4].origin, undefined, "the spawn align has no limit yet");
+      assert.deepStrictEqual([align[1][4].origin, align[1][4].maxDriftMeters], [origin, 30000]);
+      assert.strictEqual(r.svc.getStatus().counters.preAlignDriftHold, 0, "under the limit");
+      r.scene.held = true;
+      next();
+      next();
+      const c = r.svc.getStatus().counters;
+      assert.deepStrictEqual([r.scene.of("alignToGate").length, c.preAlignDriftHold], [4, 1], "held once");
+      assert.strictEqual(r.svc.getStatus().live.live[0].phase, "aligned");
+      assert.ok(formatLiveStatusLine(r.svc.getStatus().live, c).includes("preAlignDriftHold=1"));
+      r.svc.stop();
+
+      const off = run(settings({ preAlignMaxDriftMeters: 0 })).r;
+      const plain = off.scene.of("alignToGate");
+      assert.deepStrictEqual(plain[1][4], { landingMeters: P.gateLandingMeters, jumpRangeMeters: P.gateJumpRangeMeters });
+      off.svc.stop();
+    });
+  });
+
+  test("BTA7c: only a cloaked pilot in the scene -> the drift check still runs hold-only, past the limit the boss "
+    + "is stopped and preAlignDriftHold counts; a failed stop counts preAlignDriftHoldFailed", () => {
+    withStore(driver, (opened) => {
+      const P = settings();
+      seed(opened, [{ systemId: 3, archetype: "RUNNER" }]);
+      const r = rig(opened, P);
+      addThreat(r.scene);
+      r.scene.alignToGate = (sys, id, to, o) => {
+        r.scene.calls.push(["alignToGate", sys, id, to, o]);
+        if (!o.origin) return { ok: true, gateId: GATE_BASE + to, mode: "aligned", position: { x: 0, y: 0, z: 0 } };
+        if (r.scene.stopFails) return { ok: false, reason: "ORDER_FAILED", step: "stop", detail: "STOP_FAILED" };
+        return r.scene.held ? { ok: true, gateId: GATE_BASE + to, mode: "held", position: { x: 40000, y: 0, z: 0 } }
+          : { ok: true, gateId: null, mode: "free" };
+      };
+      r.presence.space.set(3, 1);
+      let t = T0 + 10000;
+      r.pass(t);
+      const bossId = r.scene.of("mark")[0][1][0];
+      r.scene.alive.get(bossId).nearest = null;
+      r.pass((t += P.fleeRetryMs));
+      const align = r.scene.of("alignToGate");
+      assert.strictEqual(align.length, 2, "checked without a visible pilot");
+      assert.deepStrictEqual([align[1][4].holdOnly, align[1][4].maxDriftMeters], [true, P.preAlignMaxDriftMeters]);
+      assert.strictEqual(r.svc.getStatus().counters.preAlignDriftHold, 0, "under the limit");
+      r.scene.held = true;
+      r.pass((t += P.fleeRetryMs));
+      let c = r.svc.getStatus().counters;
+      assert.deepStrictEqual([c.preAlignDriftHold, r.svc.getStatus().live.live[0].phase], [1, "aligned"]);
+      r.scene.stopFails = true;
+      r.pass((t += P.fleeRetryMs));
+      c = r.svc.getStatus().counters;
+      assert.deepStrictEqual([c.preAlignDriftHoldFailed, c.preAlignDriftHold], [1, 1]);
+      r.svc.stop();
+    });
+  });
+
   test("BTA8: threatEnabled and preAlignEnabled off -> no align at the spawn, a lock does nothing, the first "
     + "aggression flees as before", () => {
     withStore(driver, (opened) => {
@@ -1369,7 +1448,8 @@ module.exports = ({ test, skip }) => {
     assert.strictEqual(formatLiveStatusLine(status, counters), "live status groups=2 tails=1 phases=gate:1,idle:1 "
       + "archetypes=KITER:1,RUNNER:1 live=5 escaped=2 killed=1 despawned=0 lostScene=0 spawnFailed=0 fleeGate=3 "
       + "fleeRetry=0 fleeNoGate=0 fleeApproach=0 gateJump=2 gateReapproach=0 gateJumpHeld=0 brawlerFlee=0 "
-      + "kiterFlee=1 ambush=0 ambushThreat=0 escortTail=0 lostToNpc=0 list=bnt:2:1:RUNNER:gate@7,bnt:1:1:KITER:idle@3");
+      + "kiterFlee=1 ambush=0 ambushThreat=0 escortTail=0 lostToNpc=0 preAlignDriftHold=0 "
+      + "list=bnt:2:1:RUNNER:gate@7,bnt:1:1:KITER:idle@3");
     const idle = "live status groups=0 tails=0 phases=- archetypes=- "
       + LIVE_STATUS_COUNTERS.map((n) => `${n}=0`).join(" ");
     assert.strictEqual(formatLiveStatusLine({ groups: 0, tails: 0, live: [] }, {}), idle);

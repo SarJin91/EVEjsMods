@@ -70,6 +70,7 @@ const CHANNELS = Object.freeze(["tick", "gc", "process", "persistence", "journal
   "corpMemory",
   "lossReplacement",
   "prices",
+  "hubs",
   "market",
   "population",
   "extraction",
@@ -80,7 +81,9 @@ const CHANNELS = Object.freeze(["tick", "gc", "process", "persistence", "journal
   "i18n",
   "customsOffices",
   "realFits",
-  "perf"]);
+  "perf",
+  "welcome",
+  "clientDataMail"]);
 
 const NAME_RE = /^[a-zA-Z][a-zA-Z0-9]*(\.[a-zA-Z0-9_]+)+$/;
 const REJECTED = "telemetry.rejectedMetrics";

@@ -6,24 +6,68 @@ at startup and change no EveJS file.
 
 [Polska wersja](README.pl.md)
 
+## Start here (players)
+
+You play with the EveJS launcher and want to see the mods in the game. You do
+not need to edit files or use a console.
+
+1. **Install the mods.** In the launcher's mod list, add and turn on the mods
+   you want. These are the ones you can see in the game:
+   - **Living New Eden**: NPC factions hold space, move fleets, fight wars and
+     post jobs and news.
+   - **Custom Types** and **Custom Types client data**: extra items and
+     blueprints. The second one puts their data into your EVE client.
+   - **SMB Rigs (Ship Maintenance Bay)**: a ship fitted with an SMB rig gets a
+     Ship Maintenance Bay. The rig blueprints come from Custom Types (market in
+     the trade hubs); the rig sets the size of the bay.
+   - **Ship Wing**: the fitted ships in that bay fly with you as your wing.
+
+   Ship Wing needs SMB Rigs, which needs Custom Types. The launcher tells you
+   when a mod it needs is missing or off. The other mods work as soon as they
+   are on, and most have nothing to see: they fix bugs or speed up the server.
+2. **Pick the preset.** Click **Configure** at **Living New Eden**. In the
+   group **Start here**, set **Preset** to **Recommended** and save. Ship Wing
+   and Hot Path Performance have the same **Preset** field. A value you change
+   yourself always wins over the preset.
+3. **Restart.** Close the EVE client and restart the game server. The first
+   time you turn on **Custom Types client data** it takes several minutes,
+   because it may download the Python tools it needs.
+4. **Check in the game.** With Living New Eden on, type `!mods setup` in Local
+   chat. You get one line per mod: what works and how to turn on what does
+   not. `!mods` lists the chat commands, for example `!front`, `!board`,
+   `!map` and `!wing`. You may also get a short welcome mail.
+5. **Nothing visible?** These are the most common reasons:
+
+| What you see | What to do |
+|---|---|
+| A mod is listed as "not loaded" in `!mods setup` | Turn the mod on in the launcher's mod list, then restart the server. |
+| Living New Eden runs, but no NPC fleets show up near you | Configure at **Living New Eden**, group **Start here**: set **Preset** to **Recommended**, save, restart the server. |
+| No Ship Maintenance Bay on your ship, or custom items show as unknown | Close the EVE client and turn on **Custom Types client data**. It needs EVE Launcher 1.0.61 or newer. If the launcher says your client build is not supported yet, turn it off to play without custom items. |
+| A mod is on in the list, but "turned off in its settings" | Click **Configure** at that mod and turn on its main switch: **Custom types and blueprints on the server**, **Ship Maintenance Bay from SMB rigs**, **Turn Ship Wing on (test build)** or **Drills mine P0 at high-sec and low-sec planets**. Save and restart the server. |
+| `!wing` answers, but there is no Ship Wing window | Configure at **Ship Wing**: turn on **Client window**, save, restart the server. Then type `!wing ui`. |
+
+If someone else runs the server, ask them for steps 1 to 3. **Custom Types
+client data** still runs on your own PC, next to your EVE client.
+
 ## Mods
 
 | Mod | Version | What it does |
 |---|---|---|
-| [livingNewEden](mods/livingNewEden/README.md) | 0.4.0 | A living universe: NPC factions hold territory, move fleets, run an economy and fight wars while you play; civilian traffic, miners, ratters and explorers fill the systems around you. |
-| [shipWing](mods/shipWing/README.md) | 0.3.1 | Launch copies of the fitted ships in your current ship's Ship Maintenance Bay (any hull) as a wing that follows you; docked, it lists the bay read-only. Test build, off by default. |
-| [smbForEveryShip](mods/smbForEveryShip/README.md) | 1.0.0 | Every ship gets a Ship Maintenance Bay sized from its hull volume. Off by default; the client needs the data from customTypes. |
-| [hotPathPerf](mods/hotPathPerf/README.md) | 0.31.2 | Measures slow EveJS calls; optional fixes for long server stalls. |
-| [sharedStorePerfFix](mods/sharedStorePerfFix/README.md) | 1.3.3 | Keeps the structures table save linear at startup (one SQLite planner statistic) and skips sovereignty mirror saves that change nothing. Workaround for EveJS bugs, changes no data. |
-| [scenePerfFix](mods/scenePerfFix/README.md) | 1.0.1 | Faster busy systems on older EveJS builds (resting wrecks, name lookups). Mostly inactive on current EveJS. |
-| [planetaryDrill](mods/planetaryDrill/README.md) | 1.2.0 | An Orbital Skyhook outside sov null-sec mines a planet P0 resource. Needs skyhookOrphanFix and customTypes. |
-| [customTypes](mods/customTypes/README.md) | 1.2.0 | Custom item types and industry blueprints from data packs, with a client data tool. |
+| [livingNewEden](mods/livingNewEden/README.md) | 0.7.0 | A living universe: NPC factions hold territory, move fleets, run an economy and fight wars while you play; civilian traffic, miners, ratters and explorers fill the systems around you. The Recommended preset (the default) shows faction fleets as ships in space, events, news and war mail; `!mods setup` in Local checks every installed mod. |
+| [shipWing](mods/shipWing/README.md) | 0.6.0 | The fitted ships in your current ship's Ship Maintenance Bay (given by an SMB rig) fly with you as a wing: 10 copies per pilot plus the bonuses of Hangar Wing Coordinator rigs, HUD cards and named wings. Test build, on as soon as it is turned on in the launcher; needs smbForEveryShip and customTypes. |
+| [smbForEveryShip](mods/smbForEveryShip/README.md) | 2.0.0 | Launcher name "SMB Rigs (Ship Maintenance Bay)". A ship with an SMB rig fitted gets a Ship Maintenance Bay sized from its hull volume and the rig; the rig blueprints come from customTypes (market in the trade hubs). The "every ship" mode of 1.x is removed. Needs customTypes, and customTypesClient on each player PC. |
+| [hotPathPerf](mods/hotPathPerf/README.md) | 0.33.0 | Measures slow EveJS calls; fixes for long server stalls, the tested set on by default (Recommended preset). |
+| [sharedStorePerfFix](mods/sharedStorePerfFix/README.md) | 1.4.2 | Keeps the structures table save linear at startup (one SQLite planner statistic), writes only the changed structures on each save, and skips sovereignty mirror saves that change nothing. Workaround for EveJS bugs. |
+| [scenePerfFix](mods/scenePerfFix/README.md) | 1.0.2 | Faster busy systems on older EveJS builds (resting wrecks, name lookups). Mostly inactive on current EveJS. |
+| [planetaryDrill](mods/planetaryDrill/README.md) | 1.3.1 | An Orbital Skyhook outside sov null-sec mines a planet P0 resource. Needs skyhookOrphanFix and customTypes, and customTypesClient on each player PC. |
+| [customTypes](mods/customTypes/README.md) | 1.4.0 | Custom item types and industry blueprints from data packs, including the SMB and Hangar Wing Coordinator rigs (T1, T2, Elite); rig blueprints are sold on the trade hub market. Prints a client data code so players know when to update. |
+| [customTypesClient](mods/customTypesClient/README.md) | 1.0.3 | Launcher package that applies the Custom Types data to the player's EVE client and keeps it in sync. Runs on the player's PC; needs EVE Launcher 1.0.61 or newer. |
 | [blueprintDrops](mods/blueprintDrops/README.md) | 1.0.2 | NPC wrecks can hold blueprints; optional pirate resonators and faction loot. |
-| [dailyGoalsPersist](mods/dailyGoalsPersist/README.md) | 1.0.2 | Daily goal progress and claims survive a server restart. |
-| [industryOrphanCleanup](mods/industryOrphanCleanup/README.md) | 1.0.2 | Removes leftover blueprint state records after a character deletion. |
-| [marketAllRegions](mods/marketAllRegions/README.md) | 1.0.2 | The market window lists orders from every region (trading stays regional). |
-| [missionStructureRestore](mods/missionStructureRestore/README.md) | 1.0.2 | Restores mission objective structures lost on a server restart. |
-| [skyhookOrphanFix](mods/skyhookOrphanFix/README.md) | 1.0.2 | Skyhooks outside sov null-sec open their window instead of a 404. |
+| [dailyGoalsPersist](mods/dailyGoalsPersist/README.md) | 1.0.3 | Daily goal progress and claims survive a server restart. Idle on EveJS 261130.2 and newer, which keeps them itself. |
+| [industryOrphanCleanup](mods/industryOrphanCleanup/README.md) | 1.0.3 | Removes leftover blueprint state records after a character deletion. |
+| [marketAllRegions](mods/marketAllRegions/README.md) | 1.0.3 | The market window lists orders from every region (trading stays regional). |
+| [missionStructureRestore](mods/missionStructureRestore/README.md) | 1.0.3 | Restores mission objective structures lost on a server restart. |
+| [skyhookOrphanFix](mods/skyhookOrphanFix/README.md) | 1.0.3 | Skyhooks outside sov null-sec open their window instead of a 404. |
 
 ## Requirements
 
@@ -69,7 +113,10 @@ mod folder: back it up before updating, or use environment variables.
    scenePerfFix, hotPathPerf, shipWing, smbForEveryShip, blueprintDrops, marketAllRegions,
    dailyGoalsPersist, industryOrphanCleanup, skyhookOrphanFix, customTypes,
    planetaryDrill, missionStructureRestore, livingNewEden (its `loader.js`
-   last).
+   last). customTypesClient has no `loader.js`: it is a launcher package
+   that runs on each player's PC, next to the EVE client, so it is not part
+   of this list. Without the launcher, players apply the client data with
+   `ApplyClientData.bat` from customTypes.
 3. Rebuild the image and restart: `docker compose build`, then
    `docker compose up -d`.
 
@@ -113,7 +160,8 @@ are read only from `.env` or the environment; none ship with the mods.
 
 - **customTypes:** keep the blueprint shop off on current EveJS
   (`EVEJS_CUSTOMTYPES_SHOP_ENABLED=0`) until a fix is released. Custom types
-  and blueprints work without it.
+  and blueprints work without it, and the rig blueprints are sold on the
+  trade hub market without the shop.
 - **livingNewEden:** the in-game job board and map windows need a second
   preload, `mods/livingNewEden/clientHook.js`, placed before shipWing. The
   launcher preloads only `loader.js`, so those two windows work only with the

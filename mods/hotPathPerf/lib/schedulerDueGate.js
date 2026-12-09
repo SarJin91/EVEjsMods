@@ -280,7 +280,7 @@ function createSchedulerDueGate(o = {}) {
       if (!captured && mode === "idle") {
         mode = "passthrough";
         safeLog("DRIFT: scheduler due gate: createProductionSchedulerRuntime did not create the scheduler client through the " +
-          "wrapped createOrderedProcessClient — due gate inactive (vendor dispatch)");
+          "wrapped createOrderedProcessClient - due gate inactive (vendor dispatch)");
       }
     }
   }

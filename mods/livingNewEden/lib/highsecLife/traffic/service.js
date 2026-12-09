@@ -158,7 +158,8 @@ function createTraffic(deps) {
 
   function cargoOf() {
     if (T.cargoEnabled !== true) return null;
-    const made = createHaulerCargo({ settings: T, scene, bump, logLimited: cargoLogLimited, metric });
+    const made = createHaulerCargo({ settings: T, scene, bump, logLimited: cargoLogLimited, metric,
+      getHubs: deps.getHubs });
     if (made.ok) return made;
     bump("cargoSeamMissing");
     log(`hauler cargo off - ${made.detail} unavailable`);

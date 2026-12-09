@@ -1,6 +1,7 @@
 "use strict";
 
-const { ESCROW_OFFER, WRECK_ANOMALY, WRECK_SLOT } = require("./vendorTagFields");
+const { ESCROW_OFFER, ESCROW_FREE_CORP_LOT, FREE_CORP_LOT_PREFIX, WRECK_ANOMALY, WRECK_SLOT } =
+  require("./vendorTagFields");
 const { orderIdKey } = require("./tradeMarket");
 const { REQUIRED_FUNCTIONS } = require("./nativeWrecks");
 
@@ -42,6 +43,10 @@ function hasText(value) {
   return typeof value === "string" && value !== "";
 }
 
+function isLotKey(value) {
+  return hasText(value) && value.startsWith(FREE_CORP_LOT_PREFIX);
+}
+
 function markOf(value) {
   if (value === null || value === undefined || value === "") return null;
   const n = Number(value);
@@ -77,9 +82,18 @@ function createTaggedEscrowState(escrowState, tags, hooks) {
 
   const decorate = (rec, tag) => {
     const out = { ...rec };
-    if (tag) out[ESCROW_OFFER] = tag.offerId;
-    else if (!tags.legacyRead) delete out[ESCROW_OFFER];
-    else if (hasText(out[ESCROW_OFFER])) onLegacy();
+    if (tag && isLotKey(tag.offerId)) {
+      out[ESCROW_FREE_CORP_LOT] = tag.offerId;
+      delete out[ESCROW_OFFER];
+    } else if (tag) {
+      out[ESCROW_OFFER] = tag.offerId;
+      delete out[ESCROW_FREE_CORP_LOT];
+    } else if (!tags.legacyRead) {
+      delete out[ESCROW_OFFER];
+      delete out[ESCROW_FREE_CORP_LOT];
+    } else if (hasText(out[ESCROW_OFFER])) {
+      onLegacy();
+    }
     return out;
   };
 
@@ -115,9 +129,15 @@ function createTaggedEscrowState(escrowState, tags, hooks) {
   };
 
   view.putEscrowRecordDurable = (record) => {
-    const offer = record && record[ESCROW_OFFER];
+    const offerTag = record && record[ESCROW_OFFER];
+    const lotTag = record && record[ESCROW_FREE_CORP_LOT];
+    if ((hasText(offerTag) && (hasText(lotTag) || isLotKey(offerTag))) || (hasText(lotTag) && !isLotKey(lotTag))) {
+      return { success: false, errorMsg: "VENDOR_TAG_FIELD" };
+    }
+    const offer = hasText(lotTag) ? lotTag : offerTag;
     const clean = { ...(record || {}) };
     delete clean[ESCROW_OFFER];
+    delete clean[ESCROW_FREE_CORP_LOT];
     const key = orderIdKey(clean.orderId);
     let written = false;
     if (hasText(offer) && key !== null) {

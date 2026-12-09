@@ -16,7 +16,7 @@ const KEYS = Object.freeze({
 });
 
 const DEFAULTS = Object.freeze({
-  enabled: false,
+  enabled: true,
   baseUnitsPerHour: 20000,
   cycleSeconds: 3600,
   storageCycles: 168,
@@ -28,6 +28,9 @@ const DEFAULTS = Object.freeze({
 });
 
 const BOOLEAN_FIELDS = Object.freeze(["enabled", "drillItemsOnly"]);
+
+const SETTINGS_FILE_NAME = "settings.json";
+const SETTINGS_BOOLEAN_FIELDS = Object.freeze(["enabled"]);
 
 const LAUNCH_TYPE_RANGE = Object.freeze([340000, 349999]);
 
@@ -115,8 +118,20 @@ function load(modDir, environment = process.env, options = {}) {
   const env = environment || {};
   const fileValues = readEnvFile(path.join(modDir, ".env"));
   const overEnv = overrideEnvOf(modDir, env, options);
-  const pick = (key) => (!isBlank(overEnv[key]) ? overEnv[key] : !isBlank(env[key]) ? env[key] : fileValues[key]);
   const problems = [];
+  const settings = readSettingsDocument(opts(options).settingsPath || path.join(modDir, SETTINGS_FILE_NAME), problems);
+  const settingsEnv = {};
+  for (const field of SETTINGS_BOOLEAN_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(settings, field)) continue;
+    if (typeof settings[field] === "boolean") settingsEnv[KEYS[field]] = String(settings[field]);
+    else problems.push(`${SETTINGS_FILE_NAME}: ${field} must be true or false, got ${JSON.stringify(settings[field])}`);
+  }
+  const pick = (key) => {
+    for (const layer of [overEnv, env, fileValues, settingsEnv]) {
+      if (!isBlank(layer[key])) return layer[key];
+    }
+    return undefined;
+  };
   const values = {};
 
   for (const field of BOOLEAN_FIELDS) {
@@ -168,7 +183,7 @@ function load(modDir, environment = process.env, options = {}) {
   const warnings = [];
   {
     const key = KEYS.language;
-    const raw = !isBlank(pick(key)) ? pick(key) : readSettingsLanguage(opts(options).settingsPath || path.join(modDir, "settings.json"));
+    const raw = !isBlank(pick(key)) ? pick(key) : typeof settings.language === "string" ? settings.language : "";
     values.language = parseLanguage(raw);
     if (values.language === null) {
       warnings.push(`${key} must be auto or one of ${LANGUAGES.join(", ")}, got ${JSON.stringify(String(raw))} - auto used`);
@@ -183,14 +198,25 @@ function opts(options) {
   return options !== null && typeof options === "object" ? options : {};
 }
 
-function readSettingsLanguage(file) {
+function readSettingsDocument(file, problems) {
+  let text;
   try {
-    const text = fs.readFileSync(file, "utf8");
-    const doc = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
-    return doc !== null && typeof doc === "object" && typeof doc.language === "string" ? doc.language : "";
+    text = fs.readFileSync(file, "utf8");
   } catch (_error) {
-    return "";
+    return {};
   }
+  let doc;
+  try {
+    doc = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch (_error) {
+    problems.push(`${SETTINGS_FILE_NAME} is not valid JSON`);
+    return {};
+  }
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
+    problems.push(`${SETTINGS_FILE_NAME} must contain an object`);
+    return {};
+  }
+  return doc;
 }
 
 function parseLanguage(raw) {

@@ -1,4 +1,12 @@
-# Mission Structure Restore (EveJS 261108.1 loader mod)
+# Mission Structure Restore (EveJS loader mod)
+
+## For players
+
+- **What you see:** a mission whose objective is to destroy a structure can still be completed after a server restart: the structure is back when you return to the site.
+- **Where:** mission sites, for example "Avenge A Fallen Comrade".
+- **What to turn on:** only the mod in the launcher.
+
+## Overview
 
 After a server restart, a mission whose objective is a destructible structure
 of a wave that had already spawned gets that structure back the next time the
@@ -55,6 +63,14 @@ when `dungeonUniverseSiteService.js` loads. A text probe of the vendor files
 runs first; if a seam changed (DRIFT) or an export is missing at load, the mod
 logs `DRIFT ...` and stays inert: vanilla EveJS.
 
+The preload logs `armed`; the line `wrapped DungeonUniverseSiteService...`
+confirms the patch. `moonOreAnomalies` compiles `dungeonUniverseSiteService.js`
+itself and does not pass that load down to hooks installed before it. The mod
+then wraps the export on the next `require` after the file has loaded. 60 s
+after start it checks once more: a file that is loaded but still not wrapped
+logs `NOT PATCHED: ... load missionStructureRestore after moonoreanomalies`
+(vanilla mission structures), a file not loaded yet logs `waiting: ...`.
+
 ## What it does not do
 
 - Structures that are not a mission objective, and non-mission sites.
@@ -68,8 +84,9 @@ logs `DRIFT ...` and stays inert: vanilla EveJS.
 
 ## Settings
 
-Environment variables (a real variable wins over
-`mods/missionStructureRestore/.env`; see `.env.example`):
+Environment variables (a value saved in the launcher's mod settings panel,
+`settings.override.json` in the data folder, wins over a real variable, which
+wins over `mods/missionStructureRestore/.env`; see `.env.example`):
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -83,9 +100,13 @@ Counters: `globalThis[Symbol.for("evejs.missionStructureRestore")].stats()`.
 
 Docker: `docker/entrypoint.sh` preloads
 `--require /app/mods/missionStructureRestore/loader.js` in both server blocks.
-Native launcher: activate as a loader mod (`loader_rename`).
+Native launcher: activate as a loader mod (`loader_rename`). The manifest
+declares `loadAfter: ["moonoreanomalies"]`. A launcher update keeps
+`mods/missionStructureRestore/.env`.
 
 ## Tests
+
+Source repository only: the release zip has no `test/` folder or `RunTests.bat`.
 
 `node mods/missionStructureRestore/test/run.js` (or `RunTests.bat`). No server
 needed; T1 checks the seam tokens against the real `server/src` files.

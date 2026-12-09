@@ -2,8 +2,8 @@
   "schemaVersion": 3,
   "id": "shipWing",
   "displayName": "Ship Wing",
-  "version": "0.3.1",
-  "description": "Launch copies of the fitted ships in your current ship's Ship Maintenance Bay (any hull) as a wing that follows you. Type !wing launch, !wing return or !wing status in Local. The real ship stays locked in the bay while its copy is out. Copies can also mine and fight NPCs (each feature has its own flag, off by default). A destroyed copy is settled: the real ship is removed and leaves a wreck and a killmail. TEST BUILD: do not turn it on for players yet (read the README). Off by default.",
+  "version": "0.6.0",
+  "description": "Launch copies of the fitted ships in your current ship's Ship Maintenance Bay (any hull) as a wing that follows you. Most hulls need SMB Rigs (Ship Maintenance Bay) with an SMB rig fitted and 'Custom Types client data' enabled in the launcher (it applies the client data and keeps it in sync). Type !wing launch, !wing return or !wing status in Local. The real ship stays locked in the bay while its copy is out. Copies mine, salvage and fight NPCs, and the wing window has cards, wing sets, boarding and a cargo panel by default (Recommended preset); features on trial are off. A destroyed copy is settled: the real ship is removed and leaves a wreck and a killmail. TEST BUILD: read the README before you offer it to players. On as soon as the mod is turned on in the launcher.",
   "kind": "loader",
   "supportedBackends": [
     "native",
@@ -13,6 +13,13 @@
     "strategy": "loader_rename"
   },
   "restart": "game_server",
+  "requires": [
+    "smbForEveryShip"
+  ],
+  "loadBefore": [
+    "moonoreanomalies",
+    "droneclassbalance"
+  ],
   "compatibility": {
     "evejsVersions": [
       "261130.2"
@@ -30,6 +37,79 @@
     ],
     "fields": [
       {
+        "id": "preset",
+        "label": {
+          "en": "Preset",
+          "pl": "Zestaw ustawień",
+          "de": "Voreinstellung",
+          "fr": "Préréglage",
+          "ru": "Набор настроек",
+          "zh_CN": "预设",
+          "ja": "プリセット",
+          "ko": "프리셋",
+          "nl": "Voorinstelling"
+        },
+        "description": {
+          "en": "Recommended (the default) turns on combat, active modules, AB/MWD, logistics, drones, mining and command mirroring of the copies, plus the wing cards, space menu and Neocom button, wing sets, boarding, cargo panel, missiles and other weapons, EWAR, bursts, capacitor transfer, drone repair, mining and salvage, NPC aggression and salvage; the main ones have their own switch under Wing features, the rest an env key, and a value you save yourself wins. None turns these features off unless you switch them on yourself. Ship Wing itself and its window are on by default (switches below). Copies come from your Ship Maintenance Bay: turn smbForEveryShip on in the launcher and enable 'Custom Types client data' (it applies the client data and keeps it in sync). Env: EVEJS_SHIPWING_PRESET. Default: Recommended.",
+          "pl": "Zalecany (domyślny) włącza walkę, moduły aktywne, AB/MWD, logistykę, drony, wydobycie i powtarzanie rozkazów przez kopie, a także karty skrzydła, menu w kosmosie i przycisk Neocom, zestawy skrzydła, wchodzenie na pokład, panel ładowni, rakiety i inne bronie, EWAR, bursty, transfer kondensatora, naprawę, wydobycie i salvage dronami, agresję NPC i salvage; główne funkcje mają własny przełącznik w grupie Funkcje skrzydła, pozostałe klucz env, a wartość, którą zapiszesz sam, wygrywa. Brak wyłącza te funkcje, chyba że włączysz je sam. Sam Ship Wing i jego okno są domyślnie włączone (przełączniki poniżej). Kopie powstają z twojego Ship Maintenance Bay: włącz smbForEveryShip w launcherze i włącz 'Custom Types client data' (zastosuje dane klienta i będzie je aktualizować). Env: EVEJS_SHIPWING_PRESET. Domyślnie: Zalecany.",
+          "de": "Empfohlen (Standard) schaltet Kampf, aktive Module, AB/MWD, Logistik, Drohnen, Bergbau und das Spiegeln von Befehlen der Kopien ein, dazu Wing-Karten, Weltraummenü und Neocom-Knopf, Wing-Sets, Entern, Frachtpanel, Raketen und weitere Waffen, EWAR, Bursts, Energietransfer, Reparatur, Bergbau und Bergung durch Drohnen, NPC-Aggression und Bergung; die wichtigsten haben einen eigenen Schalter unter Wing-Funktionen, die übrigen einen Env-Schlüssel, und ein Wert, den du selbst speicherst, hat Vorrang. Keine schaltet diese Funktionen aus, außer du schaltest sie selbst ein. Ship Wing selbst und sein Fenster sind standardmäßig an (Schalter unten). Kopien entstehen aus deiner Ship Maintenance Bay: schalte smbForEveryShip im Launcher ein und aktiviere 'Custom Types client data' (wendet die Client-Daten an und hält sie aktuell). Env: EVEJS_SHIPWING_PRESET. Standard: Empfohlen.",
+          "fr": "Recommandé (par défaut) active le combat, les modules actifs, AB/MWD, la logistique, les drones, le minage et la reprise des ordres par les copies, ainsi que les cartes d'escadre, le menu spatial et le bouton Neocom, les jeux d'escadre, l'abordage, le panneau de soute, les missiles et autres armes, l'EWAR, les bursts, le transfert de capaciteur, la réparation, le minage et la récupération par drones, l'agression des PNJ et la récupération ; les principales ont leur propre interrupteur sous Fonctions de l'escadre, les autres une clé env, et une valeur que vous enregistrez vous-même l'emporte. Aucun désactive ces fonctions, sauf si vous les activez vous-même. Ship Wing lui-même et sa fenêtre sont activés par défaut (interrupteurs ci-dessous). Les copies viennent de votre Ship Maintenance Bay : activez smbForEveryShip dans le launcher et activez 'Custom Types client data' (il applique les données client et les garde à jour). Env : EVEJS_SHIPWING_PRESET. Par défaut : Recommandé.",
+          "ru": "Рекомендуемый (по умолчанию) включает бой, активные модули, AB/MWD, логистику, дронов, добычу и повтор приказов копиями, а также карточки звена, космическое меню и кнопку Neocom, наборы звена, абордаж, панель трюма, ракеты и другое оружие, РЭБ, бурсты, передачу энергии, ремонт, добычу и сбор обломков дронами, агрессию NPC и сбор обломков; у основных функций свой переключатель в группе «Функции звена», у остальных ключ env, и значение, которое вы сохранили сами, важнее. Нет выключает эти функции, если вы не включите их сами. Сам Ship Wing и его окно включены по умолчанию (переключатели ниже). Копии создаются из вашего Ship Maintenance Bay: включите smbForEveryShip в лаунчере и включите 'Custom Types client data' (он применяет данные клиента и поддерживает их в актуальном состоянии). Env: EVEJS_SHIPWING_PRESET. По умолчанию: Рекомендуемый.",
+          "zh_CN": "推荐（默认）会打开副本的战斗、主动模块、AB/MWD、后勤、无人机、采矿和命令同步，以及僚机卡片、太空菜单和 Neocom 按钮、僚机编组、登舰、货舱面板、导弹和其他武器、电子战、增益脉冲、电容传输、无人机维修、采矿和打捞、NPC 仇恨和打捞；主要功能在“僚机功能”下有自己的开关，其余使用 env 键，你自己保存的值优先。无 会关闭这些功能，除非你自己打开它们。Ship Wing 本身及其窗口默认已开启（见下方开关）。副本来自你的 Ship Maintenance Bay：请在启动器中启用 smbForEveryShip，并启用 'Custom Types client data'（它会应用客户端数据并保持同步）。Env：EVEJS_SHIPWING_PRESET。默认：推荐。",
+          "ja": "推奨（既定）はコピーの戦闘、アクティブモジュール、AB/MWD、ロジスティクス、ドローン、採掘、命令のミラーリングに加え、ウィングカード、宇宙メニューと Neocom ボタン、ウィングセット、乗船、カーゴパネル、ミサイルなどの兵器、EWAR、バースト、キャパシタ転送、ドローンの修理・採掘・サルベージ、NPC の敵対、サルベージをオンにします。主な機能には「ウィングの機能」に専用のスイッチがあり、その他は env キーで設定します。自分で保存した値が優先されます。なし は、自分でオンにしない限りこれらの機能をオフにします。Ship Wing 自体とそのウィンドウは既定でオンです（下のスイッチ）。コピーは Ship Maintenance Bay から作られます。ランチャーで smbForEveryShip をオンにし、'Custom Types client data' を有効にしてください（クライアントデータを適用し、最新の状態に保ちます）。Env: EVEJS_SHIPWING_PRESET。既定値: 推奨。",
+          "ko": "권장(기본값)은 복사본의 전투, 액티브 모듈, AB/MWD, 로지스틱스, 드론, 채굴, 명령 미러링과 함께 윙 카드, 우주 메뉴와 Neocom 버튼, 윙 세트, 승선, 화물 패널, 미사일 및 기타 무기, EWAR, 버스트, 캐패시터 전송, 드론 수리·채굴·샐비지, NPC 어그로, 샐비지를 켭니다. 주요 기능은 윙 기능 그룹에 자체 스위치가 있고 나머지는 env 키를 사용하며, 직접 저장한 값이 우선합니다. 없음은 직접 켜지 않는 한 이 기능들을 끕니다. Ship Wing 자체와 그 창은 기본적으로 켜져 있습니다(아래 스위치). 복사본은 Ship Maintenance Bay에서 만들어집니다. 런처에서 smbForEveryShip을 켜고 'Custom Types client data'를 켜십시오(클라이언트 데이터를 적용하고 최신 상태로 유지합니다). Env: EVEJS_SHIPWING_PRESET. 기본값: 권장.",
+          "nl": "Aanbevolen (standaard) zet gevecht, actieve modules, AB/MWD, logistiek, drones, mijnbouw en het spiegelen van commando's van de kopieën aan, plus wingkaarten, ruimtemenu en Neocom-knop, wingsets, aan boord gaan, ruimpaneel, raketten en andere wapens, EWAR, bursts, capacitoroverdracht, reparatie, mijnbouw en salvage door drones, NPC-agressie en salvage; de belangrijkste hebben een eigen schakelaar onder Wing-functies, de rest een env-sleutel, en een waarde die je zelf opslaat, wint. Geen zet deze functies uit, tenzij je ze zelf aanzet. Ship Wing zelf en zijn venster staan standaard aan (schakelaars hieronder). Kopieën komen uit je Ship Maintenance Bay: zet smbForEveryShip aan in de launcher en zet 'Custom Types client data' aan (het past de clientdata toe en houdt die actueel). Env: EVEJS_SHIPWING_PRESET. Standaard: Aanbevolen."
+        },
+        "group": {
+          "en": "Start here",
+          "pl": "Zacznij tutaj",
+          "de": "Hier beginnen",
+          "fr": "Commencez ici",
+          "ru": "Начните здесь",
+          "zh_CN": "从这里开始",
+          "ja": "ここから始める",
+          "ko": "여기서 시작",
+          "nl": "Begin hier"
+        },
+        "type": "choice",
+        "default": "recommended",
+        "choices": [
+          {
+            "value": "none",
+            "label": {
+              "en": "None (features of the Recommended set off)",
+              "pl": "Brak (funkcje zestawu Zalecany wyłączone)",
+              "de": "Keine (Funktionen von Empfohlen aus)",
+              "fr": "Aucun (fonctions de Recommandé désactivées)",
+              "ru": "Нет (функции набора «Рекомендуемый» выключены)",
+              "zh_CN": "无（推荐预设的功能关闭）",
+              "ja": "なし（推奨セットの機能はオフ）",
+              "ko": "없음 (권장 세트의 기능 꺼짐)",
+              "nl": "Geen (functies van Aanbevolen uit)"
+            }
+          },
+          {
+            "value": "recommended",
+            "label": {
+              "en": "Recommended (default)",
+              "pl": "Zalecany (domyślny)",
+              "de": "Empfohlen (Standard)",
+              "fr": "Recommandé (par défaut)",
+              "ru": "Рекомендуемый (по умолчанию)",
+              "zh_CN": "推荐（默认）",
+              "ja": "推奨（既定）",
+              "ko": "권장 (기본값)",
+              "nl": "Aanbevolen (standaard)"
+            }
+          }
+        ],
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "preset"
+        ]
+      },
+      {
         "id": "enabled",
         "label": {
           "en": "Turn Ship Wing on (test build)",
@@ -43,34 +123,473 @@
           "nl": "Ship Wing inschakelen (testversie)"
         },
         "description": {
-          "en": "WARNING: test build. Do not turn it on for players yet: when a copy is destroyed, the mod removes its real ship from the bay (wreck and killmail, read the README). Off = the mod installs nothing in the game. EVEJS_SHIPWING_ENABLED in the mod's .env file or in the environment overrides this setting. Default: off.",
-          "pl": "UWAGA: wersja testowa. Nie włączaj jej jeszcze dla graczy: gdy kopia zostanie zniszczona, mod usuwa jej prawdziwy statek z hangaru (wrak i killmail, przeczytaj README). Wyłączone = mod niczego nie instaluje w grze. EVEJS_SHIPWING_ENABLED w pliku .env moda lub w środowisku zastępuje to ustawienie. Domyślnie: wyłączone.",
-          "de": "WARNUNG: Testversion. Noch nicht für Spieler einschalten: Wird eine Kopie zerstört, entfernt der Mod ihr echtes Schiff aus der Bucht (Wrack und Killmail, siehe README). Aus = der Mod installiert nichts im Spiel. EVEJS_SHIPWING_ENABLED in der .env-Datei des Mods oder in der Umgebung überschreibt diese Einstellung. Standard: aus.",
-          "fr": "ATTENTION : version de test. Ne l'activez pas encore pour les joueurs : quand une copie est détruite, le mod retire son vrai vaisseau de la baie (épave et killmail, lisez le README). Désactivé = le mod n'installe rien dans le jeu. EVEJS_SHIPWING_ENABLED dans le fichier .env du mod ou dans l'environnement remplace ce réglage. Par défaut : désactivé.",
-          "ru": "ВНИМАНИЕ: тестовая сборка. Пока не включайте её для игроков: когда копия уничтожена, мод удаляет её настоящий корабль из отсека (обломки и killmail, прочитайте README). Выкл. = мод ничего не устанавливает в игре. EVEJS_SHIPWING_ENABLED в файле .env мода или в окружении переопределяет эту настройку. По умолчанию: выкл.",
-          "zh_CN": "警告：测试版。请勿对玩家启用：副本被摧毁时，模组会从舰库中移除其真实舰船（残骸和击毁记录，请阅读 README）。关闭 = 模组不在游戏中安装任何内容。模组 .env 文件或环境中的 EVEJS_SHIPWING_ENABLED 会覆盖此设置。默认：关闭。",
-          "ja": "警告：テスト版です。まだプレイヤー向けには有効にしないでください。コピーが破壊されると、MOD はベイから本物の船を削除します（残骸と killmail、README を参照）。オフ = MOD はゲームに何もインストールしません。MOD の .env ファイルまたは環境変数の EVEJS_SHIPWING_ENABLED がこの設定を上書きします。既定値：オフ。",
-          "ko": "경고: 테스트 빌드입니다. 아직 플레이어에게는 켜지 마십시오. 복사본이 파괴되면 모드가 베이에서 실제 함선을 제거합니다 (잔해와 킬메일, README 참조). 꺼짐 = 모드가 게임에 아무것도 설치하지 않습니다. 모드의 .env 파일 또는 환경의 EVEJS_SHIPWING_ENABLED가 이 설정을 덮어씁니다. 기본값: 꺼짐.",
-          "nl": "WAARSCHUWING: testversie. Zet hem nog niet aan voor spelers: als een kopie wordt vernietigd, verwijdert de mod het echte schip uit de bay (wrak en killmail, lees de README). Uit = de mod installeert niets in het spel. EVEJS_SHIPWING_ENABLED in het .env-bestand van de mod of in de omgeving overschrijft deze instelling. Standaard: uit."
+          "en": "Copies of the ships in your current ship's Ship Maintenance Bay fly with you as a wing: !wing launch in Local or the Ship Wing window. WARNING: test build: when a copy is destroyed, the mod removes its real ship from the bay (wreck and killmail, read the README). Most hulls need smbForEveryShip turned on in the launcher and 'Custom Types client data' enabled (it applies the client data and keeps it in sync). Off = the mod installs nothing in the game. Default: on. Advanced: EVEJS_SHIPWING_ENABLED in the mod's .env file or in the environment overrides this setting.",
+          "pl": "Kopie statków z Ship Maintenance Bay twojego obecnego statku lecą z tobą jako skrzydło: !wing launch w Local albo okno Ship Wing. UWAGA: wersja testowa: gdy kopia zostanie zniszczona, mod usuwa jej prawdziwy statek z hangaru (wrak i killmail, przeczytaj README). Większość kadłubów potrzebuje smbForEveryShip włączonego w launcherze i włączonego 'Custom Types client data' (zastosuje dane klienta i będzie je aktualizować). Wyłączone = mod niczego nie instaluje w grze. Domyślnie: włączone. Zaawansowane: EVEJS_SHIPWING_ENABLED w pliku .env moda lub w środowisku zastępuje to ustawienie.",
+          "de": "Kopien der Schiffe in der Ship Maintenance Bay deines aktuellen Schiffs fliegen als Wing mit dir: !wing launch im Local oder das Ship-Wing-Fenster. WARNUNG: Testversion: Wird eine Kopie zerstört, entfernt der Mod ihr echtes Schiff aus der Bucht (Wrack und Killmail, siehe README). Die meisten Rümpfe brauchen smbForEveryShip, im Launcher eingeschaltet, und aktiviertes 'Custom Types client data' (wendet die Client-Daten an und hält sie aktuell). Aus = der Mod installiert nichts im Spiel. Standard: an. Erweitert: EVEJS_SHIPWING_ENABLED in der .env-Datei des Mods oder in der Umgebung überschreibt diese Einstellung.",
+          "fr": "Des copies des vaisseaux de la Ship Maintenance Bay de votre vaisseau actuel volent avec vous en escadre : !wing launch dans Local ou la fenêtre Ship Wing. ATTENTION : version de test : quand une copie est détruite, le mod retire son vrai vaisseau de la baie (épave et killmail, lisez le README). La plupart des coques ont besoin de smbForEveryShip activé dans le launcher et de 'Custom Types client data' activé (il applique les données client et les garde à jour). Désactivé = le mod n'installe rien dans le jeu. Par défaut : activé. Avancé : EVEJS_SHIPWING_ENABLED dans le fichier .env du mod ou dans l'environnement remplace ce réglage.",
+          "ru": "Копии кораблей из Ship Maintenance Bay вашего текущего корабля летят с вами крылом: !wing launch в Local или окно Ship Wing. ВНИМАНИЕ: тестовая сборка: когда копия уничтожена, мод удаляет её настоящий корабль из отсека (обломки и killmail, прочитайте README). Большинству корпусов нужен smbForEveryShip, включённый в лаунчере, и включённый 'Custom Types client data' (он применяет данные клиента и поддерживает их в актуальном состоянии). Выкл. = мод ничего не устанавливает в игре. По умолчанию: вкл. Дополнительно: EVEJS_SHIPWING_ENABLED в файле .env мода или в окружении переопределяет эту настройку.",
+          "zh_CN": "你当前舰船的 Ship Maintenance Bay 中的舰船副本会作为编队随你飞行：在 Local 中输入 !wing launch，或使用 Ship Wing 窗口。警告：测试版：副本被摧毁时，模组会从舰库中移除其真实舰船（残骸和击毁记录，请阅读 README）。大多数船体需要在启动器中启用 smbForEveryShip 和 'Custom Types client data'（它会应用客户端数据并保持同步）。关闭 = 模组不在游戏中安装任何内容。默认：开启。高级：模组 .env 文件或环境中的 EVEJS_SHIPWING_ENABLED 会覆盖此设置。",
+          "ja": "現在の船の Ship Maintenance Bay にある船のコピーが編隊としてあなたと一緒に飛びます。Local で !wing launch、または Ship Wing ウィンドウを使います。警告：テスト版です。コピーが破壊されると、MOD はベイから本物の船を削除します（残骸と killmail、README を参照）。ほとんどの船体には、ランチャーでオンにした smbForEveryShip と 'Custom Types client data' が必要です（クライアントデータを適用し、最新の状態に保ちます）。オフ = MOD はゲームに何もインストールしません。既定値：オン。詳細設定：MOD の .env ファイルまたは環境変数の EVEJS_SHIPWING_ENABLED がこの設定を上書きします。",
+          "ko": "현재 함선의 Ship Maintenance Bay에 있는 함선의 복사본이 편대로 함께 비행합니다. Local에서 !wing launch를 입력하거나 Ship Wing 창을 사용하십시오. 경고: 테스트 빌드입니다. 복사본이 파괴되면 모드가 베이에서 실제 함선을 제거합니다 (잔해와 킬메일, README 참조). 대부분의 선체에는 런처에서 켠 smbForEveryShip과 'Custom Types client data'가 필요합니다(클라이언트 데이터를 적용하고 최신 상태로 유지합니다). 꺼짐 = 모드가 게임에 아무것도 설치하지 않습니다. 기본값: 켜짐. 고급: 모드의 .env 파일 또는 환경의 EVEJS_SHIPWING_ENABLED가 이 설정을 덮어씁니다.",
+          "nl": "Kopieën van de schepen in de Ship Maintenance Bay van je huidige schip vliegen als wing met je mee: !wing launch in Local of het Ship Wing-venster. WAARSCHUWING: testversie: als een kopie wordt vernietigd, verwijdert de mod het echte schip uit de bay (wrak en killmail, lees de README). De meeste rompen hebben smbForEveryShip nodig, aangezet in de launcher, en 'Custom Types client data' aangezet (het past de clientdata toe en houdt die actueel). Uit = de mod installeert niets in het spel. Standaard: aan. Geavanceerd: EVEJS_SHIPWING_ENABLED in het .env-bestand van de mod of in de omgeving overschrijft deze instelling."
         },
         "group": {
-          "en": "Ship Wing",
-          "pl": "Ship Wing",
-          "de": "Ship Wing",
-          "fr": "Ship Wing",
-          "ru": "Ship Wing",
-          "zh_CN": "Ship Wing",
-          "ja": "Ship Wing",
-          "ko": "Ship Wing",
-          "nl": "Ship Wing"
+          "en": "Start here",
+          "pl": "Zacznij tutaj",
+          "de": "Hier beginnen",
+          "fr": "Commencez ici",
+          "ru": "Начните здесь",
+          "zh_CN": "从这里开始",
+          "ja": "ここから始める",
+          "ko": "여기서 시작",
+          "nl": "Begin hier"
         },
         "type": "boolean",
-        "default": false,
+        "default": true,
         "restart": "game_server",
         "file": "settings",
         "key": [
           "enabled"
         ]
+      },
+      {
+        "id": "clientWindowEnabled",
+        "label": {
+          "en": "Client window",
+          "pl": "Okno klienta",
+          "de": "Client-Fenster",
+          "fr": "Fenêtre client",
+          "ru": "Окно клиента",
+          "zh_CN": "客户端窗口",
+          "ja": "クライアントウィンドウ",
+          "ko": "클라이언트 창",
+          "nl": "Clientvenster"
+        },
+        "description": {
+          "en": "The Ship Wing window in the game client: !wing ui opens it, the first launch opens it by itself. The server sends the window code in memory at login; nothing is written on the client's disk. Needs enabled. With moonOreAnomalies or droneClassBalance installed, shipWing must load before them (the manifest asks the launcher for that); otherwise the server log has SHIPWING_UI:UNAVAILABLE:LOAD_ORDER and the window does not appear. Off = use the !wing commands in Local. Default: on. Advanced: EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED in the mod's .env file or in the environment overrides this setting.",
+          "pl": "Okno Ship Wing w kliencie gry: otwiera je !wing ui, pierwsze wystrzelenie otwiera je samo. Serwer wysyła kod okna w pamięci przy logowaniu; nic nie jest zapisywane na dysku klienta. Wymaga enabled. Gdy zainstalowane są moonOreAnomalies lub droneClassBalance, shipWing musi się załadować przed nimi (manifest prosi o to launcher); inaczej w logu serwera jest SHIPWING_UI:UNAVAILABLE:LOAD_ORDER i okno się nie pojawia. Wyłączone = używaj komend !wing w Local. Domyślnie: włączone. Zaawansowane: EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED w pliku .env moda lub w środowisku zastępuje to ustawienie.",
+          "de": "Das Ship-Wing-Fenster im Spielclient: !wing ui öffnet es, der erste Start öffnet es von selbst. Der Server sendet den Fenstercode beim Login im Speicher; auf die Festplatte des Clients wird nichts geschrieben. Benötigt enabled. Sind moonOreAnomalies oder droneClassBalance installiert, muss shipWing vor ihnen laden (das Manifest bittet den Launcher darum); sonst steht im Serverlog SHIPWING_UI:UNAVAILABLE:LOAD_ORDER und das Fenster erscheint nicht. Aus = nutze die !wing-Befehle im Local. Standard: an. Erweitert: EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED in der .env-Datei des Mods oder in der Umgebung überschreibt diese Einstellung.",
+          "fr": "La fenêtre Ship Wing dans le client du jeu : !wing ui l'ouvre, le premier lancement l'ouvre tout seul. Le serveur envoie le code de la fenêtre en mémoire à la connexion ; rien n'est écrit sur le disque du client. Nécessite enabled. Si moonOreAnomalies ou droneClassBalance sont installés, shipWing doit se charger avant eux (le manifeste le demande au launcher) ; sinon le journal du serveur contient SHIPWING_UI:UNAVAILABLE:LOAD_ORDER et la fenêtre n'apparaît pas. Désactivé = utilisez les commandes !wing dans Local. Par défaut : activé. Avancé : EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED dans le fichier .env du mod ou dans l'environnement remplace ce réglage.",
+          "ru": "Окно Ship Wing в клиенте игры: его открывает !wing ui, первый запуск открывает его сам. Сервер передаёт код окна в памяти при входе; на диск клиента ничего не записывается. Требуется enabled. Если установлены moonOreAnomalies или droneClassBalance, shipWing должен загружаться раньше них (манифест просит об этом лаунчер); иначе в логе сервера будет SHIPWING_UI:UNAVAILABLE:LOAD_ORDER, и окно не появится. Выкл. = используйте команды !wing в Local. По умолчанию: вкл. Дополнительно: EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED в файле .env мода или в окружении переопределяет эту настройку.",
+          "zh_CN": "游戏客户端中的 Ship Wing 窗口：!wing ui 打开它，首次发射时会自动打开。服务器在登录时通过内存发送窗口代码；不会向客户端磁盘写入任何内容。需要 enabled。若安装了 moonOreAnomalies 或 droneClassBalance，shipWing 必须在它们之前加载（清单会要求启动器这样做）；否则服务器日志中会出现 SHIPWING_UI:UNAVAILABLE:LOAD_ORDER，窗口不会出现。关闭 = 在 Local 中使用 !wing 命令。默认：开启。高级：模组 .env 文件或环境中的 EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED 会覆盖此设置。",
+          "ja": "ゲームクライアント内の Ship Wing ウィンドウ：!wing ui で開き、最初の発進時には自動で開きます。サーバーはログイン時にウィンドウのコードをメモリ上で送信し、クライアントのディスクには何も書き込みません。enabled が必要です。moonOreAnomalies または droneClassBalance がインストールされている場合、shipWing はそれらより先に読み込まれる必要があります（マニフェストがランチャーにそう指示します）。そうでないとサーバーログに SHIPWING_UI:UNAVAILABLE:LOAD_ORDER が出て、ウィンドウは表示されません。オフ = Local で !wing コマンドを使ってください。既定値：オン。詳細設定：MOD の .env ファイルまたは環境変数の EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED がこの設定を上書きします。",
+          "ko": "게임 클라이언트의 Ship Wing 창: !wing ui로 열며, 첫 발진 때 저절로 열립니다. 서버는 로그인할 때 창 코드를 메모리로 보내며 클라이언트 디스크에는 아무것도 쓰지 않습니다. enabled가 필요합니다. moonOreAnomalies 또는 droneClassBalance가 설치되어 있으면 shipWing이 그보다 먼저 로드되어야 합니다(매니페스트가 런처에 이를 요청함). 그렇지 않으면 서버 로그에 SHIPWING_UI:UNAVAILABLE:LOAD_ORDER가 남고 창이 나타나지 않습니다. 꺼짐 = Local에서 !wing 명령을 사용하십시오. 기본값: 켜짐. 고급: 모드의 .env 파일 또는 환경의 EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED가 이 설정을 덮어씁니다.",
+          "nl": "Het Ship Wing-venster in de gameclient: !wing ui opent het, de eerste lancering opent het vanzelf. De server stuurt de venstercode bij het inloggen in het geheugen; er wordt niets op de schijf van de client geschreven. Vereist enabled. Zijn moonOreAnomalies of droneClassBalance geïnstalleerd, dan moet shipWing vóór hen laden (het manifest vraagt de launcher daarom); anders staat in het serverlog SHIPWING_UI:UNAVAILABLE:LOAD_ORDER en verschijnt het venster niet. Uit = gebruik de !wing-commando's in Local. Standaard: aan. Geavanceerd: EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED in het .env-bestand van de mod of in de omgeving overschrijft deze instelling."
+        },
+        "group": {
+          "en": "Start here",
+          "pl": "Zacznij tutaj",
+          "de": "Hier beginnen",
+          "fr": "Commencez ici",
+          "ru": "Начните здесь",
+          "zh_CN": "从这里开始",
+          "ja": "ここから始める",
+          "ko": "여기서 시작",
+          "nl": "Begin hier"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "clientWindowEnabled"
+        ]
+      },
+      {
+        "id": "combatEnabled",
+        "label": {
+          "en": "Copies fight NPCs",
+          "pl": "Kopie walczą z NPC",
+          "de": "Kopien kämpfen gegen NPCs",
+          "fr": "Les copies combattent les PNJ",
+          "ru": "Копии сражаются с NPC",
+          "zh_CN": "副本与 NPC 战斗",
+          "ja": "コピーが NPC と戦う",
+          "ko": "복사본이 NPC와 전투",
+          "nl": "Kopieën vechten tegen NPC's"
+        },
+        "description": {
+          "en": "Copies shoot NPC ships near the pilot, never players, other copies, drones, player structures or CONCORD; bounty, killmail and standing go to the pilot. On by default with the Recommended preset. Env: EVEJS_SHIPWING_COMBAT_ENABLED.",
+          "pl": "Kopie strzelają do statków NPC w pobliżu pilota, nigdy do graczy, innych kopii, dronów, struktur graczy ani CONCORD; nagroda, killmail i reputacja trafiają do pilota. Domyślnie włączone z zestawem Zalecany. Env: EVEJS_SHIPWING_COMBAT_ENABLED.",
+          "de": "Kopien schießen auf NPC-Schiffe in der Nähe des Piloten, nie auf Spieler, andere Kopien, Drohnen, Spielerstrukturen oder CONCORD; Kopfgeld, Killmail und Ansehen gehen an den Piloten. Standardmäßig an mit der Voreinstellung Empfohlen. Env: EVEJS_SHIPWING_COMBAT_ENABLED.",
+          "fr": "Les copies tirent sur les vaisseaux PNJ proches du pilote, jamais sur les joueurs, les autres copies, les drones, les structures de joueurs ou CONCORD ; la prime, le killmail et la réputation vont au pilote. Activé par défaut avec le préréglage Recommandé. Env : EVEJS_SHIPWING_COMBAT_ENABLED.",
+          "ru": "Копии стреляют по кораблям NPC рядом с пилотом, никогда по игрокам, другим копиям, дронам, структурам игроков или CONCORD; награда, killmail и репутация достаются пилоту. По умолчанию включено с набором «Рекомендуемый». Env: EVEJS_SHIPWING_COMBAT_ENABLED.",
+          "zh_CN": "副本会攻击飞行员附近的 NPC 舰船，绝不攻击玩家、其他副本、无人机、玩家建筑或 CONCORD；赏金、击毁记录和声望归飞行员所有。使用推荐预设时默认开启。Env：EVEJS_SHIPWING_COMBAT_ENABLED。",
+          "ja": "コピーはパイロットの近くにいる NPC 船を撃ち、プレイヤー、他のコピー、ドローン、プレイヤーのストラクチャー、CONCORD は決して撃ちません。賞金、killmail、スタンディングはパイロットに入ります。推奨プリセットでは既定でオン。Env: EVEJS_SHIPWING_COMBAT_ENABLED。",
+          "ko": "복사본은 파일럿 근처의 NPC 함선을 공격하며, 플레이어, 다른 복사본, 드론, 플레이어 구조물, CONCORD는 절대 공격하지 않습니다. 현상금, 킬메일, 스탠딩은 파일럿에게 갑니다. 권장 프리셋에서 기본적으로 켜짐. Env: EVEJS_SHIPWING_COMBAT_ENABLED.",
+          "nl": "Kopieën schieten op NPC-schepen bij de piloot, nooit op spelers, andere kopieën, drones, spelerstructuren of CONCORD; bounty, killmail en standing gaan naar de piloot. Standaard aan met de voorinstelling Aanbevolen. Env: EVEJS_SHIPWING_COMBAT_ENABLED."
+        },
+        "group": {
+          "en": "Wing features",
+          "pl": "Funkcje skrzydła",
+          "de": "Wing-Funktionen",
+          "fr": "Fonctions de l'escadre",
+          "ru": "Функции звена",
+          "zh_CN": "僚机功能",
+          "ja": "ウィングの機能",
+          "ko": "윙 기능",
+          "nl": "Wing-functies"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "combatEnabled"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "activeModulesEnabled",
+        "label": {
+          "en": "Active modules",
+          "pl": "Moduły aktywne",
+          "de": "Aktive Module",
+          "fr": "Modules actifs",
+          "ru": "Активные модули",
+          "zh_CN": "主动模块",
+          "ja": "アクティブモジュール",
+          "ko": "액티브 모듈",
+          "nl": "Actieve modules"
+        },
+        "description": {
+          "en": "Copies run their hardeners, damage controls and local repair; a fit that is not capacitor stable turns modules off first (activeCapUnstablePolicy). Remote repair and AB/MWD need it. On by default with the Recommended preset. Env: EVEJS_SHIPWING_ACTIVE_MODULES_ENABLED.",
+          "pl": "Kopie używają hardenerów, damage control i lokalnej naprawy; fit, który nie jest stabilny na kondensatorze, najpierw wyłącza moduły (activeCapUnstablePolicy). Potrzebne do zdalnej naprawy i AB/MWD. Domyślnie włączone z zestawem Zalecany. Env: EVEJS_SHIPWING_ACTIVE_MODULES_ENABLED.",
+          "de": "Kopien nutzen ihre Härter, Schadenskontrollen und lokale Reparatur; ein Fit, der nicht kondensatorstabil ist, schaltet zuerst Module ab (activeCapUnstablePolicy). Fernreparatur und AB/MWD brauchen es. Standardmäßig an mit der Voreinstellung Empfohlen. Env: EVEJS_SHIPWING_ACTIVE_MODULES_ENABLED.",
+          "fr": "Les copies utilisent leurs renforcements, contrôles des dégâts et réparations locales ; un fit dont le capaciteur n'est pas stable coupe d'abord des modules (activeCapUnstablePolicy). La réparation à distance et AB/MWD en ont besoin. Activé par défaut avec le préréglage Recommandé. Env : EVEJS_SHIPWING_ACTIVE_MODULES_ENABLED.",
+          "ru": "Копии используют усилители сопротивлений, контроль повреждений и локальный ремонт; фит без стабильного конденсатора сначала отключает модули (activeCapUnstablePolicy). Нужно для удалённого ремонта и AB/MWD. По умолчанию включено с набором «Рекомендуемый». Env: EVEJS_SHIPWING_ACTIVE_MODULES_ENABLED.",
+          "zh_CN": "副本会运行其抗性模块、损伤控制和本地维修；电容不稳定的装配会先关闭部分模块（activeCapUnstablePolicy）。远程维修和 AB/MWD 需要它。使用推荐预设时默认开启。Env：EVEJS_SHIPWING_ACTIVE_MODULES_ENABLED。",
+          "ja": "コピーはハードナー、ダメージコントロール、ローカルリペアを稼働させます。キャパシタが安定しないフィットはまずモジュールをオフにします（activeCapUnstablePolicy）。リモートリペアと AB/MWD に必要です。推奨プリセットでは既定でオン。Env: EVEJS_SHIPWING_ACTIVE_MODULES_ENABLED。",
+          "ko": "복사본은 하드너, 데미지 컨트롤, 로컬 수리를 가동합니다. 캐패시터가 안정적이지 않은 피팅은 먼저 모듈을 끕니다(activeCapUnstablePolicy). 원격 수리와 AB/MWD에 필요합니다. 권장 프리셋에서 기본적으로 켜짐. Env: EVEJS_SHIPWING_ACTIVE_MODULES_ENABLED.",
+          "nl": "Kopieën gebruiken hun hardeners, damage controls en lokale reparatie; een fit die niet capacitorstabiel is, zet eerst modules uit (activeCapUnstablePolicy). Reparatie op afstand en AB/MWD hebben dit nodig. Standaard aan met de voorinstelling Aanbevolen. Env: EVEJS_SHIPWING_ACTIVE_MODULES_ENABLED."
+        },
+        "group": {
+          "en": "Wing features",
+          "pl": "Funkcje skrzydła",
+          "de": "Wing-Funktionen",
+          "fr": "Fonctions de l'escadre",
+          "ru": "Функции звена",
+          "zh_CN": "僚机功能",
+          "ja": "ウィングの機能",
+          "ko": "윙 기능",
+          "nl": "Wing-functies"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "activeModulesEnabled"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "activePropEnabled",
+        "label": {
+          "en": "AB/MWD",
+          "pl": "AB/MWD",
+          "de": "AB/MWD",
+          "fr": "AB/MWD",
+          "ru": "AB/MWD",
+          "zh_CN": "AB/MWD",
+          "ja": "AB/MWD",
+          "ko": "AB/MWD",
+          "nl": "AB/MWD"
+        },
+        "description": {
+          "en": "The afterburner or microwarpdrive of a copy runs while it flies to a far target. Needs Active modules. On by default with the Recommended preset. Env: EVEJS_SHIPWING_ACTIVE_PROP_ENABLED.",
+          "pl": "Dopalacz lub microwarpdrive kopii działa, gdy leci ona do dalekiego celu. Wymaga modułów aktywnych. Domyślnie włączone z zestawem Zalecany. Env: EVEJS_SHIPWING_ACTIVE_PROP_ENABLED.",
+          "de": "Der Nachbrenner oder Mikrowarpantrieb einer Kopie läuft, während sie zu einem fernen Ziel fliegt. Benötigt Aktive Module. Standardmäßig an mit der Voreinstellung Empfohlen. Env: EVEJS_SHIPWING_ACTIVE_PROP_ENABLED.",
+          "fr": "La postcombustion ou le microwarpdrive d'une copie fonctionne pendant qu'elle vole vers une cible lointaine. Nécessite Modules actifs. Activé par défaut avec le préréglage Recommandé. Env : EVEJS_SHIPWING_ACTIVE_PROP_ENABLED.",
+          "ru": "Форсаж или микроварп-двигатель копии работает, пока она летит к дальней цели. Требуются активные модули. По умолчанию включено с набором «Рекомендуемый». Env: EVEJS_SHIPWING_ACTIVE_PROP_ENABLED.",
+          "zh_CN": "副本飞向远处目标时会运行加力燃烧器或微型跃迁推进器。需要主动模块。使用推荐预设时默认开启。Env：EVEJS_SHIPWING_ACTIVE_PROP_ENABLED。",
+          "ja": "コピーが遠くのターゲットへ飛ぶ間、アフターバーナーまたはマイクロワープドライブが稼働します。アクティブモジュールが必要です。推奨プリセットでは既定でオン。Env: EVEJS_SHIPWING_ACTIVE_PROP_ENABLED。",
+          "ko": "복사본이 먼 대상으로 비행하는 동안 애프터버너나 마이크로워프드라이브가 작동합니다. 액티브 모듈이 필요합니다. 권장 프리셋에서 기본적으로 켜짐. Env: EVEJS_SHIPWING_ACTIVE_PROP_ENABLED.",
+          "nl": "De afterburner of microwarpdrive van een kopie draait terwijl ze naar een ver doel vliegt. Vereist Actieve modules. Standaard aan met de voorinstelling Aanbevolen. Env: EVEJS_SHIPWING_ACTIVE_PROP_ENABLED."
+        },
+        "group": {
+          "en": "Wing features",
+          "pl": "Funkcje skrzydła",
+          "de": "Wing-Funktionen",
+          "fr": "Fonctions de l'escadre",
+          "ru": "Функции звена",
+          "zh_CN": "僚机功能",
+          "ja": "ウィングの機能",
+          "ko": "윙 기능",
+          "nl": "Wing-functies"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "activePropEnabled"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "logiEnabled",
+        "label": {
+          "en": "Remote repair",
+          "pl": "Zdalna naprawa",
+          "de": "Fernreparatur",
+          "fr": "Réparation à distance",
+          "ru": "Удалённый ремонт",
+          "zh_CN": "远程维修",
+          "ja": "リモートリペア",
+          "ko": "원격 수리",
+          "nl": "Reparatie op afstand"
+        },
+        "description": {
+          "en": "Copies repair only the pilot's ship and the pilot's other copies, never themselves or anyone else. Needs Active modules. On by default with the Recommended preset. Env: EVEJS_SHIPWING_LOGI_ENABLED.",
+          "pl": "Kopie naprawiają tylko statek pilota i jego inne kopie, nigdy siebie ani nikogo innego. Wymaga modułów aktywnych. Domyślnie włączone z zestawem Zalecany. Env: EVEJS_SHIPWING_LOGI_ENABLED.",
+          "de": "Kopien reparieren nur das Schiff des Piloten und seine anderen Kopien, nie sich selbst oder andere. Benötigt Aktive Module. Standardmäßig an mit der Voreinstellung Empfohlen. Env: EVEJS_SHIPWING_LOGI_ENABLED.",
+          "fr": "Les copies réparent uniquement le vaisseau du pilote et ses autres copies, jamais elles-mêmes ni personne d'autre. Nécessite Modules actifs. Activé par défaut avec le préréglage Recommandé. Env : EVEJS_SHIPWING_LOGI_ENABLED.",
+          "ru": "Копии ремонтируют только корабль пилота и другие его копии, никогда себя или кого-то ещё. Требуются активные модули. По умолчанию включено с набором «Рекомендуемый». Env: EVEJS_SHIPWING_LOGI_ENABLED.",
+          "zh_CN": "副本只维修飞行员的舰船和该飞行员的其他副本，绝不维修自己或其他任何人。需要主动模块。使用推荐预设时默认开启。Env：EVEJS_SHIPWING_LOGI_ENABLED。",
+          "ja": "コピーはパイロットの船とそのパイロットの他のコピーだけを修理し、自分自身や他の誰かは修理しません。アクティブモジュールが必要です。推奨プリセットでは既定でオン。Env: EVEJS_SHIPWING_LOGI_ENABLED。",
+          "ko": "복사본은 파일럿의 함선과 파일럿의 다른 복사본만 수리하며, 자신이나 다른 누구도 수리하지 않습니다. 액티브 모듈이 필요합니다. 권장 프리셋에서 기본적으로 켜짐. Env: EVEJS_SHIPWING_LOGI_ENABLED.",
+          "nl": "Kopieën repareren alleen het schip van de piloot en zijn andere kopieën, nooit zichzelf of iemand anders. Vereist Actieve modules. Standaard aan met de voorinstelling Aanbevolen. Env: EVEJS_SHIPWING_LOGI_ENABLED."
+        },
+        "group": {
+          "en": "Wing features",
+          "pl": "Funkcje skrzydła",
+          "de": "Wing-Funktionen",
+          "fr": "Fonctions de l'escadre",
+          "ru": "Функции звена",
+          "zh_CN": "僚机功能",
+          "ja": "ウィングの機能",
+          "ko": "윙 기능",
+          "nl": "Wing-functies"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "logiEnabled"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "dronesEnabled",
+        "label": {
+          "en": "Combat drones",
+          "pl": "Drony bojowe",
+          "de": "Kampfdrohnen",
+          "fr": "Drones de combat",
+          "ru": "Боевые дроны",
+          "zh_CN": "战斗无人机",
+          "ja": "戦闘ドローン",
+          "ko": "전투 드론",
+          "nl": "Gevechtsdrones"
+        },
+        "description": {
+          "en": "Copies launch real drones from their drone bay at their combat target; the drones come back before the copy ends. Works with combat. On by default with the Recommended preset. Env: EVEJS_SHIPWING_DRONES_ENABLED.",
+          "pl": "Kopie wypuszczają prawdziwe drony ze swojej ładowni dronów na cel walki; drony wracają, zanim kopia się zakończy. Działa razem z walką. Domyślnie włączone z zestawem Zalecany. Env: EVEJS_SHIPWING_DRONES_ENABLED.",
+          "de": "Kopien starten echte Drohnen aus ihrem Drohnenhangar auf ihr Kampfziel; die Drohnen kehren zurück, bevor die Kopie endet. Funktioniert mit Kampf. Standardmäßig an mit der Voreinstellung Empfohlen. Env: EVEJS_SHIPWING_DRONES_ENABLED.",
+          "fr": "Les copies lancent de vrais drones depuis leur baie à drones sur leur cible de combat ; les drones reviennent avant la fin de la copie. Fonctionne avec le combat. Activé par défaut avec le préréglage Recommandé. Env : EVEJS_SHIPWING_DRONES_ENABLED.",
+          "ru": "Копии выпускают настоящих дронов из своего отсека дронов по цели боя; дроны возвращаются до того, как копия завершится. Работает вместе с боем. По умолчанию включено с набором «Рекомендуемый». Env: EVEJS_SHIPWING_DRONES_ENABLED.",
+          "zh_CN": "副本会从其无人机舱向战斗目标放出真实的无人机；无人机会在副本结束前返回。与战斗配合使用。使用推荐预设时默认开启。Env：EVEJS_SHIPWING_DRONES_ENABLED。",
+          "ja": "コピーはドローンベイから本物のドローンを戦闘ターゲットへ発進させます。ドローンはコピーが終了する前に戻ります。戦闘と組み合わせて動作します。推奨プリセットでは既定でオン。Env: EVEJS_SHIPWING_DRONES_ENABLED。",
+          "ko": "복사본은 드론 베이에서 실제 드론을 전투 대상에게 발진시킵니다. 드론은 복사본이 종료되기 전에 돌아옵니다. 전투와 함께 작동합니다. 권장 프리셋에서 기본적으로 켜짐. Env: EVEJS_SHIPWING_DRONES_ENABLED.",
+          "nl": "Kopieën lanceren echte drones uit hun dronebay op hun gevechtsdoel; de drones komen terug voordat de kopie eindigt. Werkt samen met gevecht. Standaard aan met de voorinstelling Aanbevolen. Env: EVEJS_SHIPWING_DRONES_ENABLED."
+        },
+        "group": {
+          "en": "Wing features",
+          "pl": "Funkcje skrzydła",
+          "de": "Wing-Funktionen",
+          "fr": "Fonctions de l'escadre",
+          "ru": "Функции звена",
+          "zh_CN": "僚机功能",
+          "ja": "ウィングの機能",
+          "ko": "윙 기능",
+          "nl": "Wing-functies"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "dronesEnabled"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "miningEnabled",
+        "label": {
+          "en": "Mining",
+          "pl": "Wydobycie",
+          "de": "Bergbau",
+          "fr": "Minage",
+          "ru": "Добыча",
+          "zh_CN": "采矿",
+          "ja": "採掘",
+          "ko": "채굴",
+          "nl": "Mijnbouw"
+        },
+        "description": {
+          "en": "Copies mine with their own fit and crystals; the ore is unloaded to the pilot's ore hold, then Fleet Hangar. On by default with the Recommended preset. Env: EVEJS_SHIPWING_MINING_ENABLED.",
+          "pl": "Kopie kopią własnym fitem i kryształami; ruda trafia do ładowni rudy pilota, potem do Fleet Hangar. Domyślnie włączone z zestawem Zalecany. Env: EVEJS_SHIPWING_MINING_ENABLED.",
+          "de": "Kopien bauen mit ihrem eigenen Fit und ihren Kristallen ab; das Erz wird in den Erzladeraum des Piloten entladen, danach in den Fleet Hangar. Standardmäßig an mit der Voreinstellung Empfohlen. Env: EVEJS_SHIPWING_MINING_ENABLED.",
+          "fr": "Les copies minent avec leur propre fit et leurs cristaux ; le minerai est déchargé dans la soute à minerai du pilote, puis dans le Fleet Hangar. Activé par défaut avec le préréglage Recommandé. Env : EVEJS_SHIPWING_MINING_ENABLED.",
+          "ru": "Копии добывают руду своим фитом и кристаллами; руда выгружается в рудный трюм пилота, затем в Fleet Hangar. По умолчанию включено с набором «Рекомендуемый». Env: EVEJS_SHIPWING_MINING_ENABLED.",
+          "zh_CN": "副本使用自己的装配和晶体采矿；矿石会卸到飞行员的矿石舱，然后是 Fleet Hangar。使用推荐预设时默认开启。Env：EVEJS_SHIPWING_MINING_ENABLED。",
+          "ja": "コピーは自分のフィットとクリスタルで採掘します。鉱石はパイロットの鉱石ホールド、次に Fleet Hangar に降ろされます。推奨プリセットでは既定でオン。Env: EVEJS_SHIPWING_MINING_ENABLED。",
+          "ko": "복사본은 자신의 피팅과 크리스탈로 채굴합니다. 광석은 파일럿의 광석 화물칸에, 그다음 Fleet Hangar에 내려집니다. 권장 프리셋에서 기본적으로 켜짐. Env: EVEJS_SHIPWING_MINING_ENABLED.",
+          "nl": "Kopieën minen met hun eigen fit en kristallen; het erts wordt gelost in het ertsruim van de piloot, daarna in de Fleet Hangar. Standaard aan met de voorinstelling Aanbevolen. Env: EVEJS_SHIPWING_MINING_ENABLED."
+        },
+        "group": {
+          "en": "Wing features",
+          "pl": "Funkcje skrzydła",
+          "de": "Wing-Funktionen",
+          "fr": "Fonctions de l'escadre",
+          "ru": "Функции звена",
+          "zh_CN": "僚机功能",
+          "ja": "ウィングの機能",
+          "ko": "윙 기능",
+          "nl": "Wing-functies"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "miningEnabled"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "commandMirrorEnabled",
+        "label": {
+          "en": "Command mirror",
+          "pl": "Powtarzanie rozkazów",
+          "de": "Befehle spiegeln",
+          "fr": "Reprise des ordres",
+          "ru": "Повтор приказов",
+          "zh_CN": "命令同步",
+          "ja": "命令のミラーリング",
+          "ko": "명령 미러링",
+          "nl": "Commando's spiegelen"
+        },
+        "description": {
+          "en": "The pilot's drone orders (Engage, Mine repeatedly) also reach the copies. On by default with the Recommended preset. Env: EVEJS_SHIPWING_COMMAND_MIRROR_ENABLED.",
+          "pl": "Rozkazy dronów pilota (Engage, Mine repeatedly) trafiają też do kopii. Domyślnie włączone z zestawem Zalecany. Env: EVEJS_SHIPWING_COMMAND_MIRROR_ENABLED.",
+          "de": "Die Drohnenbefehle des Piloten (Engage, Mine repeatedly) erreichen auch die Kopien. Standardmäßig an mit der Voreinstellung Empfohlen. Env: EVEJS_SHIPWING_COMMAND_MIRROR_ENABLED.",
+          "fr": "Les ordres de drones du pilote (Engage, Mine repeatedly) atteignent aussi les copies. Activé par défaut avec le préréglage Recommandé. Env : EVEJS_SHIPWING_COMMAND_MIRROR_ENABLED.",
+          "ru": "Приказы дронам пилота (Engage, Mine repeatedly) получают и копии. По умолчанию включено с набором «Рекомендуемый». Env: EVEJS_SHIPWING_COMMAND_MIRROR_ENABLED.",
+          "zh_CN": "飞行员的无人机命令（Engage、Mine repeatedly）也会传给副本。使用推荐预设时默认开启。Env：EVEJS_SHIPWING_COMMAND_MIRROR_ENABLED。",
+          "ja": "パイロットのドローン命令（Engage、Mine repeatedly）がコピーにも届きます。推奨プリセットでは既定でオン。Env: EVEJS_SHIPWING_COMMAND_MIRROR_ENABLED。",
+          "ko": "파일럿의 드론 명령(Engage, Mine repeatedly)이 복사본에도 전달됩니다. 권장 프리셋에서 기본적으로 켜짐. Env: EVEJS_SHIPWING_COMMAND_MIRROR_ENABLED.",
+          "nl": "De dronecommando's van de piloot (Engage, Mine repeatedly) bereiken ook de kopieën. Standaard aan met de voorinstelling Aanbevolen. Env: EVEJS_SHIPWING_COMMAND_MIRROR_ENABLED."
+        },
+        "group": {
+          "en": "Wing features",
+          "pl": "Funkcje skrzydła",
+          "de": "Wing-Funktionen",
+          "fr": "Fonctions de l'escadre",
+          "ru": "Функции звена",
+          "zh_CN": "僚机功能",
+          "ja": "ウィングの機能",
+          "ko": "윙 기능",
+          "nl": "Wing-functies"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "commandMirrorEnabled"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "cargoPanelEnabled",
+        "label": {
+          "en": "Cargo panel",
+          "pl": "Panel ładowni",
+          "de": "Frachtpanel",
+          "fr": "Panneau de soute",
+          "ru": "Панель трюма",
+          "zh_CN": "货舱面板",
+          "ja": "カーゴパネル",
+          "ko": "화물 패널",
+          "nl": "Ruimpaneel"
+        },
+        "description": {
+          "en": "The holds of your ship and of the ships in its Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] and the Cargo panel of the wing window. On by default with the Recommended preset. Env: EVEJS_SHIPWING_CARGO_PANEL_ENABLED.",
+          "pl": "Ładownie twojego statku i statków w jego Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] oraz panel ładowni w oknie skrzydła. Domyślnie włączone z zestawem Zalecany. Env: EVEJS_SHIPWING_CARGO_PANEL_ENABLED.",
+          "de": "Die Laderäume deines Schiffs und der Schiffe in seiner Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] und das Frachtpanel des Wing-Fensters. Standardmäßig an mit der Voreinstellung Empfohlen. Env: EVEJS_SHIPWING_CARGO_PANEL_ENABLED.",
+          "fr": "Les soutes de votre vaisseau et des vaisseaux de sa Ship Maintenance Bay : !wing cargo [name], !wing move <from> to <to|host> [type] et le panneau de soute de la fenêtre d'escadre. Activé par défaut avec le préréglage Recommandé. Env : EVEJS_SHIPWING_CARGO_PANEL_ENABLED.",
+          "ru": "Трюмы вашего корабля и кораблей в его Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] и панель трюма в окне звена. По умолчанию включено с набором «Рекомендуемый». Env: EVEJS_SHIPWING_CARGO_PANEL_ENABLED.",
+          "zh_CN": "您的舰船及其 Ship Maintenance Bay 中舰船的货舱：!wing cargo [name]、!wing move <from> to <to|host> [type]，以及僚机窗口的货舱面板。使用推荐预设时默认开启。Env：EVEJS_SHIPWING_CARGO_PANEL_ENABLED。",
+          "ja": "あなたの船と、その Ship Maintenance Bay 内の船のホールド：!wing cargo [name]、!wing move <from> to <to|host> [type]、およびウィングウィンドウのカーゴパネル。推奨プリセットでは既定でオン。Env: EVEJS_SHIPWING_CARGO_PANEL_ENABLED。",
+          "ko": "내 함선과 그 Ship Maintenance Bay 안 함선들의 화물칸: !wing cargo [name], !wing move <from> to <to|host> [type] 및 윙 창의 화물 패널. 권장 프리셋에서 기본적으로 켜짐. Env: EVEJS_SHIPWING_CARGO_PANEL_ENABLED.",
+          "nl": "De ruimen van je schip en van de schepen in de Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] en het ruimpaneel van het wingvenster. Standaard aan met de voorinstelling Aanbevolen. Env: EVEJS_SHIPWING_CARGO_PANEL_ENABLED."
+        },
+        "group": {
+          "en": "Wing features",
+          "pl": "Funkcje skrzydła",
+          "de": "Wing-Funktionen",
+          "fr": "Fonctions de l'escadre",
+          "ru": "Функции звена",
+          "zh_CN": "僚机功能",
+          "ja": "ウィングの機能",
+          "ko": "윙 기능",
+          "nl": "Wing-functies"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "cargoPanelEnabled"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "cargoCollectAllEnabled",
+        "label": {
+          "en": "Collect all bay cargo",
+          "pl": "Zbierz cały ładunek z hangaru",
+          "de": "Gesamte Buchtfracht einsammeln",
+          "fr": "Récupérer toute la cargaison de la baie",
+          "ru": "Собрать весь груз из отсека",
+          "zh_CN": "收集舰库全部货物",
+          "ja": "ベイの全カーゴを回収",
+          "ko": "베이의 모든 화물 수거",
+          "nl": "Alle baylading ophalen"
+        },
+        "description": {
+          "en": "The Collect button of the Cargo panel and !wing move all to host [type]: the cargo of every ship in the bay goes to your ship. Needs the Cargo panel (cargoPanelEnabled). On by default with the Recommended preset. Env: EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED.",
+          "pl": "Przycisk Collect w panelu ładowni oraz !wing move all to host [type]: ładunek każdego statku w hangarze trafia do twojego statku. Wymaga panelu ładowni (cargoPanelEnabled). Domyślnie włączone z zestawem Zalecany. Env: EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED.",
+          "de": "Die Schaltfläche Collect des Frachtpanels und !wing move all to host [type]: Die Fracht jedes Schiffs in der Bucht geht an dein Schiff. Benötigt das Frachtpanel (cargoPanelEnabled). Standardmäßig an mit der Voreinstellung Empfohlen. Env: EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED.",
+          "fr": "Le bouton Collect du panneau de soute et !wing move all to host [type] : la cargaison de chaque vaisseau de la baie va dans votre vaisseau. Nécessite le panneau de soute (cargoPanelEnabled). Activé par défaut avec le préréglage Recommandé. Env : EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED.",
+          "ru": "Кнопка Collect панели трюма и !wing move all to host [type]: груз каждого корабля в отсеке переходит на ваш корабль. Требуется панель трюма (cargoPanelEnabled). По умолчанию включено с набором «Рекомендуемый». Env: EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED.",
+          "zh_CN": "货舱面板的 Collect 按钮和 !wing move all to host [type]：舰库中每艘舰船的货物都会转到您的舰船。需要货舱面板（cargoPanelEnabled）。使用推荐预设时默认开启。Env：EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED。",
+          "ja": "カーゴパネルの Collect ボタンと !wing move all to host [type]：ベイ内のすべての船のカーゴがあなたの船に移ります。カーゴパネル（cargoPanelEnabled）が必要です。推奨プリセットでは既定でオン。Env: EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED。",
+          "ko": "화물 패널의 Collect 버튼과 !wing move all to host [type]: 베이에 있는 모든 함선의 화물이 내 함선으로 이동합니다. 화물 패널(cargoPanelEnabled)이 필요합니다. 권장 프리셋에서 기본적으로 켜짐. Env: EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED.",
+          "nl": "De Collect-knop van het ruimpaneel en !wing move all to host [type]: de lading van elk schip in de bay gaat naar je schip. Vereist het ruimpaneel (cargoPanelEnabled). Standaard aan met de voorinstelling Aanbevolen. Env: EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED."
+        },
+        "group": {
+          "en": "Wing features",
+          "pl": "Funkcje skrzydła",
+          "de": "Wing-Funktionen",
+          "fr": "Fonctions de l'escadre",
+          "ru": "Функции звена",
+          "zh_CN": "僚机功能",
+          "ja": "ウィングの機能",
+          "ko": "윙 기능",
+          "nl": "Wing-functies"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "cargoCollectAllEnabled"
+        ],
+        "advanced": true
       },
       {
         "id": "maxWingPerPilot",
@@ -86,168 +605,36 @@
           "nl": "Kopieën per piloot"
         },
         "description": {
-          "en": "Most wing copies one pilot can have out at the same time. Default: 2.",
-          "pl": "Największa liczba kopii skrzydła, które jeden pilot może mieć na zewnątrz w tym samym czasie. Domyślnie: 2.",
-          "de": "Höchstzahl an Wing-Kopien, die ein Pilot gleichzeitig draußen haben kann. Standard: 2.",
-          "fr": "Nombre maximal de copies d'escadre qu'un pilote peut avoir dehors en même temps. Par défaut : 2.",
-          "ru": "Наибольшее число копий звена, которое один пилот может выпустить одновременно. По умолчанию: 2.",
-          "zh_CN": "一名飞行员可同时放出的僚机副本最大数量。默认：2。",
-          "ja": "1 人のパイロットが同時に出せるウィングのコピーの最大数。既定値：2。",
-          "ko": "한 파일럿이 동시에 내보낼 수 있는 윙 복사본의 최대 수. 기본값: 2.",
-          "nl": "Maximaal aantal wing-kopieën dat één piloot tegelijk buiten kan hebben. Standaard: 2."
+          "en": "Wing copies one pilot can have out at the same time without wing rigs; fitted wing rigs add their bonuses on top. Default: 10.",
+          "pl": "Liczba kopii skrzydła, które jeden pilot może mieć na zewnątrz w tym samym czasie bez rigów skrzydła; zamontowane rigi skrzydła dodają do niej swoje bonusy. Domyślnie: 10.",
+          "de": "Wing-Kopien, die ein Pilot ohne Wing-Rigs gleichzeitig draußen haben kann; montierte Wing-Rigs fügen ihre Boni hinzu. Standard: 10.",
+          "fr": "Copies d'escadre qu'un pilote peut avoir dehors en même temps sans rigs d'escadre ; les rigs d'escadre montés ajoutent leurs bonus. Par défaut : 10.",
+          "ru": "Число копий звена, которое один пилот может выпустить одновременно без ригов звена; установленные ригы звена добавляют свои бонусы. По умолчанию: 10.",
+          "zh_CN": "未装配僚机改装件时一名飞行员可同时放出的僚机副本数量；已装配的僚机改装件会在此基础上增加加成。默认：10。",
+          "ja": "ウィングリグなしで 1 人のパイロットが同時に出せるウィングのコピー数。装着したウィングリグのボーナスが加算されます。既定値：10。",
+          "ko": "윙 릭 없이 한 파일럿이 동시에 내보낼 수 있는 윙 복사본 수. 장착한 윙 릭의 보너스가 더해집니다. 기본값: 10.",
+          "nl": "Aantal wing-kopieën dat één piloot zonder wing-rigs tegelijk buiten kan hebben; gemonteerde wing-rigs tellen hun bonussen erbij op. Standaard: 10."
         },
         "group": {
-          "en": "Ship Wing",
-          "pl": "Ship Wing",
-          "de": "Ship Wing",
-          "fr": "Ship Wing",
-          "ru": "Ship Wing",
-          "zh_CN": "Ship Wing",
-          "ja": "Ship Wing",
-          "ko": "Ship Wing",
-          "nl": "Ship Wing"
+          "en": "Wing",
+          "pl": "Skrzydło",
+          "de": "Wing",
+          "fr": "Escadre",
+          "ru": "Звено",
+          "zh_CN": "僚机",
+          "ja": "ウィング",
+          "ko": "윙",
+          "nl": "Wing"
         },
         "type": "integer",
-        "default": 2,
+        "default": 10,
         "minimum": 1,
-        "maximum": 10,
+        "maximum": 100,
         "step": 1,
         "restart": "game_server",
         "file": "settings",
         "key": [
           "maxWingPerPilot"
-        ]
-      },
-      {
-        "id": "wingRigBonusesEnabled",
-        "label": {
-          "en": "Wing rigs raise the copy limit",
-          "pl": "Rigi skrzydła podnoszą limit kopii",
-          "de": "Wing-Rigs erhöhen das Kopienlimit",
-          "fr": "Les rigs d'escadre relèvent la limite de copies",
-          "ru": "Ригы звена повышают лимит копий",
-          "zh_CN": "僚机改装件提高副本上限",
-          "ja": "ウィングリグがコピー上限を引き上げる",
-          "ko": "윙 릭이 복사본 한도를 높임",
-          "nl": "Wing-rigs verhogen de kopielimiet"
-        },
-        "description": {
-          "en": "On = wing rigs fitted to the pilot's ship add copies: limit = copies per pilot + the bonuses of the fitted wing rigs, up to the limit with rigs. Off = the mod reads no rigs. The rig types come from mods/customTypes (hangar-fleet-rigs pack). Default: off.",
-          "pl": "Włączone = rigi skrzydła zamontowane na statku pilota dodają kopie: limit = kopie na pilota + bonusy zamontowanych rigów skrzydła, najwyżej do limitu z rigami. Wyłączone = mod nie czyta rigów. Typy rigów pochodzą z mods/customTypes (hangar-fleet-rigs pack). Domyślnie: wyłączone.",
-          "de": "An = am Schiff des Piloten montierte Wing-Rigs fügen Kopien hinzu: Limit = Kopien pro Pilot + die Boni der montierten Wing-Rigs, höchstens bis zum Limit mit Rigs. Aus = der Mod liest keine Rigs. Die Rig-Typen stammen aus mods/customTypes (hangar-fleet-rigs pack). Standard: aus.",
-          "fr": "Activé = les rigs d'escadre montés sur le vaisseau du pilote ajoutent des copies : limite = copies par pilote + les bonus des rigs d'escadre montés, jusqu'à la limite avec rigs. Désactivé = le mod ne lit aucun rig. Les types de rigs viennent de mods/customTypes (hangar-fleet-rigs pack). Par défaut : désactivé.",
-          "ru": "Вкл. = ригы звена, установленные на корабль пилота, добавляют копии: лимит = копий на пилота + бонусы установленных ригов звена, но не больше лимита с ригами. Выкл. = мод не читает ригы. Типы ригов берутся из mods/customTypes (hangar-fleet-rigs pack). По умолчанию: выкл.",
-          "zh_CN": "开启 = 装配在飞行员舰船上的僚机改装件会增加副本数：上限 = 每位飞行员的副本数 + 已装配僚机改装件的加成，最高不超过带改装件时的上限。关闭 = 模组不读取改装件。改装件类型来自 mods/customTypes (hangar-fleet-rigs pack)。默认：关闭。",
-          "ja": "オン = パイロットの船に装着したウィングリグがコピーを増やします。上限 = パイロットあたりのコピー数 + 装着したウィングリグのボーナス（リグ使用時の上限まで）。オフ = MOD はリグを読み取りません。リグの種類は mods/customTypes (hangar-fleet-rigs pack) から取得します。既定値：オフ。",
-          "ko": "켜짐 = 파일럿의 함선에 장착한 윙 릭이 복사본을 추가합니다: 한도 = 파일럿당 복사본 수 + 장착한 윙 릭의 보너스 (릭 사용 시 한도까지). 꺼짐 = 모드가 릭을 읽지 않습니다. 릭 종류는 mods/customTypes (hangar-fleet-rigs pack)에서 가져옵니다. 기본값: 꺼짐.",
-          "nl": "Aan = wing-rigs op het schip van de piloot voegen kopieën toe: limiet = kopieën per piloot + de bonussen van de gemonteerde wing-rigs, tot maximaal de limiet met rigs. Uit = de mod leest geen rigs. De rigtypen komen uit mods/customTypes (hangar-fleet-rigs pack). Standaard: uit."
-        },
-        "group": {
-          "en": "Ship Wing",
-          "pl": "Ship Wing",
-          "de": "Ship Wing",
-          "fr": "Ship Wing",
-          "ru": "Ship Wing",
-          "zh_CN": "Ship Wing",
-          "ja": "Ship Wing",
-          "ko": "Ship Wing",
-          "nl": "Ship Wing"
-        },
-        "type": "boolean",
-        "default": false,
-        "restart": "game_server",
-        "file": "settings",
-        "key": [
-          "wingRigBonusesEnabled"
-        ]
-      },
-      {
-        "id": "maxWingPerPilotWithRigs",
-        "label": {
-          "en": "Copies per pilot with wing rigs",
-          "pl": "Kopie na pilota z rigami skrzydła",
-          "de": "Kopien pro Pilot mit Wing-Rigs",
-          "fr": "Copies par pilote avec rigs d'escadre",
-          "ru": "Копий на пилота с ригами звена",
-          "zh_CN": "装配僚机改装件时每位飞行员的副本数",
-          "ja": "ウィングリグ使用時のパイロットあたりのコピー数",
-          "ko": "윙 릭 사용 시 파일럿당 복사본 수",
-          "nl": "Kopieën per piloot met wing-rigs"
-        },
-        "description": {
-          "en": "Upper limit of copies per pilot with wing rigs. A value not above copies per pilot makes the rigs add nothing. Default: 6.",
-          "pl": "Górny limit kopii na pilota z rigami skrzydła. Wartość nie większa niż kopie na pilota sprawia, że rigi nic nie dodają. Domyślnie: 6.",
-          "de": "Obergrenze der Kopien pro Pilot mit Wing-Rigs. Ein Wert, der nicht über den Kopien pro Pilot liegt, lässt die Rigs nichts hinzufügen. Standard: 6.",
-          "fr": "Limite supérieure de copies par pilote avec rigs d'escadre. Une valeur qui ne dépasse pas les copies par pilote fait que les rigs n'ajoutent rien. Par défaut : 6.",
-          "ru": "Верхний предел копий на пилота с ригами звена. Значение, не превышающее число копий на пилота, делает ригы бесполезными. По умолчанию: 6.",
-          "zh_CN": "装配僚机改装件时每位飞行员的副本数上限。若该值不高于每位飞行员的副本数，改装件将不起作用。默认：6。",
-          "ja": "ウィングリグ使用時のパイロットあたりのコピー数の上限。パイロットあたりのコピー数以下の値にすると、リグは何も追加しません。既定値：6。",
-          "ko": "윙 릭 사용 시 파일럿당 복사본 수의 상한. 파일럿당 복사본 수 이하의 값이면 릭은 아무것도 추가하지 않습니다. 기본값: 6.",
-          "nl": "Bovengrens van kopieën per piloot met wing-rigs. Een waarde die niet boven de kopieën per piloot ligt, laat de rigs niets toevoegen. Standaard: 6."
-        },
-        "group": {
-          "en": "Ship Wing",
-          "pl": "Ship Wing",
-          "de": "Ship Wing",
-          "fr": "Ship Wing",
-          "ru": "Ship Wing",
-          "zh_CN": "Ship Wing",
-          "ja": "Ship Wing",
-          "ko": "Ship Wing",
-          "nl": "Ship Wing"
-        },
-        "type": "integer",
-        "default": 6,
-        "minimum": 1,
-        "maximum": 10,
-        "step": 1,
-        "restart": "game_server",
-        "file": "settings",
-        "key": [
-          "maxWingPerPilotWithRigs"
-        ]
-      },
-      {
-        "id": "wingRigBonuses",
-        "label": {
-          "en": "Wing rig bonuses",
-          "pl": "Bonusy rigów skrzydła",
-          "de": "Wing-Rig-Boni",
-          "fr": "Bonus des rigs d'escadre",
-          "ru": "Бонусы ригов звена",
-          "zh_CN": "僚机改装件加成",
-          "ja": "ウィングリグのボーナス",
-          "ko": "윙 릭 보너스",
-          "nl": "Wing-rigbonussen"
-        },
-        "description": {
-          "en": "Comma-separated typeID:bonus pairs of the wing rigs. Default: T1 rigs 341662, 341664, 341666, 341668 give +1; T2 rigs 341663, 341665, 341667, 341669 give +2.",
-          "pl": "Pary typeID:bonus rigów skrzydła, oddzielone przecinkami. Domyślnie: rigi T1 341662, 341664, 341666, 341668 dają +1; rigi T2 341663, 341665, 341667, 341669 dają +2.",
-          "de": "Durch Komma getrennte typeID:Bonus-Paare der Wing-Rigs. Standard: T1-Rigs 341662, 341664, 341666, 341668 geben +1; T2-Rigs 341663, 341665, 341667, 341669 geben +2.",
-          "fr": "Paires typeID:bonus des rigs d'escadre, séparées par des virgules. Par défaut : les rigs T1 341662, 341664, 341666, 341668 donnent +1 ; les rigs T2 341663, 341665, 341667, 341669 donnent +2.",
-          "ru": "Пары typeID:бонус для ригов звена, разделённые запятыми. По умолчанию: риги T1 341662, 341664, 341666, 341668 дают +1; риги T2 341663, 341665, 341667, 341669 дают +2.",
-          "zh_CN": "僚机改装件的 typeID:加成 键值对，以逗号分隔。默认：T1 改装件 341662、341664、341666、341668 提供 +1；T2 改装件 341663、341665、341667、341669 提供 +2。",
-          "ja": "ウィングリグの typeID:ボーナス のペアをコンマ区切りで指定します。既定値：T1 リグ 341662、341664、341666、341668 は +1、T2 リグ 341663、341665、341667、341669 は +2。",
-          "ko": "윙 릭의 typeID:보너스 쌍을 쉼표로 구분하여 입력합니다. 기본값: T1 릭 341662, 341664, 341666, 341668은 +1, T2 릭 341663, 341665, 341667, 341669는 +2.",
-          "nl": "Kommagescheiden typeID:bonus-paren van de wing-rigs. Standaard: T1-rigs 341662, 341664, 341666, 341668 geven +1; T2-rigs 341663, 341665, 341667, 341669 geven +2."
-        },
-        "group": {
-          "en": "Ship Wing",
-          "pl": "Ship Wing",
-          "de": "Ship Wing",
-          "fr": "Ship Wing",
-          "ru": "Ship Wing",
-          "zh_CN": "Ship Wing",
-          "ja": "Ship Wing",
-          "ko": "Ship Wing",
-          "nl": "Ship Wing"
-        },
-        "type": "string",
-        "default": "341662:1,341663:2,341664:1,341665:2,341666:1,341667:2,341668:1,341669:2",
-        "restart": "game_server",
-        "file": "settings",
-        "key": [
-          "wingRigBonuses"
         ],
         "advanced": true
       },
@@ -276,15 +663,15 @@
           "nl": "Een kopie die verder dan dit van het schip van haar piloot blijft (oppervlak tot oppervlak, in meters) gaat terug naar de bay. Standaard: 20000."
         },
         "group": {
-          "en": "Ship Wing",
-          "pl": "Ship Wing",
-          "de": "Ship Wing",
-          "fr": "Ship Wing",
-          "ru": "Ship Wing",
-          "zh_CN": "Ship Wing",
-          "ja": "Ship Wing",
-          "ko": "Ship Wing",
-          "nl": "Ship Wing"
+          "en": "Wing",
+          "pl": "Skrzydło",
+          "de": "Wing",
+          "fr": "Escadre",
+          "ru": "Звено",
+          "zh_CN": "僚机",
+          "ja": "ウィング",
+          "ko": "윙",
+          "nl": "Wing"
         },
         "type": "integer",
         "default": 20000,
@@ -295,93 +682,96 @@
         "file": "settings",
         "key": [
           "controlRangeMeters"
-        ]
+        ],
+        "advanced": true
       },
       {
-        "id": "cargoPanelEnabled",
+        "id": "wingWarpIntoSitesEnabled",
         "label": {
-          "en": "Cargo panel",
-          "pl": "Panel ładowni",
-          "de": "Frachtpanel",
-          "fr": "Panneau de soute",
-          "ru": "Панель трюма",
-          "zh_CN": "货舱面板",
-          "ja": "カーゴパネル",
-          "ko": "화물 패널",
-          "nl": "Ruimpaneel"
+          "en": "Copies warp into anomalies and sites",
+          "pl": "Kopie warpują do anomalii i site'ów",
+          "de": "Kopien warpen in Anomalien und Sites",
+          "fr": "Les copies warpent dans les anomalies et les sites",
+          "ru": "Копии варпают в аномалии и сайты",
+          "zh_CN": "副本跟随跃迁进入异常和站点",
+          "ja": "コピーがアノマリーとサイトへワープする",
+          "ko": "복사본이 어노말리와 사이트로 워프",
+          "nl": "Kopieën warpen naar anomalieën en sites"
         },
         "description": {
-          "en": "The holds of your ship and of the ships in its Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] and the Cargo panel of the wing window. EVEJS_SHIPWING_CARGO_PANEL_ENABLED in the mod's .env file or in the environment overrides this setting. Default: off.",
-          "pl": "Ładownie twojego statku i statków w jego Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] oraz panel ładowni w oknie skrzydła. EVEJS_SHIPWING_CARGO_PANEL_ENABLED w pliku .env moda lub w środowisku zastępuje to ustawienie. Domyślnie: wyłączone.",
-          "de": "Die Laderäume deines Schiffs und der Schiffe in seiner Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] und das Frachtpanel des Wing-Fensters. EVEJS_SHIPWING_CARGO_PANEL_ENABLED in der .env-Datei des Mods oder in der Umgebung überschreibt diese Einstellung. Standard: aus.",
-          "fr": "Les soutes de votre vaisseau et des vaisseaux de sa Ship Maintenance Bay : !wing cargo [name], !wing move <from> to <to|host> [type] et le panneau de soute de la fenêtre d'escadre. EVEJS_SHIPWING_CARGO_PANEL_ENABLED dans le fichier .env du mod ou dans l'environnement remplace ce réglage. Par défaut : désactivé.",
-          "ru": "Трюмы вашего корабля и кораблей в его Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] и панель трюма в окне звена. EVEJS_SHIPWING_CARGO_PANEL_ENABLED в файле .env мода или в окружении переопределяет эту настройку. По умолчанию: выкл.",
-          "zh_CN": "您的舰船及其 Ship Maintenance Bay 中舰船的货舱：!wing cargo [name]、!wing move <from> to <to|host> [type]，以及僚机窗口的货舱面板。模组 .env 文件或环境中的 EVEJS_SHIPWING_CARGO_PANEL_ENABLED 会覆盖此设置。默认：关闭。",
-          "ja": "あなたの船と、その Ship Maintenance Bay 内の船のホールド：!wing cargo [name]、!wing move <from> to <to|host> [type]、およびウィングウィンドウのカーゴパネル。MOD の .env ファイルまたは環境変数の EVEJS_SHIPWING_CARGO_PANEL_ENABLED がこの設定を上書きします。既定値：オフ。",
-          "ko": "내 함선과 그 Ship Maintenance Bay 안 함선들의 화물칸: !wing cargo [name], !wing move <from> to <to|host> [type] 및 윙 창의 화물 패널. 모드의 .env 파일 또는 환경의 EVEJS_SHIPWING_CARGO_PANEL_ENABLED가 이 설정을 덮어씁니다. 기본값: 꺼짐.",
-          "nl": "De ruimen van je schip en van de schepen in de Ship Maintenance Bay: !wing cargo [name], !wing move <from> to <to|host> [type] en het ruimpaneel van het wingvenster. EVEJS_SHIPWING_CARGO_PANEL_ENABLED in het .env-bestand van de mod of in de omgeving overschrijft deze instelling. Standaard: uit."
+          "en": "On = when the pilot warps to an anomaly or a site from outside it, the copies warp with him and land in formation. Copies never warp between rooms of a site, through an acceleration gate or into a mission or private site: they stay and you bring them with !wing. Off = copies do not follow any warp into a site. EVEJS_SHIPWING_WING_WARP_INTO_SITES_ENABLED in the mod's .env file or in the environment overrides this setting. Default: on.",
+          "pl": "Włączone = gdy pilot warpuje do anomalii lub site'u spoza niego, kopie warpują z nim i lądują w formacji. Kopie nigdy nie warpują między pokojami site'u, przez bramę akceleracyjną ani do misji czy prywatnego site'u: zostają, a ty ściągasz je komendą !wing. Wyłączone = kopie nie idą za żadnym warpem do site'u. EVEJS_SHIPWING_WING_WARP_INTO_SITES_ENABLED w pliku .env moda lub w środowisku zastępuje to ustawienie. Domyślnie: włączone.",
+          "de": "An = wenn der Pilot von außen zu einer Anomalie oder Site warpt, warpen die Kopien mit ihm und landen in Formation. Kopien warpen nie zwischen Räumen einer Site, durch ein Beschleunigungstor oder in eine Missions- oder private Site: Sie bleiben, und du holst sie mit !wing. Aus = Kopien folgen keinem Warp in eine Site. EVEJS_SHIPWING_WING_WARP_INTO_SITES_ENABLED in der .env-Datei des Mods oder in der Umgebung überschreibt diese Einstellung. Standard: an.",
+          "fr": "Activé = quand le pilote warpe vers une anomalie ou un site depuis l'extérieur, les copies warpent avec lui et arrivent en formation. Les copies ne warpent jamais entre les salles d'un site, par une porte d'accélération ni vers une mission ou un site privé : elles restent et vous les ramenez avec !wing. Désactivé = les copies ne suivent aucun warp vers un site. EVEJS_SHIPWING_WING_WARP_INTO_SITES_ENABLED dans le fichier .env du mod ou dans l'environnement remplace ce réglage. Par défaut : activé.",
+          "ru": "Вкл. = когда пилот варпает в аномалию или сайт снаружи, копии варпают вместе с ним и прибывают в строю. Копии никогда не варпают между комнатами сайта, через ворота ускорения или в миссию либо приватный сайт: они остаются, и вы приводите их командой !wing. Выкл. = копии не следуют ни за каким варпом в сайт. EVEJS_SHIPWING_WING_WARP_INTO_SITES_ENABLED в файле .env мода или в окружении переопределяет эту настройку. По умолчанию: вкл.",
+          "zh_CN": "开启 = 飞行员从外部跃迁到异常或站点时，副本随其跃迁并以编队落地。副本绝不会在站点房间之间、通过加速门或进入任务或私有站点跃迁：它们会留下，您可用 !wing 将其带来。关闭 = 副本不跟随任何进入站点的跃迁。模组 .env 文件或环境中的 EVEJS_SHIPWING_WING_WARP_INTO_SITES_ENABLED 会覆盖此设置。默认：开启。",
+          "ja": "オン = パイロットが外部からアノマリーまたはサイトへワープすると、コピーも一緒にワープし編隊で到着します。コピーはサイトのルーム間、加速ゲート経由、ミッションやプライベートサイトへは決してワープしません。その場に残り、!wing で呼び寄せます。オフ = コピーはサイトへのワープに一切追従しません。MOD の .env ファイルまたは環境変数の EVEJS_SHIPWING_WING_WARP_INTO_SITES_ENABLED がこの設定を上書きします。既定値：オン。",
+          "ko": "켜짐 = 파일럿이 외부에서 어노말리나 사이트로 워프하면 복사본이 함께 워프하여 대형으로 도착합니다. 복사본은 사이트의 방 사이, 가속 게이트를 통해, 또는 미션이나 비공개 사이트로는 절대 워프하지 않습니다: 남아 있으며 !wing으로 데려옵니다. 꺼짐 = 복사본이 사이트로의 워프를 따르지 않습니다. 모드의 .env 파일 또는 환경의 EVEJS_SHIPWING_WING_WARP_INTO_SITES_ENABLED가 이 설정을 덮어씁니다. 기본값: 켜짐.",
+          "nl": "Aan = wanneer de piloot van buitenaf naar een anomalie of site warpt, warpen de kopieën mee en landen in formatie. Kopieën warpen nooit tussen kamers van een site, door een acceleratiepoort of naar een missie of privésite: ze blijven en je haalt ze met !wing. Uit = kopieën volgen geen enkele warp naar een site. EVEJS_SHIPWING_WING_WARP_INTO_SITES_ENABLED in het .env-bestand van de mod of in de omgeving overschrijft deze instelling. Standaard: aan."
         },
         "group": {
-          "en": "Ship Wing",
-          "pl": "Ship Wing",
-          "de": "Ship Wing",
-          "fr": "Ship Wing",
-          "ru": "Ship Wing",
-          "zh_CN": "Ship Wing",
-          "ja": "Ship Wing",
-          "ko": "Ship Wing",
-          "nl": "Ship Wing"
+          "en": "Wing",
+          "pl": "Skrzydło",
+          "de": "Wing",
+          "fr": "Escadre",
+          "ru": "Звено",
+          "zh_CN": "僚机",
+          "ja": "ウィング",
+          "ko": "윙",
+          "nl": "Wing"
         },
         "type": "boolean",
-        "default": false,
+        "default": true,
         "restart": "game_server",
         "file": "settings",
         "key": [
-          "cargoPanelEnabled"
-        ]
+          "wingWarpIntoSitesEnabled"
+        ],
+        "advanced": true
       },
       {
-        "id": "cargoCollectAllEnabled",
+        "id": "wingWarpSyncEnabled",
         "label": {
-          "en": "Collect all bay cargo",
-          "pl": "Zbierz cały ładunek z hangaru",
-          "de": "Gesamte Buchtfracht einsammeln",
-          "fr": "Récupérer toute la cargaison de la baie",
-          "ru": "Собрать весь груз из отсека",
-          "zh_CN": "收集舰库全部货物",
-          "ja": "ベイの全カーゴを回収",
-          "ko": "베이의 모든 화물 수거",
-          "nl": "Alle baylading ophalen"
+          "en": "Copies enter warp with the pilot",
+          "pl": "Kopie wchodzą w warp razem z pilotem",
+          "de": "Kopien gehen mit dem Piloten in Warp",
+          "fr": "Les copies passent en warp avec le pilote",
+          "ru": "Копии входят в варп вместе с пилотом",
+          "zh_CN": "副本与飞行员同时进入跃迁",
+          "ja": "コピーがパイロットと同時にワープに入る",
+          "ko": "복사본이 파일럿과 함께 워프 진입",
+          "nl": "Kopieën gaan samen met de piloot in warp"
         },
         "description": {
-          "en": "The Collect button of the Cargo panel and !wing move all to host [type]: the cargo of every ship in the bay goes to your ship. Needs the Cargo panel (cargoPanelEnabled). EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED in the mod's .env file or in the environment overrides this setting. Default: off.",
-          "pl": "Przycisk Collect w panelu ładowni oraz !wing move all to host [type]: ładunek każdego statku w hangarze trafia do twojego statku. Wymaga panelu ładowni (cargoPanelEnabled). EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED w pliku .env moda lub w środowisku zastępuje to ustawienie. Domyślnie: wyłączone.",
-          "de": "Die Schaltfläche Collect des Frachtpanels und !wing move all to host [type]: Die Fracht jedes Schiffs in der Bucht geht an dein Schiff. Benötigt das Frachtpanel (cargoPanelEnabled). EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED in der .env-Datei des Mods oder in der Umgebung überschreibt diese Einstellung. Standard: aus.",
-          "fr": "Le bouton Collect du panneau de soute et !wing move all to host [type] : la cargaison de chaque vaisseau de la baie va dans votre vaisseau. Nécessite le panneau de soute (cargoPanelEnabled). EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED dans le fichier .env du mod ou dans l'environnement remplace ce réglage. Par défaut : désactivé.",
-          "ru": "Кнопка Collect панели трюма и !wing move all to host [type]: груз каждого корабля в отсеке переходит на ваш корабль. Требуется панель трюма (cargoPanelEnabled). EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED в файле .env мода или в окружении переопределяет эту настройку. По умолчанию: выкл.",
-          "zh_CN": "货舱面板的 Collect 按钮和 !wing move all to host [type]：舰库中每艘舰船的货物都会转到您的舰船。需要货舱面板（cargoPanelEnabled）。模组 .env 文件或环境中的 EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED 会覆盖此设置。默认：关闭。",
-          "ja": "カーゴパネルの Collect ボタンと !wing move all to host [type]：ベイ内のすべての船のカーゴがあなたの船に移ります。カーゴパネル（cargoPanelEnabled）が必要です。MOD の .env ファイルまたは環境変数の EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED がこの設定を上書きします。既定値：オフ。",
-          "ko": "화물 패널의 Collect 버튼과 !wing move all to host [type]: 베이에 있는 모든 함선의 화물이 내 함선으로 이동합니다. 화물 패널(cargoPanelEnabled)이 필요합니다. 모드의 .env 파일 또는 환경의 EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED가 이 설정을 덮어씁니다. 기본값: 꺼짐.",
-          "nl": "De Collect-knop van het ruimpaneel en !wing move all to host [type]: de lading van elk schip in de bay gaat naar je schip. Vereist het ruimpaneel (cargoPanelEnabled). EVEJS_SHIPWING_CARGO_COLLECT_ALL_ENABLED in het .env-bestand van de mod of in de omgeving overschrijft deze instelling. Standaard: uit."
+          "en": "On = copies that follow the pilot's warp enter warp in the same moment as the pilot, at his speed, each on its own line to its formation slot, so you see them beside you in warp. A copy that has not finished aligning is turned onto its warp line at once. Works only with wing warp speed mode host. Off = each copy starts its warp on its own after the pilot. EVEJS_SHIPWING_WING_WARP_SYNC_ENABLED in the mod's .env file or in the environment overrides this setting. Default: on.",
+          "pl": "Włączone = kopie, które idą za warpem pilota, wchodzą w warp w tej samej chwili co pilot, z jego prędkością, każda po swojej linii do swojego miejsca w formacji, więc widzisz je obok siebie w warpie. Kopia, która nie skończyła się wyrównywać, jest od razu obracana na swoją linię warpu. Działa tylko z trybem prędkości warpu skrzydła host. Wyłączone = każda kopia zaczyna warp osobno po pilocie. EVEJS_SHIPWING_WING_WARP_SYNC_ENABLED w pliku .env moda lub w środowisku zastępuje to ustawienie. Domyślnie: włączone.",
+          "de": "An = Kopien, die dem Warp des Piloten folgen, gehen im selben Moment wie der Pilot in Warp, mit seiner Geschwindigkeit, jede auf ihrer eigenen Linie zu ihrem Formationsplatz, sodass du sie im Warp neben dir siehst. Eine Kopie, die noch nicht fertig ausgerichtet ist, wird sofort auf ihre Warplinie gedreht. Funktioniert nur mit dem Warp-Geschwindigkeitsmodus host. Aus = jede Kopie startet ihren Warp selbst nach dem Piloten. EVEJS_SHIPWING_WING_WARP_SYNC_ENABLED in der .env-Datei des Mods oder in der Umgebung überschreibt diese Einstellung. Standard: an.",
+          "fr": "Activé = les copies qui suivent le warp du pilote passent en warp au même moment que lui, à sa vitesse, chacune sur sa propre ligne vers sa place dans la formation, vous les voyez donc à côté de vous en warp. Une copie qui n'a pas fini de s'aligner est tournée aussitôt sur sa ligne de warp. Fonctionne uniquement avec le mode de vitesse de warp host. Désactivé = chaque copie lance son warp seule après le pilote. EVEJS_SHIPWING_WING_WARP_SYNC_ENABLED dans le fichier .env du mod ou dans l'environnement remplace ce réglage. Par défaut : activé.",
+          "ru": "Вкл. = копии, следующие за варпом пилота, входят в варп в тот же момент, что и пилот, с его скоростью, каждая по своей линии к своему месту в строю, поэтому вы видите их рядом в варпе. Копия, не закончившая выравнивание, сразу поворачивается на свою линию варпа. Работает только с режимом скорости варпа host. Выкл. = каждая копия начинает варп сама после пилота. EVEJS_SHIPWING_WING_WARP_SYNC_ENABLED в файле .env мода или в окружении переопределяет эту настройку. По умолчанию: вкл.",
+          "zh_CN": "开启 = 跟随飞行员跃迁的副本与飞行员在同一时刻、以相同速度进入跃迁，各自沿通往编队位置的航线飞行，因此跃迁中您能看到它们在身旁。尚未完成对准的副本会立即转向其跃迁航线。仅在僚机跃迁速度模式为 host 时有效。关闭 = 每个副本在飞行员之后自行开始跃迁。模组 .env 文件或环境中的 EVEJS_SHIPWING_WING_WARP_SYNC_ENABLED 会覆盖此设置。默认：开启。",
+          "ja": "オン = パイロットのワープに追従するコピーは、パイロットと同じ瞬間に同じ速度でワープに入り、それぞれ編隊位置への自分のラインを進むため、ワープ中に隣に見えます。整列が終わっていないコピーはすぐにワープラインへ向けられます。ウィングのワープ速度モードが host の場合のみ有効です。オフ = 各コピーはパイロットの後に個別にワープを開始します。MOD の .env ファイルまたは環境変数の EVEJS_SHIPWING_WING_WARP_SYNC_ENABLED がこの設定を上書きします。既定値：オン。",
+          "ko": "켜짐 = 파일럿의 워프를 따르는 복사본은 파일럿과 같은 순간에 같은 속도로 워프에 진입하며, 각자 대형 위치로 향하는 자기 경로를 날아가므로 워프 중 옆에서 보입니다. 정렬을 마치지 못한 복사본은 즉시 워프 경로로 방향을 돌립니다. 윙 워프 속도 모드가 host일 때만 작동합니다. 꺼짐 = 각 복사본이 파일럿 이후 따로 워프를 시작합니다. 모드의 .env 파일 또는 환경의 EVEJS_SHIPWING_WING_WARP_SYNC_ENABLED가 이 설정을 덮어씁니다. 기본값: 켜짐.",
+          "nl": "Aan = kopieën die de warp van de piloot volgen, gaan op hetzelfde moment als de piloot in warp, met zijn snelheid, elk op een eigen lijn naar hun plek in de formatie, zodat je ze in warp naast je ziet. Een kopie die nog niet klaar is met uitlijnen, wordt meteen op haar warplijn gedraaid. Werkt alleen met warpsnelheidsmodus host. Uit = elke kopie start haar warp zelf na de piloot. EVEJS_SHIPWING_WING_WARP_SYNC_ENABLED in het .env-bestand van de mod of in de omgeving overschrijft deze instelling. Standaard: aan."
         },
         "group": {
-          "en": "Ship Wing",
-          "pl": "Ship Wing",
-          "de": "Ship Wing",
-          "fr": "Ship Wing",
-          "ru": "Ship Wing",
-          "zh_CN": "Ship Wing",
-          "ja": "Ship Wing",
-          "ko": "Ship Wing",
-          "nl": "Ship Wing"
+          "en": "Wing",
+          "pl": "Skrzydło",
+          "de": "Wing",
+          "fr": "Escadre",
+          "ru": "Звено",
+          "zh_CN": "僚机",
+          "ja": "ウィング",
+          "ko": "윙",
+          "nl": "Wing"
         },
         "type": "boolean",
-        "default": false,
+        "default": true,
         "restart": "game_server",
         "file": "settings",
         "key": [
-          "cargoCollectAllEnabled"
-        ]
+          "wingWarpSyncEnabled"
+        ],
+        "advanced": true
       },
       {
         "id": "language",
@@ -408,15 +798,15 @@
           "nl": "Taal van de chatantwoorden van Ship Wing, de boardingmeldingen en het wingvenster. auto = EVEJS_MODS_LANGUAGE indien ingesteld, anders de taal van de spelclient van de speler, anders Engels. Pools en Nederlands alleen via deze instelling (de spelclient heeft deze taal niet). Env: EVEJS_SHIPWING_LANGUAGE. Standaard: auto."
         },
         "group": {
-          "en": "Ship Wing",
-          "pl": "Ship Wing",
-          "de": "Ship Wing",
-          "fr": "Ship Wing",
-          "ru": "Ship Wing",
-          "zh_CN": "Ship Wing",
-          "ja": "Ship Wing",
-          "ko": "Ship Wing",
-          "nl": "Ship Wing"
+          "en": "Wing",
+          "pl": "Skrzydło",
+          "de": "Wing",
+          "fr": "Escadre",
+          "ru": "Звено",
+          "zh_CN": "僚机",
+          "ja": "ウィング",
+          "ko": "윙",
+          "nl": "Wing"
         },
         "type": "choice",
         "default": "auto",
@@ -566,7 +956,184 @@
         "file": "settings",
         "key": [
           "language"
-        ]
+        ],
+        "advanced": true
+      },
+      {
+        "id": "wingRigBonusesEnabled",
+        "label": {
+          "en": "Wing rigs raise the copy limit",
+          "pl": "Rigi skrzydła podnoszą limit kopii",
+          "de": "Wing-Rigs erhöhen das Kopienlimit",
+          "fr": "Les rigs d'escadre relèvent la limite de copies",
+          "ru": "Ригы звена повышают лимит копий",
+          "zh_CN": "僚机改装件提高副本上限",
+          "ja": "ウィングリグがコピー上限を引き上げる",
+          "ko": "윙 릭이 복사본 한도를 높임",
+          "nl": "Wing-rigs verhogen de kopielimiet"
+        },
+        "description": {
+          "en": "On = wing rigs fitted to the pilot's ship add copies: limit = copies per pilot + the bonuses of all fitted wing rigs, with no upper limit (the ship's calibration decides how many rigs fit). Off = the mod reads no rigs. The rig types come from mods/customTypes (hangar-fleet-rigs pack). Default: on.",
+          "pl": "Włączone = rigi skrzydła zamontowane na statku pilota dodają kopie: limit = kopie na pilota + bonusy wszystkich zamontowanych rigów skrzydła, bez górnego limitu (ile rigów wejdzie, decyduje kalibracja statku). Wyłączone = mod nie czyta rigów. Typy rigów pochodzą z mods/customTypes (hangar-fleet-rigs pack). Domyślnie: włączone.",
+          "de": "An = am Schiff des Piloten montierte Wing-Rigs fügen Kopien hinzu: Limit = Kopien pro Pilot + die Boni aller montierten Wing-Rigs, ohne Obergrenze (die Kalibrierung des Schiffs entscheidet, wie viele Rigs passen). Aus = der Mod liest keine Rigs. Die Rig-Typen stammen aus mods/customTypes (hangar-fleet-rigs pack). Standard: an.",
+          "fr": "Activé = les rigs d'escadre montés sur le vaisseau du pilote ajoutent des copies : limite = copies par pilote + les bonus de tous les rigs d'escadre montés, sans limite supérieure (la calibration du vaisseau décide combien de rigs tiennent). Désactivé = le mod ne lit aucun rig. Les types de rigs viennent de mods/customTypes (hangar-fleet-rigs pack). Par défaut : activé.",
+          "ru": "Вкл. = ригы звена, установленные на корабль пилота, добавляют копии: лимит = копий на пилота + бонусы всех установленных ригов звена, без верхнего предела (сколько ригов поместится, решает калибровка корабля). Выкл. = мод не читает ригы. Типы ригов берутся из mods/customTypes (hangar-fleet-rigs pack). По умолчанию: вкл.",
+          "zh_CN": "开启 = 装配在飞行员舰船上的僚机改装件会增加副本数：上限 = 每位飞行员的副本数 + 所有已装配僚机改装件的加成，没有上限（能装几个改装件由舰船的校准值决定）。关闭 = 模组不读取改装件。改装件类型来自 mods/customTypes (hangar-fleet-rigs pack)。默认：开启。",
+          "ja": "オン = パイロットの船に装着したウィングリグがコピーを増やします。上限 = パイロットあたりのコピー数 + 装着したすべてのウィングリグのボーナス（上限なし。装着できるリグの数は船のキャリブレーションで決まります）。オフ = MOD はリグを読み取りません。リグの種類は mods/customTypes (hangar-fleet-rigs pack) から取得します。既定値：オン。",
+          "ko": "켜짐 = 파일럿의 함선에 장착한 윙 릭이 복사본을 추가합니다: 한도 = 파일럿당 복사본 수 + 장착한 모든 윙 릭의 보너스, 상한 없음 (장착 가능한 릭 수는 함선의 캘리브레이션이 결정). 꺼짐 = 모드가 릭을 읽지 않습니다. 릭 종류는 mods/customTypes (hangar-fleet-rigs pack)에서 가져옵니다. 기본값: 켜짐.",
+          "nl": "Aan = wing-rigs op het schip van de piloot voegen kopieën toe: limiet = kopieën per piloot + de bonussen van alle gemonteerde wing-rigs, zonder bovengrens (de kalibratie van het schip bepaalt hoeveel rigs passen). Uit = de mod leest geen rigs. De rigtypen komen uit mods/customTypes (hangar-fleet-rigs pack). Standaard: aan."
+        },
+        "group": {
+          "en": "Wing",
+          "pl": "Skrzydło",
+          "de": "Wing",
+          "fr": "Escadre",
+          "ru": "Звено",
+          "zh_CN": "僚机",
+          "ja": "ウィング",
+          "ko": "윙",
+          "nl": "Wing"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "wingRigBonusesEnabled"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "wingRigBonuses",
+        "label": {
+          "en": "Wing rig bonuses",
+          "pl": "Bonusy rigów skrzydła",
+          "de": "Wing-Rig-Boni",
+          "fr": "Bonus des rigs d'escadre",
+          "ru": "Бонусы ригов звена",
+          "zh_CN": "僚机改装件加成",
+          "ja": "ウィングリグのボーナス",
+          "ko": "윙 릭 보너스",
+          "nl": "Wing-rigbonussen"
+        },
+        "description": {
+          "en": "Comma-separated typeID:bonus pairs of the wing rigs; the bonuses of all fitted wing rigs add up. Default: Small I/II/Elite +5/+7/+10, Medium +6/+9/+13, Large +8/+11/+16, Capital +10/+15/+22.",
+          "pl": "Pary typeID:bonus rigów skrzydła, oddzielone przecinkami; bonusy wszystkich zamontowanych rigów skrzydła się sumują. Domyślnie: Small I/II/Elite +5/+7/+10, Medium +6/+9/+13, Large +8/+11/+16, Capital +10/+15/+22.",
+          "de": "Durch Komma getrennte typeID:Bonus-Paare der Wing-Rigs; die Boni aller montierten Wing-Rigs addieren sich. Standard: Small I/II/Elite +5/+7/+10, Medium +6/+9/+13, Large +8/+11/+16, Capital +10/+15/+22.",
+          "fr": "Paires typeID:bonus des rigs d'escadre, séparées par des virgules ; les bonus de tous les rigs d'escadre montés s'additionnent. Par défaut : Small I/II/Elite +5/+7/+10, Medium +6/+9/+13, Large +8/+11/+16, Capital +10/+15/+22.",
+          "ru": "Пары typeID:бонус для ригов звена, разделённые запятыми; бонусы всех установленных ригов звена суммируются. По умолчанию: Small I/II/Elite +5/+7/+10, Medium +6/+9/+13, Large +8/+11/+16, Capital +10/+15/+22.",
+          "zh_CN": "僚机改装件的 typeID:加成 键值对，以逗号分隔；所有已装配僚机改装件的加成会叠加。默认：Small I/II/Elite +5/+7/+10，Medium +6/+9/+13，Large +8/+11/+16，Capital +10/+15/+22。",
+          "ja": "ウィングリグの typeID:ボーナス のペアをコンマ区切りで指定します。装着したすべてのウィングリグのボーナスは合算されます。既定値：Small I/II/Elite +5/+7/+10、Medium +6/+9/+13、Large +8/+11/+16、Capital +10/+15/+22。",
+          "ko": "윙 릭의 typeID:보너스 쌍을 쉼표로 구분하여 입력합니다. 장착한 모든 윙 릭의 보너스는 합산됩니다. 기본값: Small I/II/Elite +5/+7/+10, Medium +6/+9/+13, Large +8/+11/+16, Capital +10/+15/+22.",
+          "nl": "Kommagescheiden typeID:bonus-paren van de wing-rigs; de bonussen van alle gemonteerde wing-rigs tellen op. Standaard: Small I/II/Elite +5/+7/+10, Medium +6/+9/+13, Large +8/+11/+16, Capital +10/+15/+22."
+        },
+        "group": {
+          "en": "Wing",
+          "pl": "Skrzydło",
+          "de": "Wing",
+          "fr": "Escadre",
+          "ru": "Звено",
+          "zh_CN": "僚机",
+          "ja": "ウィング",
+          "ko": "윙",
+          "nl": "Wing"
+        },
+        "type": "string",
+        "default": "341662:5,341663:7,341664:6,341665:9,341666:8,341667:11,341668:10,341669:15,341690:10,341691:13,341692:16,341693:22",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "wingRigBonuses"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "droneLimitsCache",
+        "label": {
+          "en": "Drone limits cache",
+          "pl": "Pamięć limitów dronów",
+          "de": "Drohnenlimit-Cache",
+          "fr": "Cache des limites de drones",
+          "ru": "Кэш лимитов дронов",
+          "zh_CN": "无人机上限缓存",
+          "ja": "ドローン上限キャッシュ",
+          "ko": "드론 한도 캐시",
+          "nl": "Cache voor dronelimieten"
+        },
+        "description": {
+          "en": "Reuses the drone limits of a copy's ship (max active drones, bandwidth) while its fit, the pilot's skills, implants and boosters are unchanged, instead of building the full fitting on every drone check. Less server load in fights with drones. EVEJS_SHIPWING_DRONE_LIMITS_CACHE in the mod's .env file or in the environment overrides this setting. Default: off.",
+          "pl": "Ponownie używa limitów dronów statku kopii (maks. aktywnych dronów, przepustowość), dopóki jego wyposażenie, umiejętności pilota, implanty i boostery się nie zmienią, zamiast budować pełne wyposażenie przy każdym sprawdzeniu dronów. Mniejsze obciążenie serwera w walkach z dronami. EVEJS_SHIPWING_DRONE_LIMITS_CACHE w pliku .env moda lub w środowisku zastępuje to ustawienie. Domyślnie: wyłączone.",
+          "de": "Verwendet die Drohnenlimits des Schiffs einer Kopie (max. aktive Drohnen, Bandbreite) weiter, solange Ausrüstung, Fertigkeiten, Implantate und Booster des Piloten unverändert sind, statt bei jeder Drohnenprüfung die volle Ausrüstung zu berechnen. Weniger Serverlast in Kämpfen mit Drohnen. EVEJS_SHIPWING_DRONE_LIMITS_CACHE in der .env-Datei des Mods oder in der Umgebung überschreibt diese Einstellung. Standard: aus.",
+          "fr": "Réutilise les limites de drones du vaisseau d'une copie (drones actifs max, bande passante) tant que son équipement, les compétences, implants et boosters du pilote ne changent pas, au lieu de recalculer tout l'équipement à chaque vérification. Moins de charge serveur dans les combats avec drones. EVEJS_SHIPWING_DRONE_LIMITS_CACHE dans le fichier .env du mod ou dans l'environnement remplace ce réglage. Par défaut : désactivé.",
+          "ru": "Повторно использует лимиты дронов корабля копии (макс. активных дронов, пропускная способность), пока его оснастка, навыки, импланты и бустеры пилота не меняются, вместо полного расчёта оснастки при каждой проверке дронов. Меньше нагрузка на сервер в боях с дронами. EVEJS_SHIPWING_DRONE_LIMITS_CACHE в файле .env мода или в окружении переопределяет эту настройку. По умолчанию: выкл.",
+          "zh_CN": "在副本舰船的装配、飞行员技能、植入体和增效剂不变时复用其无人机上限（最大活跃无人机数、带宽），而不是每次检查无人机都重建完整装配。降低无人机战斗中的服务器负载。模组 .env 文件或环境中的 EVEJS_SHIPWING_DRONE_LIMITS_CACHE 会覆盖此设置。默认：关闭。",
+          "ja": "コピーの船の装備、パイロットのスキル、インプラント、ブースターが変わらない間、その船のドローン上限（最大アクティブドローン数、帯域幅）を再利用し、ドローン確認のたびに装備全体を計算し直しません。ドローン戦闘でのサーバー負荷が下がります。MOD の .env ファイルまたは環境変数の EVEJS_SHIPWING_DRONE_LIMITS_CACHE がこの設定を上書きします。既定値：オフ。",
+          "ko": "복제 함선의 피팅, 파일럿의 스킬, 임플란트, 부스터가 바뀌지 않는 동안 그 함선의 드론 한도(최대 활성 드론, 대역폭)를 재사용하며, 드론 확인마다 전체 피팅을 다시 계산하지 않습니다. 드론 전투에서 서버 부하가 줄어듭니다. 모드의 .env 파일 또는 환경의 EVEJS_SHIPWING_DRONE_LIMITS_CACHE가 이 설정을 덮어씁니다. 기본값: 꺼짐.",
+          "nl": "Hergebruikt de dronelimieten van het schip van een kopie (max. actieve drones, bandbreedte) zolang de fit en de skills, implantaten en boosters van de piloot niet veranderen, in plaats van bij elke dronecontrole de volledige fit te berekenen. Minder serverbelasting in gevechten met drones. EVEJS_SHIPWING_DRONE_LIMITS_CACHE in het .env-bestand van de mod of in de omgeving overschrijft deze instelling. Standaard: uit."
+        },
+        "group": {
+          "en": "On trial (off by default)",
+          "pl": "Na próbę (domyślnie wyłączone)",
+          "de": "In Erprobung (standardmäßig aus)",
+          "fr": "À l'essai (désactivé par défaut)",
+          "ru": "На испытании (по умолчанию выкл.)",
+          "zh_CN": "试用中（默认关闭）",
+          "ja": "試験中（既定でオフ）",
+          "ko": "시험 중 (기본값 꺼짐)",
+          "nl": "Op proef (standaard uit)"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "droneLimitsCache"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "activePassiveReuse",
+        "label": {
+          "en": "Reuse launch ship state",
+          "pl": "Ponowne użycie stanu statku ze startu",
+          "de": "Schiffszustand vom Start wiederverwenden",
+          "fr": "Réutiliser l'état du vaisseau au lancement",
+          "ru": "Повторно использовать состояние корабля при запуске",
+          "zh_CN": "复用出动时的舰船状态",
+          "ja": "出撃時の船の状態を再利用",
+          "ko": "출격 시 함선 상태 재사용",
+          "nl": "Scheepstoestand van de lancering hergebruiken"
+        },
+        "description": {
+          "en": "A copy without always-on modules spawns with the passive ship state its launch plan already computed, so the server does not compute it twice. Skipped when the plan inputs differ from the spawn inputs. Needs active modules (activeModulesEnabled). EVEJS_SHIPWING_ACTIVE_PASSIVE_REUSE in the mod's .env file or in the environment overrides this setting. Default: off.",
+          "pl": "Kopia bez modułów stale włączonych pojawia się ze stanem pasywnym statku, który plan startu już policzył, więc serwer nie liczy go drugi raz. Pomijane, gdy dane planu różnią się od danych pojawienia się. Wymaga modułów aktywnych (activeModulesEnabled). EVEJS_SHIPWING_ACTIVE_PASSIVE_REUSE w pliku .env moda lub w środowisku zastępuje to ustawienie. Domyślnie: wyłączone.",
+          "de": "Eine Kopie ohne Dauermodule erscheint mit dem passiven Schiffszustand, den ihr Startplan schon berechnet hat, sodass der Server ihn nicht zweimal berechnet. Wird übersprungen, wenn die Eingaben des Plans von denen des Erscheinens abweichen. Benötigt aktive Module (activeModulesEnabled). EVEJS_SHIPWING_ACTIVE_PASSIVE_REUSE in der .env-Datei des Mods oder in der Umgebung überschreibt diese Einstellung. Standard: aus.",
+          "fr": "Une copie sans modules permanents apparaît avec l'état passif du vaisseau déjà calculé par son plan de lancement, le serveur ne le calcule donc pas deux fois. Ignoré si les données du plan diffèrent de celles de l'apparition. Nécessite les modules actifs (activeModulesEnabled). EVEJS_SHIPWING_ACTIVE_PASSIVE_REUSE dans le fichier .env du mod ou dans l'environnement remplace ce réglage. Par défaut : désactivé.",
+          "ru": "Копия без постоянно включённых модулей появляется с пассивным состоянием корабля, уже рассчитанным планом запуска, поэтому сервер не считает его дважды. Пропускается, если данные плана отличаются от данных появления. Требуются активные модули (activeModulesEnabled). EVEJS_SHIPWING_ACTIVE_PASSIVE_REUSE в файле .env мода или в окружении переопределяет эту настройку. По умолчанию: выкл.",
+          "zh_CN": "没有常开模块的副本以出动计划已算出的被动舰船状态生成，服务器不会重复计算。计划输入与生成输入不同时跳过。需要主动模块（activeModulesEnabled）。模组 .env 文件或环境中的 EVEJS_SHIPWING_ACTIVE_PASSIVE_REUSE 会覆盖此设置。默认：关闭。",
+          "ja": "常時オンのモジュールがないコピーは、出撃計画で計算済みの船のパッシブ状態で出現し、サーバーは二度計算しません。計画の入力と出現の入力が異なる場合はスキップします。アクティブモジュール（activeModulesEnabled）が必要です。MOD の .env ファイルまたは環境変数の EVEJS_SHIPWING_ACTIVE_PASSIVE_REUSE がこの設定を上書きします。既定値：オフ。",
+          "ko": "상시 작동 모듈이 없는 복제는 출격 계획이 이미 계산한 함선의 패시브 상태로 생성되어 서버가 두 번 계산하지 않습니다. 계획 입력이 생성 입력과 다르면 건너뜁니다. 액티브 모듈(activeModulesEnabled)이 필요합니다. 모드의 .env 파일 또는 환경의 EVEJS_SHIPWING_ACTIVE_PASSIVE_REUSE가 이 설정을 덮어씁니다. 기본값: 꺼짐.",
+          "nl": "Een kopie zonder altijd-aan-modules verschijnt met de passieve scheepstoestand die het lanceerplan al berekende, zodat de server die niet twee keer berekent. Overgeslagen als de invoer van het plan afwijkt van die van het verschijnen. Vereist actieve modules (activeModulesEnabled). EVEJS_SHIPWING_ACTIVE_PASSIVE_REUSE in het .env-bestand van de mod of in de omgeving overschrijft deze instelling. Standaard: uit."
+        },
+        "group": {
+          "en": "On trial (off by default)",
+          "pl": "Na próbę (domyślnie wyłączone)",
+          "de": "In Erprobung (standardmäßig aus)",
+          "fr": "À l'essai (désactivé par défaut)",
+          "ru": "На испытании (по умолчанию выкл.)",
+          "zh_CN": "试用中（默认关闭）",
+          "ja": "試験中（既定でオフ）",
+          "ko": "시험 중 (기본값 꺼짐)",
+          "nl": "Op proef (standaard uit)"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "activePassiveReuse"
+        ],
+        "advanced": true
       }
     ]
   },
@@ -576,6 +1143,8 @@
     "asset": "shipWing-{version}.zip",
     "channel": "stable",
     "tagPrefix": "shipWing-v",
-    "preserveFiles": []
+    "preserveFiles": [
+      ".env"
+    ]
   }
 }

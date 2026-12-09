@@ -82,6 +82,50 @@ function mergeSettings(file) {
   return merged;
 }
 
+const BASE_RANGES = Object.freeze({
+  chanceSmall: [0, 1, false],
+  chanceMedium: [0, 1, false],
+  chanceLarge: [0, 1, false],
+  chanceOther: [0, 1, false],
+  copyShare: [0, Infinity, false],
+  t1OriginalShare: [0, Infinity, false],
+  t2OriginalShare: [0, Infinity, false],
+  copyMaxRuns: [1, Infinity, true],
+  copyMaxMaterialEfficiency: [0, 10, true],
+  copyMaxTimeEfficiency: [0, 20, true],
+});
+const BASE_FLAGS = Object.freeze(["enabled", "log", "salvageCopyFix"]);
+const SHARE_KEYS = Object.freeze(["copyShare", "t1OriginalShare", "t2OriginalShare"]);
+
+function validateBaseSettings(settings) {
+  const out = { ...settings };
+  const warnings = [];
+  for (const [key, [min, max, integer]] of Object.entries(BASE_RANGES)) {
+    const value = out[key];
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      warnings.push(`${key}=${JSON.stringify(value)} is not a number - using default ${DEFAULTS[key]}`);
+      out[key] = DEFAULTS[key];
+      continue;
+    }
+    const fixed = Math.min(max, Math.max(min, integer ? Math.floor(value) : value));
+    if (fixed !== value) {
+      warnings.push(`${key}=${value} out of range [${min}, ${max}]${integer ? " integer" : ""} - using ${fixed}`);
+      out[key] = fixed;
+    }
+  }
+  if (SHARE_KEYS.reduce((sum, key) => sum + out[key], 0) <= 0) {
+    warnings.push(`${SHARE_KEYS.join(" + ")} = 0 - using default shares`);
+    for (const key of SHARE_KEYS) out[key] = DEFAULTS[key];
+  }
+  for (const key of BASE_FLAGS) {
+    if (typeof out[key] !== "boolean") {
+      warnings.push(`${key}=${JSON.stringify(out[key])} is not true/false - using default ${DEFAULTS[key]}`);
+      out[key] = DEFAULTS[key];
+    }
+  }
+  return { settings: out, warnings };
+}
+
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -95,4 +139,4 @@ function deepMerge(base, over) {
   return out;
 }
 
-module.exports = { DEFAULTS, NESTED_KEYS, mergeSettings };
+module.exports = { DEFAULTS, NESTED_KEYS, mergeSettings, validateBaseSettings };

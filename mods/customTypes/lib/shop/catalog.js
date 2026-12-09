@@ -27,11 +27,21 @@ function kindTagOf(runs) {
   return runs === null ? ORIGINAL_TAG : `c${runs}`;
 }
 
+function marketGroupsOf(pack) {
+  const groups = new Map();
+  for (const row of (Array.isArray(pack.typeRows) ? pack.typeRows : [])) {
+    const group = row ? row.marketGroupID : null;
+    if (Number.isSafeInteger(group) && group > 0) groups.set(row.typeID, group);
+  }
+  return groups;
+}
+
 function buildCatalog(plan, cfg) {
   const entries = [];
   const overrides = cfg.priceOverrides instanceof Map ? cfg.priceOverrides : new Map();
   for (const pack of (plan && Array.isArray(plan.packs) ? plan.packs : [])) {
     const hints = pack.shop && typeof pack.shop === "object" ? pack.shop : {};
+    const marketGroups = marketGroupsOf(pack);
     for (const definition of (Array.isArray(pack.definitions) ? pack.definitions : [])) {
       const typeID = definition && definition.blueprintTypeID;
       if (!Number.isSafeInteger(typeID) || typeID <= 0) continue;
@@ -54,6 +64,7 @@ function buildCatalog(plan, cfg) {
         kindTag: kindTagOf(runs),
         stations: officer ? [...(Array.isArray(cfg.officerStations) ? cfg.officerStations : [])] : null,
         perType: officer ? cfg.officerContractsPerType : null,
+        marketGroupID: marketGroups.has(typeID) ? marketGroups.get(typeID) : null,
       });
     }
   }

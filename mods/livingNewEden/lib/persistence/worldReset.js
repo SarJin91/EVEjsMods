@@ -175,6 +175,7 @@ const TABLE_POLICY = Object.freeze({
   world_insurance_policies: ACTION.WIPE,
   world_price_index: ACTION.WIPE,
   world_price_index_days: ACTION.WIPE,
+  world_price_news: ACTION.WIPE,
   world_market_flow_days: ACTION.WIPE,
   world_market_state: ACTION.WIPE,
   hs_gank_gangs: ACTION.WIPE,
@@ -184,6 +185,8 @@ const TABLE_POLICY = Object.freeze({
   customs_office_state: ACTION.WIPE,
   lne_market_escrow_tags: ACTION.KEEP,
   lne_native_wreck_tags: ACTION.KEEP,
+  lne_player_welcome: ACTION.KEEP,
+  lne_client_data_notice: ACTION.KEEP,
   [AFF_ORGS_TABLE]: ACTION.PARTIAL_AFFILIATION,
   [AFF_PILOTS_TABLE]: ACTION.PARTIAL_AFFILIATION,
 });

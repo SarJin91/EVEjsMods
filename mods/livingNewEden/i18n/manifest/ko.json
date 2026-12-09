@@ -1,17 +1,64 @@
 {
   "defaultSuffix": "기본값: {value}.",
   "groups": {
+    "Start here": "여기서 시작",
     "General": "일반",
     "Modules": "모듈",
     "Danger": "위험",
     "Limits": "제한",
     "Load governor": "부하 조절기",
-    "Observer": "옵저버"
+    "Observer": "옵저버",
+    "NPC ships in space": "우주의 NPC 함선",
+    "Recommended features": "권장 기능"
   },
   "fields": {
+    "preset": {
+      "label": "프리셋",
+      "description": "권장(기본값)은 게임에서 볼 수 있는 검증된 기능을 켭니다: 우주의 함선으로 나타나는 세력 함대, 이벤트와 샐비지 사이트, 전쟁 메일과 뉴스, NPC 구매 주문과 전쟁 계약. 아래 스위치는 권장 값을 보여 줍니다. 기능은 해당 스위치로 끄세요. 없음은 세트 전체를 끕니다. 아래 스위치가 켜짐으로 보여도 꺼집니다. 변경 후 서버를 재시작하세요.",
+      "choices": {
+        "none": "없음 (권장 세트의 기능 끔)",
+        "recommended": "권장 (기본값)"
+      }
+    },
     "debug": {
       "label": "디버그 로그 줄",
       "description": "콘솔 창에 추가 [debug] 줄을 출력합니다. 게임에는 아무 변화도 없습니다."
+    },
+    "playerSetup.enabled": {
+      "label": "모드 설정 점검",
+      "description": "어떤 모드가 켜짐, 꺼짐, 설정 필요인지 확인하고 Local 채팅의 `!mods setup`에 켜는 방법을 답합니다. 설정만 읽습니다."
+    },
+    "playerSetup.logLineEnabled": {
+      "label": "로그의 모드 설정 줄",
+      "description": "서버 시작 시 한 줄을 씁니다: 작동 중인 모드 수와 설정이 필요한 모드."
+    },
+    "playerSetup.logMaxItems": {
+      "label": "설정 줄에 나오는 모드 수",
+      "description": "설정이 필요한 모드를 설정 줄에 몇 개까지 적을지 정합니다. 나머지는 개수만 셉니다."
+    },
+    "playerSetup.welcomeMailEnabled": {
+      "label": "환영 메일",
+      "description": "각 캐릭터의 첫 로그인 후 EVE 메일을 한 통 보냅니다: 작동하는 모드, 설정이 필요한 모드, 채팅 명령. 같은 캐릭터에게 두 번 보내지 않습니다."
+    },
+    "playerSetup.welcomePollMs": {
+      "label": "환영 메일 확인 간격 (ms)",
+      "description": "아직 환영 메일을 받지 않은 캐릭터를 서버가 찾는 주기입니다."
+    },
+    "playerSetup.welcomeDelayMs": {
+      "label": "환영 메일 지연 (ms)",
+      "description": "로그인 후 환영 메일을 보내기까지의 시간입니다."
+    },
+    "playerSetup.welcomeMaxPerPass": {
+      "label": "확인당 환영 메일 수",
+      "description": "한 번의 확인에서 보내는 환영 메일의 최대 개수입니다. 나머지는 다음 확인을 기다립니다."
+    },
+    "playerSetup.clientDataMailEnabled": {
+      "label": "커스텀 아이템 변경 메일",
+      "description": "서버의 커스텀 아이템이 바뀌면 각 캐릭터에게 EVE 메일을 한 통 보냅니다: 새 코드와 클라이언트 데이터 업데이트 방법. 캐릭터와 코드마다 한 번입니다."
+    },
+    "playerSetup.clientDataMaxPerPass": {
+      "label": "확인당 커스텀 아이템 변경 메일 수",
+      "description": "한 번의 확인에서 보내는 커스텀 아이템 변경 메일의 최대 개수입니다. 나머지는 다음 확인을 기다립니다."
     },
     "modules.graph.enabled": {
       "label": "모듈: 우주 그래프",
@@ -39,15 +86,23 @@
     },
     "modules.events.enabled": {
       "label": "모듈: 이벤트 디렉터",
-      "description": "모드의 세계 상태를 플레이어 근처의 게임 내 이벤트로 바꿉니다. 플레이어가 볼 수 있는 오브젝트를 게임 세계에 생성합니다. 기본적으로 꺼져 있습니다."
+      "description": "모드의 세계 상태를 플레이어 근처의 게임 내 이벤트로 바꿉니다. 플레이어가 볼 수 있는 오브젝트를 게임 세계에 생성합니다. 권장 프리셋에서는 기본적으로 켜져 있습니다."
     },
     "modules.sites.enabled": {
       "label": "모듈: 사이트 생성",
-      "description": "팩션 활동에 따라 우주에 전투 사이트를 생성합니다. 플레이어가 볼 수 있는 오브젝트를 게임 세계에 생성합니다. 기본적으로 꺼져 있습니다."
+      "description": "팩션 활동에 따라 우주에 전투 사이트를 생성합니다. 플레이어가 볼 수 있는 오브젝트를 게임 세계에 생성합니다. 권장 프리셋에서는 기본적으로 켜져 있습니다."
     },
     "modules.materialization.enabled": {
       "label": "모듈: 실시간 함대",
-      "description": "플레이어 근처의 가상 함대를 우주의 실제 NPC 함선으로 바꿉니다. 플레이어가 볼 수 있는 오브젝트를 게임 세계에 생성합니다. 기본적으로 꺼져 있습니다."
+      "description": "플레이어 근처의 가상 함대를 우주의 실제 NPC 함선으로 바꿉니다. 플레이어가 볼 수 있는 오브젝트를 게임 세계에 생성합니다. 권장 프리셋에서는 기본적으로 켜져 있습니다. 이 그룹의 세 스위치를 모두 켜고 서버를 재시작하면 세력 함대가 우주와 방향 스캐너에서 함선으로 보입니다. 하나라도 꺼져 있으면 일부 함대는 가상으로 남고 웹 지도에만 표시됩니다."
+    },
+    "fleetExposure.enabled": {
+      "label": "실시간 수송대와 채굴선",
+      "description": "플레이어가 있는 성계를 지나가는 수송대와 그곳에서 STAGED 상태인 채굴 함대가 보고 공격할 수 있는 함선이 됩니다(화물 전리품, 채굴 빔). 이 그룹의 세 스위치를 모두 켜고 서버를 재시작하면 세력 함대가 우주와 방향 스캐너에서 함선으로 보입니다. 하나라도 꺼져 있으면 일부 함대는 가상으로 남고 웹 지도에만 표시됩니다."
+    },
+    "fleetExposure.presence.enabled": {
+      "label": "실시간 대기 및 통과 함대",
+      "description": "플레이어가 있는 성계에서 대기, 집결, 재장착 중이거나 지나가는 그 밖의 함대(예: STAGED 채굴 함대나 이동 중인 함대)가 우주의 수동 함선이 됩니다. battle.liveLossImport.enabled가 필요합니다(기본값 켜짐). 이 그룹의 세 스위치를 모두 켜고 서버를 재시작하면 세력 함대가 우주와 방향 스캐너에서 함선으로 보입니다. 하나라도 꺼져 있으면 일부 함대는 가상으로 남고 웹 지도에만 표시됩니다."
     },
     "modules.persistence.enabled": {
       "label": "모듈: 영속성",

@@ -662,3 +662,5 @@ module.exports = ({ test, skip }) => {
     });
   });
 };
+
+module.exports.harness = { fakeVendor, planned, ctRows, obRows, corpOf, GOODS, CEO };

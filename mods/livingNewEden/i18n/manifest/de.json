@@ -1,17 +1,64 @@
 {
   "defaultSuffix": "Standard: {value}.",
   "groups": {
+    "Start here": "Hier starten",
     "General": "Allgemein",
     "Modules": "Module",
     "Danger": "Gefährlich",
     "Limits": "Limits",
     "Load governor": "Lastregler",
-    "Observer": "Observer"
+    "Observer": "Observer",
+    "NPC ships in space": "NPC-Schiffe im All",
+    "Recommended features": "Empfohlene Funktionen"
   },
   "fields": {
+    "preset": {
+      "label": "Voreinstellung",
+      "description": "Empfohlen (der Standard) schaltet die getesteten Funktionen ein, die du im Spiel siehst: Fraktionsflotten als Schiffe im All, Ereignisse und Bergungsorte, Kriegspost und Nachrichten, NPC-Kaufaufträge und Kriegsverträge. Die Schalter unten zeigen die Werte von Empfohlen; schalte eine Funktion mit ihrem Schalter aus. Keine schaltet die ganze Gruppe aus, auch wo ein Schalter unten noch an zeigt. Starte den Server nach einer Änderung neu.",
+      "choices": {
+        "none": "Keine (Funktionen von Empfohlen aus)",
+        "recommended": "Empfohlen (Standard)"
+      }
+    },
     "debug": {
       "label": "Debug-Logzeilen",
       "description": "Gibt zusätzliche [debug]-Zeilen im Konsolenfenster aus. Ändert nichts im Spiel."
+    },
+    "playerSetup.enabled": {
+      "label": "Prüfung der Mod-Einrichtung",
+      "description": "Prüft, welche Mods an, aus sind oder eine Einstellung brauchen, und beantwortet `!mods setup` im Local-Chat mit dem Weg zum Einschalten. Liest nur Einstellungen."
+    },
+    "playerSetup.logLineEnabled": {
+      "label": "Mod-Einrichtungszeile im Log",
+      "description": "Schreibt beim Serverstart eine Zeile: wie viele Mods laufen und welche eine Einstellung brauchen."
+    },
+    "playerSetup.logMaxItems": {
+      "label": "In der Einrichtungszeile genannte Mods",
+      "description": "Wie viele Mods, die eine Einstellung brauchen, die Einrichtungszeile nennt; der Rest wird gezählt."
+    },
+    "playerSetup.welcomeMailEnabled": {
+      "label": "Willkommensmail",
+      "description": "Schickt jedem Charakter nach seinem ersten Login eine EVE-Mail: welche Mods laufen, welche eine Einstellung brauchen und die Chatbefehle. Nie zweimal an denselben Charakter."
+    },
+    "playerSetup.welcomePollMs": {
+      "label": "Prüfintervall der Willkommensmail (ms)",
+      "description": "Wie oft der Server nach Charakteren sucht, die die Willkommensmail noch nicht bekommen haben."
+    },
+    "playerSetup.welcomeDelayMs": {
+      "label": "Verzögerung der Willkommensmail (ms)",
+      "description": "Wie lange nach dem Login die Willkommensmail verschickt wird."
+    },
+    "playerSetup.welcomeMaxPerPass": {
+      "label": "Willkommensmails pro Prüfung",
+      "description": "Wie viele Willkommensmails eine Prüfung höchstens verschickt; der Rest wartet auf die nächste Prüfung."
+    },
+    "playerSetup.clientDataMailEnabled": {
+      "label": "Mail bei geänderten eigenen Items",
+      "description": "Schickt jedem Charakter eine EVE-Mail, wenn sich die eigenen Items des Servers ändern: der neue Code und wie man die Client-Daten aktualisiert. Einmal pro Charakter und Code."
+    },
+    "playerSetup.clientDataMaxPerPass": {
+      "label": "Mails zu eigenen Items pro Prüfung",
+      "description": "Wie viele Mails zu geänderten eigenen Items eine Prüfung höchstens verschickt; der Rest wartet auf die nächste Prüfung."
     },
     "modules.graph.enabled": {
       "label": "Modul: Universumsgraph",
@@ -39,15 +86,23 @@
     },
     "modules.events.enabled": {
       "label": "Modul: Ereignisregie",
-      "description": "Setzt den Weltzustand des Mods in Ereignisse im Spiel nahe bei Spielern um. Erzeugt für Spieler sichtbare Objekte in der Spielwelt. Standardmäßig aus."
+      "description": "Setzt den Weltzustand des Mods in Ereignisse im Spiel nahe bei Spielern um. Erzeugt für Spieler sichtbare Objekte in der Spielwelt. Standardmäßig an mit der Voreinstellung Empfohlen."
     },
     "modules.sites.enabled": {
       "label": "Modul: Site-Erzeugung",
-      "description": "Spawnt Kampf-Sites im All anhand der Fraktionsaktivität. Erzeugt für Spieler sichtbare Objekte in der Spielwelt. Standardmäßig aus."
+      "description": "Spawnt Kampf-Sites im All anhand der Fraktionsaktivität. Erzeugt für Spieler sichtbare Objekte in der Spielwelt. Standardmäßig an mit der Voreinstellung Empfohlen."
     },
     "modules.materialization.enabled": {
       "label": "Modul: Live-Flotten",
-      "description": "Macht virtuelle Flotten nahe einem Spieler zu echten NPC-Schiffen im All. Erzeugt für Spieler sichtbare Objekte in der Spielwelt. Standardmäßig aus."
+      "description": "Macht virtuelle Flotten nahe einem Spieler zu echten NPC-Schiffen im All. Erzeugt für Spieler sichtbare Objekte in der Spielwelt. Standardmäßig an mit der Voreinstellung Empfohlen. Schalte alle drei Schalter dieser Gruppe ein und starte den Server neu, um Fraktionsflotten als Schiffe im All und auf dem Richtungsscanner zu sehen; ist einer davon aus, bleibt ein Teil der Flotten virtuell und erscheint nur auf der Webkarte."
+    },
+    "fleetExposure.enabled": {
+      "label": "Live-Konvois und Miner",
+      "description": "Konvois, die das System eines Spielers durchqueren, und dort STAGED stehende Bergbauflotten werden zu Schiffen, die du sehen und angreifen kannst (Frachtbeute, Bergbaustrahlen). Schalte alle drei Schalter dieser Gruppe ein und starte den Server neu, um Fraktionsflotten als Schiffe im All und auf dem Richtungsscanner zu sehen; ist einer davon aus, bleibt ein Teil der Flotten virtuell und erscheint nur auf der Webkarte."
+    },
+    "fleetExposure.presence.enabled": {
+      "label": "Live-Flotten in Ruhe oder auf der Durchreise",
+      "description": "Jede andere Flotte im System eines Spielers, die wartet, sich sammelt, umrüstet oder durchfliegt (zum Beispiel eine STAGED-Bergbauflotte oder eine Flotte im Transit), wird zu passiven Schiffen im All. Braucht battle.liveLossImport.enabled (standardmäßig an). Schalte alle drei Schalter dieser Gruppe ein und starte den Server neu, um Fraktionsflotten als Schiffe im All und auf dem Richtungsscanner zu sehen; ist einer davon aus, bleibt ein Teil der Flotten virtuell und erscheint nur auf der Webkarte."
     },
     "modules.persistence.enabled": {
       "label": "Modul: Persistenz",

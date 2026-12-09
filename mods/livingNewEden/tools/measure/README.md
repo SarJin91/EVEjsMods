@@ -333,3 +333,31 @@ node mods/livingNewEden/tools/measure/heapGrowthReport.js --diff <a.json> <b.jso
 5. The same for `b2`, then `node mods\livingNewEden\tools\measure\heapGrowthReport.js --diff _local\heap\growth-b1.json _local\heap\growth-b2.json > _local\heap\growth-diff.md`.
 6. `growth-diff.md` and the top 30 table of `growth-b2.md` show which tables and dungeon instances grow per day. The output has no personal data.
 7. Delete the extracted copies: `rmdir /s /q _local\heap\b1 _local\heap\b2`. Database copies do not go to git or to external services.
+
+---
+
+# tributeBench (cost of the CONCORD tribute)
+
+Runs `tools/benchCampaign.js` twice (tribute off, then on) on the bench world and compares the review cost. Each run uses its own temporary database, removed at the end. Locally the SQLite driver comes from the shim preload:
+
+```
+node --require ./mods/livingNewEden/tools/liveSim/sqliteShim/preload.js mods/livingNewEden/tools/measure/tributeBench.js
+     [--days 1] [--seed 1] [--factions a,b,...] [--sde <dir>] [--compose compose.yaml] [--max-wall-s 300]
+     [--budget real|fixed] [--json <file>] [--dry-run] [--help]
+```
+
+- Defaults: 1 day, seed 1, restart none, the tribute payers and the recipient from the faction registry (today `500001,500002,500003,500004,500006`). `--dry-run` prints the plan only.
+- Config: mod defaults plus every `tribute.*` key that `compose.yaml` passes through (today `tribute.reserveRuns`); `tribute.enabled` is set by the tool. The bench keeps trade, presence, standings and the modules of `DANGER_MODULES` off, so it measures the review read and decision cost of the tribute, not the full server load.
+- `--budget real` (default) keeps the wall clock in the strategy service, so `strategy.*Ms` hold real times; with `fixed` every time is 0 and T1/T2 say nothing.
+- Time: the tool stops before the second run with `FAIL OVER_TIME` when the first run, ×1.2, would not fit in `--max-wall-s`. Then use one payer: `--factions 500004,500006`.
+- p95 values come from all samples of the run (`report.observe` of `runCampaign`), not from the mean of daily p95.
+
+| check | condition |
+|---|---|
+| T1 | on: at least one `strategy.tributeReadMs` sample and its p95 ≤ `scheduler.sliceMs` (0 samples = `TRIBUTE_NOT_EXERCISED`) |
+| T2 | p95 of `strategy.reviewReadMs` and of `strategy.decideMs`: on ≤ off × 1.10 + 0.5 ms |
+| T3 | off: 0 `strategy.tributeReadMs` samples and 0 TRIBUTE convoys |
+| T4 | review row bound on − off = `TRIBUTE_MARKER_ROWS`, no overflow of `persistence.maxRowsPerTransaction`, no new config warning |
+| T5 | wall of the passes on ≤ off × 1.15, no `*THREW*` counter or failure, no `TRIBUTE_READ_FAILED` |
+
+Output: one line per check, an `info` line (TRIBUTE convoys per payer, `logistics.tributeDispatched`, CONCORD fleets off/on, sample counts), the last line `tribute-bench: PASS` or `tribute-bench: FAIL T2,T5`. Exit 0 PASS, 1 FAIL, 2 bad argument. Tests: `test/tools/tributeBench.test.js` (`evaluateTributeBench` on synthetic runs).

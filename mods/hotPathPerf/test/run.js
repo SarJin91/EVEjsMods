@@ -30,7 +30,7 @@ function test(name, fn) {
   }
 }
 
-const config = loadConfig({ env: { HOTPATH_SOV_CAPTURE_OWNED_ECHO_SKIP: "0", HOTPATH_CYNO_BROADCAST_SESSION_FILTER: "0",
+const config = loadConfig({ env: { HOTPATH_PRESET: "none", HOTPATH_SOV_CAPTURE_OWNED_ECHO_SKIP: "0", HOTPATH_CYNO_BROADCAST_SESSION_FILTER: "0",
   HOTPATH_PREWARM_ANOMALY_LISTS: "0" },
   settingsPath: path.join(__dirname, "missing.json") });
 
@@ -680,7 +680,7 @@ test("I5 moonOre overlay: result with the overlay = vendor with the overlay in b
   });
   withIndexLoadChain("moonFirst", ({ loaded, state, out, inScope, vendorWithOverlay }) => {
     assert.strictEqual(state.index.status().disabledReason, "order");
-    assert.ok(out.lines.some((l) => l === "WARN dungeonIndex disabled: order (listInstancesByLifecycle)"), out.lines.join("|"));
+    assert.ok(out.lines.some((l) => l === "WARN dungeonIndex disabled: order (listInstancesByLifecycle; load hotPathPerf before moonoreanomalies)"), out.lines.join("|"));
     const r = inScope(() => loaded.listInstancesByLifecycle("active"));
     assert.strictEqual(json(r), json(vendorWithOverlay("active")));
     assert.strictEqual(state.index.statsSnapshot().served, 0);
@@ -1269,6 +1269,10 @@ require("./hotpath19").register({ test, src, listJs, capture, config, loader, cr
 
 require("./hotpath20").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
 
+require("./hotpath21").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
+
+require("./hotpath22").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
+
 require("./hotpathIncursion").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
 
 require("./hotpathBounty").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
@@ -1282,6 +1286,10 @@ require("./hotpathRequireMemo").register({ test, src, listJs, capture, config, l
 require("./hotpathAnomalyPrewarm").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
 
 require("./hotpathSovBootSkip").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
+
+require("./hotpathSovStoreSingleCopy").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
+
+require("./hotpathSovStateWriteNoCopy").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
 
 require("./hotpathAuthorityCache").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
 

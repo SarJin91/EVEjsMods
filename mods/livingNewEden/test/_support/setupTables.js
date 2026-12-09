@@ -89,7 +89,7 @@ function buildAll() {
   const npcTables = buildNpcTables(authority);
   const tables = { ...npcTables, ...buildNpcEncounters(authority, npcTables),
     capitalNpcAuthority: buildCapitalNpcAuthority(authority, "1970-01-01T00:00:00.000Z") };
-  return { ok: true, build, tables };
+  return { ok: true, build, tables, typeByID: authority.typeByID };
 }
 
 function npcSetupTables() {

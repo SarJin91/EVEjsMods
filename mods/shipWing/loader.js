@@ -3,8 +3,9 @@
 const Module = require("node:module");
 const workerThreads = require("node:worker_threads");
 const defaultLogger = require("./lib/log");
+const { presetLine } = require("./lib/settingsPreset");
 
-const MOD_VERSION = "0.3.1";
+const MOD_VERSION = "0.6.0";
 const MOD_DIR = __dirname;
 
 const INSTALL_FLAG = "__shipWingLoaderInstalled";
@@ -89,6 +90,8 @@ function stopServices(ctx, reason) {
     if (ctx.clientDelivery && ctx.clientDelivery.delivery) ctx.clientDelivery.delivery.setReady(false);
     if (ctx.clientWindow && ctx.clientWindow.channel) ctx.clientWindow.channel.stop();
     if (ctx.driver) ctx.driver.stop();
+    if (ctx.warpSyncHook) ctx.warpSyncHook.uninstall();
+    ctx.state.warpSyncReady = false;
     if (ctx.wing) ctx.wing.stop();
     ctx.logger.log(`stopped (${reason})`);
   } catch (err) {
@@ -103,6 +106,11 @@ function stopServices(ctx, reason) {
     if (ctx.formations && ctx.formations.isDirty()) ctx.formations.flush();
   } catch (err) {
     ctx.logger.logError(`formation file flush failed (${reason})`, err);
+  }
+  try {
+    if (ctx.wingSetStore && ctx.wingSetStore.isDirty()) ctx.wingSetStore.flush();
+  } catch (err) {
+    ctx.logger.logError(`wing sets file flush failed (${reason})`, err);
   }
   try {
     if (ctx.uiPrefsApi) {
@@ -161,6 +169,12 @@ function startBoardHook(ctx, wing, live) {
   return installed.reason;
 }
 
+function cargoMovesText(ctx, guards) {
+  if (!ctx.config || ctx.config.guardCargoMovesEnabled !== true) return "";
+  const cargo = guards.cargo || { on: false, reason: "unknown" };
+  return cargo.on ? "; cargo moves on" : `; cargo moves off (${cargo.reason})`;
+}
+
 function startGuards(ctx, wing) {
   const { installGuardsFromGame } = require("./lib/adapter/guards");
   const guards = installGuardsFromGame(ctx.adapter, wing, ctx.config, { log: ctx.logger });
@@ -169,7 +183,7 @@ function startGuards(ctx, wing) {
     ctx.state.guardsReady = true;
     ctx.logger.log(`guards installed (ShipService ${guards.ship.guarded.length + guards.ship.already.length}, `
       + `InvBrokerService ${guards.invBroker.guarded.length + guards.invBroker.already.length} handlers guarded; `
-      + `${guards.ship.readOnly.length + guards.invBroker.readOnly.length} read-only)`);
+      + `${guards.ship.readOnly.length + guards.invBroker.readOnly.length} read-only)${cargoMovesText(ctx, guards)}`);
   } else {
     const failed = guards.ship ? [...guards.ship.failed, ...guards.invBroker.failed] : [];
     ctx.logger.log(`guards NOT installed - ${guards.reason}${failed.length ? ` (${failed.join(", ")})` : ""}; `
@@ -207,6 +221,19 @@ function startTaskHooks(ctx, wing, _live) {
   ctx.state.derivedReady = true;
   ctx.logger.log("derived-state guard installed (SolarSystemScene.prototype.refreshShipEntityDerivedState); "
     + `verbs=${wing.SUPPORTED_VERBS.join("|")}`);
+  return "ok";
+}
+
+function startWarpSyncHook(ctx, wing) {
+  if (!wing || wing.wingWarpSyncCapable !== true) return null;
+  const { installWarpSyncHookFromGame } = require("./lib/adapter/warpSyncHook");
+  const installed = installWarpSyncHookFromGame(ctx.adapter, { wing });
+  if (!installed.ok) {
+    ctx.logger.log(`wing warp sync hook NOT installed - ${installed.reason}; copies warp after the pilot`);
+    return installed.reason === "probe_wingWarpSync_unavailable" ? installed.reason : "hook_failed";
+  }
+  ctx.warpSyncHook = installed.hook;
+  ctx.state.warpSyncReady = true;
   return "ok";
 }
 
@@ -593,7 +620,8 @@ function createDrones(ctx) {
   const { createDroneAccessFromGame } = require("./lib/adapter/droneAccess");
   const salvageCredit = ctx.config.droneSalvageEnabled === true && ctx.config.salvageEnabled === true
     && available("droneSalvage") ? salvageCreditFor(ctx) : null;
-  const made = createDroneAccessFromGame(ctx.adapter, { config: ctx.config, salvageCredit });
+  const made = createDroneAccessFromGame(ctx.adapter, { config: ctx.config, salvageCredit,
+    log: (line) => ctx.logger.log(line) });
   if (!made.ok) {
     ctx.logger.log(`copy drones NOT available - ${made.reason}; twins launch no drones`);
     return { sidecar: null, status: made.reason };
@@ -824,6 +852,38 @@ function openUiPrefs(ctx) {
   }
 }
 
+function openWingSets(ctx) {
+  if (ctx.config.wingSetsEnabled !== true) {
+    ctx.logger.log("wing sets: off");
+    return null;
+  }
+  try {
+    const path = require("node:path");
+    const { createWingSetStore, WING_SETS_FILE_NAME } = require("./lib/store/wingSetStore");
+    const { createWingSets } = require("./lib/core/wingSets");
+    const store = createWingSetStore({ filePath: path.join(ctx.config.dataDir, WING_SETS_FILE_NAME),
+      maxPilots: ctx.config.wingSetsMaxPilots, maxHostsPerPilot: ctx.config.wingSetsMaxHostsPerPilot,
+      maxSetsPerHost: ctx.config.wingSetsMaxPerHost, maxShipsPerSet: ctx.config.wingSetMaxShips,
+      nameMaxChars: ctx.config.wingSetNameMaxChars, keepBackups: ctx.config.wingSetsKeepBackups, ...ctx.storeDeps });
+    const loaded = store.load();
+    if (loaded.recovered) {
+      ctx.logger.log(`wing sets file unreadable (${loaded.recovered.reason}) - moved to `
+        + `${loaded.recovered.movedTo || "(rename failed, file read-only)"}; starting empty`);
+    }
+    if (loaded.dropped > 0) {
+      ctx.logger.log(`wing sets file: ${loaded.dropped} broken or over-limit entr(y/ies) dropped; original kept in `
+        + `${loaded.backup || "(backup failed, file read-only)"}`);
+    }
+    ctx.wingSetStore = store;
+    ctx.logger.log(`wing sets: on (${store.stats().pilots} pilots)`);
+    return createWingSets({ store, log: ctx.logger });
+  } catch (err) {
+    ctx.wingSetStore = null;
+    startStepFailed(ctx, "wingSets", "wing sets file failed - wing sets off", err);
+    return null;
+  }
+}
+
 function publishUiPrefsApi(ctx, channel, uiPrefs) {
   if (!uiPrefs) return;
   try {
@@ -867,7 +927,9 @@ function startClientService(ctx, wing, world, live, characterIdOf) {
   }
   ctx.clientWindow = { channel, service: installed.service };
   publishUiPrefsApi(ctx, channel, uiPrefs);
-  ctx.logger.log(`client window installed (${SERVICE_NAME}: GetState|Command|Report; OnShipWingState, `
+  const methods = typeof channel.editWingSets === "function" ? "GetState|Command|Report|EditWingSets"
+    : "GetState|Command|Report";
+  ctx.logger.log(`client window installed (${SERVICE_NAME}: ${methods}; OnShipWingState, `
     + `OnShipWingOpen; client code ${ctx.clientDelivery && ctx.clientDelivery.hook && ctx.clientDelivery.hook.ok
       ? "delivered at login" : "not delivered"})`);
   return "service:ok";
@@ -908,6 +970,7 @@ function defaultStartServices(world, ctx) {
   ctx.state.lossReady = false;
   ctx.state.derivedReady = false;
   ctx.state.tickReady = false;
+  ctx.state.warpSyncReady = false;
   ctx.state.startErrors = {};
   ctx.perf = createPerf(ctx);
   const live = vendor.createLiveAdapter(ctx.adapter,
@@ -986,6 +1049,7 @@ function defaultStartServices(world, ctx) {
   }
   ctx.cargoAccess = cargo.access || null;
   const wingRigs = createWingRigs(ctx);
+  const wingSets = openWingSets(ctx);
   const wing = createWingService({
     adapter: live.ok ? live.adapter : null, store: ctx.store, config: ctx.config, log: ctx.logger,
     liveConfig: ctx.liveSettings || null,
@@ -993,6 +1057,7 @@ function defaultStartServices(world, ctx) {
     lossReady: () => ctx.state.lossReady === true,
     derivedReady: () => ctx.state.derivedReady === true,
     tickReady: () => ctx.state.tickReady === true,
+    warpSyncReady: () => ctx.state.warpSyncReady === true,
     taskReady: taskReadyFor(ctx.adapter),
     taskEngines: Object.keys(engines).length > 0 ? engines : undefined,
     taskSidecars: sidecarsOf(activeModules.sidecar, activeModules.ewarSidecar, burst.sidecar, drones.sidecar),
@@ -1008,6 +1073,7 @@ function defaultStartServices(world, ctx) {
     cargo: cargo.access || undefined,
     perf: ctx.perf || undefined,
     wingRigs: wingRigs.access || undefined,
+    wingSets: wingSets || undefined,
   });
   ctx.wing = wing;
   try {
@@ -1049,6 +1115,13 @@ function defaultStartServices(world, ctx) {
   } catch (err) {
     startStepFailed(ctx, "tasks", "derived-state guard failed - launch refused (DERIVED_GUARD_UNAVAILABLE)", err);
     tasks = "error";
+  }
+  let warpSyncHook = null;
+  try {
+    warpSyncHook = startWarpSyncHook(ctx, wing);
+  } catch (err) {
+    startStepFailed(ctx, "warpSync", "wing warp sync hook failed - copies warp after the pilot", err);
+    warpSyncHook = "hook_failed";
   }
   let aggro;
   try {
@@ -1107,6 +1180,7 @@ function defaultStartServices(world, ctx) {
       onTick: (nowMs) => {
         if (ctx.drones && !ctx.state.stopped) ctx.drones.flush();
         if (ctx.uiPrefs && !ctx.state.stopped && ctx.uiPrefs.isDirty()) ctx.uiPrefs.flush();
+        if (ctx.wingSetStore && !ctx.state.stopped && ctx.wingSetStore.isDirty()) ctx.wingSetStore.flush();
         if (ctx.ammoReceipts && !ctx.state.stopped) ctx.ammoReceipts.tick(nowMs);
       },
     });
@@ -1147,7 +1221,22 @@ function defaultStartServices(world, ctx) {
       : ""}${ctx.config.cargoPanelEnabled === true ? ` cargo=${cargo.status}` : ""}`
     + `${ctx.config.ewarEnabled === true ? ` ewar=${activeModules.ewar}` : ""}`
     + ` wingWarp=${wingWarpStatus(ctx, live, wing)}`
-    + `${ctx.config.wingRigBonusesEnabled === true ? ` rigs=${wingRigs.status}` : ""}`);
+    + `${ctx.config.wingRigBonusesEnabled === true ? ` rigs=${wingRigs.status}` : ""}`
+    + `${wingWarpStatus(ctx, live, wing) === "ok" ? ` wingWarpSites=${wingWarpSitesStatus(ctx, live, wing)} `
+      + `wingWarpSync=${wingWarpSyncStatus(ctx, live, wing, warpSyncHook)}` : ""}`);
+}
+
+function wingWarpSitesStatus(ctx, live, wing) {
+  if (ctx.config.wingWarpIntoSitesEnabled !== true) return "off";
+  if (live.wingWarpSitesReason) return live.wingWarpSitesReason;
+  return wing.wingWarpSitesOn === true ? "ok" : "off";
+}
+
+function wingWarpSyncStatus(ctx, live, wing, hookStatus) {
+  if (ctx.config.wingWarpSyncEnabled !== true || ctx.config.wingWarpSpeedMode !== "host") return "off";
+  if (live.wingWarpSyncReason) return live.wingWarpSyncReason;
+  if (wing.wingWarpSyncCapable !== true) return "off";
+  return hookStatus || "hook_failed";
 }
 
 function createWingRigs(ctx) {
@@ -1260,6 +1349,8 @@ function onBooted(ctx, world) {
   const cfg = ctx.configResult;
   for (const w of cfg.warnings || []) ctx.logger.log(`config: warning - ${w}`);
   for (const e of cfg.errors || []) ctx.logger.log(`config: error - ${e}`);
+  const presetText = presetLine(cfg.preset);
+  if (presetText !== null) ctx.logger.log(presetText);
   if (!cfg.ok) {
     ctx.logger.log(`boot: not starting - config_invalid (${(cfg.errors || []).length} error(s))`);
     return;
@@ -1435,8 +1526,10 @@ function install(deps = {}) {
   if (!isMainThread) return { ok: false, reason: "not_main_thread" };
   const loadConfig = deps.loadConfig || (() => require("./config").loadConfig({ env }));
   const configResult = safeLoadConfig(loadConfig);
-  if (configResult.config.enabled !== true) {
-    const problem = enabledProblem(configResult);
+  const problem = enabledProblem(configResult);
+  const enabledByDefault = !configResult.sources || !configResult.sources.enabled
+    || configResult.sources.enabled === "default";
+  if (configResult.config.enabled !== true || (problem && enabledByDefault)) {
     if (problem) logger.log(`not enabled - ${problem}`);
     return { ok: false, reason: "disabled_by_config" };
   }
@@ -1476,6 +1569,7 @@ function install(deps = {}) {
     clientDelivery: null,
     lossHook: null,
     sceneGuard: null,
+    warpSyncHook: null,
     miningHook: null,
     salvageHook: null,
     salvageCredit: null,
@@ -1490,7 +1584,8 @@ function install(deps = {}) {
     cargoAccess: null,
     stop: null,
     state: { readinessSeen: false, serverSrc: null, bootstrapFile: null, started: false, guardsReady: false,
-      lossReady: false, derivedReady: false, tickReady: false, stopped: false, lastTelemetry: null,
+      lossReady: false, derivedReady: false, tickReady: false, warpSyncReady: false, stopped: false,
+      lastTelemetry: null,
       npcAggroHook: null,
       salvageBoundary: null },
   };
@@ -1516,7 +1611,7 @@ function install(deps = {}) {
 
 module.exports = {
   MOD_VERSION, INSTALL_FLAG, NO_INSTALL_ENV, exportHas, buildHooks, installModuleHook, install, taskReadyFor,
-  startAmmoReceiptPrune, weaponsStatus, autoTargetStatus, droneMiningStatus,
+  startAmmoReceiptPrune, weaponsStatus, autoTargetStatus, droneMiningStatus, openWingSets,
 };
 
 if (process.env[NO_INSTALL_ENV] !== "1") {

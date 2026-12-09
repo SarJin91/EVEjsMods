@@ -1,24 +1,11 @@
 "use strict";
 
-const WING_RIG_BONUS_BY_TIER = Object.freeze({ t1: 1, t2: 2 });
+const DEFAULT_WING_RIG_BONUSES =
+  "341662:5,341663:7,341664:6,341665:9,341666:8,341667:11,341668:10,341669:15,341690:10,341691:13,341692:16,341693:22";
 
 function toInt(value, fallback) {
   const n = Math.trunc(Number(value));
   return Number.isFinite(n) ? n : fallback;
-}
-
-function buildBonusMap(typeIdsByTier, bonusByTier = WING_RIG_BONUS_BY_TIER) {
-  const out = {};
-  if (typeIdsByTier === null || typeof typeIdsByTier !== "object") return Object.freeze(out);
-  for (const [tier, ids] of Object.entries(typeIdsByTier)) {
-    const bonus = toInt(bonusByTier && bonusByTier[tier], 0);
-    if (!(bonus > 0) || !Array.isArray(ids)) continue;
-    for (const raw of ids) {
-      const id = toInt(raw, 0);
-      if (id > 0) out[id] = bonus;
-    }
-  }
-  return Object.freeze(out);
 }
 
 function bonusOf(bonusesByTypeId, typeId) {
@@ -40,15 +27,15 @@ function rigBonus(bonusesByTypeId, fittedTypeIds) {
   return sum;
 }
 
-/** The cap never drops the limit below `base`, so a cap set under the base only turns the bonus off. */
+/**
+ * @param {{ base:number, enabled:boolean, bonusesByTypeId:Record<number,number>|Map<number,number>, fittedTypeIds:number[] }} input
+ * @returns {number} base plus the sum of positive bonuses of fitted wing rigs, with no upper limit.
+ */
 function effectiveLimit(input) {
   const o = input !== null && typeof input === "object" ? input : {};
   const base = Math.max(0, toInt(o.base, 0));
   if (o.enabled !== true) return base;
-  const bonus = rigBonus(o.bonusesByTypeId, o.fittedTypeIds);
-  if (bonus <= 0) return base;
-  const cap = Math.max(base, toInt(o.hardCap, base));
-  return Math.min(cap, base + bonus);
+  return base + rigBonus(o.bonusesByTypeId, o.fittedTypeIds);
 }
 
 const MAP_PAIR_RE = /^(\d+)\s*:\s*(\d+)$/;
@@ -92,4 +79,4 @@ function typeMapText(map) {
   return Object.keys(map).map(Number).sort((a, b) => a - b).map((typeId) => `${typeId}:${map[typeId]}`).join(",");
 }
 
-module.exports = { WING_RIG_BONUS_BY_TIER, buildBonusMap, rigBonus, effectiveLimit, parseTypeMap, typeMapText };
+module.exports = { DEFAULT_WING_RIG_BONUSES, rigBonus, effectiveLimit, parseTypeMap, typeMapText };

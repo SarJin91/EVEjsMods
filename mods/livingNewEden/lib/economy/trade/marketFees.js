@@ -2,18 +2,10 @@
 
 const flows = require("../market/flowRepository");
 const { dayOf } = require("../market/schema");
+const { isPermille, marketFeeOf: feeOf } = require("../../strategy/data/tradePricing");
 
-const PERMILLE = 1000;
 const GROUP_PREFIX = "group:";
 const ITEM_KIND_MINERAL = "mineral";
-
-const isPermille = (v) => Number.isSafeInteger(v) && v > 0 && v <= PERMILLE;
-
-function feeOf(isk, permille) {
-  if (!Number.isSafeInteger(isk) || isk < 1 || !isPermille(permille)) return 0;
-  const fee = Math.floor(isk / PERMILLE) * permille + Math.round(((isk % PERMILLE) * permille) / PERMILLE);
-  return Math.min(isk, fee);
-}
 
 function feeSettingsOf(tradeCfg) {
   const t = tradeCfg || {};

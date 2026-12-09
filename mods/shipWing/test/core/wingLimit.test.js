@@ -1,27 +1,46 @@
 "use strict";
 
 const assert = require("node:assert");
-const { WING_RIG_BONUS_BY_TIER, buildBonusMap, effectiveLimit, parseTypeMap, typeMapText }
-  = require("../../lib/core/wingLimit");
+const { DEFAULT_WING_RIG_BONUSES, effectiveLimit, parseTypeMap, typeMapText } = require("../../lib/core/wingLimit");
 
 const T1 = 900101;
 const T2 = 900102;
 const OTHER_RIG = 31790;
-const BONUSES = buildBonusMap({ t1: [T1], t2: [T2] });
+const BONUSES = Object.freeze({ [T1]: 1, [T2]: 2 });
+
+const RIGS = Object.freeze({
+  small: { i: 341662, ii: 341663, elite: 341690 },
+  medium: { i: 341664, ii: 341665, elite: 341691 },
+  large: { i: 341666, ii: 341667, elite: 341692 },
+  capital: { i: 341668, ii: 341669, elite: 341693 },
+});
+const SIZES = ["small", "medium", "large", "capital"];
+const TIERS = ["i", "ii", "elite"];
 
 function limit(extra) {
-  return effectiveLimit({ base: 2, hardCap: 6, enabled: true, bonusesByTypeId: BONUSES, fittedTypeIds: [],
-    ...extra });
+  return effectiveLimit({ base: 2, enabled: true, bonusesByTypeId: BONUSES, fittedTypeIds: [], ...extra });
 }
 
 module.exports = ({ test }) => {
-  test("WL1 wing limit: base plus the sum of rig bonuses, capped by the hard cap", () => {
-    assert.strictEqual(limit({ fittedTypeIds: [T1] }), 3);
-    assert.strictEqual(limit({ fittedTypeIds: [T2] }), 4);
-    assert.strictEqual(limit({ fittedTypeIds: [T1, T2] }), 5);
-    assert.strictEqual(limit({ fittedTypeIds: [T2, T2, T2] }), 6);
-    assert.strictEqual(limit({ fittedTypeIds: [T2, T2], hardCap: 5 }), 5);
-    assert.strictEqual(limit({ fittedTypeIds: [T1, OTHER_RIG] }), 3);
+  test("WL1 default wing rig table: 12 rigs, each at least +5, rising with tier and size; bonuses add up", () => {
+    const table = parseTypeMap(DEFAULT_WING_RIG_BONUSES);
+    assert.ok(table, "default table parses");
+    assert.strictEqual(Object.keys(table).length, 12);
+    for (const size of SIZES) {
+      for (const tier of TIERS) assert.ok(table[RIGS[size][tier]] >= 5, `${size} ${tier}`);
+      assert.ok(table[RIGS[size].ii] > table[RIGS[size].i], `${size} II above I`);
+      assert.ok(table[RIGS[size].elite] > table[RIGS[size].ii], `${size} Elite above II`);
+    }
+    for (const tier of TIERS) {
+      for (let k = 1; k < SIZES.length; k += 1) {
+        assert.ok(table[RIGS[SIZES[k]][tier]] > table[RIGS[SIZES[k - 1]][tier]], `${SIZES[k]} ${tier}`);
+      }
+    }
+    const of = (fitted) => effectiveLimit({ base: 10, enabled: true, bonusesByTypeId: table, fittedTypeIds: fitted });
+    assert.strictEqual(of([RIGS.capital.ii, RIGS.capital.ii]), 40);
+    assert.strictEqual(of([RIGS.capital.elite, RIGS.capital.i]), 42);
+    assert.strictEqual(of([RIGS.small.i]), 15);
+    assert.strictEqual(of([RIGS.small.i, OTHER_RIG]), 15);
   });
 
   test("WL2 wing limit: disabled, no rigs or no bonus map gives the base", () => {
@@ -34,20 +53,14 @@ module.exports = ({ test }) => {
     assert.strictEqual(effectiveLimit(null), 0);
   });
 
-  test("WL3 wing limit: a cap under the base never lowers the base; bad bonus values count as zero", () => {
-    assert.strictEqual(limit({ hardCap: 1, fittedTypeIds: [T2] }), 2);
-    assert.strictEqual(limit({ hardCap: "x", fittedTypeIds: [T2] }), 2);
+  test("WL3 wing limit: no upper limit, a hardCap field is ignored; bad bonus values count as zero", () => {
+    const table = parseTypeMap(DEFAULT_WING_RIG_BONUSES);
+    assert.strictEqual(effectiveLimit({ base: 10, hardCap: 12, enabled: true, bonusesByTypeId: table,
+      fittedTypeIds: [RIGS.capital.ii, RIGS.capital.ii] }), 40);
+    assert.strictEqual(limit({ hardCap: 1, fittedTypeIds: [T2, T2, T2] }), 8);
     const bonuses = new Map([[T1, -3], [T2, "2"], [OTHER_RIG, "bad"]]);
     assert.strictEqual(limit({ bonusesByTypeId: bonuses, fittedTypeIds: [T1, T2, OTHER_RIG] }), 4);
     assert.strictEqual(limit({ bonusesByTypeId: { [T1]: 1 }, fittedTypeIds: [String(T1), 0, -5, "x"] }), 3);
-  });
-
-  test("WL4 bonus table: built from typeIDs per tier, T1 +1 and T2 +2 by default", () => {
-    assert.deepStrictEqual({ ...WING_RIG_BONUS_BY_TIER }, { t1: 1, t2: 2 });
-    assert.deepStrictEqual({ ...buildBonusMap({ t1: [T1, "x", 0], t2: [T2], elite: [5] }) }, { [T1]: 1, [T2]: 2 });
-    assert.deepStrictEqual({ ...buildBonusMap({ t1: [T1] }, { t1: 3 }) }, { [T1]: 3 });
-    assert.deepStrictEqual({ ...buildBonusMap(null) }, {});
-    assert.ok(Object.isFrozen(BONUSES));
   });
 
   test("WL5 type map text: typeID:bonus pairs or an object; bad, duplicate or empty input is null", () => {

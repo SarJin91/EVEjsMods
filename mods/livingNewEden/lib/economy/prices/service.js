@@ -7,8 +7,10 @@ const { readSupplyInTx, readDemand, readWar } = require("./signals");
 const { DAY_MS } = require("./schema");
 const { createAbortSentinel } = require("../../persistence/store");
 
+const newsFeed = require("./newsFeed");
+
 const COUNTER_NAMES = Object.freeze(["rowsWritten", "regions", "truncatedReads", "signalFailed", "passFailed",
-  "pruned", "snapshotFull", "budgetCut", "rowCut"]);
+  "pruned", "snapshotFull", "budgetCut", "rowCut", "newsFacts", "newsCooldown", "newsCut", "newsPruned"]);
 
 const PASS_ABORT = createAbortSentinel("prices.pass");
 const ROWS_PER_COMMODITY = 2;
@@ -133,7 +135,7 @@ function createPricesService(deps) {
     return [...all].filter((r) => Number.isSafeInteger(r) && r > 0).sort((a, b) => a - b);
   }
 
-  function writePlanInTx(db, plan, at) {
+  function writePlanInTx(db, plan, at, candidates) {
     let rows = 0;
     for (const w of plan) {
       const r = repository.upsertIndexInTx(db, w.row, at);
@@ -143,9 +145,21 @@ function createPricesService(deps) {
         const d = repository.upsertDayInTx(db, w.move, at);
         if (!d.ok) throw PASS_ABORT;
         rows += 1;
+        if (candidates) {
+          const c = newsFeed.candidateOf(w.move, d.open, d.close, S.newsThresholdPermille);
+          if (c) candidates.push(c);
+        }
       }
     }
     return rows;
+  }
+
+  function writeNewsInTx(db, candidates, day, at, budget) {
+    const maxFacts = Math.max(0, Math.min(S.newsMaxPerPass, budget));
+    if (candidates.length === 0) return { inserted: 0, cooldown: 0, cut: 0 };
+    const r = newsFeed.writeFactsInTx(db, candidates, { day, at, cooldownDays: S.newsCooldownDays, maxFacts });
+    if (!r.ok) throw PASS_ABORT;
+    return { inserted: r.inserted, cooldown: r.cooldown, cut: r.cut };
   }
 
   function finish(t0, at, result) {
@@ -188,6 +202,7 @@ function createPricesService(deps) {
       const picked = pickRegions(regions, from, S.maxRegionsPerPass);
       const done = [];
       const writes = [];
+      const candidates = S.newsEnabled ? [] : null;
       let rows = 0;
       let cut = null;
       for (const regionId of picked) {
@@ -205,19 +220,30 @@ function createPricesService(deps) {
           existing: new Map(ex.rows.map((r) => [r.commodity, r])), stock: supply.byRegion.get(regionId) || null,
           hasStations: supply.stationRegions.has(regionId), means,
           demandLost: demand.byRegion.get(regionId) || null, lostIsk: war.byRegion.get(regionId) || 0 }, catalog, S);
-        rows += writePlanInTx(db, plan, at);
+        rows += writePlanInTx(db, plan, at, candidates);
         writes.push(...plan);
         done.push(regionId);
       }
+      const news = candidates ? writeNewsInTx(db, candidates, day, at, txRows - rows) : null;
+      const used = rows + (news ? news.inserted : 0);
       let pruned = 0;
-      const pruneLimit = Math.min(S.pruneBatch, txRows - rows);
+      const pruneLimit = Math.min(S.pruneBatch, txRows - used);
       if (pruneLimit > 0 && nowMs() - t1 < S.maxPassMs) {
         const p = repository.pruneDaysInTx(db, day - S.historyDays, pruneLimit);
         if (!p.ok) throw PASS_ABORT;
         pruned = p.deleted;
       }
+      if (news) {
+        news.pruned = 0;
+        const newsPruneLimit = Math.min(S.pruneBatch - pruned, txRows - used - pruned);
+        if (newsPruneLimit > 0 && nowMs() - t1 < S.maxPassMs) {
+          const p = repository.pruneNewsInTx(db, day - Math.max(S.historyDays, S.newsCooldownDays), newsPruneLimit);
+          if (!p.ok) throw PASS_ABORT;
+          news.pruned = p.deleted;
+        }
+      }
       const reads = [supply, demand, war].filter((s) => s.truncated === true).length;
-      return { ok: true, done, writes, rows, pruned, reads, cut, readMs: Math.max(0, t1 - t0) };
+      return { ok: true, done, writes, rows, pruned, reads, cut, news, readMs: Math.max(0, t1 - t0) };
     });
     if (!tx || tx.ok !== true || !tx.value || tx.value.ok !== true) {
       const signal = Boolean(tx && tx.ok === true && tx.value);
@@ -236,7 +262,14 @@ function createPricesService(deps) {
     bump("regions", v.done.length);
     bump("truncatedReads", v.reads);
     bump("pruned", v.pruned);
-    return finish(t0, at, { ok: true, bucket, regions: v.done, rows: v.rows, pruned: v.pruned, cut: v.cut });
+    if (v.news) {
+      bump("newsFacts", v.news.inserted);
+      bump("newsCooldown", v.news.cooldown);
+      bump("newsCut", v.news.cut);
+      bump("newsPruned", v.news.pruned);
+    }
+    return finish(t0, at, { ok: true, bucket, regions: v.done, rows: v.rows, pruned: v.pruned, cut: v.cut,
+      ...(v.news ? { news: v.news } : {}) });
   }
 
   function indexOf(regionId, commodity) {
@@ -259,8 +292,8 @@ function createPricesService(deps) {
     stopReason = String(reason || "stopped");
   }
 
-  return Object.freeze({ runPass, load, indexOf, snapshot: () => view, getStatus, stop, bump,
-    isOn: () => state === "on" });
+  return Object.freeze({ runPass, load, indexOf, snapshot: () => view, getStatus, stop, bump, observe,
+    getPasses: () => passes, isOn: () => state === "on" });
 }
 
 module.exports = { createPricesService, COUNTER_NAMES, pickRegions, bootCursor, meansOf };

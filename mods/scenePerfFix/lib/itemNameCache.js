@@ -12,10 +12,44 @@ function cacheKey(query, options) {
   return `${String(query)}\u0000${opts}`;
 }
 
+function cloneValue(value) {
+  return Array.isArray(value) ? value.slice() : value;
+}
+
+function settleData(target, key, value) {
+  Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
+}
+
+// Vendor misses carry a lazy `suggestions` getter that scans the whole type catalogue; reading it here would run that scan on every miss.
+function defineLazyCopy(target, key, getter) {
+  let computed = false;
+  let value;
+  Object.defineProperty(target, key, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      if (!computed) {
+        value = getter.call({});
+        computed = true;
+      }
+      const own = cloneValue(value);
+      settleData(this, key, own);
+      return own;
+    },
+    set(next) {
+      settleData(this, key, next);
+    },
+  });
+}
+
 function copyResult(result) {
   if (!result || typeof result !== "object") return result;
-  const copy = { ...result };
-  if (Array.isArray(result.suggestions)) copy.suggestions = result.suggestions.slice();
+  const copy = {};
+  for (const key of Object.keys(result)) {
+    const descriptor = Object.getOwnPropertyDescriptor(result, key);
+    if (typeof descriptor.get === "function") defineLazyCopy(copy, key, descriptor.get);
+    else copy[key] = cloneValue(descriptor.value);
+  }
   return copy;
 }
 
@@ -39,4 +73,4 @@ function createCachedResolver(original, config, stats) {
   };
 }
 
-module.exports = { createCachedResolver, cacheKey };
+module.exports = { createCachedResolver, cacheKey, copyResult };

@@ -115,6 +115,12 @@ function probeVendorSchema(deps, liveTarget, openMemory) {
   return outcome;
 }
 
+function knownTrigger(deps, vendorSql, liveSql) {
+  if (vendorSql === liveSql) return true;
+  const delta = typeof deps.deltaTriggerSql === "function" ? deps.deltaTriggerSql(vendorSql) : deps.deltaTriggerSql;
+  return typeof delta === "string" && delta === liveSql;
+}
+
 function applyPlannerPin(db, deps = {}) {
   const now = typeof deps.now === "function" ? deps.now : Date.now;
   const started = now();
@@ -139,7 +145,7 @@ function applyPlannerPin(db, deps = {}) {
 
     const vendor = probeVendorSchema(deps, target, openMemory);
     let liveBad = null;
-    if (vendor.good && vendor.triggerSql === live.triggerSql) {
+    if (vendor.good && knownTrigger(deps, vendor.triggerSql, live.triggerSql)) {
       const removed = readStat(db, live.recordsTable, live.indexName) === pinStat;
       const withoutPin = removed ? removePinIfPlanStaysGood(db, live) : probeTriggerPlan(db, live);
       if (withoutPin.reason === "GOOD") return finish(true, "VENDOR_FIXED", { ...base, removed });

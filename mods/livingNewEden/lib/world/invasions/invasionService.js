@@ -8,8 +8,8 @@ const { deriveSeed } = require("../../util/rng");
 const { createRng } = require("../../util/rng");
 const { stableJson } = require("../../util/fingerprint");
 const { coreOwnerOf, getCoreIndex } = require("../../world/core");
-const { planConduit } = require("./conduit");
-const { INVADER_ECONOMY_FACTIONS } = require("../../strategy/data/invaderEconomy");
+const { planConduit, conduitPoolOf } = require("./conduit");
+const { INVADER_ECONOMY_FACTIONS, INVADER_EMPOWERED_OVERLAYS } = require("../../strategy/data/invaderEconomy");
 const { strengthOf } = require("../../strategy/ai/strength");
 const { parseFleetRoleList } = require("../../fleets/schema");
 const { ATTENTION_FACTIONS } = require("./data/attention");
@@ -31,13 +31,14 @@ const COUNTER_NAMES = Object.freeze(["rolls", "noRoll", "noRoom", "noFaction", "
   "withdrawKeptConquest",
   "theatreFilterUnavailable",
   "conduit.rolls", "conduit.spawned", "conduit.noRoll", "conduit.noRoom", "conduit.dayCap", "conduit.noSurplus",
-  "conduit.noPool", "conduit.noTarget", "conduit.spawnRefused",
+  "conduit.noPool", "conduit.noTarget", "conduit.spawnRefused", "conduit.nearPool",
   "targetListUnavailable", "targetListFiltered",
   "attentionBoosted", "attentionUnavailable",
   "seasonBoosted", "seasonBiasUnavailable", "seasonBiasNoProfile"]);
 const TARGET_LIST_COUNTERS = Object.freeze(["targetListUnavailable", "targetListFiltered"]);
 const ATTENTION_COUNTERS = Object.freeze(["attentionBoosted", "attentionUnavailable"]);
 const SEASON_BIAS_COUNTERS = Object.freeze(["seasonBoosted", "seasonBiasUnavailable", "seasonBiasNoProfile"]);
+const EMPOWERED_COUNTERS = Object.freeze(["conduit.nearPool"]);
 const SEASON_RUNNING_STATES = Object.freeze(["ACTIVE", "FINALE"]);
 const ATTENTION_TOP_REGIONS = 32;
 const CONDUIT_OUTCOME_COUNTERS = Object.freeze({ SPAWN: null, NO_ROLL: "conduit.noRoll", NO_ROOM: "conduit.noRoom",
@@ -55,15 +56,15 @@ function profileEligible(profile, registry) {
   return f && f.kind === "invader" && registry.isActive(profile.factionId);
 }
 
-function getProfiles(registry) {
-  const { PROFILES } = require("./data/invaderProfiles");
+function getProfiles(registry, flags) {
+  const { PROFILES, effectiveProfileOf } = require("./data/invaderProfiles");
   return PROFILES.map((p) => ({
     profileId: p.profileId,
     factionId: p.factionId,
     weight: p.weight,
     captureRangeJumps: p.captureRangeJumps,
     withdrawAfterKey: p.withdrawAfterKey,
-    keepsConquest: p.keepsConquest,
+    keepsConquest: effectiveProfileOf(p, flags).keepsConquest,
     consolidates: p.consolidates,
     package: p.package,
     eligible: profileEligible(p, registry),
@@ -126,6 +127,11 @@ function createInvasionService(deps) {
   const hqReserve = hqRoles && hqRoles.includes(POOL_ROLE) && Number.isSafeInteger(hqConfig.hqGarrisonMinFleets)
     ? Math.max(0, hqConfig.hqGarrisonMinFleets) : 0;
   const conduitSlots = conduitOn ? conduitFactions.reduce((s, x) => s + x.C.conduitMaxActive, 0) : 0;
+  const empowerFlags = Object.freeze({ empoweredFactionIds: ieConfig.enabled === true
+    && ieConfig.deathlessEmpowered === true ? new Set(Object.keys(INVADER_EMPOWERED_OVERLAYS).map(Number)) : new Set() });
+  const empoweredOn = empowerFlags.empoweredFactionIds.size > 0;
+  const nearReachJumps = Math.min(ieConfig.deathlessEmpoweredReachJumps, config.graph.routeMaxJumps);
+  const nearMaxSystems = (config.strategy || {}).maxBfsSystems;
   const treasuryOf = () => (typeof deps.getTreasury === "function" ? deps.getTreasury() : null);
 
   const originObservatories = Boolean(invasionsConfig.drifters && invasionsConfig.drifters.originObservatories === true);
@@ -136,7 +142,8 @@ function createInvasionService(deps) {
   COUNTER_NAMES.filter((n) => (conduitOn || !n.startsWith("conduit."))
     && (originObservatories || !TARGET_LIST_COUNTERS.includes(n))
     && (attentionOn || !ATTENTION_COUNTERS.includes(n))
-    && (seasonBiasOn || !SEASON_BIAS_COUNTERS.includes(n))).forEach((n) => { counters[n] = 0; });
+    && (seasonBiasOn || !SEASON_BIAS_COUNTERS.includes(n))
+    && (empoweredOn || !EMPOWERED_COUNTERS.includes(n))).forEach((n) => { counters[n] = 0; });
   let lastDecision = null;
   let lastConduitDecision = null;
   let lastRefusal = null;
@@ -362,7 +369,7 @@ function createInvasionService(deps) {
       const data = readResult.value && readResult.value.value ? readResult.value.value : readResult.value;
       const { openTotal, openByFaction, sampled, stationsReady, sampleSeed } = data;
 
-      const profiles = rollProfilesOf(getProfiles(strategy.registry));
+      const profiles = rollProfilesOf(getProfiles(strategy.registry, empowerFlags));
       const rollSeed = deriveSeed(worldSeed || 0, "invasions", "roll", round);
       const snapshot = { round, rollSeed, sampleSeed, openTotal, openByFaction, profiles, sampled, stationsReady };
 
@@ -492,8 +499,8 @@ function createInvasionService(deps) {
       }
     }
 
-    const { PROFILES } = require("./data/invaderProfiles");
-    const profile = PROFILES.find((p) => p.profileId === profileId);
+    const { PROFILES, effectiveProfileOf } = require("./data/invaderProfiles");
+    const profile = effectiveProfileOf(PROFILES.find((p) => p.profileId === profileId), empowerFlags);
     if (!profile) return { ok: false, reason: "INVASION_INVALID_INPUT" };
 
     const registry = strategy.registry;
@@ -658,8 +665,10 @@ function createInvasionService(deps) {
         if (!pool.ok) return pool;
         const list = R.listOpen(tx, { limit: params.maxActive * 2 + conduitSlots });
         const sampleSeed = deriveSeed(worldSeed || 0, "invasions", "conduit-sample", round);
-        const sampledSystems = P.sampleTargets(P.candidatePool(g.graph), createRng(sampleSeed),
-          params.targetSampleSize);
+        const targets = conduitPoolOf(g.graph, { factionId, hq, empoweredFactionIds: empowerFlags.empoweredFactionIds,
+          reachJumps: nearReachJumps, maxSystems: nearMaxSystems });
+        if (targets.near) bump(counts, "conduit.nearPool");
+        const sampledSystems = P.sampleTargets(targets.pool, createRng(sampleSeed), params.targetSampleSize);
         const sampled = readSampledInTx(tx, g.graph, sampledSystems, list, counts, warns);
         const st = typeof stations?.getMode === "function" ? stations.getMode() : "off";
         return { ok: true, value: { conduitOpen: open.count, spawnedToday: today.count,
@@ -845,8 +854,8 @@ function createInvasionService(deps) {
         return { ok: true, outcome: "STALE", onCommitted: stepCommitted(counts, t0) };
       }
 
-      const { PROFILES } = require("./data/invaderProfiles");
-      const profile = PROFILES.find((p) => p.profileId === invasion.profile_id);
+      const { PROFILES, effectiveProfileOf } = require("./data/invaderProfiles");
+      const profile = effectiveProfileOf(PROFILES.find((p) => p.profileId === invasion.profile_id), empowerFlags);
       const invasionView = {
         state: invasion.state,
         stepSeq: invasion.step_seq,

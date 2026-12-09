@@ -3,7 +3,7 @@
 const { KIND } = require("../schema");
 const { langMap } = require("../../i18n/content");
 
-const PLACEHOLDERS = Object.freeze(["system", "region", "a", "b", "hull", "n", "m"]);
+const PLACEHOLDERS = Object.freeze(["system", "region", "a", "b", "hull", "n", "m", "item", "pct"]);
 
 const BATTLE_WEIGHT = Object.freeze({ base: 20, cap: 60 });
 const CAPITAL_WEIGHT = Object.freeze({
@@ -30,7 +30,7 @@ const KIND_WEIGHT = Object.freeze({
   FACTION_INCURSION_HELD: 50, GANKS_CYCLE: 25, GANK_FREIGHTER: 30, POP_ALLIANCE_FOUNDED: 35,
   POP_ALLIANCE_DISSOLVED: 40, POP_ALLIANCE_WAR: 60, POP_ALLIANCE_PEACE: 45, POP_CORP_CLAIM_WON: 50,
   POP_CORP_CLAIM_LOST: 45, POP_CORP_HULLS_UP: 25, POP_CORP_HULLS_DOWN: 30, POP_CORP_BANKRUPT: 40, CORP_VENDETTA: 30,
-  FACTION_HONORED: 20,
+  FACTION_HONORED: 20, PRICE_SPIKE: 30, PRICE_CRASH: 30,
 });
 
 const entry = (kind, weight) => Object.freeze({ weight, label: langMap(`news.kind.${kind}.label`),

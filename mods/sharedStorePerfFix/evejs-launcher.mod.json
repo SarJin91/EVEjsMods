@@ -2,8 +2,8 @@
   "schemaVersion": 3,
   "id": "sharedStorePerfFix",
   "displayName": "Shared Store Performance Fix",
-  "version": "1.3.3",
-  "description": "Saving the structures table got slower with the square of the structure count (about 3 minutes for 819 structures), so the server lost its database lease at startup. After each game database open this mod stores one SQLite planner statistic that makes the save linear (about 4 s for 819). It also skips sovereignty mirror saves that change nothing, which the startup sovereignty repair otherwise repeats hundreds of times. A main-thread owner lease renewal that hits a database lock while the stored lease is still valid no longer stops the server, writing connections wait up to 15 s for a lock (bounded by the owner lease), and writes slower than 2 s are logged. It changes no data and no schema. Workaround for EveJS bugs; it removes its statistic by itself once EveJS fixes the query plan.",
+  "version": "1.4.2",
+  "description": "Saving the structures table got slower with the square of the structure count (about 3 minutes for 819 structures), so the server lost its database lease at startup. After each game database open this mod stores one SQLite planner statistic that makes the save linear (about 4 s for 819). It also skips sovereignty mirror saves that change nothing, which the startup sovereignty repair otherwise repeats hundreds of times. A main-thread owner lease renewal that hits a database lock while the stored lease is still valid no longer stops the server, writing connections wait up to 15 s for a lock (bounded by the owner lease), and writes slower than 2 s are logged. It also replaces the structures save trigger with an incremental variant generated from the EveJS trigger, which rewrites only the changed structures (about 0.3 s instead of 4 s for 1120 structures); it installs it only after an equivalence check against the EveJS trigger, and turning the setting off restores the EveJS trigger. It changes no game data. Workaround for EveJS bugs; it removes its statistic by itself once EveJS fixes the query plan.",
   "kind": "loader",
   "supportedBackends": [
     "native",
@@ -13,6 +13,11 @@
     "strategy": "loader_rename"
   },
   "restart": "game_server",
+  "loadBefore": [
+    "scenePerfFix",
+    "hotPathPerf",
+    "customTypes"
+  ],
   "compatibility": {
     "evejsVersions": [
       "261130.2"
@@ -32,7 +37,7 @@
       {
         "id": "enabled",
         "label": "Enabled",
-        "description": "Store the planner statistic after each game database open. Off = vanilla EveJS (the mod reads and writes nothing). Default: on.",
+        "description": "Store the planner statistic after each game database open. Off = the mod reads and writes nothing; an installed incremental structures save trigger stays in the database (turn off Incremental structures save for one start first to go back to vanilla). Default: on.",
         "type": "boolean",
         "default": true,
         "restart": "game_server",
@@ -103,6 +108,19 @@
         "advanced": true
       },
       {
+        "id": "structureDelta",
+        "label": "Incremental structures save",
+        "description": "Replace the EveJS structures save trigger with a variant that rewrites only the structures that changed, after it gives the same stored rows as the EveJS trigger in a check run. Adds two tables (sspf_structure_changes, sspf_structure_record_prints) to the game database. The trigger stays when the whole mod is off or removed. Off = the next start restores the EveJS trigger and drops the two tables. Default: on.",
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "structureDelta"
+        ],
+        "advanced": true
+      },
+      {
         "id": "leaseMarginMs",
         "label": "Lease margin for the lock wait (ms)",
         "description": "Room kept under the owner lease when the mod caps the lock wait: cap = lease - renew interval (a third of the lease) - this margin. Default: 5000.",
@@ -137,7 +155,7 @@
       {
         "id": "leaseGuard",
         "label": "Owner lease renewal guard",
-        "description": "When a main-thread owner lease renewal of the world, scheduler or wallet process hits a database lock, the mod reads the stored lease. While it is still valid the renewal returns it instead of failing, so the server does not stop on a lock it can wait out. Expired or lost leases still stop the server as before. The guard never writes to the database. Off = vanilla renewal. Default: on.",
+        "description": "When a main-thread owner lease renewal of the world, scheduler or wallet process hits a database lock, the mod reads the stored lease. While it is still valid the renewal returns it instead of failing, so the server does not stop on a lock it can wait out. Expired or lost leases still stop the server as before. The guard never writes to the database. Off = vanilla renewal. No effect on EveJS 261130.2 and newer, where the owners renew their lease only in the persistence worker; the startup log says so. Default: on.",
         "type": "boolean",
         "default": true,
         "restart": "game_server",
@@ -150,7 +168,7 @@
       {
         "id": "leaseSkipPermille",
         "label": "Skip renewal above this lease share (per mille)",
-        "description": "0 = always write, use the guard only on a lock. Above 0 a main-thread renewal first reads the stored lease and skips its write while at least this share of the lease is left. A skipped write leaves less lease for the next renewal, so a long lock wait can then end with a lost lease. Only enable it when this share of the lease is at least the renew interval plus the main-thread lock wait plus the lease margin. The persistence worker renewal, which also checkpoints the world WAL, is never skipped. Default: 0.",
+        "description": "0 = always write, use the guard only on a lock. Above 0 a main-thread renewal first reads the stored lease and skips its write while at least this share of the lease is left. A skipped write leaves less lease for the next renewal, so a long lock wait can then end with a lost lease. Only enable it when this share of the lease is at least the renew interval plus the main-thread lock wait plus the lease margin. The persistence worker renewal, which also checkpoints the world WAL, is never skipped. No effect on EveJS 261130.2 and newer. Default: 0.",
         "type": "integer",
         "default": 0,
         "minimum": 0,
@@ -203,6 +221,8 @@
     "asset": "sharedStorePerfFix-{version}.zip",
     "channel": "stable",
     "tagPrefix": "sharedStorePerfFix-v",
-    "preserveFiles": []
+    "preserveFiles": [
+      ".env"
+    ]
   }
 }

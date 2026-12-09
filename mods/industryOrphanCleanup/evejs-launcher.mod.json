@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "industryOrphanCleanup",
   "displayName": "Industry Orphan Cleanup",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "After a character is deleted, removes the industry blueprint state records of its destroyed blueprints, so the server stops warning INDUSTRY_BLUEPRINT_SETTLEMENT_POSTCONDITION_FAILED at every start.",
   "kind": "loader",
   "supportedBackends": [
@@ -24,6 +24,8 @@
     "asset": "industryOrphanCleanup-{version}.zip",
     "channel": "stable",
     "tagPrefix": "industryOrphanCleanup-v",
-    "preserveFiles": []
+    "preserveFiles": [
+      ".env"
+    ]
   }
 }

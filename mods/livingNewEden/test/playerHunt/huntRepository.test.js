@@ -391,6 +391,33 @@ module.exports = ({ test, skip }) => {
     });
   });
 
+  needsDriver("SRT1 claimInTx originSystemId: a fleet outside the hunt system is claimed when it sits in the "
+    + "origin; the row keeps the player system; without the field FLEET_NOT_IN_SYSTEM stays", () => {
+    withStore(driver, (opened) => {
+      const h = harness(opened);
+      const fleetId = h.create("test:srt1:create");
+      assert.strictEqual(h.tx((db) => h.hunts.claimInTx(db, h.claimReq(fleetId, 1, { systemId: TARGET }))).reason,
+        "FLEET_NOT_IN_SYSTEM");
+      for (const bad of [0, -1, "1", null]) {
+        assert.deepStrictEqual(h.tx((db) => h.hunts.claimInTx(db, h.claimReq(fleetId, 1, { systemId: TARGET,
+          originSystemId: bad }))), { ok: false, reason: "PLAYER_HUNT_INVALID_INPUT", detail: "originSystemId" });
+      }
+      assert.strictEqual(h.tx((db) => h.hunts.claimInTx(db, h.claimReq(fleetId, 1, { systemId: TARGET,
+        originSystemId: TARGET }))).reason, "FLEET_NOT_IN_SYSTEM");
+      const req = h.claimReq(fleetId, 1, { systemId: TARGET, originSystemId: HOME, maxMembers: 2 });
+      const claim = h.tx((db) => h.hunts.claimInTx(db, req));
+      const huntId = S.huntIdOf(fleetId, 1);
+      assert.deepStrictEqual([claim.ok, claim.duplicate, claim.members.length], [true, false, 2]);
+      const fleet = h.fleet(fleetId);
+      assert.deepStrictEqual([fleet.state, fleet.currentSystemId], ["MATERIALIZED", HOME]);
+      assert.strictEqual(h.tx((db) => h.hunts.readInTx(db, huntId)).hunt.systemId, TARGET);
+      const payload = h.tx((db) => JSON.parse(db.prepare("SELECT payload FROM world_event_journal WHERE "
+        + "idempotency_key = ?").get(S.claimKey(huntId)).payload));
+      assert.deepStrictEqual([payload.originSystemId, payload.systemId], [HOME, TARGET]);
+      assert.deepStrictEqual(h.tx((db) => h.hunts.claimInTx(db, req)), { ok: true, duplicate: true, huntId });
+    });
+  });
+
   needsDriver("GP4 claimInTx mode PATROL: fleet MATERIALIZED, a second claim refused "
     + "endInTx UNOBSERVED -> IDLE with the role garrison; lastEndedAtInTx counts SWEEP / SCAN only", () => {
     withStore(driver, (opened) => {

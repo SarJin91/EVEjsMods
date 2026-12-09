@@ -19,6 +19,7 @@ const { FACADE_METHODS } = require("../../lib/crews/schema");
 const { harness: H } = require("../battle/settlement.test");
 const { harness: C } = require("../battle/contacts.test");
 const { settlementRowsLimit } = require("../../lib/battle/settlementPlan");
+const { seedDbFile } = require("../_support/dbTemplate");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const T0 = 1760000000000;
@@ -105,7 +106,9 @@ function withTmp(fn) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lne-crews-"));
   const stores = [];
   const open = (driver, name, migrations) => {
-    const o = openFile(driver, path.join(tmp, name), migrations);
+    const file = path.join(tmp, name);
+    if (migrations === undefined) seedDbFile(driver, file, { seed: 1 });
+    const o = openFile(driver, file, migrations);
     stores.push(o.store);
     return o;
   };
@@ -156,7 +159,7 @@ module.exports = ({ test, skip }) => {
   needsDriver("CR2 migration 55 (zero and 54 -> 55); pass crews an observed fleet; restart + jump -> same pilots, "
     + "zero writes", () => withTmp((open) => {
     assert.deepStrictEqual([LATEST_SCHEMA_VERSION >= 55, MIGRATIONS[54].name], [true, "crews"]);
-    const fresh = open(driver, "fresh.sqlite");
+    const fresh = open(driver, "fresh.sqlite", MIGRATIONS);
     const meta = fresh.store.transaction("t", (db) => ({
       strict: db.prepare("SELECT name, strict FROM pragma_table_list WHERE name LIKE 'world_%crew%' ORDER BY name")
         .all().map((r) => `${r.name}:${r.strict}`),

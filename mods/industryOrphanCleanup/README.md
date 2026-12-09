@@ -1,6 +1,14 @@
-# Industry Orphan Cleanup (EveJS 0.12.9 loader mod)
+# Industry Orphan Cleanup (EveJS loader mod)
 
-EveJS 0.12.9 `characterDeletionRuntime.deleteCharacter` destroys the items of a
+## For players
+
+- **What you see:** nothing new in the game. It removes leftover industry records of deleted NPC characters, so the server stops logging the same industry error at every start.
+- **Where:** server side only.
+- **What to turn on:** only the mod in the launcher.
+
+## Overview
+
+EveJS `characterDeletionRuntime.deleteCharacter` destroys the items of a
 deleted character (NPC corporation member) but leaves the
 `industryBlueprintState` records of its destroyed blueprints. Every server start
 then tries to settle their finished jobs and logs
@@ -32,7 +40,7 @@ Orphans that already exist are not touched at start; use the repair script.
 
 - The preload never requires game code; a `Module._load` hook wraps the export
   on the first load (charService destructures it).
-- A text probe of the v0.12.9 files runs first; any mismatch (DRIFT) leaves the
+- A text probe of the vendor files runs first; any mismatch (DRIFT) leaves the
   mod inert (vanilla).
 - A failing deletion propagates unchanged and nothing is cleaned up; the
   vendor result is returned as the same object; a cleanup error is logged and
@@ -54,5 +62,7 @@ Counters: `globalThis[Symbol.for("evejs.industryOrphanCleanup")].stats()`.
 in both server blocks.
 
 ## Tests
+
+Source repository only: the release zip has no `test/` folder or `RunTests.bat`.
 
 `node mods/industryOrphanCleanup/test/run.js` (or `RunTests.bat`).

@@ -305,6 +305,31 @@ module.exports = ({ test, skip }) => {
     has(src("services/ship/shipService.js"), "      callResult = this.callMethod(\n        methodName,", "F21 ship");
   });
 
+  test("F-GC1 cargo moves: Add reads the source from args[1] and the flag from the flag kwarg or the bound "
+    + "flagID; MultiAdd normalizes args[0] and targets the bound inventory; a bound ship is a shipInventory "
+    + "with the cargo hold flag", () => {
+    const text = src("services/inventory/invBrokerService.js");
+    const cut = (head) => {
+      const at = text.indexOf(head);
+      assert.ok(at >= 0, `F-GC1: missing ${JSON.stringify(head)}`);
+      const end = text.indexOf("\n  Handle_", at + head.length);
+      return text.slice(at, end < 0 ? text.length : end);
+    };
+    const add = cut("\n  Handle_Add(args, session, kwargs) {");
+    has(add, "const sourceLocationID = this._normalizeInventoryId(\n      args && args.length > 1 ? args[1] : 0,",
+      "F-GC1 Add source");
+    has(add, "const explicitFlagValue = this._extractKwarg(kwargs, \"flag\");", "F-GC1 Add flag");
+    has(add, ": boundContext && boundContext.flagID !== null && boundContext.flagID !== undefined\n"
+      + "          ? this._normalizeInventoryId(boundContext.flagID, 0)", "F-GC1 Add bound flag");
+    const multi = cut("\n  Handle_MultiAdd(args, session, kwargs) {");
+    has(multi, "this._normalizeItemIdList(args && args.length > 0 ? args[0] : []),", "F-GC1 MultiAdd items");
+    has(multi, "const explicitFlagValue = this._extractKwarg(kwargs, \"flag\");", "F-GC1 MultiAdd flag");
+    has(multi, "destinationInventoryID: boundContext.inventoryID", "F-GC1 MultiAdd target");
+    const bind = cut("\n  Handle_GetInventoryFromId(args, session, kwargs) {");
+    has(bind, "          : boundShip\n            ? ITEM_FLAGS.CARGO_HOLD", "F-GC1 bind flag");
+    has(bind, "          : boundShip\n            ? \"shipInventory\"", "F-GC1 bind kind");
+  });
+
   test("F23: spawnDynamicEntity sets dynamicEntities BEFORE calls without try, getEntityByID reads "
     + "dynamicEntities -> a throw after the set leaves the twin findable by the core (adapter.entity)", () => {
     const dyn = src("space/runtime/scene/dynamicEntities.js");
@@ -2000,5 +2025,141 @@ module.exports = ({ test, skip }) => {
     has(src("space/runtime/entitySpacePersistence.js"),
       "function persistShipEntity(entity, options = {}) {\n  if (!entity || entity.kind !== \"ship\" || "
       + "entity.persistSpaceState !== true) {", "F-WW1 persist");
+  });
+
+  test("F-WS1 warp into sites: the sessionless warp has no deadspace policy; the clamp sets the point before the "
+    + "warp request; the class check and the gate transit are keeper-only; room tracking writes "
+    + "dungeonCurrentInstanceID; getInstanceReadOnly is exported; private mission fields", () => {
+    const warp = src("space/destiny/commands/warpCommands.js");
+    const sessionless = warp.slice(warp.indexOf("\n    warpDynamicEntityToPoint(runtime, entityOrID, point, options = {}) {"),
+      warp.indexOf("\n    forceStartPendingWarp("));
+    assert.ok(sessionless.length > 0 && !sessionless.includes("evaluateDeadspaceWarp"), "F-WS1 no policy");
+    const clampAt = warp.indexOf("warpPoint = decision.point;");
+    const requestAt = warp.indexOf("buildWarpRequest(entity, warpPoint", clampAt);
+    assert.ok(clampAt > 0 && requestAt > clampAt, "F-WS1 clamp before the request");
+    const keeper = src("services/dungeon/keeperService.js");
+    const gate = keeper.slice(keeper.indexOf("\nfunction activateAccelerationGateForSession("));
+    has(gate, "assertShipMayUseGate(shipEntity, gateEntity, gateState);", "F-WS1 class check");
+    has(gate, "dungeonGateTransit: true", "F-WS1 transit");
+    has(gate, "destinationStaticInstanceID: instanceID", "F-WS1 transit instance");
+    has(block(src("services/dungeon/dungeonTrackingRuntime.js"), "\nfunction markShipCurrentDungeonRoom(", "F-WS1"),
+      "shipEntity.dungeonCurrentInstanceID = instanceID;", "F-WS1 room tracking");
+    const runtime = src("services/dungeon/dungeonRuntime.js");
+    has(runtime, "\n  getInstanceReadOnly,\n", "F-WS1 export");
+    const priv = block(runtime, "\nfunction isPrivateMissionInstance(instance) {", "F-WS1");
+    for (const needle of ["runtimeFlags).missionRuntime", "instance.instanceScope", "ownership.visibilityScope"]) {
+      has(priv, needle, "F-WS1 private");
+    }
+  });
+
+  test("F-SY1 warp sync: doPreTick runs the align gate before the movement queue; a change is queued unless the "
+    + "queue is being applied; EntityWarpIn starts five ticks back; a ball turned onto its warp line by "
+    + "setBallVelocity before the WarpTo activates in the same Evolve as an aligned ball (same effectStamp)", () => {
+    const tick = src("space/runtime/destinyTick.js");
+    const pre = block(tick, "\nfunction doPreTick(scene, frame) {", "F-SY1");
+    const gateAt = pre.indexOf("scene.gateAligningWarps();");
+    assert.ok(gateAt > 0 && pre.indexOf("scene.applyDestinyTickQueue(frame);") > gateAt, "F-SY1 order");
+    has(src("space/runtime/scene/movementQueue.js"), "this._applyingMovementQueue === true ||", "F-SY1 queue");
+    const evolveText = src("space/destiny/simulation/evolve.js");
+    has(evolveText, "ball.effectStamp = Math.max(currentTime - 5, 0);", "F-SY1 warp-in lead");
+    has(block(evolveText, "\nfunction stopBall(ball) {", "F-SY1"), "ball.effectStamp = 0;", "F-SY1 stop");
+    assert.ok(!block(evolveText, "\nfunction stopBall(ball) {", "F-SY1").includes("velocity"), "F-SY1 stop keeps speed");
+    has(src("space/destiny/stream/actions.js"), "return [\"SetBallVelocity\", [", "F-SY1 payload");
+
+    const evolve = require(path.join(SRC, "space/destiny/simulation/evolve.js"));
+    const T = 40;
+    const target = { x: 1e12, y: 0, z: 0 };
+    const ball = (extra) => ({ itemID: extra.itemID, mode: "GOTO", position: { x: 0, y: 0, z: 0 },
+      direction: { x: 1, y: 0, z: 0 }, maxVelocity: 100, speedFraction: 1, mass: 1e6, inertia: 1, radius: 50,
+      ...extra });
+    const aligned = ball({ itemID: 1, velocity: { x: 100, y: 0, z: 0 } });
+    const turned = ball({ itemID: 2, position: { x: 0, y: 20000, z: 0 }, velocity: { x: 0, y: 0, z: 0 },
+      direction: { x: 0, y: 0, z: 1 } });
+    const slow = ball({ itemID: 3, position: { x: 0, y: -20000, z: 0 }, velocity: { x: 0, y: 0, z: 0 },
+      direction: { x: 0, y: 0, z: 1 } });
+    const to = (b) => ({ x: target.x, y: target.y + b.position.y, z: 0 });
+    const line = { x: to(turned).x - turned.position.x, y: 0, z: 0 };
+    evolve.setBallVelocity(turned, { x: (line.x / Math.hypot(line.x)) * turned.maxVelocity, y: 0, z: 0 });
+    for (const b of [aligned, turned, slow]) evolve.warpTo(b, to(b), { warpFactor: 3000 });
+    const park = { balls: [aligned, turned, slow], currentTime: T, endSimTimeMs: T * 1000, getBall: () => null };
+    evolve.evolve(park);
+    assert.deepStrictEqual([aligned.effectStamp, turned.effectStamp], [T, T], "same activation tick");
+    assert.ok(slow.effectStamp < 0, "an unturned ball keeps aligning");
+    const warpIn = ball({ itemID: 4, velocity: { x: 0, y: 0, z: 0 } });
+    evolve.entityWarpIn(warpIn, to(warpIn), { warpFactor: 3000, currentTime: T + 5 });
+    assert.strictEqual(warpIn.effectStamp, T, "EntityWarpIn: five ticks back");
+  });
+
+  test("F-SY2 queued pilot warp: scene.warpToPoint returns the queued request (rawDestination, stopDistance, "
+    + "targetPoint) before the tick; warpToEntity goes through runtime.warpToPoint; the applied warpDestination "
+    + "keeps rawDestination and stopDistance; hasQueuedWarpOrder marks a queued warp order", () => {
+    const pilot = src("space/runtime/scene/pilotCommands.js");
+    has(pilot, "\nwarpToPoint(session, point, options = {}) {", "F-SY2 scene method");
+    const warp = src("space/destiny/commands/warpCommands.js");
+    has(warp, "return runtime.warpToPoint(", "F-SY2 entity warp");
+    has(warp, "          success: true,\n          data: request,\n          queued: true,", "F-SY2 queued result");
+    const inner = (head) => {
+      const at = warp.indexOf(head);
+      assert.ok(at >= 0, `F-SY2: missing ${JSON.stringify(head)}`);
+      return warp.slice(at, warp.indexOf("\n  function ", at + head.length));
+    };
+    const build = inner("\n  function buildWarpRequest(entity, destination, options = {}) {");
+    for (const needle of ["rawDestination,", "stopDistance,", "targetPoint,"]) has(build, needle, "F-SY2 request");
+    const apply = inner("\n  function applyWarpOrder(runtime, entity, request) {");
+    for (const needle of ["rawDestination: cloneVector(request.rawDestination),", "stopDistance: request.stopDistance,",
+      "requestedAtMs: runtime.getCurrentSimTimeMs(),"]) {
+      has(apply, needle, "F-SY2 applied");
+    }
+    const queue = src("space/runtime/scene/movementQueue.js");
+    has(queue, "\nhasQueuedWarpOrder(entity) {", "F-SY2 queued order");
+    has(queue, "  \"warpToPoint\",\n", "F-SY2 warp label");
+  });
+
+  test("F-SY3 pilot warp capacitor: driveCapacitor exports planWarpCapacitorCost(entity, rawDestination), which "
+    + "returns partial false or partial true; the applied pilot warp plans from request.rawDestination and refuses "
+    + "WARP_CAPACITOR_TOO_LOW only on a partial plan; the queued warp is checked for scramble again when applied; "
+    + "the GAME_MODULES row is optional", () => {
+    const cap = src("space/runtime/driveCapacitor.js");
+    const plan = block(cap, "\nfunction planWarpCapacitorCost(entity, rawDestination) {", "F-SY3");
+    has(plan, "return { cost: 0, charge, needPerAU, partial: false };", "F-SY3 free");
+    has(plan, "return { cost, charge, needPerAU, partial: false };", "F-SY3 full");
+    has(plan, "partial: true,", "F-SY3 partial");
+    has(cap.slice(cap.indexOf("\nmodule.exports = {")), "\n  planWarpCapacitorCost,\n", "F-SY3 export");
+    const warp = src("space/destiny/commands/warpCommands.js");
+    const at = warp.indexOf("\n  function resolveWarpCapacitorPlan(runtime, session, entity, request, options = {}) {");
+    assert.ok(at >= 0, "F-SY3: resolveWarpCapacitorPlan");
+    const resolve = warp.slice(at, warp.indexOf("\n  function ", at + 10));
+    has(resolve, "const plan = planWarpCapacitorCost(entity, request.rawDestination);", "F-SY3 plan input");
+    has(resolve, "if (!plan.partial) {\n      return { success: true, request, plan: plan.cost > 0 ? plan : null };",
+      "F-SY3 full plan");
+    const tooLow = resolve.indexOf("errorMsg: \"WARP_CAPACITOR_TOO_LOW\"");
+    assert.ok(tooLow > resolve.indexOf("if (!plan.partial) {"), "F-SY3 refusal only after a partial plan");
+    has(warp, "// Checked again when the queued warp applies: a refusal then is logged\n      // by the queue.\n"
+      + "      if (isWarpBlockedByScramble(runtime, entity)) {", "F-SY3 scramble at apply");
+    const row = GAME_MODULES.find((m) => m.path === "space/runtime/driveCapacitor");
+    assert.ok(row, "F-SY3 GAME_MODULES row");
+    assert.deepStrictEqual(row.symbols.map((s) => [s.name, s.kind, s.optional === true, s.wrap === true]),
+      [["planWarpCapacitorCost", "export", true, false]]);
+  });
+
+  test("F-DLC1 buildRuntimeShipEntity takes source.passiveResourceState, else builds it from the pilot, the six "
+    + "stub fields, nativeNpc, fittedItems, skillMap and the system modifiers; dogmaAffectingRowKey is "
+    + "typeID:locationID:flagID:online", () => {
+    const label = "review droneLimitsCache/activePassiveReuse";
+    const entity = block(src("space/runtime/shipEntity.js"),
+      "\nfunction buildRuntimeShipEntity(shipSpec, systemID, options = {}) {", label);
+    has(entity, "  const passiveResourceState =\n    source.passiveResourceState ||\n"
+      + "    buildPassiveShipResourceState(\n      source.pilotCharacterID ?? source.characterID,\n      {\n"
+      + "        itemID: source.itemID,\n        typeID: source.typeID,\n        groupID: source.groupID,\n"
+      + "        categoryID: source.categoryID,\n        itemName: source.itemName,\n        radius: source.radius,\n"
+      + "      },\n      {\n        nativeNpc: source.nativeNpc === true,\n"
+      + "        fittedItems: Array.isArray(source.fittedItems) ? source.fittedItems : [],\n"
+      + "        skillMap: source.skillMap instanceof Map ? source.skillMap : undefined,\n"
+      + "        additionalAttributeModifierEntries:\n"
+      + "          wormholeEnvironmentRuntime.collectShipAttributeModifierEntriesForSystem(\n"
+      + "            systemID,\n          ),\n      },\n    );\n", label);
+    const key = block(src("services/inventory/itemStore.js"), "\nfunction dogmaAffectingRowKey(row) {", label);
+    has(key, "  return [\n    row.typeID,\n    row.locationID,\n    row.flagID,\n"
+      + "    row.moduleState && row.moduleState.online,\n  ].map(String).join(\":\");", label);
   });
 };

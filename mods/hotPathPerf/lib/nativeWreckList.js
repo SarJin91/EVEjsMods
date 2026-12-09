@@ -115,7 +115,7 @@ function createNativeWreckList(options) {
     priv.fingerprintOk = true;
     if (scopedObsolete && !priv.scopedObsolete) {
       priv.scopedObsolete = true;
-      log(`WARN nativeWreckList scoped disabled: obsolete (EveJS reads it itself: ${CALLER_FUNCTION} → ${UPSTREAM_MATCHING.slice(0, -1)})`);
+      log(`WARN nativeWreckList scoped disabled: obsolete (EveJS reads it itself: ${CALLER_FUNCTION} -> ${UPSTREAM_MATCHING.slice(0, -1)})`);
     }
     return scopedObsolete ? { ok: true, obsolete: ["scoped"] } : { ok: true };
   }

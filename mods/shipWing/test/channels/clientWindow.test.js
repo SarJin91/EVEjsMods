@@ -13,6 +13,11 @@ const { createWingStore } = require("../../lib/store/wingStore");
 const { resolveConfig } = require("../../config");
 const { createLiveSettings } = require("../../lib/core/liveSettings");
 const { createChatChannel, WINDOW_TEXT } = require("../../lib/channels/chat");
+const { createWingTasks } = require("../../lib/core/wingTasks");
+const { createAttackEngine } = require("../../lib/core/combatTask");
+const { createMineEngine } = require("../../lib/core/miningTask");
+const { createSalvageEngine } = require("../../lib/core/salvageTask");
+const { isAllowedTarget } = require("../../lib/core/targetPolicy");
 
 const CHAR = 90000001;
 const OTHER = 90000002;
@@ -20,7 +25,8 @@ const MOD_DIR = path.join(__dirname, "..", "..");
 const LIMITED = Object.freeze({ ok: false, reason: "RATE_LIMIT" });
 
 function config(extra = {}) {
-  return { ...resolveConfig({ modDir: MOD_DIR, env: { EVEJS_SHIPWING_ENABLED: "1" } }).config, ...extra };
+  return { ...resolveConfig({ modDir: MOD_DIR, env: { EVEJS_SHIPWING_ENABLED: "1" } }).config,
+    clientWindowMaxShipsPerCommand: 20, ...extra };
 }
 
 function fakeClock(t = 5000000) {
@@ -49,7 +55,7 @@ function fakeTimers() {
 function fakeCore(answers = {}) {
   const core = { calls: [], listeners: new Set(), SUPPORTED_VERBS: ["launch", "return"] };
   core.orderCopy = (charId, id, verb, opts) => {
-    core.calls.push({ charId, id, verb, commandId: opts.commandId, source: opts.source });
+    core.calls.push({ charId, id, verb, commandId: opts.commandId, source: opts.source, origin: opts.origin });
     return answers[id] || { ok: true, state: "ACTIVE" };
   };
   core.listWing = (charId) => ({ characterId: charId, limit: 2, deployedCount: 1, refusal: null, ships: [
@@ -299,7 +305,7 @@ module.exports = ({ test }) => {
   test("CW11 wire v2 snapshot: fields and types, ui block from the config, names <= 64, hp of a "
     + "twin / bay item / none; hpPermille clamps and rejects NaN; rowVerbs table and the SUPPORTED_VERBS subset", () => {
     const ui = uiOf(config());
-    assert.deepStrictEqual(ui, { pollMs: 5000, hpRefreshMs: 1000, rowReasonMs: 8000, autoOpen: true, maxRows: 30,
+    assert.deepStrictEqual(ui, { pollMs: 5000, hpRefreshMs: 1000, rowReasonMs: 8000, autoOpen: true, maxRows: 60,
       maxShips: 20, hpWarnPct: 90, hpCriticalPct: 50, buttonColors: true, activeChars: 24 });
     const long = "N".repeat(MAX_NAME_CHARS + 10);
     const row = (extra) => ({ shipItemId: 502, typeId: 22544, typeName: "Hulk", name: "Hulk B", state: "IN_BAY",
@@ -731,7 +737,7 @@ module.exports = ({ test }) => {
 
   test("CW-B1 (board) rowVerbs: board last for an ACTIVE / RETURNING copy within the range, none "
     + "without the server board or out of range; Command board -> the server board with the row's twin, a refusal "
-    + "as the per-ship reason, the rest SKIPPED; without the server board UNSUPPORTED_VERB", () => {
+    + "as the per-ship reason; without the server board UNSUPPORTED_VERB", () => {
     const board = { rangeM: 6550 };
     const row = (state, distanceM) => ({ state, eligible: false, entityId: 4200000000000001, distanceM });
     assert.deepStrictEqual(rowVerbs(row("ACTIVE", 1122), ALL_VERBS, board), [...rowVerbs(row("ACTIVE", 1122),
@@ -751,11 +757,306 @@ module.exports = ({ test }) => {
     const ok = t.channel.command(CHAR, { ids: [501], verb: "board" });
     assert.deepStrictEqual([ok.result.ok, ok.result.results], [true, [{ shipItemID: 501, ok: true, reason: null,
       state: null }]]);
-    const no = t.channel.command(CHAR, { ids: [501, 502], verb: "board" });
-    assert.deepStrictEqual(no.result.results.map((r) => r.reason), ["TOO_FAR", "SKIPPED"]);
+    const no = t.channel.command(CHAR, { ids: [501], verb: "board" });
+    assert.deepStrictEqual(no.result.results.map((r) => r.reason), ["TOO_FAR"]);
     assert.deepStrictEqual(calls, [[CHAR, 4200000000000001], [CHAR, 4200000000000001]]);
     assert.strictEqual(t.core.calls.length, 0, "no orderCopy");
     assert.deepStrictEqual(setup().channel.command(CHAR, { ids: [501], verb: "board" }),
       { ok: false, reason: "UNSUPPORTED_VERB" });
   });
+
+  test("CW-BO1 board with two ids refuses the whole command and boards nothing; one id boards once", () => {
+    const calls = [];
+    const t = setup({ board: (charId, twinId) => {
+      calls.push([charId, twinId]);
+      return { ok: true, shipItemId: 501 };
+    } });
+    assert.deepStrictEqual(t.channel.command(CHAR, { ids: [501, 502], verb: "board" }),
+      { ok: false, reason: "BOARD_ONE" });
+    assert.strictEqual(calls.length, 0);
+    assert.strictEqual(t.channel.stats().counters["refused.BOARD_ONE"], 1);
+    const one = t.channel.command(CHAR, { ids: [501], verb: "board" });
+    assert.strictEqual(one.result.ok, true);
+    assert.deepStrictEqual(calls, [[CHAR, 4200000000000001]]);
+  });
+
+  test("CW-HC1 explicit target through Command on real wingTasks and engines: attack / mine / salvage accepted; "
+    + "NO_TARGET, TARGET_NOT_NPC, TARGET_OUT_OF_RANGE, TARGET_INVALID refused per copy; salvage refuses only a space "
+    + "target, a window or card lock that is not a wreck is dropped and the copy seeks; bad targetId -> BAD_ARGS "
+    + "without an order", () => {
+    const rig = explicitTargetRig();
+    const t = setup({ core: rig.core });
+    const cases = [
+      ["attack", rig.RAT, true], ["mine", rig.ROCK, true], ["salvage", rig.WRECK, true],
+      ["attack", 9999999, "NO_TARGET"], ["attack", rig.PILOT, "TARGET_NOT_NPC"],
+      ["attack", rig.FAR_RAT, "TARGET_OUT_OF_RANGE"],
+      ["mine", rig.RAT, "TARGET_INVALID"], ["mine", rig.FAR_ROCK, "TARGET_INVALID"],
+      ["salvage", rig.ROCK, "TARGET_INVALID", "space"], ["salvage", rig.RAT, "TARGET_INVALID", "space"],
+      ["salvage", rig.FAR_WRECK, "TARGET_INVALID", "space"], ["salvage", rig.WRECK, true, "space"],
+      ["salvage", rig.RAT, "SEEK"], ["salvage", rig.ROCK, "SEEK", "card"], ["salvage", rig.RAT, "SEEK", "window"],
+    ];
+    let ship = 600;
+    for (const [verb, targetId, want, origin] of cases) {
+      t.clock.t += 1000;
+      ship += 1;
+      const out = t.channel.command(CHAR, { ids: [ship], verb, targetId, origin });
+      const label = `${verb} ${targetId} ${origin}`;
+      assert.strictEqual(out.ok, true, label);
+      const row = out.result.results[0];
+      if (want === true) {
+        assert.deepStrictEqual([out.result.ok, row.ok, rig.tasks.view(ship).targetId], [true, true, targetId], label);
+      } else if (want === "SEEK") {
+        const view = rig.tasks.view(ship);
+        assert.deepStrictEqual([out.result.ok, row.ok, view.task, view.targetId], [true, true, "SALVAGE", null], label);
+      } else {
+        assert.deepStrictEqual([out.result.ok, out.result.reason, row.reason], [false, want, want], label);
+        assert.strictEqual(rig.tasks.view(ship), null, `${label}: no task`);
+      }
+    }
+    assert.ok(rig.core.calls.every((c) => c.source === "window"), "the engine sees source window");
+    const before = rig.core.calls.length;
+    for (const targetId of [0, -5, "abc", 1.5]) {
+      t.clock.t += 1000;
+      assert.deepStrictEqual(t.channel.command(CHAR, { ids: [700], verb: "attack", targetId }),
+        { ok: false, reason: "BAD_ARGS" }, String(targetId));
+    }
+    assert.strictEqual(rig.core.calls.length, before, "no order on BAD_ARGS");
+  });
+
+  test("CW-HC2 Command origin: none -> window, card, space accepted and counted as ui.command.<origin>; "
+    + "an unknown origin is accepted as window and counted as ui.command.badOrigin; the core always gets source "
+    + "window", () => {
+    const t = setup();
+    for (const origin of [undefined, null, "card", "space", "window", "chat", "", 3, "Card"]) {
+      t.clock.t += 1000;
+      assert.strictEqual(t.channel.command(CHAR, { ids: [501], verb: "return", origin }).result.ok, true,
+        String(origin));
+    }
+    assert.strictEqual(t.core.calls.length, 9);
+    assert.ok(t.core.calls.every((c) => c.source === "window"));
+    assert.deepStrictEqual(t.core.calls.map((c) => c.origin), ["window", "window", "card", "space", "window",
+      "window", "window", "window", "window"]);
+    const counters = t.channel.stats().counters;
+    assert.deepStrictEqual([counters["ui.command.window"], counters["ui.command.card"], counters["ui.command.space"],
+      counters["ui.command.badOrigin"], counters["refused.BAD_ARGS"]], [7, 1, 1, 4, undefined]);
+  });
+
+  test("CW-HC3 defaults keep the snapshot byte-identical (no card fields, no hold); cards on -> ui card fields in "
+    + "uiOf and toSnapshot, hold only on an ACTIVE row with a capacity; ix.* report -> SHIPWING_UI:INTRO lines "
+    + "with their own interval", () => {
+    const row = (extra) => ({ shipItemId: 501, typeId: 22544, typeName: "Hulk", name: "Hulk A", state: "ACTIVE",
+      task: "MINE", eligible: false, refusal: null, entityId: 4200000000000001, distanceM: 1500, targetId: null,
+      targetName: null, hp: [1000, 1000, 1000], holdM3: 120.4, holdCapM3: 0, holdKind: null, ...extra });
+    const view = { limit: 2, deployedCount: 1, refusal: null, ships: [row()] };
+    const def = toSnapshot(view, ["return"], uiOf(config()));
+    assert.strictEqual(JSON.stringify(def), JSON.stringify({ v: 2, verbs: ["return"], limit: 2, deployed: 1,
+      refusal: null, truncated: 0, ui: { pollMs: 5000, hpRefreshMs: 1000, rowReasonMs: 8000, autoOpen: true,
+        maxShips: 20, hpWarnPct: 90, hpCriticalPct: 50, buttonColors: true, activeChars: 24 },
+      ships: [{ shipItemID: 501, typeID: 22544, typeName: "Hulk", name: "Hulk A", state: "ACTIVE", task: "MINE",
+        eligible: false, refusal: null, entityID: 4200000000000001, distanceM: 1500, targetID: null, targetName: null,
+        hp: [1000, 1000, 1000], verbs: ["return"] }] }));
+
+    const cfg = config({ clientCardsEnabled: true, clientSpaceMenuEnabled: true, clientCardArcMode: "segments" });
+    const cards = { cards: true, cardsPollMs: 15000, cardsRefreshMs: 500, cardsPerRow: 10, cardW: 96, cardH: 142,
+      cardGap: 4, gaugePx: 86, arcWidthPx: 2, arcSegments: 48, arcSweepDeg: 270, holdWarnPct: 80, menuMaxNames: 10,
+      arcMode: "segments", cardMenu: true, spaceMenu: true, cardOrders: true, orderCellW: 40, buttonsSide: "right" };
+    const ui = uiOf(cfg);
+    assert.strictEqual(uiOf(config({ clientCardsEnabled: true, clientCardOrdersEnabled: false })).cardOrders,
+      undefined, "orders off");
+    const leftUi = uiOf(config({ clientCardsEnabled: true, clientCardButtonsSide: "left" }));
+    assert.deepStrictEqual([leftUi.buttonsSide, toSnapshot(view, ["return"], leftUi).ui.buttonsSide],
+      ["left", "left"]);
+    const on = toSnapshot({ ...view, ships: [row({ holdCapM3: 500, holdKind: "mining" }),
+      row({ shipItemId: 502, state: "IN_BAY", holdCapM3: 500 }), row({ shipItemId: 503, holdCapM3: 0.2 })] },
+    ["return"], ui);
+    for (const [key, value] of Object.entries(cards)) {
+      assert.deepStrictEqual([key, ui[key], on.ui[key]], [key, value, value]);
+    }
+    assert.deepStrictEqual([ui.neocom, ui.introspect, on.ui.neocom], [undefined, undefined, undefined]);
+    assert.deepStrictEqual(on.ships.map((s) => s.hold), [{ kind: "mining", usedM3: 120, capM3: 500 }, undefined,
+      undefined]);
+    assert.strictEqual(uiOf(config({ clientNeocomEnabled: true, clientProbeIntrospectEnabled: true })).cards,
+      undefined, "flags without the cards");
+    const menuOnly = uiOf(config({ clientSpaceMenuEnabled: true, clientSpaceMenuMaxNames: 3 }));
+    assert.deepStrictEqual([menuOnly.cards, menuOnly.spaceMenu, menuOnly.menuMaxNames,
+      toSnapshot(view, ["return"], menuOnly).ui.menuMaxNames], [undefined, true, 3, 3], "space menu alone sends names");
+    assert.strictEqual(uiOf(config({ clientNeocomEnabled: true })).menuMaxNames, undefined, "no menu, no names");
+    const cargoOff = uiOf(config({ clientCargoMenuEnabled: false }));
+    assert.deepStrictEqual([uiOf(config({})).cargoMenu, cargoOff.cargoMenu,
+      toSnapshot(view, ["return"], cargoOff).ui.cargoMenu], [undefined, false, false],
+    "cargo menu: no key while on, false only when turned off");
+
+    const t = setup();
+    const ix = ["ix.trace.args=radius-lineWidth", "ix.gauge.set=SetValue-SetColor", "ix.bad item=1", "ix.x=1"];
+    t.channel.report(CHAR, { proto: 1, clientBuild: 3724492, items: ix });
+    t.clock.t += 10;
+    t.channel.report(CHAR, { proto: 1, clientBuild: 3724492, items: ["win.carbon=1"] });
+    t.clock.t += 10;
+    t.channel.report(CHAR, { proto: 1, clientBuild: 3724492, items: ["ix.arc.args=x"] });
+    assert.deepStrictEqual(t.lines, ["SHIPWING_UI:INTRO char=90000001 build=3724492 proto=1 "
+      + "items=ix.trace.args=radius-lineWidth;ix.gauge.set=SetValue-SetColor;ix.x=1",
+    "SHIPWING_UI:PROBE char=90000001 build=3724492 proto=1 ok=win.carbon missing= dropped=0"]);
+    t.clock.t += 60000;
+    const long = Array.from({ length: 70 }, (_v, i) => `ix.c${String(i).padStart(2, "0")}.args=${"a".repeat(83)}`);
+    t.channel.report(CHAR, { proto: 1, clientBuild: 3724492, items: long });
+    const intro = t.lines.slice(2);
+    assert.ok(intro.length > 1 && intro.length <= 4, String(intro.length));
+    assert.ok(intro.every((l, i) => l.startsWith(`SHIPWING_UI:INTRO char=90000001 build=3724492 proto=1 `
+      + `part=${i + 1}/${intro.length} items=`) && l.length <= MAX_REPORT_LINE_CHARS));
+    assert.strictEqual(intro.join(";").split("ix.c").length - 1, 64, "MAX_REPORT_ITEMS items");
+    const counters = t.channel.stats().counters;
+    assert.deepStrictEqual([counters["report.intro"], counters["report.introSuppressed"], counters["report.logged"]],
+      [2, 1, 1]);
+  });
+
+  test("CW-WS1 wing sets in the snapshot: no view.wingSets -> the same JSON as before; with it -> wingSets "
+    + "{active, sets [{id, name, n}]} at the end and `sets` only on member rows", () => {
+    const row = (extra) => ({ shipItemId: 501, typeId: 22544, typeName: "Hulk", name: "Hulk A", state: "ACTIVE",
+      task: "MINE", eligible: false, refusal: null, entityId: 4200000000000001, distanceM: 1500, targetId: null,
+      targetName: null, hp: [1000, 1000, 1000], ...extra });
+    const view = { limit: 2, deployedCount: 1, refusal: null, ships: [row()] };
+    assert.strictEqual(JSON.stringify(toSnapshot(view, ["return"], uiOf(config()))), JSON.stringify({ v: 2,
+      verbs: ["return"], limit: 2, deployed: 1, refusal: null, truncated: 0, ui: { pollMs: 5000, hpRefreshMs: 1000,
+        rowReasonMs: 8000, autoOpen: true, maxShips: 20, hpWarnPct: 90, hpCriticalPct: 50, buttonColors: true,
+        activeChars: 24 },
+      ships: [{ shipItemID: 501, typeID: 22544, typeName: "Hulk", name: "Hulk A", state: "ACTIVE", task: "MINE",
+        eligible: false, refusal: null, entityID: 4200000000000001, distanceM: 1500, targetID: null, targetName: null,
+        hp: [1000, 1000, 1000], verbs: ["return"] }] }));
+    const on = toSnapshot({ ...view, formation: "wedge", wingSets: { active: "w2", sets: [
+      { id: "w1", name: "Miners", inBay: 1 }, { id: "w2", name: "x".repeat(70), inBay: -3 }, { id: "bad", name: "B" }] },
+    ships: [row({ sets: ["w1", "w2", "evil"] }), row({ shipItemId: 502, state: "IN_BAY", sets: [] }),
+      row({ shipItemId: 503, state: "IN_BAY" })] }, ["return"], uiOf(config()), ["none", "wedge"]);
+    assert.deepStrictEqual(Object.keys(on).slice(-2), ["formation", "wingSets"]);
+    assert.deepStrictEqual(on.wingSets, { active: "w2", sets: [{ id: "w1", name: "Miners", n: 1 },
+      { id: "w2", name: "x".repeat(64), n: 0 }] });
+    assert.deepStrictEqual(on.ships.map((s) => s.sets), [["w1", "w2"], undefined, undefined]);
+    assert.strictEqual(Object.keys(on.ships[0]).pop(), "sets");
+    assert.strictEqual(toSnapshot({ ...view, wingSets: { active: "x9", sets: [] } }, [], {}).wingSets.active, null);
+  });
+
+  test("CW-WS2 maxRows with an active wing: flying first, then active wing members from the bay, then the rest; "
+    + "the order of the view stays", () => {
+    const bay = (id, sets) => ({ shipItemId: id, state: "IN_BAY", eligible: true, ...(sets ? { sets } : {}) });
+    const ships = [bay(1), bay(2), bay(3), bay(4, ["w1"]), bay(5, ["w1"])];
+    const snap = (extra) => toSnapshot({ limit: 2, ships, ...extra }, [], { maxRows: 3 });
+    const on = snap({ wingSets: { active: "w1", sets: [{ id: "w1", name: "A", inBay: 2 }] } });
+    assert.deepStrictEqual([on.ships.map((s) => s.shipItemID), on.truncated], [[1, 4, 5], 2]);
+    const all = snap({ wingSets: { active: null, sets: [{ id: "w1", name: "A", inBay: 2 }] } });
+    assert.deepStrictEqual(all.ships.map((s) => s.shipItemID), [1, 2, 3], "no active wing: the bay order");
+    assert.deepStrictEqual(snap({}).ships.map((s) => s.shipItemID), [1, 2, 3], "off: as before");
+    const flying = toSnapshot({ ships: [bay(1), { shipItemId: 9, state: "ACTIVE" }, bay(4, ["w1"])],
+      wingSets: { active: "w1", sets: [] } }, [], { maxRows: 1 });
+    assert.deepStrictEqual(flying.ships.map((s) => s.shipItemID), [9], "flying rows always kept");
+  });
+
+  test("CW-WS3 EditWingSets: only with core.wingSetsOn; BAD_ARGS (op, setId, 61 ids, long name) without a core "
+    + "call; ok -> push of OnShipWingState; a partly applied SET_FULL also pushes; a refusal without a change does "
+    + "not", () => {
+    const off = setup();
+    assert.strictEqual("editWingSets" in off.channel, false);
+    const core = fakeCore();
+    const calls = [];
+    let answer = { ok: true, op: "add", id: "w1", changed: 2, skipped: 0, persisted: true };
+    core.wingSetsOn = true;
+    core.editWingSets = (charId, input) => {
+      calls.push([charId, input]);
+      if (answer.ok || answer.changed > 0) for (const fn of core.listeners) fn(charId);
+      return answer;
+    };
+    const t = setup({ core });
+    const c = t.channel;
+    const ids = Array.from({ length: 61 }, (_v, i) => 1000 + i);
+    for (const input of [{ op: "x" }, { op: "use", setId: "abc" }, { op: "add", setId: "w1", ids },
+      { op: "create", name: "n".repeat(65) }, { op: "add", setId: "w1", ids: [0] }, { op: "add", ids: "1" }]) {
+      t.clock.t += 1000;
+      assert.deepStrictEqual(c.editWingSets(CHAR, input), { ok: false, reason: "BAD_ARGS" }, JSON.stringify(input));
+    }
+    assert.strictEqual(calls.length, 0);
+    c.getState(CHAR, { id: "session" });
+    t.clock.t += 1000;
+    const out = c.editWingSets(CHAR, { op: "add", setId: "w1", ids: [501, 501, 502] });
+    assert.deepStrictEqual(out.result, { v: 2, ok: true, reason: null, op: "add", id: "w1", name: null, active: null,
+      changed: 2, skipped: 0, persisted: true, flyingOther: 0 });
+    assert.deepStrictEqual(calls, [[CHAR, { op: "add", setId: "w1", name: null, ids: [501, 502] }]]);
+    t.timers.fire();
+    assert.deepStrictEqual(t.sent.map((s) => s.type), ["OnShipWingState"]);
+    t.clock.t += 5000;
+    answer = { ok: false, reason: "SET_FULL", id: "w1", changed: 1, skipped: 3, persisted: true };
+    const partial = c.editWingSets(CHAR, { op: "add", setId: "w1", ids: [503, 504, 505, 506] });
+    assert.deepStrictEqual([partial.result.ok, partial.result.reason, partial.result.changed], [false, "SET_FULL", 1]);
+    t.timers.fire();
+    assert.strictEqual(t.sent.length, 2, "a partly applied change is pushed");
+    t.clock.t += 5000;
+    answer = { ok: false, reason: "SET_NOT_FOUND" };
+    c.editWingSets(CHAR, { op: "delete", setId: "w7" });
+    t.timers.fire();
+    assert.strictEqual(t.sent.length, 2, "no change, no push");
+    core.editWingSets = () => { throw new Error("x"); };
+    t.clock.t += 1000;
+    assert.strictEqual(c.editWingSets(CHAR, { op: "use" }).result.reason, "INTERNAL");
+    const counters = c.stats().counters;
+    assert.deepStrictEqual([counters["editWingSets.ok"], counters["editWingSets.refused.SET_FULL"],
+      counters["rpc.EditWingSets"]], [1, 1, 10]);
+  });
 };
+
+function explicitTargetRig() {
+  const RAT = 9000001;
+  const FAR_RAT = 9000002;
+  const PILOT = 9000003;
+  const ROCK = 8000001;
+  const FAR_ROCK = 8000002;
+  const WRECK = 7000001;
+  const FAR_WRECK = 7000002;
+  const HOST = 1000000400;
+  const TWIN = 4200000000000009;
+  const cfg = config({ combatEnabled: true, miningEnabled: true, salvageEnabled: true });
+  const at = (x) => ({ x, y: 0, z: 0 });
+  const npc = (itemID, x) => ({ itemID, kind: "ship", nativeNpc: true, npcEntityType: "npc", position: at(x) });
+  const host = { itemID: HOST, position: at(0), activeModuleEffects: new Map() };
+  const twin = { itemID: TWIN, kind: "ship", pilotCharacterID: CHAR, position: at(100), activeModuleEffects: new Map() };
+  const ents = new Map([host, twin, npc(RAT, 5000), npc(FAR_RAT, cfg.controlRangeMeters + 5000),
+    { itemID: PILOT, kind: "ship", pilotCharacterID: OTHER, position: at(3000) },
+    { itemID: ROCK, kind: "asteroid", position: at(5000) },
+    { itemID: FAR_ROCK, kind: "asteroid", position: at(cfg.miningOrderRangeMeters + 5000) },
+    { itemID: WRECK, kind: "wreck", position: at(3000) },
+    { itemID: FAR_WRECK, kind: "wreck", position: at(cfg.salvageSearchRangeMeters + cfg.salvageLeashMarginMeters + 5000) },
+  ].map((e) => [e.itemID, e]));
+  const scene = { key: "system:30000142" };
+  const gap = (a, id) => {
+    const e = ents.get(id);
+    return a && e ? Math.abs(e.position.x - a.position.x) : null;
+  };
+  const ts = { entity: (_s, id) => ents.get(Number(id)) || null, targetsOf: () => [], simNow: () => 0,
+    activeEffect: () => null };
+  const attack = createAttackEngine({ scene: ts, config: cfg, access: {
+    listWeapons: () => [{ moduleId: 100, flagId: 27, family: "hybridTurret", needsAmmo: false }],
+    checkTarget: (_s, tw, h, target) => isAllowedTarget(target, { twin: tw, host: h, config: cfg,
+      sameScene: Boolean(target && ents.get(target.itemID) === target), hostDistanceM: target ? gap(h, target.itemID)
+        : Infinity, allowStructures: true, damageable: Boolean(target) }),
+    hostWeaponTargets: () => [],
+  } });
+  const mine = createMineEngine({ scene: ts, config: cfg, hookReady: () => true, access: {
+    miningModules: () => [{ moduleId: 101, family: "ore" }],
+    checkTarget: (_s, _tw, id) => (ents.get(id) && ents.get(id).kind === "asteroid" ? { ok: true }
+      : { ok: false, reason: "NOT_MINEABLE" }),
+    rockDistanceM: (_s, h, id) => (ents.get(id) ? { ok: true, distanceM: gap(h, id) } : { ok: false, reason: "NO_ROCK" }),
+  } });
+  const salvage = createSalvageEngine({ scene: ts, config: cfg, hookReady: () => true, access: {
+    salvagerModules: () => [{ moduleId: 102, module: { itemID: 102 }, effectName: "salvaging" }],
+    isSalvageable: (_s, id) => Boolean(ents.get(id) && ents.get(id).kind === "wreck"),
+    wreckDistanceM: (_s, h, id) => (ents.get(id) ? { ok: true, distanceM: gap(h, id) }
+      : { ok: false, reason: "NO_WRECK" }),
+  } });
+  const tasks = createWingTasks({ engines: { attack, mine, salvage }, config: cfg });
+  const core = { calls: [], SUPPORTED_VERBS: ["mine", "attack", "salvage"] };
+  core.orderCopy = (charId, id, verb, opts) => {
+    core.calls.push({ charId, id, verb, targetId: opts.targetId, source: opts.source, origin: opts.origin });
+    const record = { shipItemId: id, ownerCharacterId: charId, hostShipId: HOST, twinEntityId: TWIN, state: "ACTIVE" };
+    const out = tasks.order(record, null, verb, { targetId: opts.targetId, twin, scene, record, source: opts.source,
+      origin: opts.origin });
+    return out.ok ? { ok: true, state: "ACTIVE" } : out;
+  };
+  core.listWing = () => ({ limit: 2, deployedCount: 0, refusal: null, ships: [] });
+  return { core, tasks, RAT, FAR_RAT, PILOT, ROCK, FAR_ROCK, WRECK, FAR_WRECK };
+}

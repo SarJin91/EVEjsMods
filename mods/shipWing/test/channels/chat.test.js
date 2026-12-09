@@ -220,13 +220,30 @@ module.exports = ({ test }) => {
       board });
     assert.ok(chat.handle(session, "!wing x").includes(" | !wing board [name]"));
     assert.strictEqual(chat.handle(session, "!wing board"), "Ship Wing: you board Algos B.");
-    assert.strictEqual(chat.handle(session, "!wing board algos"), "Ship Wing: Algos A not boarded - You are too far "
+    assert.strictEqual(chat.handle(session, "!wing board algos a"), "Ship Wing: Algos A not boarded - You are too far "
       + "away from the wing copy to board it (max 6550 m).");
     assert.deepStrictEqual(calls, [[CHAR, 4202, session], [CHAR, 4201, session]]);
     assert.strictEqual(chat.handle(session, "!wing board hulk"), "Ship Wing: no wing copy matching \"hulk\" out.");
     const off = createChatChannel({ core: fakeCore(ships), trigger: "!wing", characterIdOf: (s) => s.characterID });
     assert.ok(!off.handle(session, "!wing x").includes("board"));
     assert.strictEqual(off.handle(session, "!wing board"), "Ship Wing: boarding a copy is off on this server.");
+  });
+
+  test("CH-BA1 board with a name matching several copies asks for one", () => {
+    const session = { characterID: CHAR };
+    const ships = [ship(501, "Algos A", { state: "ACTIVE", entityId: 4201, distanceM: 3000 }),
+      ship(502, "Algos B", { state: "ACTIVE", entityId: 4202, distanceM: 1122 })];
+    const calls = [];
+    const chat = createChatChannel({ core: fakeCore(ships), trigger: "!wing", characterIdOf: (s) => s.characterID,
+      board: (charId, twinId) => {
+        calls.push(twinId);
+        return { ok: true, shipItemId: 502 };
+      } });
+    assert.strictEqual(chat.handle(session, "!wing board algos"),
+      "Ship Wing: 2 wing copies match \"algos\" - name one copy to board.");
+    assert.deepStrictEqual(calls, []);
+    assert.strictEqual(chat.handle(session, "!wing board algos b"), "Ship Wing: you board Algos B.");
+    assert.deepStrictEqual(calls, [4202]);
   });
 
   test("CH-RC1!wing store: the current hauler / none; `store off` -> setCargoStore "
@@ -425,5 +442,41 @@ module.exports = ({ test }) => {
       "Ship Wing 1/2 out: Vexor [out, cap stable, EWAR 2 (on: web)]");
     assert.strictEqual(line({ cap: "stable", ewar: 1, ewarOn: [] }), "Ship Wing 1/2 out: Vexor [out, cap stable, EWAR 1]");
     assert.strictEqual(line({ cap: "stable", ewarOn: ["web"] }), today, "no summary.ewar (flag off) -> as today");
+  });
+
+  test("CH-WS1 launch with an active wing: only its members in the bay, the rest above the limit reported as a "
+    + "count; status shows the wing; a filter ignores the wing", () => {
+    const members = [];
+    for (let i = 0; i < 14; i += 1) members.push(ship(601 + i, `Hulk ${i + 1}`, { sets: ["w1"] }));
+    const outsider = ship(600, "Covetor");
+    const core = fakeCore([outsider, ...members], 10);
+    const listWing = core.listWing;
+    core.listWing = (charId) => ({ ...listWing(charId),
+      wingSets: { active: "w1", sets: [{ id: "w1", name: "Alpha", inBay: 14 }] } });
+    const chat = createChatChannel({ core, trigger: "!wing", characterIdOf: (s) => s.characterID });
+    const text = chat.handle({ characterID: CHAR }, "!wing launch");
+    assert.ok(text.includes("4 not launched (limit 10)"), text);
+    assert.ok(!text.includes("Covetor"), text);
+    assert.ok(!text.includes("Hulk 11"), text);
+    assert.deepStrictEqual(core.calls.map((c) => c[1]), members.slice(0, 11).map((s) => s.shipItemId));
+    assert.ok(formatStatus(core.listWing(CHAR)).startsWith("Ship Wing 10/10 out [wing: Alpha]"));
+
+    core.calls.length = 0;
+    core.launched = 0;
+    assert.strictEqual(chat.handle({ characterID: CHAR }, "!wing launch cov"), "Ship Wing: launched Covetor.");
+    core.calls.length = 0;
+    core.listWing = (charId) => ({ ...listWing(charId), ships: [outsider],
+      wingSets: { active: "w1", sets: [{ id: "w1", name: "Alpha", inBay: 0 }] } });
+    assert.strictEqual(chat.handle({ characterID: CHAR }, "!wing launch"), "Ship Wing: no ship of wing Alpha in your bay.");
+    assert.deepStrictEqual(core.calls, []);
+  });
+
+  test("CH-WS2 without wing data launch and status read as before, and there is no `set` chat command", () => {
+    const core = fakeCore([ship(501, "Hulk A", { sets: ["w1"] }), ship(502, "Hulk B")]);
+    const chat = createChatChannel({ core, trigger: "!wing", characterIdOf: (s) => s.characterID });
+    assert.strictEqual(chat.handle({ characterID: CHAR }, "!wing launch"), "Ship Wing: launched Hulk A, Hulk B.");
+    assert.ok(formatStatus(core.listWing(CHAR)).startsWith("Ship Wing 2/2 out:"));
+    assert.deepStrictEqual(parse("!wing set Alpha", "!wing"), { verb: "help", filter: "" });
+    assert.strictEqual(chat.handle({ characterID: CHAR }, "!wing set Alpha"), chat.handle({ characterID: CHAR }, "!wing"));
   });
 };

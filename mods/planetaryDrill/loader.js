@@ -5,7 +5,7 @@ const Module = require("node:module");
 const path = require("node:path");
 const { isMainThread } = require("node:worker_threads");
 
-const MOD_VERSION = "1.2.0";
+const MOD_VERSION = "1.3.1";
 const MOD_DIR = __dirname;
 const RUNTIME_ROOT = path.resolve(MOD_DIR, "../..");
 const LOG_PREFIX = "[planetaryDrill]";
@@ -250,6 +250,20 @@ function createRuntime({
   return { state, stats: overlay.stats, launchStats, overlay, applyWorld, applySov, applyLaunch, sweepNow };
 }
 
+const DISABLED_MESSAGE = "disabled - vanilla skyhooks; WARN drills that mined before lose their stock at the next sovereignty bootstrap";
+
+function createDisabledRuntime({ logFn = log, message = DISABLED_MESSAGE } = {}) {
+  const state = { inert: false, logged: false };
+  function applySov() {
+    if (!state.logged) {
+      state.logged = true;
+      logFn(message);
+    }
+    return { ok: true };
+  }
+  return { state, applyWorld: () => ({ ok: true }), applyLaunch: () => ({ ok: true }), applySov };
+}
+
 function createRequestMemo() {
   const byParent = new WeakMap();
   return {
@@ -365,14 +379,17 @@ function install(options = {}) {
   const { guardLog } = require("./lib/launch");
   const logFn = guardLog(options.logFn || log);
   const logErrorFn = guardLog(options.logErrorFn || logError);
-  const config = require("./config").load(MOD_DIR, environment);
+  const config = require("./config").load(MOD_DIR, environment, { settingsPath: options.settingsPath });
   if (config.problems.length > 0) {
     for (const problem of config.problems) logErrorFn(problem);
     logErrorFn("invalid configuration - no hooks installed, vanilla skyhooks");
     return { active: false, reason: "invalid-config", config };
   }
   for (const warning of config.warnings || []) logErrorFn(warning);
-  if (!config.enabled) return { active: false, reason: "disabled", config };
+  if (!config.enabled) {
+    const hookState = installModuleHook(createDisabledRuntime({ logFn }), runtimeRoot, logErrorFn);
+    return { active: false, reason: "disabled", config, hookState };
+  }
 
   const texts = createTexts({ cfg: config, environment, logFn, logErrorFn });
   const runtime = createRuntime({ runtimeRoot, cfg: config, logFn, logErrorFn, texts });

@@ -101,8 +101,10 @@ function createGankFeed() {
       const row = s.gangName.get(toBind(gang.id));
       topGang = Object.freeze({ gangId: gang.id, name: nameOf(row ? row.name : null), kills: gang.n });
     }
+    const systems = [...bySystem].sort((x, y) => (y[1] - x[1]) || (x[0] - y[0])).slice(0, o.scanLimit)
+      .map(([systemId, n]) => Object.freeze({ systemId, kills: n }));
     return { ok: true, kills, ganks: truncated ? o.scanLimit : rows.length, valueIsk, topGang,
-      topSystemId: system === null ? null : system.id, truncated };
+      topSystemId: system === null ? null : system.id, truncated, bySystem: Object.freeze(systems) };
   }
 
   return Object.freeze({ available: true, listEventsAfterInTx, summarizeInTx, hullName: victimHullLabelOf });

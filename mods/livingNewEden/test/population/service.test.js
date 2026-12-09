@@ -130,7 +130,7 @@ module.exports = ({ test, skip }) => {
       const ev = timed.svc.runPass(T0 + 6 * 3600000).events;
       assert.ok(ev >= 1 && ev < 10, `events under maxPassMs: ${ev}`);
       const gov = { refuse: new Set(["OPERATIONAL"]), admits(c) { return !this.refuse.has(c); } };
-      const g = await booted(store, { governor: gov });
+      const g = await booted(store, { governor: gov, settings: { governorTrickleMsPerSec: 0 } });
       assert.strictEqual(g.svc.runPass(T0 + 6 * 3600000).events, 0);
       assert.strictEqual(g.svc.getStatus().counters["deferred.GOVERNOR"], 1);
     });

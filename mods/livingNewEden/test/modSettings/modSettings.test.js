@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { SCHEMA, resolveConfig, loadConfig } = require("../../config");
+const { SCHEMA, resolveConfig, loadConfig, PRESET_INSTALL_DEFAULT } = require("../../config");
 const { OVERRIDE_FILE_NAME, IGNORE_ENV, overridePathOf, readOverrideFile } =
   require("../../lib/modSettings/overrideFile");
 const { LOCK, createLocks, LNE_LOCKS } = require("../../lib/modSettings/locks");
@@ -135,7 +135,8 @@ module.exports = ({ test }) => {
     const env = { [refresh]: "7", EVEJS_DATA_ROOT: dir };
     const opts = { modDir: MOD_DIR, env, settingsFilePath: path.join(dir, "none.json"), envFilePath: path.join(dir, "none") };
     const none = loadConfig(opts);
-    assert.deepStrictEqual(none, resolveConfig({ env, settings: {}, envFile: {}, modDir: MOD_DIR }),
+    assert.deepStrictEqual(none, resolveConfig({ env, settings: {}, envFile: {}, modDir: MOD_DIR,
+      defaultPreset: PRESET_INSTALL_DEFAULT }),
       "no override file = the config as without the layer");
     writeDoc(file, { schemaVersion: 1, revision: 1, values: { "observer.refreshSeconds": 11 } });
     const read = loadConfig(opts);
@@ -182,7 +183,7 @@ module.exports = ({ test }) => {
     assert.strictEqual(p.resolve(null).values.maxWingPerPilot, 4);
     assert.deepStrictEqual(createShipWingProvider({ loaded: { ok: false, reason: "CONFIG_MISSING" } }),
       { ok: false, reason: "CONFIG_MISSING" });
-    assert.deepStrictEqual(p.validate("maxWingPerPilot", 11), { ok: false, reason: "OUT_OF_RANGE" });
+    assert.deepStrictEqual(p.validate("maxWingPerPilot", 101), { ok: false, reason: "OUT_OF_RANGE" });
     assert.deepStrictEqual(p.validate("maxWingPerPilot", "3"), { ok: false, reason: "BAD_TYPE" });
     assert.deepStrictEqual(p.validate("nope", 1), { ok: false, reason: "UNKNOWN_KEY" });
     assert.strictEqual(p.apply("enabled"), "restart");
@@ -223,7 +224,9 @@ module.exports = ({ test }) => {
       const sw = createShipWingProvider({ loaded: fakeAdapter([]).loadModConfig("shipWing"), env: {} }).provider;
       const swOpen = sw.rows().filter((r) => /URL|KEY|TOKEN/.test(r.env) && !sw.locked(r.key).locked);
       assert.deepStrictEqual(swOpen, [], "shipWing: no such row today");
-      assert.ok(sw.rows().every((r) => !sw.locked(r.key).locked || r.secret), "shipWing: secrets only");
+      assert.ok(sw.rows().every((r) => !sw.locked(r.key).locked || r.secret || r.key === "preset"),
+        "shipWing: secrets and preset only");
+      assert.deepStrictEqual(sw.locked("preset"), { locked: true, reason: LOCK.BOOT_CRITICAL });
       assert.strictEqual(createLocks(LNE_LOCKS).locked(null).locked, false);
     });
 
@@ -265,7 +268,7 @@ module.exports = ({ test }) => {
     assert.ok(group.groups.some((g) => g.group === "modSettings" && g.count === 11));
     assert.strictEqual(ms.describe("livingNewEden", { limit: 5000 }).limit, 20, "limit <= maxRowsPerPage");
     const sw = ms.describe("shipWing", { q: "maxwingperpilot" });
-    assert.deepStrictEqual([sw.ok, sw.rows[0].next, sw.rows[0].group], [true, 2, "max"]);
+    assert.deepStrictEqual([sw.ok, sw.rows[0].next, sw.rows[0].group], [true, 10, "max"]);
     assert.deepStrictEqual(ms.describe("npcKillsGiveSp"), { ok: false, reason: "NOT_ENABLED" });
 
     const noShipWing = startModSettings({ config: on, adapter: { listLoadedModDirs: () => ({ ok: true, dirs: [] }),

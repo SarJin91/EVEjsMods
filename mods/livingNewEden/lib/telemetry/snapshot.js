@@ -81,6 +81,7 @@ const MODULE_CHANNELS = Object.freeze(["scheduler", "economy", "battleResolver",
   "corpMemory",
   "lossReplacement",
   "prices",
+  "hubs",
   "market",
   "population",
   "extraction",
@@ -91,7 +92,9 @@ const MODULE_CHANNELS = Object.freeze(["scheduler", "economy", "battleResolver",
   "i18n",
   "customsOffices",
   "realFits",
-  "perf"]);
+  "perf",
+  "welcome",
+  "clientDataMail"]);
 
 const ALARMS = Object.freeze([
   Object.freeze({ id: "journal.conflict", counter: "journal.conflicts", level: "error",
@@ -106,6 +109,8 @@ const ALARMS = Object.freeze([
     message: "metric names refused: registry full (raise telemetry.maxMetrics) or bad name - new metrics are not kept" }),
   Object.freeze({ id: "persistence.backup.failed", counter: "persistence.backup.failed", level: "warn",
     message: "online backup of world.sqlite failed - see the backup: lines of the server log; retried after backup.retryMs" }),
+  Object.freeze({ id: "population.lagWarn", counter: "population.lagWarn", level: "warn",
+    message: "NPC pilot population queue lag above population.lagWarnMs - see the population panel (lastPass.mode)" }),
 ]);
 const REGISTRY_ALARM_COUNTERS = Object.freeze(ALARMS.map((a) => a.counter)
   .filter((c) => c !== "capture.writeErrors" && c !== "telemetry.rejectedMetrics"));

@@ -5,8 +5,11 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { loadConfig, SCHEMA } = require("../../config");
+const { PRESETS } = require("../../lib/presetTable");
+const { DEFAULT_WING_RIG_BONUSES } = require("../../lib/core/wingLimit");
 
 const MOD_DIR = path.resolve(path.sep, "repo", "mods", "shipWing");
+const NO_PRESET = Object.freeze({ EVEJS_SHIPWING_PRESET: "none" });
 
 function files(map) {
   return (file) => {
@@ -19,12 +22,31 @@ function files(map) {
 }
 
 module.exports = ({ test }) => {
+  test("CFG-WS wing set keys: defaults, range clamps, a warning when wings are on while the mod is off", () => {
+    const base = loadConfig({ env: { ...NO_PRESET }, modDir: MOD_DIR, readFile: files({}) });
+    assert.deepStrictEqual(["wingSetsEnabled", "wingSetsMaxPerHost", "wingSetMaxShips", "wingSetNameMaxChars",
+      "wingSetsMaxHostsPerPilot", "wingSetsMaxPilots", "wingSetsKeepBackups"].map((k) => base.config[k]),
+    [false, 8, 60, 24, 16, 4096, 5]);
+    const bad = loadConfig({ env: { ...NO_PRESET, EVEJS_SHIPWING_WING_SETS_MAX_PER_HOST: "21",
+      EVEJS_SHIPWING_WING_SET_NAME_MAX_CHARS: "5" }, modDir: MOD_DIR, readFile: files({}) });
+    assert.deepStrictEqual([bad.config.wingSetsMaxPerHost, bad.config.wingSetNameMaxChars], [8, 24]);
+    assert.strictEqual(bad.warnings.length, 2, bad.warnings.join("\n"));
+    const lone = loadConfig({ env: { ...NO_PRESET, EVEJS_SHIPWING_ENABLED: "0", EVEJS_SHIPWING_WING_SETS_ENABLED: "1" },
+      modDir: MOD_DIR, readFile: files({}) });
+    assert.ok(lone.warnings.includes("wingSetsEnabled has no effect while enabled is off"), lone.warnings.join("\n"));
+  });
+
   test("C1 layers: defaults < settings.json < .env < environment; dataDir from EVEJS_DATA_ROOT", () => {
     const none = loadConfig({ env: {}, modDir: MOD_DIR, readFile: files({}) });
     assert.strictEqual(none.ok, true);
     assert.deepStrictEqual(none.warnings, []);
-    for (const r of SCHEMA) assert.strictEqual(none.config[r.key], r.def, r.key);
-    assert.strictEqual(none.config.enabled, false);
+    for (const r of SCHEMA) {
+      const installed = Object.prototype.hasOwnProperty.call(PRESETS.recommended, r.key) ? PRESETS.recommended[r.key] : r.def;
+      assert.strictEqual(none.config[r.key], installed, r.key);
+    }
+    assert.deepStrictEqual([none.config.enabled, none.config.clientWindowEnabled], [true, true]);
+    const dotEnvOff = loadConfig({ env: {}, modDir: MOD_DIR, readFile: files({ ".env": "EVEJS_SHIPWING_ENABLED=0\n" }) });
+    assert.deepStrictEqual([dotEnvOff.config.enabled, dotEnvOff.sources.enabled, dotEnvOff.warnings], [false, ".env", []]);
     assert.strictEqual(none.config.dataDir, path.join(path.resolve(MOD_DIR, "..", ".."), "_local", "mods", "shipWing"));
     assert.strictEqual(none.config.stateFile, path.join(none.config.dataDir, "wings.json"));
 
@@ -57,12 +79,12 @@ module.exports = ({ test }) => {
       readFile: files({ "settings.json": JSON.stringify({ chatTrigger: "wing", unknownKey: 1 }), ".env": "garbage" }),
     });
     assert.strictEqual(r.ok, true);
-    assert.strictEqual(r.config.maxWingPerPilot, 2);
+    assert.strictEqual(r.config.maxWingPerPilot, 10);
     assert.strictEqual(r.config.tickIntervalMs, 500);
-    assert.strictEqual(r.config.enabled, false);
+    assert.strictEqual(r.config.enabled, true, "a bad enabled keeps the default; the loader refuses on its warning");
     assert.strictEqual(r.config.chatTrigger, "!wing");
     assert.strictEqual(r.warnings.length, 7, r.warnings.join("\n"));
-    assert.ok(r.warnings.some((w) => w.includes("EVEJS_SHIPWING_MAX_WING_PER_PILOT must be an integer 1..10")));
+    assert.ok(r.warnings.some((w) => w.includes("EVEJS_SHIPWING_MAX_WING_PER_PILOT must be an integer 1..100")));
     assert.ok(r.warnings.some((w) => w.includes("unknown key EVEJS_SHIPWING_NOPE")));
 
     const broken = loadConfig({ env: { EVEJS_SHIPWING_ENABLED: "1" }, modDir: MOD_DIR,
@@ -73,7 +95,6 @@ module.exports = ({ test }) => {
 
     const unreadable = loadConfig({ env: {}, modDir: MOD_DIR, readFile: () => { throw new Error("EACCES"); } });
     assert.strictEqual(unreadable.ok, false);
-    assert.strictEqual(unreadable.config.enabled, false);
     const thrown = loadConfig({ env: {}, modDir: 42, readFile: files({}) });
     assert.strictEqual(thrown.ok, false);
     assert.ok(thrown.errors[0].startsWith("config_load_failed"));
@@ -85,32 +106,37 @@ module.exports = ({ test }) => {
     const none = loadConfig({ env: {}, modDir: MOD_DIR, readFile: files({}) });
     assert.deepStrictEqual([none.config.clientWindowEnabled, none.config.clientWindowStateMinIntervalMs,
       none.config.clientWindowMaxCommandsPerSecond, none.config.clientWindowMaxShipsPerCommand,
-      none.config.clientWindowReportMinIntervalMs], [false, 1000, 5, 20, 60000]);
+      none.config.clientWindowReportMinIntervalMs], [true, 1000, 5, 100, 60000]);
     const r = loadConfig({ env: {
       EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED: "1",
       EVEJS_SHIPWING_CLIENT_WINDOW_STATE_MIN_INTERVAL_MS: "100",
       EVEJS_SHIPWING_CLIENT_WINDOW_MAX_COMMANDS_PER_SECOND: "50",
-      EVEJS_SHIPWING_CLIENT_WINDOW_MAX_SHIPS_PER_COMMAND: "101",
+      EVEJS_SHIPWING_CLIENT_WINDOW_MAX_SHIPS_PER_COMMAND: "501",
       EVEJS_SHIPWING_CLIENT_WINDOW_REPORT_MIN_INTERVAL_MS: "999",
     }, modDir: MOD_DIR, readFile: files({}) });
     assert.strictEqual(r.config.clientWindowEnabled, true);
     assert.strictEqual(r.config.clientWindowStateMinIntervalMs, 100);
     assert.strictEqual(r.config.clientWindowMaxCommandsPerSecond, 50);
-    assert.strictEqual(r.config.clientWindowMaxShipsPerCommand, 20, "101 is out of range");
+    assert.strictEqual(r.config.clientWindowMaxShipsPerCommand, 100, "501 is out of range");
     assert.strictEqual(r.config.clientWindowReportMinIntervalMs, 60000, "999 is out of range");
     assert.deepStrictEqual(r.warnings, [
-      "environment: EVEJS_SHIPWING_CLIENT_WINDOW_MAX_SHIPS_PER_COMMAND must be an integer 1..100 - keeping 20",
+      "environment: EVEJS_SHIPWING_CLIENT_WINDOW_MAX_SHIPS_PER_COMMAND must be an integer 1..500 - keeping 100",
       "environment: EVEJS_SHIPWING_CLIENT_WINDOW_REPORT_MIN_INTERVAL_MS must be an integer 1000..3600000 "
         + "- keeping 60000",
     ]);
-    const lone = loadConfig({ env: { EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED: "1" }, modDir: MOD_DIR,
-      readFile: files({}) });
+    const lone = loadConfig({ env: { EVEJS_SHIPWING_ENABLED: "0", EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED: "1" },
+      modDir: MOD_DIR, readFile: files({}) });
     assert.deepStrictEqual(lone.warnings, ["clientWindowEnabled has no effect while enabled is off"]);
     assert.strictEqual(lone.ok, true);
+    const offByDefault = loadConfig({ env: { EVEJS_SHIPWING_ENABLED: "0" }, modDir: MOD_DIR, readFile: files({}) });
+    assert.deepStrictEqual([offByDefault.config.clientWindowEnabled, offByDefault.warnings], [true, []]);
+    const dotEnvOff = loadConfig({ env: {}, modDir: MOD_DIR,
+      readFile: files({ ".env": "EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED=0\n" }) });
+    assert.deepStrictEqual([dotEnvOff.config.enabled, dotEnvOff.config.clientWindowEnabled], [true, false]);
 
     const w2Keys = ["clientWindowPollMs", "clientWindowHpRefreshMs", "clientWindowRowReasonMs", "clientWindowAutoOpen",
       "clientWindowMaxRows", "clientWindowEventMinIntervalMs"];
-    assert.deepStrictEqual(w2Keys.map((k) => none.config[k]), [5000, 1000, 8000, true, 30, 1000]);
+    assert.deepStrictEqual(w2Keys.map((k) => none.config[k]), [5000, 1000, 8000, true, 60, 1000]);
     assert.deepStrictEqual(w2Keys.map((k) => SCHEMA.find((s) => s.key === k).env), [
       "EVEJS_SHIPWING_CLIENT_WINDOW_POLL_MS", "EVEJS_SHIPWING_CLIENT_WINDOW_HP_REFRESH_MS",
       "EVEJS_SHIPWING_CLIENT_WINDOW_ROW_REASON_MS", "EVEJS_SHIPWING_CLIENT_WINDOW_AUTO_OPEN",
@@ -128,7 +154,7 @@ module.exports = ({ test }) => {
     const out = w2({ EVEJS_SHIPWING_CLIENT_WINDOW_POLL_MS: "60001", EVEJS_SHIPWING_CLIENT_WINDOW_HP_REFRESH_MS: "249",
       EVEJS_SHIPWING_CLIENT_WINDOW_ROW_REASON_MS: "999", EVEJS_SHIPWING_CLIENT_WINDOW_MAX_ROWS: "9",
       EVEJS_SHIPWING_CLIENT_WINDOW_EVENT_MIN_INTERVAL_MS: "60001" });
-    assert.deepStrictEqual(w2Keys.map((k) => out.config[k]), [5000, 1000, 8000, true, 30, 1000]);
+    assert.deepStrictEqual(w2Keys.map((k) => out.config[k]), [5000, 1000, 8000, true, 60, 1000]);
     assert.strictEqual(out.warnings.length, 5, out.warnings.join("\n"));
     const slow = w2({ EVEJS_SHIPWING_CLIENT_WINDOW_POLL_MS: "999" });
     assert.deepStrictEqual([slow.config.clientWindowPollMs, slow.warnings], [1000,
@@ -163,7 +189,7 @@ module.exports = ({ test }) => {
 
   test("C5 enum activeCapUnstablePolicy: refuse (any case) -> refuse; xyz -> warning with the key "
     + "default shed; active flag off by default; stop <= start -> warning", () => {
-    const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
+    const load = (env) => loadConfig({ env: { ...NO_PRESET, ...env }, modDir: MOD_DIR, readFile: files({}) });
     const def = load({});
     assert.deepStrictEqual([def.config.activeModulesEnabled, def.config.activeCapUnstablePolicy], [false, "shed"]);
     const ok = load({ EVEJS_SHIPWING_ACTIVE_CAP_UNSTABLE_POLICY: " Refuse " });
@@ -216,7 +242,7 @@ module.exports = ({ test }) => {
       const def = load({});
       assert.deepStrictEqual([def.config.safeLogoffAbortOnOrder, def.config.safeLogoffBlockWhileDeployed,
         def.warnings], [false, false, []]);
-      const on = load({ EVEJS_SHIPWING_SAFE_LOGOFF_ABORT_ON_ORDER: "1",
+      const on = load({ EVEJS_SHIPWING_ENABLED: "0", EVEJS_SHIPWING_SAFE_LOGOFF_ABORT_ON_ORDER: "1",
         EVEJS_SHIPWING_SAFE_LOGOFF_BLOCK_WHILE_DEPLOYED: "1" });
       assert.deepStrictEqual([on.config.safeLogoffAbortOnOrder, on.config.safeLogoffBlockWhileDeployed,
         on.sources.safeLogoffAbortOnOrder], [true, true, "environment"]);
@@ -243,10 +269,10 @@ module.exports = ({ test }) => {
 
   test("C10 (command burst) burstEnabled default false; env EVEJS_SHIPWING_BURST_ENABLED=1 -> true "
     + "on without enabled -> warning; with enabled -> none", () => {
-    const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
+    const load = (env) => loadConfig({ env: { ...NO_PRESET, ...env }, modDir: MOD_DIR, readFile: files({}) });
     const def = load({});
     assert.deepStrictEqual([def.config.burstEnabled, def.warnings], [false, []]);
-    const alone = load({ EVEJS_SHIPWING_BURST_ENABLED: "1" });
+    const alone = load({ EVEJS_SHIPWING_ENABLED: "0", EVEJS_SHIPWING_BURST_ENABLED: "1" });
     assert.deepStrictEqual([alone.config.burstEnabled, alone.sources.burstEnabled, alone.ok, alone.warnings],
       [true, "environment", true, ["burstEnabled has no effect while enabled is off"]]);
     assert.deepStrictEqual(load({ EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_BURST_ENABLED: "1" }).warnings, []);
@@ -258,7 +284,7 @@ module.exports = ({ test }) => {
 
   test("C11 (command burst) burstShipStatsEnabled default true without a warning "
     + "burstMaxRebuildsPerTick default 8, 1..1000; burstShipStatsEnabled set without burstEnabled -> warning", () => {
-    const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
+    const load = (env) => loadConfig({ env: { ...NO_PRESET, ...env }, modDir: MOD_DIR, readFile: files({}) });
     const def = load({});
     assert.deepStrictEqual([def.config.burstShipStatsEnabled, def.config.burstMaxRebuildsPerTick, def.warnings],
       [true, 8, []]);
@@ -274,7 +300,7 @@ module.exports = ({ test }) => {
 
   test("C7 logi keys: defaults (off, 90, 1000, 5000, 3000, cap transfer off); logiEnabled without "
     + "activeModulesEnabled -> warning and off; with it -> on", () => {
-    const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
+    const load = (env) => loadConfig({ env: { ...NO_PRESET, ...env }, modDir: MOD_DIR, readFile: files({}) });
     const def = load({}).config;
     assert.deepStrictEqual([def.logiEnabled, def.logiRepairThresholdPct, def.logiRetargetMs, def.logiApproachMeters,
       def.logiMoveLeaseMs, def.logiCapTransferEnabled], [false, 90, 1000, 5000, 3000, false]);
@@ -288,7 +314,7 @@ module.exports = ({ test }) => {
 
   test("C9 prop keys: defaults (off, 5000); activePropEnabled without activeModulesEnabled -> warning and "
     + "off; with it -> on; distance out of 0..250000 -> default", () => {
-    const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
+    const load = (env) => loadConfig({ env: { ...NO_PRESET, ...env }, modDir: MOD_DIR, readFile: files({}) });
     const def = load({}).config;
     assert.deepStrictEqual([def.activePropEnabled, def.activePropMinDistanceMeters], [false, 5000]);
     const alone = load({ EVEJS_SHIPWING_ACTIVE_PROP_ENABLED: "1" });
@@ -303,7 +329,7 @@ module.exports = ({ test }) => {
 
   test("C15 ewar keys: defaults (off, 2000, 32, 10000), env names; ewarEnabled without "
     + "activeModulesEnabled / combatEnabled -> one warning each; with both -> none; out of range -> default", () => {
-    const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
+    const load = (env) => loadConfig({ env: { ...NO_PRESET, ...env }, modDir: MOD_DIR, readFile: files({}) });
     const keys = ["ewarEnabled", "ewarRetryMs", "ewarMaxCyclesPerTick", "ewarOrphanSweepMs"];
     const def = load({}).config;
     assert.deepStrictEqual(keys.map((k) => def[k]), [false, 2000, 32, 10000]);
@@ -368,7 +394,7 @@ module.exports = ({ test }) => {
 
   test("C13 commandMirrorEngageEnabled default true / commandMirrorEngageCopyDefault default false "
     + "env names, no warning by default; set on purpose without the parent flag -> one warning each", () => {
-    const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
+    const load = (env) => loadConfig({ env: { ...NO_PRESET, ...env }, modDir: MOD_DIR, readFile: files({}) });
     const def = load({});
     assert.deepStrictEqual([def.config.commandMirrorEngageEnabled, def.config.commandMirrorEngageCopyDefault,
       def.warnings], [true, false, []]);
@@ -390,7 +416,7 @@ module.exports = ({ test }) => {
 
   test("C14 auto target keys: defaults, env names, no warning by default; set on purpose -> warnings",
     () => {
-      const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
+      const load = (env) => loadConfig({ env: { ...NO_PRESET, ...env }, modDir: MOD_DIR, readFile: files({}) });
       const def = load({});
       assert.deepStrictEqual([def.config.combatAutoTargetEnabled, def.config.combatAutoTargetRangeMeters,
         def.config.combatAutoScansPerTick, def.config.combatAutoScanMaxEntities, def.warnings],
@@ -411,7 +437,7 @@ module.exports = ({ test }) => {
   test("CFG combatAllowNpcStructureTargets: default true, no warning; env "
     + "EVEJS_SHIPWING_COMBAT_ALLOW_NPC_STRUCTURE_TARGETS=0 -> false; set on purpose without combatEnabled -> warning",
   () => {
-    const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
+    const load = (env) => loadConfig({ env: { ...NO_PRESET, ...env }, modDir: MOD_DIR, readFile: files({}) });
     const def = load({});
     assert.deepStrictEqual([def.config.combatAllowNpcStructureTargets, def.warnings], [true, []]);
     assert.strictEqual(SCHEMA.find((s) => s.key === "combatAllowNpcStructureTargets").env,
@@ -426,7 +452,7 @@ module.exports = ({ test }) => {
   });
 
   test("CFG-CC collect keys: defaults, env names; collect on without cargoPanelEnabled -> warning", () => {
-    const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
+    const load = (env) => loadConfig({ env: { ...NO_PRESET, ...env }, modDir: MOD_DIR, readFile: files({}) });
     const keys = ["cargoCollectAllEnabled", "cargoCollectMaxMoves", "cargoCollectMinIntervalMs", "cargoCollectBudgetMs",
       "cargoCollectConfirmMs"];
     const def = load({});
@@ -440,26 +466,54 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual([on.config.cargoCollectMaxMoves, on.warnings.length], [50, 1]);
   });
 
-  test("CFG-RIG wing rig keys: defaults, env names, map canonical text, bad map -> warning + default, cap not above "
-    + "the base -> warning", () => {
+  test("CFG-OB cargoOpenButtonEnabled: default false without a warning; explicit true with the panel off -> warning; "
+    + "clientCargoMenuEnabled default true, 0 turns it off", () => {
+      const load = (env) => loadConfig({ env: { ...NO_PRESET, ...env }, modDir: MOD_DIR, readFile: files({}) });
+      const def = load({});
+      assert.deepStrictEqual([def.config.cargoOpenButtonEnabled, def.warnings], [false, []]);
+      assert.strictEqual(def.config.clientCargoMenuEnabled, true);
+      assert.strictEqual(SCHEMA.find((s) => s.key === "clientCargoMenuEnabled").env,
+        "EVEJS_SHIPWING_CLIENT_CARGO_MENU_ENABLED");
+      assert.strictEqual(load({ EVEJS_SHIPWING_CLIENT_CARGO_MENU_ENABLED: "0" }).config.clientCargoMenuEnabled, false);
+      assert.strictEqual(SCHEMA.find((s) => s.key === "cargoOpenButtonEnabled").env,
+        "EVEJS_SHIPWING_CARGO_OPEN_BUTTON_ENABLED");
+      const warning = "cargoOpenButtonEnabled has no effect while cargoPanelEnabled is off";
+      const alone = load({ EVEJS_SHIPWING_CARGO_OPEN_BUTTON_ENABLED: "1" });
+      assert.deepStrictEqual(alone.warnings, [warning]);
+      const on = load({ EVEJS_SHIPWING_CARGO_PANEL_ENABLED: "1", EVEJS_SHIPWING_CARGO_OPEN_BUTTON_ENABLED: "1" });
+      assert.ok(!on.warnings.includes(warning), on.warnings.join());
+      const off = load({ EVEJS_SHIPWING_CARGO_OPEN_BUTTON_ENABLED: "0" });
+      assert.deepStrictEqual([off.config.cargoOpenButtonEnabled, off.warnings], [false, []]);
+    });
+
+  test("CFG-RIG wing rig keys: defaults, env names, map canonical text, bad map -> warning + default, the removed "
+    + "copy cap with rigs is an unknown key", () => {
     const load = (env) => loadConfig({ env, modDir: MOD_DIR, readFile: files({}) });
     const def = load({});
-    assert.deepStrictEqual([def.config.wingRigBonusesEnabled, def.config.maxWingPerPilotWithRigs,
-      def.config.wingRigBonuses, def.warnings],
-    [false, 6, "341662:1,341663:2,341664:1,341665:2,341666:1,341667:2,341668:1,341669:2", []]);
-    assert.deepStrictEqual(["wingRigBonusesEnabled", "maxWingPerPilotWithRigs", "wingRigBonuses"]
+    assert.deepStrictEqual([def.config.maxWingPerPilot, def.config.wingRigBonusesEnabled, def.config.wingRigBonuses,
+      def.warnings], [10, true, DEFAULT_WING_RIG_BONUSES, []]);
+    assert.ok(!SCHEMA.some((s) => s.key === "maxWingPerPilotWithRigs"));
+    assert.deepStrictEqual(["wingRigBonusesEnabled", "wingRigBonuses"]
       .map((key) => SCHEMA.find((s) => s.key === key).env),
-    ["EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED", "EVEJS_SHIPWING_MAX_WING_PER_PILOT_WITH_RIGS",
-      "EVEJS_SHIPWING_WING_RIG_BONUSES"]);
+    ["EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED", "EVEJS_SHIPWING_WING_RIG_BONUSES"]);
+    assert.deepStrictEqual([def.config.combatMaxVolleysPerTick, def.config.droneMaxCyclesPerTick,
+      def.config.wingWarpOrdersPerTick, def.config.clientWindowMaxRows, def.config.clientWindowMaxShipsPerCommand],
+    [32, 32, 64, 60, 100]);
+    const top = load({ EVEJS_SHIPWING_MAX_WING_PER_PILOT: "100" });
+    assert.deepStrictEqual([top.config.maxWingPerPilot, top.warnings], [100, []]);
+    const over = load({ EVEJS_SHIPWING_MAX_WING_PER_PILOT: "101" });
+    assert.deepStrictEqual([over.config.maxWingPerPilot, over.warnings],
+      [10, ["environment: EVEJS_SHIPWING_MAX_WING_PER_PILOT must be an integer 1..100 - keeping 10"]]);
+    const old = load({ EVEJS_SHIPWING_MAX_WING_PER_PILOT_WITH_RIGS: "6" });
+    assert.deepStrictEqual(old.warnings,
+      ["environment: unknown key EVEJS_SHIPWING_MAX_WING_PER_PILOT_WITH_RIGS - ignored"]);
+    assert.ok(!Object.prototype.hasOwnProperty.call(old.config, "maxWingPerPilotWithRigs"));
     const set = load({ EVEJS_SHIPWING_WING_RIG_BONUSES: "341663:3, 341662:1" });
     assert.deepStrictEqual([set.config.wingRigBonuses, set.sources.wingRigBonuses], ["341662:1,341663:3", "environment"]);
     const bad = load({ EVEJS_SHIPWING_WING_RIG_BONUSES: "341662:x" });
     assert.strictEqual(bad.config.wingRigBonuses, def.config.wingRigBonuses);
     assert.strictEqual(bad.warnings.length, 1);
     assert.match(bad.warnings[0], /EVEJS_SHIPWING_WING_RIG_BONUSES must be comma-separated typeID:bonus pairs/);
-    const low = load({ EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED: "1", EVEJS_SHIPWING_MAX_WING_PER_PILOT_WITH_RIGS: "2" });
-    assert.deepStrictEqual(low.warnings,
-      ["maxWingPerPilotWithRigs (2) is not above maxWingPerPilot (2) - wing rigs add no ships"]);
   });
 
   test("COV1 settings.override.json beats EVEJS_SHIPWING_*; bad or unknown key -> warning, the "

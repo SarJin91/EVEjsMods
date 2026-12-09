@@ -66,6 +66,7 @@ function createReactiveService(deps) {
   const logger = deps.logger && typeof deps.logger.log === "function" ? deps.logger : { log() {} };
   const telemetry = deps.telemetry || null;
   const nowMs = typeof deps.nowMs === "function" ? deps.nowMs : () => performance.now();
+  const doctrineOverlay = typeof deps.doctrineOverlay === "function" ? deps.doctrineOverlay : (_f, d) => d;
   const counters = Object.fromEntries(COUNTER_NAMES.map((n) => [n, 0]));
   const interceptNoted = new Map();
   let lastRefusal = null;
@@ -373,6 +374,10 @@ function createReactiveService(deps) {
         else {
           doctrine = registry.getDoctrine(row.doctrineId) || registry.getDoctrine(entry.doctrineId);
           if (!doctrine) skip = "NO_DOCTRINE";
+          else {
+            const base = doctrine;
+            doctrine = call(() => doctrineOverlay(f, base), base) || base;
+          }
         }
         if (skip) skipped.push({ factionId: f, reason: skip, quiet: QUIET_SKIPS.has(skip) });
         else eligible.push({ f, doctrine });

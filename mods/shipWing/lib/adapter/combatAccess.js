@@ -363,8 +363,8 @@ function createCombatAccess(input) {
   }
 
   return Object.freeze({
-    listWeapons, fireVolley, checkTarget, hostWeaponTargets, threatsOf, stats, weaponRange, isGone, consumeAmmo,
-    pruneAmmoReceipts, weaponKinds, autoAvailable, autoCandidates,
+    listWeapons, fireVolley, checkTarget, targetAllowed, hostWeaponTargets, threatsOf, stats, weaponRange, isGone,
+    consumeAmmo, pruneAmmoReceipts, weaponKinds, autoAvailable, autoCandidates,
   });
 }
 

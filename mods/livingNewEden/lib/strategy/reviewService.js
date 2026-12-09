@@ -51,11 +51,14 @@ const { huntersNeedHullsOf, tributeOnOf, hullsRequiredOf } = require("./ai/produ
 const { canMineIn, stationExemptionOf } = require("./ai/miningControl");
 const { SIEGE_ROLES } = require("../stations/siege/schema");
 const TS = require("../economy/trade/schema");
+const { hullMarketFlag } = require("../economy/trade/marketRules");
 const { SIDE_SELL } = require("./data/tradeStates");
 const { pressureOf, pressureParamsOf } = require("./data/warPricePressure");
 const { commodityOfItemKey } = require("./data/tradePricing");
-const { INVADER_ECONOMY_FACTIONS, INVADER_UNIT_ONLY_FACTIONS } = require("./data/invaderEconomy");
-const { invaderRaidAnchorsOf, invaderDoctrineOverlay, invaderEntryFronts } = require("./ai/invaderEconomy");
+const { INVADER_ECONOMY_FACTIONS, INVADER_UNIT_ONLY_FACTIONS, INVADER_EMPOWERED_OVERLAYS } =
+  require("./data/invaderEconomy");
+const { invaderRaidAnchorsOf, invaderDoctrineOverlay, invaderEntryFronts, invaderEmpoweredOverlay } =
+  require("./ai/invaderEconomy");
 const { STATION_STATES, DESTROYED_STATION_STATE } = require("../stations/schema");
 const { STRUCTURE_DEFENSE } = require("../stations/data/structureDefense");
 const { TRIM_EVENT, batchKey: trimBatchKey, doneKey: trimDoneKey } = require("./territoryTrimService");
@@ -214,6 +217,8 @@ const METRIC_TRIGLAVIAN_YIELD_ISK = "strategy.invaderEconomy.triglavian.yieldIsk
 const METRIC_TRIGLAVIAN_YIELD_UNITS = "strategy.invaderEconomy.triglavian.yieldUnits";
 const METRIC_DEATHLESS_YIELD_ISK = "strategy.invaderEconomy.deathless.yieldIsk";
 const METRIC_DEATHLESS_YIELD_UNITS = "strategy.invaderEconomy.deathless.yieldUnits";
+const METRIC_DEATHLESS_EMPOWERED_REVIEWS = "strategy.invaderEconomy.deathless.empoweredReviews";
+const INVADER_EMPOWERED_NOTE = "INVADER_EMPOWERED";
 const INVADER_YIELD_METRICS = Object.freeze({
   triglavian: [METRIC_TRIGLAVIAN_YIELD_ISK, METRIC_TRIGLAVIAN_YIELD_UNITS],
   deathless: [METRIC_DEATHLESS_YIELD_ISK, METRIC_DEATHLESS_YIELD_UNITS] });
@@ -444,6 +449,10 @@ function invaderEconomyParamsOf(config, factionId, hqSystemId = null) {
   if (C.raidsEnabled === true && C[prefix].maxRaidFronts > 0) {
     E.raids = Object.freeze({ maxActiveFronts: C[prefix].maxActiveFronts, maxRaidFronts: C[prefix].maxRaidFronts });
   }
+  if (C.deathlessEmpowered === true && Object.prototype.hasOwnProperty.call(INVADER_EMPOWERED_OVERLAYS, factionId)) {
+    E.empowered = Object.freeze({ overlay: INVADER_EMPOWERED_OVERLAYS[factionId],
+      reachJumps: Math.min(C.deathlessEmpoweredReachJumps, config.graph.routeMaxJumps) });
+  }
   return Object.freeze(E);
 }
 
@@ -451,6 +460,13 @@ function invaderFactionParamsOf(params, E) {
   if (!E) return params;
   return Object.freeze({ ...params, invaderEconomy: E,
     ...(E.raids ? { raidFrontLimitEnabled: true, maxRaidFronts: E.raids.maxRaidFronts } : {}) });
+}
+
+function marketChannelsOf(config) {
+  const t = config.trade;
+  return Object.freeze({ buy: t.buyOrdersEnabled === true, hull: hullMarketFlag(config),
+    commodity: t.commodityOffersEnabled === true && t.commodityBuyOrdersEnabled === true,
+    sell: t.marketSellOrdersEnabled === true && t.wtsEnabled === true });
 }
 
 function treasuryParamsOf(config) {
@@ -904,7 +920,8 @@ function createReviewService(deps) {
             .map((k) => [k, config.trade[k]])) : {}),
         ...(config.trade.priceIndexEnabled === true || config.trade.marketFeesEnabled === true ? Object.fromEntries(
           ["priceIndexEnabled", "marketFeesEnabled", "brokerFeePermille", "salesTaxPermille"]
-            .map((k) => [k, config.trade[k]])) : {}) })
+            .map((k) => [k, config.trade[k]])) : {}),
+        ...(config.trade.marketFeesEnabled === true ? { marketChannels: marketChannelsOf(config) } : {}) })
       : null,
     hunt: config.hunt && config.hunt.enabled === true ? Object.freeze({
       enabled: true,
@@ -1794,6 +1811,7 @@ function createReviewService(deps) {
     if (!marker || !marker.ok) return marker || { ok: false, reason: "TRIBUTE_READ_FAILED" };
     const base = { mode: "ready", bucket, paid: marker.found === true, recipientFactionId: null, recipientStations: [],
       recipientMineralUnits: 0, maxStockQuantity: null };
+    if (base.paid) return { ok: true, tribute: { ...base, recipientFactionId: recipient } };
     if (!registry.isActive(recipient) || mode !== STATION_READY || !st || !st.repository) {
       return { ok: true, tribute: base };
     }
@@ -2003,8 +2021,9 @@ function createReviewService(deps) {
       const footholdList = footholds.footholds || [];
       const invaderE = paramsFor(f).invaderEconomy || null;
       const invaderRaidAnchors = invaderRaidAnchorsOf(footholdList, invaderE);
-      const doctrine = invaderRaidAnchors.length > 0 ? invaderDoctrineOverlay(registryDoctrine, invaderE)
-        : registryDoctrine;
+      const baseDoctrine = invaderEmpoweredOverlay(registryDoctrine, invaderE);
+      const doctrine = invaderRaidAnchors.length > 0 ? invaderDoctrineOverlay(baseDoctrine, invaderE)
+        : baseDoctrine;
       const bases = [...new Set([...stations.map((s) => s.systemId),
         ...footholdList.map((fh) => fh.systemId),
         ...(row.homeSystemId === null ? [] : [row.homeSystemId])])].sort((a, b2) => a - b2);
@@ -2271,8 +2290,12 @@ function createReviewService(deps) {
         && typeof world.listByOccupier === "function" ? { mode: "ready",
         truncated: territoryTruncated, rows: capturedRows.map((x) => ({ systemId: x.systemId, state: x.occupationState,
           capturedAt: x.capturedAt === undefined ? null : x.capturedAt, homeOwn: x.homeFactionId === f })) } : null;
+      const tributeT0 = nowMs();
       const tributed = readTribute(db, f, at, st, mode);
       if (!tributed.ok) return tributed;
+      if (tributed.tribute && tributed.tribute.mode === "ready") {
+        metric("observe", "strategy.tributeReadMs", Math.round((nowMs() - tributeT0) * MS_DECIMALS) / MS_DECIMALS);
+      }
       const ownSpaceSystems = ownSpaceSystemsOf(params, entry, deps.border, f);
 
       const intelIds = [...new Set([...theatre, ...sightIds, ...expansion, ...border.candidates, ...raidTargets,
@@ -2418,7 +2441,7 @@ function createReviewService(deps) {
           hunterTemplate: Array.isArray(doctrine.hunterTemplate) ? [...doctrine.hunterTemplate] : [],
           hunterComposition: Array.isArray(doctrine.hunterComposition) ? [...doctrine.hunterComposition] : [],
           hoardCapped: doctrine.hoardCapped === true, raidsBeyondTheatre: doctrine.raidsBeyondTheatre === true,
-          hive: doctrine.hive === true },
+          hive: doctrine.hive === true, huntFromHome: doctrine.huntFromHome === true },
         ...(doctrine.hive === true ? { hive: { homeSystems: hiveHomeSystems(f),
           ...(hiveSwarm ? { swarm: hiveSwarm } : {}) } } : {}),
         border,
@@ -3751,6 +3774,9 @@ function createReviewService(deps) {
         metric("count", "strategy.invaderEconomy.homePoolMobilize", summary.homePoolMobilized);
       }
       noteInvaderYield(decision);
+      if (Array.isArray(decision.notes) && decision.notes.includes(INVADER_EMPOWERED_NOTE)) {
+        metric("count", METRIC_DEATHLESS_EMPOWERED_REVIEWS, 1);
+      }
       bump("capitalAttached", summary.capitalAttached);
       bump("capitalAttachSkipped", summary.capitalAttachSkipped);
       bump("capitalEscort", summary.capitalEscort);

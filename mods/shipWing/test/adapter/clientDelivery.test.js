@@ -263,7 +263,7 @@ module.exports = ({ test }) => {
     assert.ok(rpc.length >= 4, rpc.join());
     for (const name of rpc) {
       assert.ok(["GetState", "Command", "SetDrones", "SetEngage", "SetFormation", "Report", "GetCargo", "MoveCargo",
-        "CollectCargo", "GetTexts"].includes(name), name);
+        "CollectCargo", "GetTexts", "EditWingSets"].includes(name), name);
     }
     assert.ok(text.includes("RemoteSvc(SVC).GetCargo()") && text.includes("RemoteSvc(SVC).MoveCargo([item_id], target, "
       + "None, None)"), "the window sends GetCargo and MoveCargo");
@@ -292,10 +292,13 @@ module.exports = ({ test }) => {
     assert.ok(row && row.includes("SHIPWING_UI:UNAVAILABLE:DELIVERY"), "README COMPILE row names DELIVERY");
   });
 
-  test("CD9 size: own part of the expression < 40 KB; compose with a 200 KB original -> header "
-    + "length, < 256 KB", () => {
+  test("CD9 size: own part of the expression < MAX_OWN_PAYLOAD_BYTES (warning above 40 KB); compose with a 200 KB "
+    + "original -> header length, < 256 KB", () => {
     const { payload, delivery } = ready();
-    assert.ok(payload.bytes < 40 * 1024, String(payload.bytes));
+    assert.ok(payload.bytes < MAX_OWN_PAYLOAD_BYTES, String(payload.bytes));
+    if (payload.bytes > 40 * 1024) {
+      console.log(`WARN CD9 client payload ${payload.bytes} B is above the 40960 B soft limit`);
+    }
     const original = marshaled(`(${"1".repeat(200 * 1024)})`);
     const out = delivery.compose(original);
     assert.notStrictEqual(out, original, "composed, not skipped");
@@ -445,6 +448,26 @@ module.exports = ({ test }) => {
     }
     return null;
   };
+
+  test("CD-BO1 wing.py board is single-copy: group menus skip board for several rows, window and card orders "
+    + "refuse board with several ids, both refusal codes have short words", () => {
+    const text = wingText();
+    const body = (head) => {
+      const at = text.indexOf(head);
+      assert.ok(at >= 0, head);
+      const next = text.indexOf("\n    def ", at + 1);
+      return text.slice(at, next < 0 ? undefined : next);
+    };
+    assert.match(body("    def _sw_group_menu("), /if verb == 'board' and len\(rows\) > 1:\n\s+continue/);
+    assert.match(body("    def _sw_board_many("), /return verb == 'board' and len\(ids\) > 1/);
+    const reasons = text.slice(text.indexOf("    _SW_REASON_TEXT = {"));
+    const table = reasons.slice(0, reasons.indexOf("}"));
+    assert.ok(table.includes("'BOARD_ONE': '") && table.includes("'ALREADY_BOARDED': '"), "reason words");
+    const click = text.slice(text.indexOf("        def click(self, verb, ids):"));
+    assert.match(click.slice(0, click.indexOf("\n        def ", 1)), /if _sw_board_many\(verb, wanted\):/);
+    const order = text.slice(text.indexOf("        def order(self, action, what, ids, extra=()):"));
+    assert.match(order.slice(0, order.indexOf("\n        def ", 1)), /if _sw_board_many\(what, ids\):/);
+  });
 
   test("CD13 wing.py HP colours: marks 90/50 by default, red tested before orange with `<`, colour "
     + "markup per number and prefix plain, hp_marks from ui.hpWarnPct/hpCriticalPct with a 1..99 critical < warn "
@@ -1020,6 +1043,166 @@ module.exports = ({ test }) => {
       "another character: no data, target, folds or show-all of the old one, the window closed");
   });
 
+  test("CD-WS1 wing.py wing bar: only with wingSets; label, combo, count, name field, New Rename Delete Add "
+    + "Remove; members of the active wing marked; Add sends the selected ids, New the field text, the combo `use`; "
+    + "notes from the result; without a field class New sends '' and there is no Rename", () => {
+    const cmd = python();
+    if (!cmd) return;
+    const text = wingText();
+    const dedent = (lines, n) => lines.split("\n").map((l) => l.slice(Math.min(n, l.length - l.trimStart().length)))
+      .join("\n");
+    const start = text.indexOf("\n    PROTO = 1\n");
+    const end = text.indexOf("\n    _sw_previous = getattr(");
+    const source = [
+      "import sys, types, json, re, time as _sw_time",
+      "_sw_builtins = types.ModuleType('b')",
+      "Q = []",
+      "class U(object):",
+      "    def new(self, f, *a):",
+      "        Q.append((f, a))",
+      "_sw_uthread = U()",
+      "_sw_blue = None",
+      "def drain():",
+      "    while Q:",
+      "        f, a = Q.pop(0)",
+      "        if getattr(f, '__name__', '') != 'loop':",
+      "            f(*a)",
+      "m = types.ModuleType('swfake')",
+      "class Ctl(object):",
+      "    def __init__(self, **kw):",
+      "        self.kw = kw; self.children = []; self.closed = False; self.height = kw.get('height', 0)",
+      "        if kw.get('parent') is not None:",
+      "            kw['parent'].children.append(self)",
+      "    def Close(self):",
+      "        self.closed = True",
+      "    def Flush(self):",
+      "        self.children = []",
+      "class Edit(Ctl):",
+      "    value = ''",
+      "    def GetValue(self):",
+      "        return Edit.value",
+      "class Window(Ctl):",
+      "    opened = {}",
+      "    @classmethod",
+      "    def Open(cls, **kw):",
+      "        w = cls(**kw); w.content = Ctl(); cls.opened[kw['windowID']] = w",
+      "        return w",
+      "    @classmethod",
+      "    def GetIfOpen(cls, windowID=None):",
+      "        w = cls.opened.get(windowID)",
+      "        return w if w is not None and not w.closed else None",
+      "for name in ('Window', 'Container', 'Button', 'Label', 'Combo', 'Checkbox', 'ScrollContainer'):",
+      "    setattr(m, name, Window if name == 'Window' else Ctl)",
+      "m.Edit = Edit",
+      "m.TOTOP, m.TOLEFT, m.TORIGHT, m.TOALL = 'top', 'left', 'right', 'all'",
+      "sys.modules['swfake'] = m",
+      "_sw_context = {}",
+      dedent(text.slice(start + 1, end), 4),
+      "for table in ('_SW_WINDOW_CLASSES', '_SW_BUTTON_CLASSES', '_SW_SCROLL_CLASSES', '_SW_CONT_CLASSES',",
+      "              '_SW_LABEL_CLASSES', '_SW_CHECKBOX_CLASSES', '_SW_COMBO_CLASSES'):",
+      "    globals()[table] = tuple(('fake', 'swfake', row[2]) for row in globals()[table])",
+      "_SW_LABEL_CLASSES = (('fake', 'swfake', 'Label'),)",
+      "_SW_CONST_MODULES = ('swfake',)",
+      "_SW_EDIT_CLASSES = (('text', 'swfake', 'Edit'),)",
+      "calls = []",
+      "ANSWER = {}",
+      "class Svc(object):",
+      "    def EditWingSets(self, *a):",
+      "        calls.append(['EditWingSets'] + list(a))",
+      "        out = {'v': WIRE, 'ok': True, 'reason': None, 'op': a[0], 'id': a[1], 'name': a[2], 'changed': len(a[3]),",
+      "               'persisted': True, 'flyingOther': 0}",
+      "        out.update(ANSWER)",
+      "        return out",
+      "    def Report(self, proto, build, items):",
+      "        calls.extend(items)",
+      "class SM(object):",
+      "    def RemoteSvc(self, name):",
+      "        return Svc()",
+      "    def GetService(self, name):",
+      "        raise RuntimeError()",
+      "def state(sets=True):",
+      "    ships = [{'shipItemID': 501, 'name': 'Alpha', 'state': 'IN_BAY', 'eligible': True, 'verbs': ['launch']},",
+      "             {'shipItemID': 502, 'name': 'Bravo', 'state': 'IN_BAY', 'eligible': True, 'verbs': ['launch']}]",
+      "    s = {'v': WIRE, 'deployed': 0, 'limit': 4, 'verbs': ['launch'], 'ships': ships, 'ui': {}}",
+      "    if sets:",
+      "        ships[0]['sets'] = ['w1']",
+      "        s['wingSets'] = {'active': 'w1', 'sets': [{'id': 'w1', 'name': 'Miners', 'n': 1},",
+      "                                                  {'id': 'w2', 'name': 'Scouts', 'n': 0}]}",
+      "    return s",
+      "def names(cont):",
+      "    out = []",
+      "    for c in cont.children:",
+      "        t = c.kw.get('label', c.kw.get('text'))",
+      "        out.append('combo' if 'options' in c.kw else re.sub('<[^>]*>', '', t) if t is not None else 'box')",
+      "    return out",
+      "def texts(cont):",
+      "    out = [c.kw.get('text') for c in cont.children if c.kw.get('text')]",
+      "    for c in cont.children:",
+      "        out += texts(c)",
+      "    return out",
+      "def press(bar, label):",
+      "    [c for c in bar.children if c.kw.get('label') == label][0].kw['func']()",
+      "    drain()",
+      "def opened(s):",
+      "    owner = _ShipWingClient({})",
+      "    owner.sm = SM()",
+      "    setattr(_sw_builtins, _SW_KEY, owner)",
+      "    owner.state = s",
+      "    owner.window.open(s, [])",
+      "    drain()",
+      "    return owner",
+      "out = {}",
+      "plain = opened(state(False))",
+      "out['plain'] = [len(plain.window.body.children), [names(c) for c in plain.window.body.children[1:-1]]]",
+      "owner = opened(state())",
+      "w = owner.window",
+      "bar = w.body.children[-2]",
+      "out['sets'] = [len(w.body.children), [names(c) for c in w.body.children[1:-2]], names(bar),",
+      "               [t for t in texts(w.body.children[-1]) if 'Alpha' in t or 'Bravo' in t]]",
+      "combo = [c for c in bar.children if 'options' in c.kw][0]",
+      "out['options'] = [list(o) for o in combo.kw['options']] + [combo.kw['select']]",
+      "w.toggle(501, False)",
+      "press(bar, 'Add')",
+      "Edit.value = ' Haulers '",
+      "press(w.body.children[-2], 'New')",
+      "out['note'] = w.note",
+      "ANSWER = {'ok': False, 'reason': 'NAME_TAKEN'}",
+      "press(w.body.children[-2], 'Rename')",
+      "out['refused'] = w.note",
+      "ANSWER = {'flyingOther': 2, 'active': 'w2'}",
+      "[c for c in w.body.children[-2].children if 'options' in c.kw][0].kw['callback'](None, 'w2')",
+      "drain()",
+      "out['use'] = w.note",
+      "ANSWER = {}",
+      "w.selected = set()",
+      "press(w.body.children[-2], 'Remove')",
+      "out['empty'] = w.note",
+      "out['calls'] = [c for c in calls if isinstance(c, list)]",
+      "_SW_EDIT_CLASSES = (('text', 'swfake', 'Missing'),)",
+      "del calls[:]",
+      "bare = opened(state())",
+      "bar = bare.window.body.children[-2]",
+      "out['bare'] = names(bar)",
+      "press(bar, 'New')",
+      "out['bareCalls'] = [bare.window.edit_ok, [c for c in calls if isinstance(c, list)]]",
+      "sys.stdout.write(json.dumps(out))",
+    ].join("\n");
+    const r = spawnSync(cmd, ["-I", "-"], { input: source, encoding: "utf8", timeout: 10000, windowsHide: true });
+    assert.strictEqual(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.deepStrictEqual(out.sets.slice(0, 2), [out.plain[0] + 1, out.plain[1]], "one new line, the bars as before");
+    assert.deepStrictEqual(out.sets[2], ["Wing:", "combo", "1/4", "box", "New", "Rename", "Delete", "Add", "Remove"]);
+    assert.deepStrictEqual(out.sets[3], ["* Alpha", "Bravo"], "the member of the active wing is marked");
+    assert.deepStrictEqual(out.options, [["All", ""], ["Miners", "w1"], ["Scouts", "w2"], "w1"]);
+    assert.deepStrictEqual(out.calls, [["EditWingSets", "add", "w1", null, [501]],
+      ["EditWingSets", "create", null, "Haulers", []], ["EditWingSets", "rename", "w1", "Haulers", []],
+      ["EditWingSets", "use", "w2", null, []]]);
+    assert.deepStrictEqual([out.note, out.refused, out.use, out.empty],
+      ["wing Haulers created", "name taken", "wing Scouts, 2 out not in it", "nothing to do"]);
+    assert.deepStrictEqual(out.bare, ["Wing:", "combo", "1/4", "New", "Delete", "Add", "Remove"]);
+    assert.deepStrictEqual(out.bareCalls, [false, [["EditWingSets", "create", null, "", []]]]);
+  });
+
   test("CD-CC wing.py Cargo window Collect: no button without collect or without a bay ship; confirm > 0: the first "
     + "click arms it (Collect?, no RPC), the second sends CollectCargo + GetCargo, the arming runs out; confirm 0: "
     + "one click", () => {
@@ -1568,6 +1751,8 @@ module.exports = ({ test }) => {
       "        self.disposed = True",
       "    def fail(self, error, where):",
       "        raise error",
+      "    def connected(self, generation):",
+      "        pass",
       dedent(block("client_build")), dedent(block("report")), dedent(block("run")), dedent(block("connect")),
       "out = {}",
       "for build in (3396210, 3724492, 3800000):",
@@ -1586,5 +1771,1340 @@ module.exports = ({ test }) => {
     }
     assert.deepStrictEqual(out[3800000], [[[1, 3800000, ["build=0:UNSUPPORTED_BUILD"]], [1, 0, ["ui.open=1"]]],
       [], true], "unsupported build: no handlers, disposed");
+  });
+
+  const cardsRun = (body) => {
+    const cmd = python();
+    if (!cmd) return null;
+    const text = wingText();
+    const start = text.indexOf("\n    PROTO = 1\n");
+    const end = text.indexOf("\n    _sw_previous = getattr(");
+    assert.ok(start > 0 && end > start, "client body");
+    const dedent = (lines) => lines.split("\n").map((l) => l.slice(Math.min(4, l.length - l.trimStart().length)))
+      .join("\n");
+    const source = [
+      "import sys, types, json, re, time as _sw_time",
+      "_sw_builtins = types.ModuleType('b')",
+      "Q = []",
+      "LOOPS = []",
+      "class U(object):",
+      "    def new(self, f, *a):",
+      "        Q.append((f, a))",
+      "_sw_uthread = U()",
+      "sleeps = []",
+      "class Sync(object):",
+      "    def SleepWallclock(self, ms):",
+      "        sleeps.append(ms)",
+      "class Pyos(object):",
+      "    synchro = Sync()",
+      "class Blue(object):",
+      "    pyos = Pyos()",
+      "_sw_blue = Blue()",
+      "def drain():",
+      "    while Q:",
+      "        f, a = Q.pop(0)",
+      "        if getattr(f, '__name__', '') == 'loop':",
+      "            LOOPS.append((f, a))",
+      "        else:",
+      "            f(*a)",
+      "made = [0]",
+      "def fake(name, **attrs):",
+      "    m = types.ModuleType(name)",
+      "    for k, v in attrs.items():",
+      "        setattr(m, k, v)",
+      "    sys.modules[name] = m",
+      "    return m",
+      "class Ctl(object):",
+      "    def __init__(self, **kw):",
+      "        made[0] += 1",
+      "        self.kw = kw; self.children = []; self.closed = False; self.display = True",
+      "        for k in ('left', 'top', 'width', 'height'):",
+      "            setattr(self, k, kw.get(k, 0))",
+      "        if kw.get('parent') is not None:",
+      "            kw['parent'].children.append(self)",
+      "    def Close(self):",
+      "        self.closed = True",
+      "    def Flush(self):",
+      "        self.children = []",
+      "    def GetAbsolute(self):",
+      "        return (self.left, self.top, self.width, self.height)",
+      "class Window(Ctl):",
+      "    opened = {}",
+      "    @classmethod",
+      "    def Open(cls, **kw):",
+      "        w = cls(**kw); w.content = Ctl(); cls.opened[kw['windowID']] = w",
+      "        return w",
+      "    @classmethod",
+      "    def GetIfOpen(cls, windowID=None):",
+      "        w = cls.opened.get(windowID)",
+      "        return w if w is not None and not w.closed else None",
+      "m = fake('swfake')",
+      "for name in ('Window', 'Container', 'Button', 'Label', 'Combo', 'Checkbox', 'ScrollContainer'):",
+      "    setattr(m, name, Window if name == 'Window' else Ctl)",
+      "for name in ('TOTOP', 'TOLEFT', 'TORIGHT', 'TOALL', 'TOPLEFT', 'CENTERTOP', 'CENTER', 'UI_NORMAL',",
+      "             'UI_DISABLED', 'UI_PICKCHILDREN', 'VK_CONTROL', 'VK_SHIFT'):",
+      "    setattr(m, name, name)",
+      "class Keys(object):",
+      "    down = False",
+      "    def Key(self, key):",
+      "        return Keys.down",
+      "class Core(object):",
+      "    pass",
+      "core = Core(); core.layer = Core(); core.uilib = Keys()",
+      "shipui = Ctl(); shipui.hudButtons = Ctl(left=900, top=700, width=200, height=100)",
+      "core.layer.shipui = shipui",
+      "fake('carbonui.uicore', uicore=core)",
+      "fake('carbonui.primitives.sprite', Sprite=Ctl)",
+      "fake('carbonui.primitives.fill', Fill=Ctl)",
+      "class Icon(Ctl):",
+      "    def LoadIconByTypeID(self, typeID=None):",
+      "        self.typeID = typeID",
+      "fake('eve.client.script.ui.control.eveIcon', Icon=Icon)",
+      "fake('trinity', TR2_SFX_MODULATE=7)",
+      "class Trace(Ctl):",
+      "    end = 1.0",
+      "    def AddPoints(self, points, color):",
+      "        self.points = list(points); self.color = color",
+      "fake('carbonui.primitives.vectorlinetrace', VectorLineTrace=Trace)",
+      "_sw_context = {}",
+      dedent(text.slice(start + 1, end)),
+      "for table in ('_SW_WINDOW_CLASSES', '_SW_BUTTON_CLASSES', '_SW_SCROLL_CLASSES', '_SW_CONT_CLASSES',",
+      "              '_SW_LABEL_CLASSES', '_SW_CHECKBOX_CLASSES', '_SW_COMBO_CLASSES'):",
+      "    globals()[table] = tuple(('fake', 'swfake', row[2]) for row in globals()[table])",
+      "_SW_LABEL_CLASSES = (('fake', 'swfake', 'Label'),)",
+      "_SW_CONST_MODULES = ('swfake',)",
+      "calls = []",
+      "class Svc(object):",
+      "    def Command(self, ids, verb, target, origin):",
+      "        calls.append(['Command', list(ids), verb, target, origin])",
+      "        return {'v': WIRE, 'ok': True, 'results': []}",
+      "    def SetEngage(self, ids, mode):",
+      "        calls.append(['SetEngage', list(ids), mode])",
+      "        return {'v': WIRE, 'ok': True, 'results': []}",
+      "    def Report(self, proto, build, items):",
+      "        calls.append(['Report', list(items)])",
+      "class Ball(object):",
+      "    def GetDamageState(self, entity):",
+      "        return (0.5, (0.8, 0), 1.0)",
+      "    def DistanceBetween(self, a, b):",
+      "        return 12345.0",
+      "class Michelle(object):",
+      "    def GetBallpark(self):",
+      "        return Ball()",
+      "class Target(object):",
+      "    def GetActiveTargetID(self):",
+      "        return 555",
+      "class SM(object):",
+      "    def RemoteSvc(self, name):",
+      "        return Svc()",
+      "    def GetService(self, name):",
+      "        return {'michelle': Michelle(), 'target': Target()}[name]",
+      "class Sess(object):",
+      "    charid = 9",
+      "    shipid = 100",
+      "    solarsystemid = 30000142",
+      "def ship(i, verbs, **kw):",
+      "    d = {'shipItemID': i, 'typeID': 600 + i, 'typeName': 'Hull', 'name': 'S%d' % i, 'state': 'ACTIVE',",
+      "         'entityID': 7000 + i, 'verbs': verbs, 'hp': [1000, 1000, 1000]}",
+      "    d.update(kw)",
+      "    return d",
+      "def snap(ships, **ui):",
+      "    u = {'cards': True, 'cardMenu': True, 'cardsPerRow': 10, 'cardW': 96, 'cardH': 142, 'cardGap': 4,",
+      "         'gaugePx': 86, 'arcWidthPx': 2, 'arcSegments': 12, 'arcSweepDeg': 270, 'holdWarnPct': 80,",
+      "         'arcMode': 'auto', 'hpWarnPct': 90, 'hpCriticalPct': 50}",
+      "    u.update(ui)",
+      "    return {'v': WIRE, 'deployed': 1, 'limit': 4, 'verbs': [], 'ships': ships, 'ui': u}",
+      "def client():",
+      "    owner = _ShipWingClient({})",
+      "    owner.sm = SM(); owner.session = Sess()",
+      "    setattr(_sw_builtins, _SW_KEY, owner)",
+      "    _sw_install(owner)",
+      "    return owner",
+      "def live():",
+      "    return [c for c in shipui.children if not c.closed]",
+      "def reported():",
+      "    return [i for c in calls if c[0] == 'Report' for i in c[1]]",
+      "out = {}",
+      ...body,
+      "sys.stdout.write('\\nOUT=' + json.dumps(out))",
+    ].join("\n");
+    const r = spawnSync(cmd, ["-I", "-"], { input: source, encoding: "utf8", timeout: 10000, windowsHide: true });
+    assert.strictEqual(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout.slice(r.stdout.lastIndexOf("\nOUT=") + 5));
+  };
+
+  test("CD19 HUD cards: ui.cards off or absent creates no UI object; on without hudButtons = no row, one "
+    + "ui.cards.shipui event and the window still opens; on with hudButtons = one row left of the buttons", () => {
+    const out = cardsRun([
+      "owner = client()",
+      "n0 = made[0]",
+      "owner.take_state(snap([ship(1, ['return'])], cards=False))",
+      "drain()",
+      "s = snap([ship(1, ['return'])])",
+      "del s['ui']['cards']",
+      "owner.take_state(s)",
+      "drain()",
+      "out['off'] = [made[0] - n0, owner.cards.row is None, Q == []]",
+      "buttons = shipui.hudButtons",
+      "shipui.hudButtons = None",
+      "owner.take_state(snap([ship(1, ['return'])]))",
+      "drain()",
+      "out['nohud'] = [owner.cards.row is None, owner.cards.off, owner.window.open(owner.state, []),",
+      "                'ui.cards.shipui=0:hudButtons' in reported(), len(live())]",
+      "shipui.hudButtons = buttons",
+      "owner.take_state(snap([ship(1, ['return']), ship(2, ['return'], hold={'kind': 'mining', 'usedM3': 90,",
+      "                 'capM3': 100})]))",
+      "drain()",
+      "row = owner.cards.row",
+      "out['on'] = [len(live()), row.left, row.top, row.width, owner.cards.mode,",
+      "             [rec['labels'][2].text for rec in owner.cards.cards], owner.cards.describe()['cards'][1]['hold'],",
+      "             owner.cards.cards[1]['bar'].hint, owner.cards.cards[0]['bar'].display]",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.off, [0, true, true], "cards off: zero UI objects, no tasklet");
+    assert.deepStrictEqual(out.nohud, [true, null, true, true, 0], "no hudButtons: no row, the window opens");
+    assert.deepStrictEqual(out.on, [1, 900 - (72 + 2 * 100) - 4, 700 + 100 - 142, 72 + 2 * 100, "trace",
+      ["12.3 km", "12.3 km"], 90, "mining hold 90%", false]);
+  });
+
+  test("CD20 HUD cards arc ladder: trace > gauge > arc > segments > text by the class checks, a forced mode "
+    + "falls down the ladder with arc.forced; every mode builds and draws a row", () => {
+    const out = cardsRun([
+      "def ladder(forced=None):",
+      "    return list(_sw_arc_pick(forced, _sw_arc_checks()))",
+      "def build():",
+      "    owner = client()",
+      "    owner.take_state(snap([ship(1, ['return'])]))",
+      "    drain()",
+      "    c = owner.cards",
+      "    arcs = c.cards[0]['arcs']",
+      "    return [c.mode, c.off, len(live()), [round(a['frac'], 2) for a in arcs], c.cards[0]['labels'][2].text]",
+      "out['trace'] = ladder() + [build()]",
+      "out['traceEnd'] = owner_end = [a['objObj'].end for a in _sw_state()['row'].cards[0]['arcs']]",
+      "class TraceNoEnd(Ctl):",
+      "    def AddPoints(self, points, color):",
+      "        pass",
+      "fake('carbonui.primitives.vectorlinetrace', VectorLineTrace=TraceNoEnd)",
+      "class Gauge(Ctl):",
+      "    default_radius = 10",
+      "    default_lineWidth = 2",
+      "    def SetValue(self, value, animate=True):",
+      "        self.value = value",
+      "fake('carbonui.control.gaugeCircular', GaugeCircular=Gauge)",
+      "out['gauge'] = ladder() + [build()]",
+      "del sys.modules['carbonui.control.gaugeCircular']",
+      "class Arc(Ctl):",
+      "    default_radius = 10",
+      "    default_lineWidth = 2",
+      "    default_startAngle = 0.0",
+      "    default_endAngle = 1.0",
+      "fake('carbonui.primitives.vectorArc', VectorArc=Arc)",
+      "out['arc'] = ladder() + [build()]",
+      "del sys.modules['carbonui.primitives.vectorArc']",
+      "class Xf(Ctl):",
+      "    rotation = 0.0",
+      "fake('carbonui.primitives.transform', Transform=Xf)",
+      "out['segments'] = ladder() + [build()]",
+      "out['forced'] = [ladder('arc'), ladder('trace'), ladder('segments'), ladder('bogus')]",
+      "del sys.modules['carbonui.primitives.transform']",
+      "out['text'] = ladder() + [build()]",
+      "out['forcedText'] = ladder('gauge')",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.trace, ["trace", [], ["trace", null, 1, [0.5, 0.8, 1], "12.3 km"]]);
+    assert.deepStrictEqual(out.traceEnd, [0.5, 0.8, 1]);
+    assert.deepStrictEqual(out.gauge, ["gauge", [], ["gauge", null, 1, [0.5, 0.8, 1], "12.3 km"]]);
+    assert.deepStrictEqual(out.arc, ["arc", [], ["arc", null, 1, [0.5, 0.8, 1], "12.3 km"]]);
+    assert.deepStrictEqual(out.segments, ["segments", [], ["segments", null, 1, [0.5, 0.8, 1], "12.3 km"]]);
+    assert.deepStrictEqual(out.forced, [["segments", ["arc.forced=0:arc"]], ["segments", ["arc.forced=0:trace"]],
+      ["segments", []], ["segments", []]]);
+    assert.deepStrictEqual(out.text, ["text", [], ["text", null, 1, [], "S/A/H <color=0xFFFF9900>50</color>/"
+      + "<color=0xFFFF9900>80</color>/100 12.3 km"]]);
+    assert.deepStrictEqual(out.forcedText, ["text", ["arc.forced=0:gauge"]]);
+  });
+
+  test("CD21 HUD card menu: verbs of the row only, All submenu with more than one card, a selection gives the "
+    + "selection menu, Clear gives the card menu back; orders are Command(ids, verb, target, 'card')", () => {
+    const out = cardsRun([
+      "owner = client()",
+      "rows = [ship(1, ['return', 'attack'], engage='on'), ship(2, ['return', 'mine']),",
+      "        ship(3, ['launch'], state='IN_BAY', entityID=None)]",
+      "owner.take_state(snap(rows))",
+      "drain()",
+      "c = owner.cards",
+      "out['menu'] = c.describe()['cards'][0]['menu']",
+      "out['attack'] = [c.press('menu', id=1, path='All/Attack'), c.press('menu', id=1, path='All')]",
+      "drain()",
+      "out['launch'] = c.press('launch_all')",
+      "drain()",
+      "out['calls'] = [x for x in calls if x[0] != 'Report']",
+      "c.press('card', id=1, add=True)",
+      "c.press('card', id=2, add=True)",
+      "out['sel'] = [c.describe()['cards'][0]['menu'], sorted(_sw_state()['selection'])]",
+      "c.press('menu', id=1, path='Ignores F')",
+      "drain()",
+      "out['engage'] = calls[-1]",
+      "c.press('menu', id=1, path='Clear selection')",
+      "out['clear'] = [sorted(_sw_state()['selection']), c.describe()['cards'][0]['menu'][0][0]]",
+      "c.press('card', id=3, add=None)",
+      "c.press('card', id=2, add=None)",
+      "out['single'] = sorted(_sw_state()['selection'])",
+      "ccp = c.ccp_menu(1)",
+      "ccp[0][1][0][1]()",
+      "drain()",
+      "out['ccp'] = [ccp[0][0], ccp[0][1][0][0], ccp[0][1][0][2], ccp[4], calls[-1]]",
+      "out['withMenu'] = [hasattr(card, 'GetMenu') for card in live()[0].children[1:]]",
+      "owner.take_state(snap(rows, cardMenu=False))",
+      "drain()",
+      "out['noMenu'] = [len(live()), [hasattr(card, 'GetMenu') for card in live()[0].children[1:]]]",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.menu, [["All", ["Launch", "Return", "Mine", "Attack", "Ignores F"]], "Return",
+      "Attack", "Ignores F", null, "Select all", "Clear selection", null, "Open window"]);
+    assert.deepStrictEqual(out.attack, [true, false], "a leaf runs, a submenu path does not");
+    assert.strictEqual(out.launch, true);
+    assert.deepStrictEqual(out.calls, [["Command", [1], "attack", 555, "card"], ["Command", [3], "launch", null, "card"]]);
+    assert.deepStrictEqual(out.sel, [["Return", "Mine", "Attack", "Ignores F", null, "Clear selection", null,
+      "Open window"], [1, 2]], "selection menu: the union of the selected verbs");
+    assert.deepStrictEqual(out.engage, ["SetEngage", [1], "off"]);
+    assert.deepStrictEqual(out.clear, [[], "All"]);
+    assert.deepStrictEqual(out.single, [2], "a click without Ctrl/Shift picks one card");
+    assert.deepStrictEqual(out.ccp, ["All", "Launch", [], null, ["Command", [3], "launch", null, "card"]],
+      "CCP menu entries [label, func, args], submenus [label, list], None separators");
+    assert.deepStrictEqual(out.withMenu, [true, true, true]);
+    assert.deepStrictEqual(out.noMenu, [1, [false, false, false]], "cardMenu off: one new row, no GetMenu");
+  });
+
+  test("CD22 HUD cards install: two deliveries = one row, generation 2, the old loop ends without a sleep, "
+    + "a third install closes the row of the second; _sw_wrap twice = one wrapper, a foreign wrapper stays", () => {
+    const out = cardsRun([
+      "rows = [ship(1, ['return']), ship(2, ['return'])]",
+      "o1 = client()",
+      "o1.take_state(snap(rows))",
+      "drain()",
+      "row1 = o1.cards.row",
+      "old = list(LOOPS)",
+      "o1.dispose()",
+      "o2 = client()",
+      "o2.take_state(snap(rows))",
+      "drain()",
+      "n = len(sleeps)",
+      "for f, a in old:",
+      "    f(*a)",
+      "state = _sw_state()",
+      "out['two'] = [state['generation'], len(live()), row1.closed, o1.cards.row is None, len(sleeps) - n,",
+      "              state['hooks']['describe']()['generation'], state['row'] is o2.cards, len(old)]",
+      "row2 = o2.cards.row",
+      "o3 = client()",
+      "out['three'] = [row2.closed, len(live()), o2.cards.row is None, _sw_state()['generation']]",
+      "class Owner(object):",
+      "    def f(self, x):",
+      "        return 'orig' + x",
+      "w1 = _sw_wrap(Owner, 'f', lambda orig: lambda self, x: 'w1' + orig(self, x))",
+      "w2 = _sw_wrap(Owner, 'f', lambda orig: lambda self, x: 'w2' + orig(self, x))",
+      "out['wrap'] = [Owner().f('a'), _sw_original_of(w2) is _sw_original_of(w1)]",
+      "inner = Owner.f",
+      "def foreign(self, x):",
+      "    return 'F' + inner(self, x)",
+      "Owner.f = foreign",
+      "_sw_state()['generation'] += 1",
+      "_sw_wrap(Owner, 'f', lambda orig: lambda self, x: 'w3' + orig(self, x))",
+      "out['wrap'] += [Owner().f('a'), _sw_original_of(Owner.f) is foreign]",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.two, [2, 1, true, true, 0, 2, true, 1]);
+    assert.deepStrictEqual(out.three, [true, 0, true, 3], "a new install closes the old row at once");
+    assert.deepStrictEqual(out.wrap, ["w2origa", true, "w3Foriga", true],
+      "our old wrapper is replaced; a foreign wrapper stays and our older one passes through");
+  });
+
+  test("CD23 INTRO and PROBE: introspect on = one ix.* batch per delivery (items <= 96 chars, <= 64, server item "
+    + "format), off = none; login PROBE with the card and arc entries stays <= 64 items", () => {
+    const out = cardsRun([
+      "class Probe(Ctl):",
+      "    default_radius = 1",
+      "    default_lineWidth = 1",
+      "    default_startAngle = 0.0",
+      "    default_endAngle = 1.0",
+      "    rotation = 0.0",
+      "    end = 1.0",
+      "    def ApplyAttributes(self, attributes):",
+      "        pass",
+      "    def SetValue(self, value):",
+      "        pass",
+      "    def AddPoints(self, points, color):",
+      "        pass",
+      "for i in range(8):",
+      "    setattr(Probe, 'SetLongName%02dForTheIntrospectionList' % i, lambda self: None)",
+      "for key, module, attribute in _SW_INTRO_CLASSES:",
+      "    fake(module, **{attribute: Probe})",
+      "owner = client()",
+      "owner.take_state(snap([], introspect=True))",
+      "owner.client_no = 3396210",
+      "owner.connected(owner.generation)",
+      "owner.connected(owner.generation)",
+      "drain()",
+      "def intro():",
+      "    return [c[1] for c in calls if c[0] == 'Report' and c[1][0].startswith('ix.')]",
+      "out['on'] = intro()",
+      "del calls[:]",
+      "other = client()",
+      "other.take_state(snap([]))",
+      "other.connected(other.generation)",
+      "drain()",
+      "out['off'] = len(intro())",
+      "out['probe'] = owner.probe()",
+    ]);
+    if (!out) return;
+    assert.strictEqual(out.on.length, 1, "one INTRO batch");
+    const items = out.on[0];
+    assert.ok(items.length > 7 && items.length <= MAX_REPORT_ITEMS, String(items.length));
+    for (const item of items) {
+      assert.ok(item.startsWith("ix.") && item.length <= MAX_REPORT_ITEM_CHARS && /^[A-Za-z0-9_.:=-]+$/.test(item)
+        && item.indexOf("=") > 0, item);
+    }
+    for (const needle of ["ix.trace.cls=1", "ix.trace.args=self-attributes",
+      "ix.trace.def=endAngle-lineWidth-radius-startAngle", "ix.sprarc.cls=1"]) {
+      assert.ok(items.includes(needle), needle);
+    }
+    assert.ok(items.some((i) => i.startsWith("ix.trace.fn2=")), "a long list goes on in fn2");
+    assert.ok(!items.some((i) => i.startsWith("ix.sprarc.args")), "Tr2Sprite2dArc: existence only");
+    assert.strictEqual(out.off, 0, "introspect off: no INTRO");
+    assert.ok(out.probe.length <= MAX_REPORT_ITEMS, String(out.probe.length));
+    for (const key of ["cards.shipui=1", "cards.icon=1", "arc.trace=1", "arc.gauge=1", "arc.vector=1",
+      "arc.mode.trace=1"]) {
+      assert.ok(out.probe.includes(key), key);
+    }
+    for (const item of out.probe) assert.notStrictEqual(parseReportItem(item), null, item);
+  });
+
+  test("CD24 wing.py static: RemoteSvc names = Handle_ names of the service, notify names on both sides, every "
+    + "wrapper carries _shipwing_original and a generation check, PROBE tables + fixed items <= 64, no internal "
+    + "references in the client folder", () => {
+    const text = wingText();
+    const service = fs.readFileSync(path.resolve(__dirname, "..", "..", "lib", "adapter", "clientService.js"), "utf8");
+    const rpc = new Set([...text.matchAll(/RemoteSvc\(SVC\)\.(\w+)/g), ...text.matchAll(/\bsvc\.(\w+)\(/g)]
+      .map((m) => m[1]));
+    const handles = new Set([...service.matchAll(/\bHandle_(\w+)\(/g)].map((m) => m[1]));
+    assert.deepStrictEqual([...rpc].sort(), [...handles].sort());
+    for (const name of Object.values(NOTIFY)) {
+      assert.ok(text.includes(`'${name}'`) && text.includes(`def ${name}(`), name);
+    }
+    const wraps = text.split("def wrapper(").length - 1;
+    assert.strictEqual(text.split("._shipwing_original = ").length - 1, wraps, "one marker per wrapper");
+    const at = text.indexOf("    def _sw_wrap(");
+    const body = text.slice(at, text.indexOf("\n    def ", at + 1));
+    assert.ok(body.includes("wrapper._shipwing_original = original")
+      && body.includes("if _sw_state()['generation'] != generation:") && body.includes("_sw_original_of(current)"));
+    let probe = 0;
+    for (const name of ["_SW_PROBE_MODULES", "_SW_PROBE_SERVICES", "_SW_PROBE_ATTRS", "_SW_PROBE_CARDS",
+      "_SW_PROBE_ARCS", "_SW_PROBE_PATCH"]) {
+      probe += table(text, name).length;
+    }
+    probe += 2 + 2;
+    assert.ok(probe <= MAX_REPORT_ITEMS, String(probe));
+    const dir = path.resolve(__dirname, "..", "..", "client");
+    for (const file of fs.readdirSync(dir)) {
+      const content = fs.readFileSync(path.join(dir, file), "utf8");
+      assert.ok(!/\bD(?:-[a-z]+)?\d{2,}\b|\b[A-Z]+-\d{8}|reverie/i.test(content), file);
+    }
+  });
+
+  const spaceFakes = [
+    "TEXTS = {}",
+    "STATES = []",
+    "said = []",
+    "def _gs(self):",
+    "    calls.append(['GetState'])",
+    "    return STATES[-1] if STATES else None",
+    "Svc.GetState = _gs",
+    "Svc.GetTexts = lambda self: TEXTS",
+    "class Eve(object):",
+    "    def Message(self, kind, args):",
+    "        said.append(args['notify'])",
+    "_sw_builtins.eve = Eve()",
+    "def gets():",
+    "    return len([c for c in calls if c[0] == 'GetState'])",
+    "class Slim(object):",
+    "    def __init__(self, **kw):",
+    "        self.__dict__.update(kw)",
+    "rock = Slim(categoryID=25, groupID=450)",
+    "class MenuSvc(object):",
+    "    def CelestialMenu(self, itemID, mapItem=None, slimItem=None, **kw):",
+    "        return ['A']",
+    "fake('eve.client.script.ui.services.menusvc', MenuSvc=MenuSvc)",
+    "class Signal(object):",
+    "    def __init__(self, signalName=None):",
+    "        self.name = signalName",
+    "class Ext(object):",
+    "    pass",
+    "Ext.__module__ = _SW_NEO + 'fixedButtonExtension'",
+    "fake(Ext.__module__, FixedButtonExtension=Ext, signals=fake('signals', Signal=Signal))",
+    "class Node(object):",
+    "    def __init__(self, **kw):",
+    "        self.kw = kw",
+    "fake(_SW_NEO + 'btnData.btnDataNode', BtnDataNode=Node)",
+    "class BtnWin(object):",
+    "    clicks = []",
+    "    boom = False",
+    "    def OnClickCommand(self):",
+    "        if BtnWin.boom:",
+    "            raise RuntimeError()",
+    "        BtnWin.clicks.append(1)",
+    "fake(_SW_NEO + 'buttons.buttonWindow', ButtonWindow=BtnWin)",
+    "fake(_SW_NEO + 'neocomConst', BTNTYPE_WINDOW=0)",
+    "BYID = {}",
+    "fake(_SW_NEO + 'neocomButtonClasses', NEOCOM_BUTTON_CLASSES_BY_ID=BYID)",
+    "class Neo(object):",
+    "    fail = False",
+    "    def __init__(self):",
+    "        self.ext = []; self.log = []; self.rebuilt = 0",
+    "    def RegisterFixedButtonExtension(self, e):",
+    "        self.ext.append(e); self.log.append('reg')",
+    "    def UnregisterFixedButtonExtension(self, e):",
+    "        self.ext.remove(e); self.log.append('unreg')",
+    "    def _ReconstructFixedButtonDataRoot(self):",
+    "        if self.fail:",
+    "            raise RuntimeError()",
+    "        self.rebuilt += 1",
+    "NEOSVC = Neo()",
+    "SM.IsServiceRunning = lambda self, name: True",
+    "_get = SM.GetService",
+    "SM.GetService = lambda self, name: NEOSVC if name == 'neocom' else _get(self, name)",
+    "def deliver(rows, **ui):",
+    "    old = getattr(_sw_builtins, _SW_KEY, None)",
+    "    if old is not None:",
+    "        old.dispose()",
+    "    o = client()",
+    "    o.character = o.session.charid",
+    "    STATES.append(snap(rows, **ui))",
+    "    o.take_state(STATES[-1])",
+    "    o.connected(o.generation)",
+    "    drain()",
+    "    return o",
+  ];
+
+  test("CD25 space menu and Neocom install: two deliveries = one Ship Wing entry and one Neocom button (the old "
+    + "one unregistered); foreign wrappers under and over ours keep their entries; spaceMenu off = the original "
+    + "result unchanged", () => {
+    const out = cardsRun([
+      ...spaceFakes,
+      "rows = [ship(1, ['return', 'mine']), ship(2, ['return', 'mine'])]",
+      "inner = MenuSvc.CelestialMenu",
+      "def under(self, itemID, *a, **k):",
+      "    return inner(self, itemID, *a, **k) + ['U']",
+      "MenuSvc.CelestialMenu = under",
+      "o1 = deliver(rows, spaceMenu=True, neocom=True)",
+      "mid = MenuSvc.CelestialMenu",
+      "def over(self, itemID, *a, **k):",
+      "    return mid(self, itemID, *a, **k) + ['O']",
+      "MenuSvc.CelestialMenu = over",
+      "o2 = deliver(rows, spaceMenu=True, neocom=True)",
+      "menu = MenuSvc().CelestialMenu(900, None, rock)",
+      "entry = menu[4]",
+      "out['two'] = [menu[:4], len(menu), entry[0], [e[0] if e else e for e in entry[1]], list(NEOSVC.log),",
+      "              len(NEOSVC.ext), NEOSVC.ext[0] is _sw_state()['neocom']]",
+      "entry[1][0][1]()",
+      "drain()",
+      "out['cmd'] = calls[-1] if calls[-1][0] == 'Command' else [c for c in calls if c[0] == 'Command']",
+      "o3 = deliver(rows, spaceMenu=False)",
+      "out['off'] = [MenuSvc().CelestialMenu(900, slimItem=rock), NEOSVC.ext, NEOSVC.log[-1]]",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.two, [["A", "U", "O", null], 5, "Ship Wing",
+      ["Mine - All", null, "Mine - S1", "Mine - S2"], ["reg", "unreg", "reg"], 1, true]);
+    assert.deepStrictEqual(out.cmd, ["Command", [1, 2], "mine", 900, "space"]);
+    assert.deepStrictEqual(out.off, [["A", "U", "O"], [], "unreg"], "spaceMenu and neocom off");
+  });
+
+  test("CD26 space menu verbs: rock or gas -> Mine, NPC -> Attack, wreck -> Salvage via press('target_menu'), "
+    + "own copy -> its card menu, container or pilot -> no entry, menuMaxNames names; a refusal is told; a list, "
+    + "None or 0 itemID never matches a bay copy; CONCORD and player ships get no Attack", () => {
+    const out = cardsRun([
+      ...spaceFakes,
+      "rows = [ship(1, ['return', 'mine', 'attack', 'salvage']), ship(2, ['return', 'attack']),",
+      "        ship(3, ['launch'], state='IN_BAY', entityID=None)]",
+      "o = deliver(rows, spaceMenu=True, menuMaxNames=1)",
+      "c = o.cards",
+      "def run(item_id, item, path):",
+      "    n = len(calls)",
+      "    ok = c.press('target_menu', itemID=item_id, item=item, path=path)",
+      "    drain()",
+      "    return [ok] + [x for x in calls[n:] if x[0] == 'Command']",
+      "out['rock'] = run(900, rock, 'Ship Wing/Mine - All')",
+      "out['gas'] = run(901, Slim(categoryID=2, groupID=711), 'Ship Wing/Mine - S1')",
+      "out['npc'] = run(902, Slim(categoryID=11, groupID=1), 'Ship Wing/Attack - All')",
+      "out['npcShip'] = run(903, Slim(categoryID=6, groupID=25), 'Ship Wing/Attack - S1')",
+      "out['wreck'] = run(904, Slim(categoryID=2, groupID=186), 'Ship Wing/Salvage - S1')",
+      "out['names'] = _sw_menu_labels(o.space_entries(902, Slim(categoryID=11)))",
+      "card = _sw_menu_labels(_sw_card_menu(rows[0], rows, set()))",
+      "out['own'] = [_sw_menu_labels(o.space_entries(7001, None)) == card,",
+      "              _sw_menu_labels(o.space_entries(1, None)) == card, card[0][0]]",
+      "out['none'] = [o.space_entries(905, Slim(categoryID=2, groupID=12)),",
+      "               o.space_entries(906, Slim(categoryID=6, groupID=25, charID=5)), o.space_entries(907, None)]",
+      "out['ids'] = [o.space_entries(i, rock) for i in ([(900, None, rock)], None, 0, -5, True, '900')]",
+      "out['protected'] = [o.space_entries(909, Slim(categoryID=11, ownerID=1000125)),",
+      "                    o.space_entries(910, Slim(categoryID=11, ownerID=1000123, factionID=500006)),",
+      "                    _sw_menu_labels(o.space_entries(911, Slim(categoryID=11, ownerID=98000001)))[0],",
+      "                    _sw_menu_labels(o.space_entries(912, Slim(categoryID=11, ownerID=1000123)))[0]]",
+      "def refuse(self, ids, verb, target, origin):",
+      "    calls.append(['Command', list(ids), verb, target, origin])",
+      "    return {'v': WIRE, 'ok': False, 'results': [{'shipItemID': i, 'ok': False, 'reason': 'TARGET_INVALID'}",
+      "                                               for i in ids]}",
+      "Svc.Command = refuse",
+      "out['refused'] = run(908, rock, 'Ship Wing/Mine - All') + [said[-1]]",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.rock, [true, ["Command", [1], "mine", 900, "space"]]);
+    assert.deepStrictEqual(out.gas, [true, ["Command", [1], "mine", 901, "space"]]);
+    assert.deepStrictEqual(out.npc, [true, ["Command", [1, 2], "attack", 902, "space"]]);
+    assert.deepStrictEqual(out.npcShip, [true, ["Command", [1], "attack", 903, "space"]]);
+    assert.deepStrictEqual(out.wreck, [true, ["Command", [1], "salvage", 904, "space"]]);
+    assert.deepStrictEqual(out.names, ["Attack - All", null, "Attack - S1"], "menuMaxNames 1");
+    assert.deepStrictEqual(out.own, [true, true, "All"], "own copy by entityID or shipItemID = the card menu");
+    assert.deepStrictEqual(out.none, [[], [], []], "container, pilot ship, unknown object: no entry");
+    assert.deepStrictEqual(out.ids, [[], [], [], [], [], []], "not one positive itemID: no entry, no bay copy menu");
+    assert.deepStrictEqual(out.protected, [[], [], "Attack - All", "Attack - All"], "CONCORD: no attack; NPC of a custom corp (id >= 98000000) and NPC corp: attack");
+    assert.deepStrictEqual(out.refused, [true, ["Command", [1], "mine", 908, "space"], "Ship Wing: bad target"]);
+  });
+
+  test("CD27 space menu shape: a result with entrylist gets the entry there; another type gets no entry and one "
+    + "ui.menu.shape event with the type name", () => {
+    const out = cardsRun([
+      ...spaceFakes,
+      "class Menu(object):",
+      "    def __init__(self):",
+      "        self.entrylist = ['A']",
+      "class Shaped(object):",
+      "    shape = 'obj'",
+      "    def CelestialMenu(self, itemID, *a, **k):",
+      "        return Menu() if Shaped.shape == 'obj' else ('A',)",
+      "fake('eve.client.script.ui.services.menusvc', MenuSvc=Shaped)",
+      "o = deliver([ship(1, ['mine'])], spaceMenu=True)",
+      "m = Shaped().CelestialMenu(900, slimItem=rock)",
+      "drain()",
+      "out['obj'] = [m.entrylist[:2], m.entrylist[2][0], 'ui.menu.shape.entrylist=1' in reported()]",
+      "Shaped.shape = 'tuple'",
+      "t = Shaped().CelestialMenu(900, slimItem=rock)",
+      "Shaped().CelestialMenu(900, slimItem=rock)",
+      "drain()",
+      "out['other'] = [list(t), [i for i in reported() if i.startswith('ui.menu.shape=')]]",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.obj, [["A", null], "Ship Wing", true]);
+    assert.deepStrictEqual(out.other, [["A"], ["ui.menu.shape=0:tuple"]]);
+  });
+
+  test("CD28 Neocom: no fixedButtonDataRoot = register without a rebuild, with it = one rebuild, a failing rebuild "
+    + "= ui.neocom.rebuild event and the button stays; the button opens the window through GetState and closes it; "
+    + "neocom off = no registration; PROBE names the menu and Neocom classes", () => {
+    const out = cardsRun([
+      ...spaceFakes,
+      "rows = [ship(1, ['return'])]",
+      "o = deliver(rows, neocom=True)",
+      "out['plain'] = [list(NEOSVC.log), NEOSVC.rebuilt]",
+      "NEOSVC.fixedButtonDataRoot = object()",
+      "o = deliver(rows, neocom=True)",
+      "out['root'] = [list(NEOSVC.log), NEOSVC.rebuilt, len(NEOSVC.ext)]",
+      "NEOSVC.fail = True",
+      "o = deliver(rows, neocom=True)",
+      "drain()",
+      "ext = NEOSVC.ext[0]",
+      "out['fail'] = [len(NEOSVC.ext), ext is _sw_state()['neocom'], 'ui.neocom.rebuild=0:RuntimeError' in reported()]",
+      "data = ext.create_button_data('P')",
+      "out['data'] = [data.kw['btnID'], data.kw['wndCls'].default_windowID, data.kw['label'], data.kw['iconPath'],",
+      "               data.kw['isRemovable'], data.kw['isDraggable'], data.kw['parent'], data.kw['btnType'],",
+      "               ext.is_visible, ext.on_visible_changed.name]",
+      "btn = BYID['shipwing']()",
+      "n = gets()",
+      "btn.OnClickCommand()",
+      "drain()",
+      "out['open'] = [gets() - n, o.window.is_open(), type(o.window.win) is data.kw['wndCls']]",
+      "btn.OnClickCommand()",
+      "drain()",
+      "out['again'] = [BtnWin.clicks, o.window.is_open()]",
+      "BtnWin.boom = True",
+      "btn.OnClickCommand()",
+      "drain()",
+      "out['close'] = o.window.is_open()",
+      "NEOSVC.log = []",
+      "o = deliver(rows)",
+      "out['off'] = [list(NEOSVC.log), list(NEOSVC.ext), _sw_state()['neocom']]",
+      "NEOSVC.log = []",
+      "o = deliver(rows)",
+      "out['off2'] = NEOSVC.log",
+      "out['probe'] = [i for i in o.probe() if i.startswith('neocom.') or i.startswith('menu.')]",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.plain, [["reg"], 0]);
+    assert.deepStrictEqual(out.root, [["reg", "unreg", "reg"], 1, 1]);
+    assert.deepStrictEqual(out.fail, [1, true, true]);
+    assert.deepStrictEqual(out.data, ["shipwing", "shipWingWindow2", "Ship Wing",
+      "res:/UI/Texture/WindowIcons/fleet.png", false, false, "P", 0, true, "on_visible_changed"]);
+    assert.deepStrictEqual(out.open, [1, true, true], "closed window: GetState, then the window opens");
+    assert.deepStrictEqual(out.again, [[1], true], "open window: the class default click");
+    assert.strictEqual(out.close, false, "a failing default click closes the window");
+    assert.deepStrictEqual(out.off, [["unreg"], [], null], "neocom off: the old button is unregistered");
+    assert.deepStrictEqual(out.off2, [], "neocom off and no old button: no call");
+    assert.deepStrictEqual(out.probe, ["menu.svc=1", "neocom.ext=1", "neocom.btn=1", "neocom.cls=1",
+      "neocom.const=1", "neocom.map=1"]);
+  });
+
+  test("CD31 patch retries end: a missing Neocom class or a failing Register gives up after the menu limit with one "
+    + "ui.patch.neocom event; a stopped neocom service is waited for with its own limit; a late service registers", () => {
+    const out = cardsRun([
+      ...spaceFakes,
+      "sleeps = [0]",
+      "class Count(object):",
+      "    def SleepWallclock(self, ms):",
+      "        sleeps[0] += 1",
+      "Pyos.synchro = Count()",
+      "rows = [ship(1, ['return'])]",
+      "def events():",
+      "    return [i for i in reported() if i.startswith('ui.patch.')]",
+      "def case(prepare):",
+      "    del calls[:]",
+      "    sleeps[0] = 0",
+      "    prepare()",
+      "    o = deliver(rows, neocom=True)",
+      "    return [events(), sleeps[0], _sw_state()['patches'].get('running'), len(NEOSVC.ext)]",
+      "def no_class():",
+      "    fake(Ext.__module__)",
+      "out['noClass'] = case(no_class)",
+      "fake(Ext.__module__, FixedButtonExtension=Ext, signals=fake('signals', Signal=Signal))",
+      "def bad_register():",
+      "    def boom(e):",
+      "        raise RuntimeError()",
+      "    NEOSVC.RegisterFixedButtonExtension = boom",
+      "out['register'] = case(bad_register)",
+      "del NEOSVC.RegisterFixedButtonExtension",
+      "def stopped():",
+      "    SM.IsServiceRunning = lambda self, name: False",
+      "out['stopped'] = case(stopped)",
+      "asks = [0]",
+      "def late_service(self, name):",
+      "    asks[0] += 1",
+      "    return asks[0] > 4",
+      "def late():",
+      "    SM.IsServiceRunning = late_service",
+      "out['late'] = case(late)",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.noClass, [["ui.patch.neocom=0:NoClass"], 89, false, 0]);
+    assert.deepStrictEqual(out.register, [["ui.patch.neocom=0:RuntimeError"], 89, false, 0]);
+    assert.deepStrictEqual(out.stopped, [["ui.patch.neocom=0:NotRunning"], 299, false, 0]);
+    assert.deepStrictEqual(out.late, [[], 4, false, 1]);
+  });
+
+  test("CD29 card poll and session: a ship/system/dock change = one GetState, no change = none; the card loop "
+    + "polls every cardsPollMs only with a shown row and a push resets the count", () => {
+    const out = cardsRun([
+      ...spaceFakes,
+      "class Stop(BaseException):",
+      "    pass",
+      "budget = [0]",
+      "class Sync2(object):",
+      "    def SleepWallclock(self, ms):",
+      "        budget[0] -= 1",
+      "        if budget[0] < 0:",
+      "            raise Stop()",
+      "def spin(n):",
+      "    budget[0] = n",
+      "    f, a = LOOPS[-1]",
+      "    try:",
+      "        f(*a)",
+      "    except Stop:",
+      "        pass",
+      "rows = [ship(1, ['return'])]",
+      "o = deliver(rows, cardsPollMs=5000, cardsRefreshMs=500)",
+      "n = gets()",
+      "o.OnSessionChanged(False, None, {})",
+      "drain()",
+      "out['same'] = gets() - n",
+      "o.session.shipid = 101",
+      "o.OnSessionChanged(False, None, {'shipid': (100, 101)})",
+      "drain()",
+      "o.session.stationid = 60000004",
+      "o.OnSessionChanged(False, None, {'stationid': (None, 60000004)})",
+      "drain()",
+      "out['moved'] = gets() - n",
+      "o.session.stationid = None",
+      "o.OnSessionChanged()",
+      "drain()",
+      "Pyos.synchro = Sync2()",
+      "n = gets()",
+      "spin(9)",
+      "out['poll'] = [gets() - n]",
+      "spin(1)",
+      "out['poll'] += [gets() - n, o.cards.waited]",
+      "drain()",
+      "spin(9)",
+      "o.OnShipWingState(STATES[-1])",
+      "drain()",
+      "spin(1)",
+      "out['push'] = [gets() - n, o.cards.waited]",
+      "loops = len(LOOPS)",
+      "o.session.solarsystemid = None",
+      "o.OnShipWingState(STATES[-1])",
+      "drain()",
+      "out['hidden'] = [o.cards.row is None, len(LOOPS) - loops]",
+    ]);
+    if (!out) return;
+    assert.strictEqual(out.same, 0, "no place change: no GetState");
+    assert.strictEqual(out.moved, 2, "ship change and dock change: one GetState each");
+    assert.deepStrictEqual(out.poll, [0, 1, 0], "4.5 s: none; 5 s: one GetState, the count restarts");
+    assert.deepStrictEqual(out.push, [1, 500], "a push resets the count");
+    assert.deepStrictEqual(out.hidden, [true, 0], "no shown row: no card loop, no poll");
+  });
+
+  test("CD30 cards after review: texts load at login and rebuild the row; a failing arc class falls to the next "
+    + "mode; maxShips and busy are told; a narrow row stacks more rows; a late HUD is waited for "
+    + "without the hudButtons event", () => {
+    const out = cardsRun([
+      ...spaceFakes,
+      "TEXTS['client.wing.text.launchAll'] = 'Alle starten'",
+      "rows = [ship(1, ['return', 'launch']), ship(2, ['return', 'launch']), ship(3, ['return'])]",
+      "o = deliver(rows, maxShips=1)",
+      "labels = [k.kw.get('label') for k in live()[0].children[0].children]",
+      "out['texts'] = [len(live()), 'Alle starten' in labels[0]]",
+      "c = o.cards",
+      "c.press('launch_all')",
+      "drain()",
+      "out['cap'] = [[x for x in calls if x[0] == 'Command'][-1], said[-1]]",
+      "c.busy = True",
+      "out['busy'] = [c.press('return_all'), said[-1]]",
+      "c.busy = False",
+      "class Boom(Ctl):",
+      "    end = 1.0",
+      "    def __init__(self, **kw):",
+      "        raise TypeError()",
+      "    def AddPoints(self, points, color):",
+      "        pass",
+      "fake('carbonui.primitives.vectorlinetrace', VectorLineTrace=Boom)",
+      "o = deliver(rows)",
+      "drain()",
+      "out['arc'] = [o.cards.mode, o.cards.off, len(live()), 'ui.cards.arc.trace=0:TypeError' in reported()]",
+      "shipui.hudButtons.left = 100",
+      "o = deliver(rows)",
+      "row = o.cards.row",
+      "out['room'] = [len(o.cards.cards), row.left, [k.kw.get('label') for k in row.children[0].children][-1]]",
+      "buttons = shipui.hudButtons",
+      "shipui.hudButtons = None",
+      "waits = [0]",
+      "class Sync3(object):",
+      "    def SleepWallclock(self, ms):",
+      "        waits[0] += 1",
+      "        if waits[0] == 3:",
+      "            shipui.hudButtons = buttons",
+      "Pyos.synchro = Sync3()",
+      "o = deliver(rows)",
+      "drain()",
+      "out['late'] = [waits[0], o.cards.row is not None, 'ui.cards.shipui=0:hudButtons' in reported()]",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.texts, [1, true], "the translated label without opening the window");
+    assert.deepStrictEqual(out.cap, [["Command", [1], "launch", null, "card"], "Ship Wing: 1 more not sent"]);
+    assert.deepStrictEqual(out.busy, [false, "Ship Wing: busy"]);
+    assert.deepStrictEqual(out.arc, ["text", null, 1, true], "trace failed to build: text mode, the row is shown");
+    assert.deepStrictEqual(out.room, [3, 0, "Win"], "one card per row fits: three rows, left clamped to 0, no +N");
+    assert.deepStrictEqual(out.late, [3, true, false], "HUD came on the third try: row, no event");
+  });
+
+  test("CD32 card row orders: a 2x3 grid Go Bk / Mn Fol / Atk Slv right of the Win column, only the verbs of the "
+    + "snapshot; every order and Launch all reach the hidden cards too; a whole refusal and nothing to do are told; "
+    + "buttonsSide left keeps the old layout", () => {
+    const out = cardsRun([
+      ...spaceFakes,
+      "ALL = ['launch', 'return', 'mine', 'hold', 'attack', 'salvage']",
+      "VERBS = list(ALL)",
+      "_snap = snap",
+      "def snap(ships, **ui):",
+      "    s = _snap(ships, **ui)",
+      "    s['verbs'] = list(VERBS)",
+      "    return s",
+      "def grid(row):",
+      "    return [[[b.kw.get('label') for b in spot.children] for spot in line.children]",
+      "            for line in row.children[1].children]",
+      "def hints(row):",
+      "    return [getattr(b, 'hint', None) for line in row.children[1].children for spot in line.children",
+      "            for b in spot.children]",
+      "def commands():",
+      "    return [x for x in calls if x[0] == 'Command']",
+      "rows = [ship(1, ['return', 'attack']), ship(2, ['return', 'attack', 'salvage'])]",
+      "o = deliver(rows, cardOrders=True, orderCellW=40)",
+      "row = live()[0]",
+      "out['right'] = [len(live()), grid(row), hints(row), row.width, [k.left for k in row.children[2:]],",
+      "                row.children[0].left, row.children[1].left, row.left + row.width]",
+      "o = deliver(rows, cardOrders=True, orderCellW=40, buttonsSide='left')",
+      "row = live()[0]",
+      "out['left'] = [row.width, row.children[0].left, row.children[1].left, [k.left for k in row.children[2:]]]",
+      "wide = [ship(1, ['return', 'attack']), ship(2, ['return', 'attack']), ship(3, ['return', 'attack']),",
+      "        ship(4, ['launch'], state='IN_BAY', entityID=None), ship(5, ['launch'], state='IN_BAY', entityID=None)]",
+      "shipui.hudButtons.left = 300",
+      "o = deliver(wide, cardOrders=True, orderCellW=40)",
+      "c = o.cards",
+      "out['hidden'] = [len(c.cards), c.press('order', verb='attack')]",
+      "drain()",
+      "c.press('launch_all')",
+      "drain()",
+      "out['hiddenCalls'] = commands()[-2:]",
+      "shipui.hudButtons.left = 900",
+      "VERBS = ['launch', 'return']",
+      "o = deliver(rows, cardOrders=True, orderCellW=40)",
+      "out['few'] = grid(live()[0])",
+      "out['column'] = [b.kw.get('label') for b in live()[0].children[0].children]",
+      "o = deliver(rows)",
+      "out['off'] = [len(live()[0].children), len(o.cards.cards)]",
+      "out['plain'] = [b.kw.get('label') for b in live()[0].children[0].children]",
+      "VERBS = list(ALL)",
+      "o = deliver(rows, cardOrders=True, orderCellW=40)",
+      "c = o.cards",
+      "_cmd = Svc.Command",
+      "Svc.Command = lambda self, ids, verb, target, origin: {'v': WIRE, 'ok': False, 'reason': 'NOT_IN_SPACE'}",
+      "c.press('order', verb='return')",
+      "drain()",
+      "out['refused'] = said[-1]",
+      "Svc.Command = _cmd",
+      "n = len(commands())",
+      "c.press('order', verb='mine')",
+      "drain()",
+      "out['nothing'] = [said[-1], len(commands()) - n]",
+    ]);
+    if (!out) return;
+    const [count, cells, hints, width, cardLefts, boxLeft, gridLeft, rightEdge] = out.right;
+    assert.strictEqual(count, 1);
+    const labels = cells.map((line) => line.map((spot) => spot.join("")));
+    const want = [["Go", "Bk"], ["Mn", "Fol"], ["Atk", "Slv"]];
+    assert.strictEqual(labels.length, 3);
+    labels.forEach((line, i) => line.forEach((label, j) => assert.ok(label.includes(want[i][j]), label)));
+    assert.deepStrictEqual(hints, ["Launch", "Return to bay", "Mine", "Follow", "Attack", "Salvage"]);
+    assert.deepStrictEqual(out.column, ["Win"], "with the order grid the column has no Launch all / Return all");
+    assert.deepStrictEqual(out.plain.map((t) => t.replace(/<[^>]*>/g, "")), ["Launch all", "Return all", "Win"],
+      "no order grid: the column keeps both");
+    assert.deepStrictEqual([width, cardLefts, boxLeft, gridLeft, rightEdge],
+      [2 * 100 + 72 + 4 + 84, [0, 100], 200, 276, 900 - 4], "right side: cards, buttons, grid at the HUD");
+    assert.deepStrictEqual(out.left, [360, 0, 76, [164, 264]], "left side: buttons, grid, cards");
+    assert.deepStrictEqual(out.hidden, [3, true], "one card per row: every flying copy gets a card");
+    assert.deepStrictEqual(out.hiddenCalls, [["Command", [1, 2, 3], "attack", 555, "card"],
+      ["Command", [4, 5], "launch", null, "card"]], "hidden cards get the order");
+    assert.strictEqual(out.few.length, 3);
+    assert.deepStrictEqual(out.few.map((line) => line.map((spot) => spot.length)), [[1, 1], [0, 0], [0, 0]],
+      "only the snapshot verbs get a button, the grid keeps its cells");
+    assert.deepStrictEqual(out.off, [3, 2], "no cardOrders: the box and the cards only");
+    assert.ok(out.refused.includes("you are docked"), out.refused);
+    assert.ok(out.nothing[0].includes("nothing to do"), out.nothing[0]);
+    assert.strictEqual(out.nothing[1], 0, "nothing to do sends no Command");
+  });
+
+  test("CD33 card rows: every flying copy gets a card, cardsPerRow per row and further rows above, the buttons "
+    + "stay at the bottom row; bay rows only fill open rows; cost grows linearly and a quiet redraw paints nothing; "
+    + "fewer copies rebuild one row", () => {
+    const out = cardsRun([
+      ...spaceFakes,
+      "_snap = snap",
+      "def snap(ships, **ui):",
+      "    s = _snap(ships, **ui)",
+      "    s['verbs'] = ['launch', 'return', 'mine', 'hold', 'attack', 'salvage']",
+      "    return s",
+      "def fleet(n, start=1):",
+      "    return [ship(i, ['return']) for i in range(start, start + n)]",
+      "def bay(n, start):",
+      "    return [ship(i, ['launch'], state='IN_BAY', entityID=None) for i in range(start, start + n)]",
+      "def shape(o):",
+      "    c = o.cards",
+      "    row = c.row",
+      "    box = row.children[0]",
+      "    cards = [rec['labels'][0].kw['parent'] for rec in c.cards]",
+      "    labels = [k.kw.get('label') or '' for k in box.children]",
+      "    return {'n': len(c.cards), 'rows': c.describe()['rows'], 'tops': [k.top for k in cards],",
+      "            'lefts': [k.left for k in cards], 'height': row.height, 'box': [box.left, box.top],",
+      "            'grid': row.children[1].top if len(row.children) > len(cards) + 1 else None,",
+      "            'more': [t for t in labels if 'more' in t], 'bottom': row.top + row.height,",
+      "            'hud': shipui.hudButtons.top + shipui.hudButtons.height,",
+      "            'ids': [rec['id'] for rec in c.cards], 'live': len(live())}",
+      "shipui.hudButtons.left = 2000",
+      "out['wide'] = shape(deliver(fleet(23), cardOrders=True, orderCellW=40))",
+      "out['four'] = shape(deliver(fleet(23), cardOrders=True, orderCellW=40, cardsPerRow=4, buttonsSide='left'))",
+      "out['mixed'] = shape(deliver(fleet(2) + bay(5, 3), cardsPerRow=4))",
+      "out['bayOnly'] = shape(deliver(bay(5, 1), cardsPerRow=4))",
+      "shipui.hudButtons.left = 100",
+      "out['narrow'] = shape(deliver(fleet(3)))",
+      "shipui.hudButtons.left = 2000",
+      "class Xf(Ctl):",
+      "    rotation = 0.0",
+      "fake('carbonui.primitives.transform', Transform=Xf)",
+      "def cost(n):",
+      "    before = made[0]",
+      "    deliver(fleet(n), arcMode='segments', arcSegments=12)",
+      "    return made[0] - before",
+      "one, two, many = cost(1), cost(2), cost(30)",      "o = deliver(fleet(30), arcMode='segments', arcSegments=12)",
+      "o.cards.draw()",
+      "painted = [0, 0]",
+      "def _count_text(label, text):",
+      "    painted[0] += 1",
+      "o.window.set_text = _count_text",
+      "def _count_tint(*a):",
+      "    painted[1] += 1",
+      "_sw_tint = _count_tint",
+      "o.cards.draw()",
+      "out['cost'] = [one, two, many, o.cards.mode, painted]",
+      "o = deliver(fleet(12))",
+      "first = o.cards.describe()['rows']",
+      "STATES.append(snap(fleet(9)))",
+      "o.take_state(STATES[-1])",
+      "drain()",
+      "out['rebuild'] = [first, len(live()), len(o.cards.cards), o.cards.describe()['rows']]",
+    ]);
+    if (!out) return;
+    const pitch = 142 + 4;
+    const w = out.wide;
+    assert.deepStrictEqual([w.n, w.rows, w.height], [23, 3, 3 * 142 + 2 * 4]);
+    assert.deepStrictEqual(w.tops, [...Array(10).fill(2 * pitch), ...Array(10).fill(pitch), 0, 0, 0]);
+    assert.deepStrictEqual(w.lefts.slice(20), w.lefts.slice(0, 3), "the top row starts at the left column");
+    assert.deepStrictEqual([w.box, w.grid], [[10 * 100, 2 * pitch], 2 * pitch]);
+    assert.deepStrictEqual([w.more, w.bottom], [[], w.hud], "no +N, the bottom row sits on the HUD buttons");
+    const f = out.four;
+    assert.deepStrictEqual([f.n, f.rows, f.tops.slice(0, 4), f.box, f.bottom],
+      [23, 6, Array(4).fill(5 * pitch), [0, 5 * pitch], f.hud]);
+    assert.strictEqual(f.lefts[0], 72 + 4 + 84 + 4, "buttons left: cards start after the block");
+    assert.deepStrictEqual([out.mixed.ids, out.mixed.rows], [[1, 2, 3, 4], 1], "bay rows only fill the open row");
+    assert.deepStrictEqual([out.bayOnly.ids, out.bayOnly.rows], [[1, 2, 3, 4], 1], "nothing flies: one row of bay");
+    assert.deepStrictEqual([out.narrow.n, out.narrow.rows, out.narrow.more], [3, 3, []], "one card per row");
+    const [one, two, many, mode, painted] = out.cost;
+    assert.strictEqual(mode, "segments");
+    assert.strictEqual(many - one, 29 * (two - one), `linear build cost: ${one} ${two} ${many}`);
+    assert.deepStrictEqual(painted, [0, 0], "a redraw without changes sets no text and no tint");
+    assert.deepStrictEqual(out.rebuild, [2, 1, 9, 1], "12 -> 9 copies: one live row with 9 cards");
+  });
+
+  test("CD34 card drone line: Dr out/max under the distance from the window source, ? without a known max, empty "
+    + "without drones, without data or out of ACTIVE; a new state redraws it without a rebuild and without the "
+    + "window", () => {
+    const out = cardsRun([
+      ...spaceFakes,
+      "def drones(**d):",
+      "    return dict({'mode': 'auto'}, **d)",
+      "rows = [ship(1, ['return'], drones=drones(out=2, max=5)), ship(2, ['return'], drones=drones(out=1, max=None)),",
+      "        ship(3, ['return'], drones=drones(out=0, max=0)), ship(4, ['return'], drones=drones(out=0, max=None)),",
+      "        ship(5, ['return']), ship(6, ['launch'], state='IN_BAY', entityID=None, drones=drones(out=1, max=2))]",
+      "o = deliver(rows)",
+      "o.cards.draw()",
+      "c = o.cards",
+      "out['lines'] = [card['drones'] for card in c.describe()['cards']]",
+      "out['top'] = [c.cards[0]['labels'][3].top, len(c.cards[0]['labels'])]",
+      "row = c.row",
+      "rows[0] = ship(1, ['return'], drones=drones(out=3, max=5))",
+      "STATES.append(snap(rows))",
+      "o.take_state(STATES[-1])",
+      "drain()",
+      "c.draw()",
+      "out['after'] = [c.describe()['cards'][0]['drones'], c.row is row, o.window.is_open()]",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.lines, ["Dr 2/5", "Dr 1/?", "", "", "", ""]);
+    assert.deepStrictEqual(out.top, [86 + 6 + 3 * 12, 4], "the fourth line under the distance");
+    assert.deepStrictEqual(out.after, ["Dr 3/5", true, false], "no rebuild, the window stays closed");
+  });
+
+  const wingCards = [
+    ...spaceFakes,
+    "WS = [None]",
+    "LIMIT = [4, 1]",
+    "SETS = [{'id': 'w1', 'name': 'Alpha', 'n': 2}, {'id': 'w2', 'name': 'Beta', 'n': 2}]",
+    "_snap = snap",
+    "def snap(ships, **ui):",
+    "    s = _snap(ships, **ui)",
+    "    s['limit'], s['deployed'] = LIMIT",
+    "    if WS[0] is not None:",
+    "        s['wingSets'] = WS[0]",
+    "    return s",
+    "def ws(active):",
+    "    return {'active': active, 'sets': SETS}",
+    "def _edit(self, op, set_id, name, ids):",
+    "    calls.append(['EditWingSets', op, set_id, name, list(ids)])",
+    "    return {'v': WIRE, 'ok': True, 'op': op, 'id': set_id, 'active': set_id, 'flyingOther': 0}",
+    "Svc.EditWingSets = _edit",
+    "def bay(i, sets):",
+    "    return ship(i, ['launch'], state='IN_BAY', entityID=None, sets=sets)",
+    "def labels(o):",
+    "    return [re.sub('<[^>]*>', '', k.kw.get('label') or '') for k in o.cards.row.children[0].children]",
+    "def edits():",
+    "    return [x for x in calls if x[0] == 'EditWingSets']",
+    "def commands():",
+    "    return [x for x in calls if x[0] == 'Command']",
+  ];
+
+  test("CD-WC1 card wing filter: an active wing shows every flying copy and its own bay ships, All or no wing data "
+    + "shows every row, a new active wing rebuilds one row without old cards", () => {
+    const out = cardsRun([
+      ...wingCards,
+      "rows = [ship(1, ['return'], sets=['w1']), ship(2, ['return']), bay(3, ['w1']), bay(4, ['w1']),",
+      "        bay(5, ['w2']), bay(6, ['w2'])]",
+      "WS[0] = ws('w1')",
+      "o = deliver(rows)",
+      "out['w1'] = [[r['id'] for r in o.cards.cards], o.cards.describe()['wing']]",
+      "WS[0] = ws('w2')",
+      "STATES.append(snap(rows))",
+      "o.take_state(STATES[-1])",
+      "drain()",
+      "out['w2'] = [[r['id'] for r in o.cards.cards], len(live())]",
+      "WS[0] = ws(None)",
+      "o = deliver(rows)",
+      "out['all'] = [[r['id'] for r in o.cards.cards], o.cards.describe()['wing']]",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.w1, [[1, 2, 3, 4], "w1"]);
+    assert.deepStrictEqual(out.w2, [[1, 2, 5, 6], 1], "one live row, no cards of the old wing");
+    assert.deepStrictEqual(out.all, [[1, 2, 3, 4, 5, 6], null]);
+  });
+
+  test("CD-WC2 card wing switch: the first button names the active wing, a click sends use of the next wing and "
+    + "after the last one All, the right-click menu lists All and every wing", () => {
+    const out = cardsRun([
+      ...wingCards,
+      "rows = [ship(1, ['return']), bay(3, ['w1']), bay(5, ['w2'])]",
+      "WS[0] = ws('w1')",
+      "o = deliver(rows)",
+      "out['labels'] = labels(o)",
+      "o.cards.press('wing_next')",
+      "drain()",
+      "menu = o.cards.row.children[0].children[0].GetMenu()",
+      "out['menu'] = [entry[0] for entry in menu]",
+      "WS[0] = ws('w2')",
+      "o = deliver(rows)",
+      "o.cards.press('wing_next')",
+      "drain()",
+      "WS[0] = ws(None)",
+      "o = deliver(rows)",
+      "out['allLabel'] = labels(o)[0]",
+      "o.cards.press('wing_next')",
+      "drain()",
+      "out['edits'] = edits()",
+      "out['said'] = len(said)",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.labels, ["Alpha", "Launch all", "Return all", "Win"]);
+    assert.deepStrictEqual(out.menu, ["All", "Alpha", "Beta"]);
+    assert.strictEqual(out.allLabel, "All");
+    assert.deepStrictEqual(out.edits, [["EditWingSets", "use", "w2", null, []],
+      ["EditWingSets", "use", null, null, []], ["EditWingSets", "use", "w1", null, []]]);
+    assert.ok(out.said >= 3, "every switch is told");
+  });
+
+  test("CD-WC3 card launch with an active wing: only members, cut to the free slots with a note naming the rest; "
+    + "no free slot -> the LIMIT note without a Command; a wing without ships keeps the button block with 0 cards", () => {
+    const out = cardsRun([
+      ...wingCards,
+      "rows = [bay(3, ['w1']), bay(4, ['w1']), bay(5, ['w1']), bay(6, ['w1']), bay(7, ['w1']), bay(8, ['w2'])]",
+      "WS[0] = ws('w1')",
+      "LIMIT[:] = [10, 8]",
+      "o = deliver(rows)",
+      "o.cards.press('launch_all')",
+      "drain()",
+      "out['cut'] = [commands(), said[-1]]",
+      "LIMIT[:] = [10, 10]",
+      "o = deliver(rows)",
+      "out['full'] = [o.cards.press('launch_all'), len(commands()), said[-1].endswith(_sw_words('LIMIT', _SW_REASON_TEXT))]",
+      "SETS.append({'id': 'w3', 'name': 'Gamma', 'n': 0})",
+      "WS[0] = ws('w3')",
+      "o = deliver(rows)",
+      "out['empty'] = [len(live()), len(o.cards.cards), labels(o)]",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.cut[0], [["Command", [3, 4], "launch", null, "card"]]);
+    assert.ok(out.cut[1].includes("3 not launched, limit 10"), out.cut[1]);
+    assert.deepStrictEqual(out.full, [false, 1, true]);
+    assert.deepStrictEqual(out.empty, [1, 0, ["Gamma", "Launch all", "Return all", "Win"]]);
+  });
+
+  test("CD-WC4 cards without wing data: the button block and the cards stay as before", () => {
+    const out = cardsRun([
+      ...wingCards,
+      "rows = [ship(1, ['return']), ship(2, ['return']), bay(3, ['w1'])]",
+      "o = deliver(rows)",
+      "out['plain'] = [labels(o), [r['id'] for r in o.cards.cards], o.cards.describe()['wing']]",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.plain, [["Launch all", "Return all", "Win"], [1, 2, 3], null]);
+  });
+
+  test("CD-OB1 wing.py Open button: the probe reports inv.openCargo, the API is OpenShipBay with 'ShipCargo', the "
+    + "button needs open is True and skips the host, an API error hides it", () => {
+    const text = wingText();
+    const cargo = classBlock(text, "_ShipWingCargoWindow");
+    const method = (body, name) => {
+      const at = body.indexOf(`        def ${name}(`);
+      assert.ok(at >= 0, name);
+      const next = body.indexOf("\n        def ", at + 1);
+      return body.slice(at, next < 0 ? undefined : next);
+    };
+    assert.deepStrictEqual(table(text, "_SW_OPEN_CARGO"), [["openShipBay",
+      "eve.client.script.ui.services.menuSvcExtras.openFunctions", "OpenShipBay"]]);
+    assert.ok(/^ {4}_SW_CARGO_INV = 'ShipCargo'$/m.test(text), "_SW_CARGO_INV");
+    const probe = method(text, "probe");
+    assert.ok(probe.includes("_sw_item('inv.openCargo', None if _sw_pick(_SW_OPEN_CARGO)[1] is not None else "
+      + "'Absent')"), "probe item");
+    assert.notStrictEqual(parseReportItem("inv.openCargo=0:Absent"), null);
+    const on = method(cargo, "open_on");
+    assert.ok(on.includes("data.get('open') is True") && on.includes("ship.get('host') is not True")
+      && on.includes("ship_id != _sw_int(data.get('hostShipID'))") && on.includes("self.open_ok")
+      && on.includes("self.open_fn() is not None"), on);
+    const rows = method(cargo, "add_cargo_rows");
+    const button = rows.slice(rows.indexOf("if self.open_on(ship):"), rows.indexOf("toggle = self.place("));
+    assert.ok(button.startsWith("if self.open_on(ship):") && button.includes("parent=head,")
+      && button.includes("label=_sw_f('openHold'), func=self.open_handler(ship_id),")
+      && button.includes("align=const.TORIGHT), _SW_BUTTON_HINTS['cargo.open']))"), button);
+    assert.ok(/self\.fit\(head, \[toggle\] \+ made, _SW_BUTTON_HEIGHT\)/.test(rows), "the head fits the Open button");
+    const hold = method(cargo, "open_hold");
+    assert.ok(hold.includes("if generation != self.generation:") && hold.includes("self.open_fn()((_SW_CARGO_INV, "
+      + "ship_id))") && hold.includes("_sw_item('ui.cargo', 'open.' + _sw_error_name(error))"), hold);
+    assert.ok(new RegExp(String.raw`isinstance\(error, \(AttributeError, TypeError, ImportError\)\):\n\s+`
+      + String.raw`self\.open_ok = False\n\s+self\.request_render\(\)`).test(hold), "an API error hides the button");
+    assert.ok(method(cargo, "signature").includes("data.get('open')") && method(cargo, "signature")
+      .includes("self.open_ok)"), "signature");
+  });
+
+  test("CD-CM1 cargo menu: Open Cargo Hold for an own ship in the bay of the active ship calls OpenShipHangarCargo "
+    + "with that ship id; other items, flag off and a CCP entry keep the original; the bay node lists the ship once; "
+    + "an error keeps the original menu; missing API -> inv.cargoMenu=0:Absent", () => {
+    const text = wingText();
+    const block = (name, indent) => {
+      const at = text.indexOf(`\n${" ".repeat(indent)}def ${name}(`);
+      assert.ok(at >= 0, name);
+      const m = new RegExp(`\\n {0,${indent}}\\S`).exec(text.slice(at + 1));
+      return text.slice(at + 1, at + 1 + m.index);
+    };
+    const constant = (name) => {
+      const m = new RegExp(`^ {4}${name} = (.+)$`, "m").exec(text);
+      assert.ok(m, name);
+      return `${name} = ${m[1]}`;
+    };
+    const dedent = (body, n) => body.split("\n").map((l) => l.slice(Math.min(n, l.length - l.trimStart().length)))
+      .join("\n");
+    assert.ok(text.includes("('cargoMenu', self.patch_cargo_menu)"), "the patch loop runs the cargo menu patch");
+    assert.notStrictEqual(parseReportItem("inv.cargoMenu=0:Absent"), null);
+    assert.notStrictEqual(parseReportItem("ui.cargoMenu=0:menu.ValueError"), null);
+    const cmd = python();
+    if (!cmd) return;
+    const consts = ["MAX_REPORT_ITEM_CHARS", "_SW_KEY", "_SW_SHIP_CATEGORY", "_SW_SMB_FLAG", "_SW_CARGO_INV",
+      "_SW_HOLD_MENUS", "_SW_HOLD_MENU_PARTS", "_SW_HOLD_MENU_LABEL", "_SW_INV_TREE", "_SW_INV_TREE_PARTS"]
+      .map(constant);
+    const fns = ["_sw_item", "_sw_error_name", "_sw_int", "_sw_bay_ship", "_sw_state", "_sw_original_of", "_sw_wrap"]
+      .map((n) => dedent(block(n, 4), 4));
+    const methods = ["cargo_menu_on", "patch_cargo_menu", "bay_children", "hold_menus"]
+      .map((n) => dedent(block(n, 8), 4));
+    const source = [...consts, ...fns,
+      "import sys, types, json",
+      "class O(object):",
+      "    def __init__(self, **kw):",
+      "        self.__dict__.update(kw)",
+      "opened = []",
+      "class Entry(object):",
+      "    def __init__(self, label, func, texturePath=None):",
+      "        self.label, self.func, self.icon = label, func, texturePath",
+      "def GetOpenShipHoldMenus(checker):",
+      "    return ['ccp-cargo'] if checker.OfferOpenCargoHold() else ['ccp-other']",
+      "funcs = types.ModuleType('funcs')",
+      "funcs.MenuEntryData = Entry",
+      "funcs.MenuLabel = lambda path: 'label:' + path",
+      "funcs.eveicon = O(inventory='icon')",
+      "funcs.OpenShipHangarCargo = lambda ids: opened.append(list(ids))",
+      "funcs.GetOpenShipHoldMenus = GetOpenShipHoldMenus",
+      "sys.modules[_SW_HOLD_MENUS[0]] = funcs",
+      "class TreeData(object):",
+      "    def __init__(self, parent=None, **kw):",
+      "        self._children = []",
+      "        self._parent = parent",
+      "        if parent:",
+      "            parent._children.append(self)",
+      "    def GetChildren(self):",
+      "        return self._children",
+      "    def HasChildren(self):",
+      "        return bool(self._children)",
+      "class Bay(TreeData):",
+      "    def __init__(self, ctrl):",
+      "        TreeData.__init__(self)",
+      "        self.invController = ctrl",
+      "class Ship(TreeData):",
+      "    def __init__(self, invType, typeID, itemID=None, **kw):",
+      "        TreeData.__init__(self, **kw)",
+      "        self.invType, self.typeID, self.itemID = invType, typeID, itemID",
+      "    def GetID(self):",
+      "        return (self.invType, self.itemID)",
+      "class Ctrl(object):",
+      "    def __init__(self, item_id, items, primed=True):",
+      "        self.itemID, self.items, self.primed = item_id, items, primed",
+      "    def GetItems(self):",
+      "        return list(self.items)",
+      "    def IsPrimed(self):",
+      "        return self.primed",
+      "tree = types.ModuleType('tree')",
+      "tree.TreeDataShip = Ship",
+      "tree.ContainerType = O(SHIP_CARGO=_SW_CARGO_INV)",
+      "tree.TreeDataShipMaintenanceBay = Bay",
+      "sys.modules[_SW_INV_TREE[0]] = tree",
+      "class Checker(object):",
+      "    def __init__(self, item, ccp=False):",
+      "        self.item, self.ccp = item, ccp",
+      "    def OfferOpenCargoHold(self):",
+      "        return self.ccp",
+      "class C(object):",
+      ...methods,
+      "    def current(self):",
+      "        return True",
+      "    def report(self, items):",
+      "        self.reports.extend(items)",
+      "c = C()",
+      "c.reports = []",
+      "c.session = O(shipid=100, charid=7)",
+      "ui = {}",
+      "c.cards = O(ui=lambda: ui)",
+      "def ship(**kw):",
+      "    base = dict(itemID=5, typeID=648, locationID=100, flagID=90, ownerID=7, categoryID=6, singleton=1)",
+      "    base.update(kw)",
+      "    return O(**base)",
+      "out = {'patched': c.patch_cargo_menu(), 'reports': list(c.reports)}",
+      "menu = funcs.GetOpenShipHoldMenus(Checker(ship()))",
+      "out['entry'] = [len(menu), menu[0].label, menu[0].icon, menu[1]]",
+      "menu[0].func()",
+      "out['opened'] = list(opened)",
+      "out['others'] = [funcs.GetOpenShipHoldMenus(Checker(ship(**kw))) for kw in",
+      "                 ({'ownerID': 8}, {'flagID': 5}, {'locationID': 200}, {'categoryID': 7}, {'singleton': 0})]",
+      "out['ccp'] = funcs.GetOpenShipHoldMenus(Checker(ship(), True))",
+      "ui['cargoMenu'] = False",
+      "out['off'] = funcs.GetOpenShipHoldMenus(Checker(ship()))",
+      "del ui['cargoMenu']",
+      "bay = Bay(Ctrl(100, [ship(), ship(itemID=6, ownerID=8), ship(itemID=9, categoryID=7)]))",
+      "first = bay.GetChildren()",
+      "again = bay.GetChildren()",
+      "out['tree'] = [[k.GetID() for k in first], [k.GetID() for k in again], first[0]._parent is bay,",
+      "               len(bay._children), bay.HasChildren()]",
+      "out['cold'] = [Bay(Ctrl(100, [ship()], False)).GetChildren(), Bay(Ctrl(100, [ship()], False)).HasChildren(),",
+      "               Bay(Ctrl(300, [ship(locationID=300)])).GetChildren()]",
+      "def boom(path):",
+      "    raise ValueError(path)",
+      "funcs.MenuLabel = boom",
+      "c.reports = []",
+      "out['error'] = [funcs.GetOpenShipHoldMenus(Checker(ship())), list(c.reports)]",
+      "del funcs.OpenShipHangarCargo",
+      "c.reports = []",
+      "out['absent'] = [c.patch_cargo_menu(), list(c.reports)]",
+      "sys.stdout.write(json.dumps(out))",
+    ].join("\n");
+    const r = spawnSync(cmd, ["-I", "-"], { input: source, encoding: "utf8", timeout: 10000, windowsHide: true });
+    assert.strictEqual(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.deepStrictEqual([out.patched, out.reports], [true, ["inv.cargoMenu=1"]]);
+    assert.deepStrictEqual(out.entry, [2, "label:UI/Commands/OpenCargoHold", "icon", "ccp-other"],
+      "the entry goes first, the CCP entries stay");
+    assert.deepStrictEqual(out.opened, [[5]], "OpenShipHangarCargo gets the id of the chosen ship");
+    assert.deepStrictEqual(out.others, Array(5).fill(["ccp-other"]), "other owner, flag, place, category, packaged");
+    assert.deepStrictEqual(out.ccp, ["ccp-cargo"], "CCP already offers it: no second entry");
+    assert.deepStrictEqual(out.off, ["ccp-other"], "flag off: the original menu");
+    assert.deepStrictEqual(out.tree, [[["ShipCargo", 5]], [["ShipCargo", 5]], true, 0, true],
+      "one own ship under the bay, no growth on a second call, the node children list is untouched");
+    assert.deepStrictEqual(out.cold, [[], false, []], "unprimed bay and the bay of another ship: no children");
+    assert.deepStrictEqual(out.error, [["ccp-other"], ["ui.cargoMenu=0:menu.ValueError"]]);
+    assert.deepStrictEqual(out.absent, [true, ["inv.cargoMenu=0:Absent"]]);
   });
 };

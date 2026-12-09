@@ -173,6 +173,8 @@ module.exports = ({ test, skip }) => {
     const W = (env) => F.configOf(env).warnings.filter((w) => w.startsWith("devIndices"));
     for (const k of ["STATIONS_ENABLED", "CLIENT_INDICES_ENABLED"]) {
       assert.strictEqual(W({ EVEJS_LNE_DEV_INDICES_ENABLED: "0", [`EVEJS_LNE_DEV_INDICES_${k}`]: "1" }).length, 1, k);
+      assert.strictEqual(W({ EVEJS_LNE_DEV_INDICES_ENABLED: "0", [`EVEJS_LNE_DEV_INDICES_${k}`]: "0" }).length, 0,
+        `${k} set to 0`);
     }
     const w195 = (env) => W({ EVEJS_LNE_DEV_INDICES_STATIONS_ENABLED: "1", ...env })
       .filter((w) => w.includes("no developed station"));

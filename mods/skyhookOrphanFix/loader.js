@@ -5,7 +5,7 @@ const Module = require("node:module");
 const path = require("node:path");
 const { isMainThread } = require("node:worker_threads");
 
-const MOD_VERSION = "1.0.2";
+const MOD_VERSION = "1.0.3";
 const MOD_DIR = __dirname;
 const RUNTIME_ROOT = path.resolve(MOD_DIR, "../..");
 const LOG_PREFIX = "[skyhookOrphanFix]";
@@ -122,6 +122,18 @@ function createRuntime({ runtimeRoot = RUNTIME_ROOT, inspect = null, logFn = log
   return { state, stats, emptyDefinitionFor, applyWorld, applySov };
 }
 
+function createDisabledRuntime({ logFn = log, message }) {
+  const state = { inert: false, logged: false };
+  function applySov() {
+    if (!state.logged) {
+      state.logged = true;
+      logFn(message);
+    }
+    return { ok: true };
+  }
+  return { state, applyWorld: () => ({ ok: true }), applySov };
+}
+
 function createRequestMemo() {
   const byParent = new WeakMap();
   return {
@@ -209,7 +221,11 @@ function install(options = {}) {
     logErrorFn("invalid configuration - no hooks installed, vanilla skyhooks");
     return { active: false, reason: "invalid-config", config };
   }
-  if (!config.enabled) return { active: false, reason: "disabled", config };
+  if (!config.enabled) {
+    const disabledRuntime = createDisabledRuntime({ logFn, message: "disabled - vanilla skyhooks (404 outside sov null-sec)" });
+    const hookState = installModuleHook(disabledRuntime, runtimeRoot, logErrorFn);
+    return { active: false, reason: "disabled", config, hookState };
+  }
 
   const runtime = createRuntime({ runtimeRoot, logFn, logErrorFn });
   const hookState = installModuleHook(runtime, runtimeRoot, logErrorFn);

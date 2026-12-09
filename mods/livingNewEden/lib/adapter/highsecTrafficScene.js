@@ -701,7 +701,11 @@ function createHighsecTrafficScene(deps) {
       } catch (_err) {
       }
       if (controller.operatorKind !== kind) {
-        npc.setBehaviorOverrides(pilotShipId, { ...before });
+        const undo = npc.setBehaviorOverrides(pilotShipId, { ...before });
+        if (!undo || undo.success !== true) {
+          return { ok: false, reason: "OPERATOR_WRITE_FAILED",
+            detail: `ROLLBACK_FAILED ${String((undo && undo.errorMsg) || "OVERRIDES_FAILED")}`.slice(0, MAX_DETAIL) };
+        }
         return { ok: false, reason: "OPERATOR_WRITE_FAILED" };
       }
     }

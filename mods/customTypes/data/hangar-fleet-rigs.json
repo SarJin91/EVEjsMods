@@ -1,7 +1,7 @@
 {
   "packID": "hangar-fleet-rigs",
-  "version": 1,
-  "source": "Rig markers for hangar fleets. 341650-341661 Ship Maintenance Bay rigs (Small/Medium/Large/Capital x I/II/Elite) are clones of Cargohold Optimization I/II (31117/31123, 31119/31125, 26072/26304, 31121/31127); 341662-341669 Hangar Wing Coordinator rigs (4 sizes x I/II) are clones of Drone Control Range Augmentor I/II (32025/32029, 32027/32031, 25908/26324, 33277/33279). Source pairs, rigSize and attributes from SDE 3396210 typeDogma and blueprints. The source bonus (614 cargoCapacityBonus, 459 droneRangeBonus) and 1138 drawback are 0; 1153 upgradeCost is 200/250/300 (bay) and 150/200 (wing). Elite is a T2 clone without a blueprint. 341670-341685 blueprints = clones of 33196 in group 787 Rig Blueprint; activities copied from the source rig blueprint without invention. Icons 3196 and 3200 = Astronautic and Drone rig market group icons. 341686-341699 are reserved. The bay size and the wing bonus live in the smbForEveryShip and shipWing configs. Client: re-run ApplyClientData.",
+  "version": 3,
+  "source": "Rig markers for hangar fleets. 341650-341661 Ship Maintenance Bay rigs (Small/Medium/Large/Capital x I/II/Elite) are clones of Cargohold Optimization I/II (31117/31123, 31119/31125, 26072/26304, 31121/31127); 341662-341669 Hangar Wing Coordinator rigs (4 sizes x I/II) are clones of Drone Control Range Augmentor I/II (32025/32029, 32027/32031, 25908/26324, 33277/33279). Source pairs, rigSize and attributes from SDE 3396210 typeDogma and blueprints. The source bonus (614 cargoCapacityBonus, 459 droneRangeBonus) and 1138 drawback are 0; 1153 upgradeCost is 200/250/300 (bay) and 150/200/250 (wing). Elite is a T2 clone. 341670-341685 blueprints are clones of the rig I blueprint of the same family and size (Cargohold Optimization I 31118/31120/26073/31122, Drone Control Range Augmentor I 32026/32028/25909/33278) in group 787 Rig Blueprint, with that source's market group (1240-1242/1720 Astronautic, 1243-1245/1721 Drone rig blueprints); activities copied from the source rig blueprint without invention. 341686-341689 = Elite Ship Maintenance Bay rig blueprints (same sources and market groups as the bay blueprints of that size): manufacturing = the grade II blueprint's materials x2 plus one rig II, skills 26254 L5, 11442 L3, 11529 L3, time x2; copying and research = grade II materials and skills, time x2; 1 run. 341690-341693 = Elite Hangar Wing Coordinator rigs (Small/Medium/Large/Capital), clones of Drone Control Range Augmentor II of the same size (32029, 32031, 26324, 33279). 341694-341697 = their blueprints (same sources and market groups as the wing blueprints of that size): manufacturing = the grade II blueprint's materials x2 plus one rig II, skills 26255 L5, 11452 L3, 11453 L3, time x2; copying and research = grade II materials and skills, time x2; 1 run. Icons 3196 and 3200 = Astronautic and Drone rig market group icons. 341698-341699 are reserved. The bay size and the wing bonus live in the smbForEveryShip and shipWing configs. Client: re-run ApplyClientData.",
   "types": [
     {
       "typeID": 341650,
@@ -227,7 +227,7 @@
         "iconID": 3200,
         "published": true,
         "marketGroupID": null,
-        "description": "Rig that lets the pilot of this ship launch one more ship from the hangar into the wing. The bonuses of several of these rigs add up, up to the server's wing limit. Fits small rig slots (for example frigates and destroyers). This rig has no other effect. It works only on servers with the shipWing mod and its rig bonuses turned on; without the mod it does nothing."
+        "description": "Rig that lets the pilot of this ship launch 5 more ships from the hangar into the wing; 5 is the server default, the server's shipWing config sets the value. The bonuses of several of these rigs add up with no upper limit; the ship's calibration decides how many fit. Fits small rig slots (for example frigates and destroyers). This rig has no other effect. It works only on servers with the shipWing mod; without the mod it does nothing."
       },
       "dogma": {
         "attributes": {
@@ -245,7 +245,7 @@
         "iconID": 3200,
         "published": true,
         "marketGroupID": null,
-        "description": "Rig that lets the pilot of this ship launch two more ships from the hangar into the wing. The bonuses of several of these rigs add up, up to the server's wing limit. Fits small rig slots (for example frigates and destroyers). This rig has no other effect. It works only on servers with the shipWing mod and its rig bonuses turned on; without the mod it does nothing."
+        "description": "Rig that lets the pilot of this ship launch 7 more ships from the hangar into the wing; 7 is the server default, the server's shipWing config sets the value. The bonuses of several of these rigs add up with no upper limit; the ship's calibration decides how many fit. Fits small rig slots (for example frigates and destroyers). This rig has no other effect. It works only on servers with the shipWing mod; without the mod it does nothing."
       },
       "dogma": {
         "attributes": {
@@ -263,7 +263,7 @@
         "iconID": 3200,
         "published": true,
         "marketGroupID": null,
-        "description": "Rig that lets the pilot of this ship launch one more ship from the hangar into the wing. The bonuses of several of these rigs add up, up to the server's wing limit. Fits medium rig slots (for example cruisers and battlecruisers). This rig has no other effect. It works only on servers with the shipWing mod and its rig bonuses turned on; without the mod it does nothing."
+        "description": "Rig that lets the pilot of this ship launch 6 more ships from the hangar into the wing; 6 is the server default, the server's shipWing config sets the value. The bonuses of several of these rigs add up with no upper limit; the ship's calibration decides how many fit. Fits medium rig slots (for example cruisers and battlecruisers). This rig has no other effect. It works only on servers with the shipWing mod; without the mod it does nothing."
       },
       "dogma": {
         "attributes": {
@@ -281,7 +281,7 @@
         "iconID": 3200,
         "published": true,
         "marketGroupID": null,
-        "description": "Rig that lets the pilot of this ship launch two more ships from the hangar into the wing. The bonuses of several of these rigs add up, up to the server's wing limit. Fits medium rig slots (for example cruisers and battlecruisers). This rig has no other effect. It works only on servers with the shipWing mod and its rig bonuses turned on; without the mod it does nothing."
+        "description": "Rig that lets the pilot of this ship launch 9 more ships from the hangar into the wing; 9 is the server default, the server's shipWing config sets the value. The bonuses of several of these rigs add up with no upper limit; the ship's calibration decides how many fit. Fits medium rig slots (for example cruisers and battlecruisers). This rig has no other effect. It works only on servers with the shipWing mod; without the mod it does nothing."
       },
       "dogma": {
         "attributes": {
@@ -299,7 +299,7 @@
         "iconID": 3200,
         "published": true,
         "marketGroupID": null,
-        "description": "Rig that lets the pilot of this ship launch one more ship from the hangar into the wing. The bonuses of several of these rigs add up, up to the server's wing limit. Fits large rig slots (for example battleships). This rig has no other effect. It works only on servers with the shipWing mod and its rig bonuses turned on; without the mod it does nothing."
+        "description": "Rig that lets the pilot of this ship launch 8 more ships from the hangar into the wing; 8 is the server default, the server's shipWing config sets the value. The bonuses of several of these rigs add up with no upper limit; the ship's calibration decides how many fit. Fits large rig slots (for example battleships). This rig has no other effect. It works only on servers with the shipWing mod; without the mod it does nothing."
       },
       "dogma": {
         "attributes": {
@@ -317,7 +317,7 @@
         "iconID": 3200,
         "published": true,
         "marketGroupID": null,
-        "description": "Rig that lets the pilot of this ship launch two more ships from the hangar into the wing. The bonuses of several of these rigs add up, up to the server's wing limit. Fits large rig slots (for example battleships). This rig has no other effect. It works only on servers with the shipWing mod and its rig bonuses turned on; without the mod it does nothing."
+        "description": "Rig that lets the pilot of this ship launch 11 more ships from the hangar into the wing; 11 is the server default, the server's shipWing config sets the value. The bonuses of several of these rigs add up with no upper limit; the ship's calibration decides how many fit. Fits large rig slots (for example battleships). This rig has no other effect. It works only on servers with the shipWing mod; without the mod it does nothing."
       },
       "dogma": {
         "attributes": {
@@ -335,7 +335,7 @@
         "iconID": 3200,
         "published": true,
         "marketGroupID": null,
-        "description": "Rig that lets the pilot of this ship launch one more ship from the hangar into the wing. The bonuses of several of these rigs add up, up to the server's wing limit. Fits capital rig slots (capital ships). This rig has no other effect. It works only on servers with the shipWing mod and its rig bonuses turned on; without the mod it does nothing."
+        "description": "Rig that lets the pilot of this ship launch 10 more ships from the hangar into the wing; 10 is the server default, the server's shipWing config sets the value. The bonuses of several of these rigs add up with no upper limit; the ship's calibration decides how many fit. Fits capital rig slots (capital ships). This rig has no other effect. It works only on servers with the shipWing mod; without the mod it does nothing."
       },
       "dogma": {
         "attributes": {
@@ -353,7 +353,7 @@
         "iconID": 3200,
         "published": true,
         "marketGroupID": null,
-        "description": "Rig that lets the pilot of this ship launch two more ships from the hangar into the wing. The bonuses of several of these rigs add up, up to the server's wing limit. Fits capital rig slots (capital ships). This rig has no other effect. It works only on servers with the shipWing mod and its rig bonuses turned on; without the mod it does nothing."
+        "description": "Rig that lets the pilot of this ship launch 15 more ships from the hangar into the wing; 15 is the server default, the server's shipWing config sets the value. The bonuses of several of these rigs add up with no upper limit; the ship's calibration decides how many fit. Fits capital rig slots (capital ships). This rig has no other effect. It works only on servers with the shipWing mod; without the mod it does nothing."
       },
       "dogma": {
         "attributes": {
@@ -365,194 +365,362 @@
     },
     {
       "typeID": 341670,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 31118,
       "overrides": {
         "name": "Small Ship Maintenance Bay Rig I Blueprint",
         "groupID": 787,
         "iconID": 3196,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1240,
         "description": "Blueprint of the Small Ship Maintenance Bay Rig I. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341671,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 31118,
       "overrides": {
         "name": "Small Ship Maintenance Bay Rig II Blueprint",
         "groupID": 787,
         "iconID": 3196,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1240,
         "description": "Blueprint of the Small Ship Maintenance Bay Rig II. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341672,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 31120,
       "overrides": {
         "name": "Medium Ship Maintenance Bay Rig I Blueprint",
         "groupID": 787,
         "iconID": 3196,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1241,
         "description": "Blueprint of the Medium Ship Maintenance Bay Rig I. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341673,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 31120,
       "overrides": {
         "name": "Medium Ship Maintenance Bay Rig II Blueprint",
         "groupID": 787,
         "iconID": 3196,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1241,
         "description": "Blueprint of the Medium Ship Maintenance Bay Rig II. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341674,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 26073,
       "overrides": {
         "name": "Large Ship Maintenance Bay Rig I Blueprint",
         "groupID": 787,
         "iconID": 3196,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1242,
         "description": "Blueprint of the Large Ship Maintenance Bay Rig I. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341675,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 26073,
       "overrides": {
         "name": "Large Ship Maintenance Bay Rig II Blueprint",
         "groupID": 787,
         "iconID": 3196,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1242,
         "description": "Blueprint of the Large Ship Maintenance Bay Rig II. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341676,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 31122,
       "overrides": {
         "name": "Capital Ship Maintenance Bay Rig I Blueprint",
         "groupID": 787,
         "iconID": 3196,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1720,
         "description": "Blueprint of the Capital Ship Maintenance Bay Rig I. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341677,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 31122,
       "overrides": {
         "name": "Capital Ship Maintenance Bay Rig II Blueprint",
         "groupID": 787,
         "iconID": 3196,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1720,
         "description": "Blueprint of the Capital Ship Maintenance Bay Rig II. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341678,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 32026,
       "overrides": {
         "name": "Small Hangar Wing Coordinator I Blueprint",
         "groupID": 787,
         "iconID": 3200,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1243,
         "description": "Blueprint of the Small Hangar Wing Coordinator I. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341679,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 32026,
       "overrides": {
         "name": "Small Hangar Wing Coordinator II Blueprint",
         "groupID": 787,
         "iconID": 3200,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1243,
         "description": "Blueprint of the Small Hangar Wing Coordinator II. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341680,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 32028,
       "overrides": {
         "name": "Medium Hangar Wing Coordinator I Blueprint",
         "groupID": 787,
         "iconID": 3200,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1244,
         "description": "Blueprint of the Medium Hangar Wing Coordinator I. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341681,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 32028,
       "overrides": {
         "name": "Medium Hangar Wing Coordinator II Blueprint",
         "groupID": 787,
         "iconID": 3200,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1244,
         "description": "Blueprint of the Medium Hangar Wing Coordinator II. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341682,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 25909,
       "overrides": {
         "name": "Large Hangar Wing Coordinator I Blueprint",
         "groupID": 787,
         "iconID": 3200,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1245,
         "description": "Blueprint of the Large Hangar Wing Coordinator I. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341683,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 25909,
       "overrides": {
         "name": "Large Hangar Wing Coordinator II Blueprint",
         "groupID": 787,
         "iconID": 3200,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1245,
         "description": "Blueprint of the Large Hangar Wing Coordinator II. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341684,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 33278,
       "overrides": {
         "name": "Capital Hangar Wing Coordinator I Blueprint",
         "groupID": 787,
         "iconID": 3200,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1721,
         "description": "Blueprint of the Capital Hangar Wing Coordinator I. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
       }
     },
     {
       "typeID": 341685,
-      "sourceTypeID": 33196,
+      "sourceTypeID": 33278,
       "overrides": {
         "name": "Capital Hangar Wing Coordinator II Blueprint",
         "groupID": 787,
         "iconID": 3200,
         "basePrice": 0,
-        "marketGroupID": null,
+        "marketGroupID": 1721,
         "description": "Blueprint of the Capital Hangar Wing Coordinator II. Materials, skills and times are the same as for the blueprint of the rig it is based on. See the item description."
+      }
+    },
+    {
+      "typeID": 341686,
+      "sourceTypeID": 31118,
+      "overrides": {
+        "name": "Elite Small Ship Maintenance Bay Rig Blueprint",
+        "groupID": 787,
+        "iconID": 3196,
+        "basePrice": 0,
+        "marketGroupID": 1240,
+        "description": "Blueprint of the Elite Small Ship Maintenance Bay Rig. Manufacturing needs twice the materials of the Small Ship Maintenance Bay Rig II Blueprint plus one Small Ship Maintenance Bay Rig II, higher skills and twice the time. Copying and research use the materials and skills of the grade II blueprint at twice the time. See the item description."
+      }
+    },
+    {
+      "typeID": 341687,
+      "sourceTypeID": 31120,
+      "overrides": {
+        "name": "Elite Medium Ship Maintenance Bay Rig Blueprint",
+        "groupID": 787,
+        "iconID": 3196,
+        "basePrice": 0,
+        "marketGroupID": 1241,
+        "description": "Blueprint of the Elite Medium Ship Maintenance Bay Rig. Manufacturing needs twice the materials of the Medium Ship Maintenance Bay Rig II Blueprint plus one Medium Ship Maintenance Bay Rig II, higher skills and twice the time. Copying and research use the materials and skills of the grade II blueprint at twice the time. See the item description."
+      }
+    },
+    {
+      "typeID": 341688,
+      "sourceTypeID": 26073,
+      "overrides": {
+        "name": "Elite Large Ship Maintenance Bay Rig Blueprint",
+        "groupID": 787,
+        "iconID": 3196,
+        "basePrice": 0,
+        "marketGroupID": 1242,
+        "description": "Blueprint of the Elite Large Ship Maintenance Bay Rig. Manufacturing needs twice the materials of the Large Ship Maintenance Bay Rig II Blueprint plus one Large Ship Maintenance Bay Rig II, higher skills and twice the time. Copying and research use the materials and skills of the grade II blueprint at twice the time. See the item description."
+      }
+    },
+    {
+      "typeID": 341689,
+      "sourceTypeID": 31122,
+      "overrides": {
+        "name": "Elite Capital Ship Maintenance Bay Rig Blueprint",
+        "groupID": 787,
+        "iconID": 3196,
+        "basePrice": 0,
+        "marketGroupID": 1720,
+        "description": "Blueprint of the Elite Capital Ship Maintenance Bay Rig. Manufacturing needs twice the materials of the Capital Ship Maintenance Bay Rig II Blueprint plus one Capital Ship Maintenance Bay Rig II, higher skills and twice the time. Copying and research use the materials and skills of the grade II blueprint at twice the time. See the item description."
+      }
+    },
+    {
+      "typeID": 341690,
+      "sourceTypeID": 32029,
+      "overrides": {
+        "name": "Elite Small Hangar Wing Coordinator",
+        "iconID": 3200,
+        "published": true,
+        "marketGroupID": null,
+        "description": "Rig that lets the pilot of this ship launch 10 more ships from the hangar into the wing; 10 is the server default, the server's shipWing config sets the value. Best grade: more ships than grade II. The bonuses of several of these rigs add up with no upper limit; the ship's calibration decides how many fit. Fits small rig slots (for example frigates and destroyers). This rig has no other effect. It works only on servers with the shipWing mod; without the mod it does nothing."
+      },
+      "dogma": {
+        "attributes": {
+          "459": 0,
+          "1138": 0,
+          "1153": 250
+        }
+      }
+    },
+    {
+      "typeID": 341691,
+      "sourceTypeID": 32031,
+      "overrides": {
+        "name": "Elite Medium Hangar Wing Coordinator",
+        "iconID": 3200,
+        "published": true,
+        "marketGroupID": null,
+        "description": "Rig that lets the pilot of this ship launch 13 more ships from the hangar into the wing; 13 is the server default, the server's shipWing config sets the value. Best grade: more ships than grade II. The bonuses of several of these rigs add up with no upper limit; the ship's calibration decides how many fit. Fits medium rig slots (for example cruisers and battlecruisers). This rig has no other effect. It works only on servers with the shipWing mod; without the mod it does nothing."
+      },
+      "dogma": {
+        "attributes": {
+          "459": 0,
+          "1138": 0,
+          "1153": 250
+        }
+      }
+    },
+    {
+      "typeID": 341692,
+      "sourceTypeID": 26324,
+      "overrides": {
+        "name": "Elite Large Hangar Wing Coordinator",
+        "iconID": 3200,
+        "published": true,
+        "marketGroupID": null,
+        "description": "Rig that lets the pilot of this ship launch 16 more ships from the hangar into the wing; 16 is the server default, the server's shipWing config sets the value. Best grade: more ships than grade II. The bonuses of several of these rigs add up with no upper limit; the ship's calibration decides how many fit. Fits large rig slots (for example battleships). This rig has no other effect. It works only on servers with the shipWing mod; without the mod it does nothing."
+      },
+      "dogma": {
+        "attributes": {
+          "459": 0,
+          "1138": 0,
+          "1153": 250
+        }
+      }
+    },
+    {
+      "typeID": 341693,
+      "sourceTypeID": 33279,
+      "overrides": {
+        "name": "Elite Capital Hangar Wing Coordinator",
+        "iconID": 3200,
+        "published": true,
+        "marketGroupID": null,
+        "description": "Rig that lets the pilot of this ship launch 22 more ships from the hangar into the wing; 22 is the server default, the server's shipWing config sets the value. Best grade: more ships than grade II. The bonuses of several of these rigs add up with no upper limit; the ship's calibration decides how many fit. Fits capital rig slots (capital ships). This rig has no other effect. It works only on servers with the shipWing mod; without the mod it does nothing."
+      },
+      "dogma": {
+        "attributes": {
+          "459": 0,
+          "1138": 0,
+          "1153": 250
+        }
+      }
+    },
+    {
+      "typeID": 341694,
+      "sourceTypeID": 32026,
+      "overrides": {
+        "name": "Elite Small Hangar Wing Coordinator Blueprint",
+        "groupID": 787,
+        "iconID": 3200,
+        "basePrice": 0,
+        "marketGroupID": 1243,
+        "description": "Blueprint of the Elite Small Hangar Wing Coordinator. Manufacturing needs twice the materials of the Small Hangar Wing Coordinator II Blueprint plus one Small Hangar Wing Coordinator II, higher skills and twice the time. Copying and research use the materials and skills of the grade II blueprint at twice the time. See the item description."
+      }
+    },
+    {
+      "typeID": 341695,
+      "sourceTypeID": 32028,
+      "overrides": {
+        "name": "Elite Medium Hangar Wing Coordinator Blueprint",
+        "groupID": 787,
+        "iconID": 3200,
+        "basePrice": 0,
+        "marketGroupID": 1244,
+        "description": "Blueprint of the Elite Medium Hangar Wing Coordinator. Manufacturing needs twice the materials of the Medium Hangar Wing Coordinator II Blueprint plus one Medium Hangar Wing Coordinator II, higher skills and twice the time. Copying and research use the materials and skills of the grade II blueprint at twice the time. See the item description."
+      }
+    },
+    {
+      "typeID": 341696,
+      "sourceTypeID": 25909,
+      "overrides": {
+        "name": "Elite Large Hangar Wing Coordinator Blueprint",
+        "groupID": 787,
+        "iconID": 3200,
+        "basePrice": 0,
+        "marketGroupID": 1245,
+        "description": "Blueprint of the Elite Large Hangar Wing Coordinator. Manufacturing needs twice the materials of the Large Hangar Wing Coordinator II Blueprint plus one Large Hangar Wing Coordinator II, higher skills and twice the time. Copying and research use the materials and skills of the grade II blueprint at twice the time. See the item description."
+      }
+    },
+    {
+      "typeID": 341697,
+      "sourceTypeID": 33278,
+      "overrides": {
+        "name": "Elite Capital Hangar Wing Coordinator Blueprint",
+        "groupID": 787,
+        "iconID": 3200,
+        "basePrice": 0,
+        "marketGroupID": 1721,
+        "description": "Blueprint of the Elite Capital Hangar Wing Coordinator. Manufacturing needs twice the materials of the Capital Hangar Wing Coordinator II Blueprint plus one Capital Hangar Wing Coordinator II, higher skills and twice the time. Copying and research use the materials and skills of the grade II blueprint at twice the time. See the item description."
       }
     }
   ],
@@ -2243,6 +2411,1142 @@
       "shop": {
         "listed": true,
         "price": 50000000
+      }
+    },
+    {
+      "blueprintTypeID": 341686,
+      "productTypeID": 341652,
+      "maxProductionLimit": 1,
+      "activities": {
+        "copying": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11460
+            },
+            {
+              "quantity": 3,
+              "typeID": 3812
+            }
+          ],
+          "skills": [
+            {
+              "level": 1,
+              "typeID": 11442
+            },
+            {
+              "level": 1,
+              "typeID": 11529
+            }
+          ],
+          "time": 24000
+        },
+        "manufacturing": {
+          "materials": [
+            {
+              "quantity": 2,
+              "typeID": 25617
+            },
+            {
+              "quantity": 2,
+              "typeID": 11475
+            },
+            {
+              "quantity": 2,
+              "typeID": 25620
+            },
+            {
+              "quantity": 2,
+              "typeID": 25614
+            },
+            {
+              "quantity": 1,
+              "typeID": 341651
+            }
+          ],
+          "products": [
+            {
+              "quantity": 1,
+              "typeID": 341652
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3380
+            },
+            {
+              "level": 3,
+              "typeID": 11442
+            },
+            {
+              "level": 3,
+              "typeID": 11529
+            },
+            {
+              "level": 5,
+              "typeID": 26254
+            }
+          ],
+          "time": 30000
+        },
+        "research_material": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11460
+            },
+            {
+              "quantity": 1,
+              "typeID": 9836
+            },
+            {
+              "quantity": 3,
+              "typeID": 3814
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3409
+            },
+            {
+              "level": 1,
+              "typeID": 11442
+            },
+            {
+              "level": 1,
+              "typeID": 11529
+            },
+            {
+              "level": 1,
+              "typeID": 26254
+            }
+          ],
+          "time": 10500
+        },
+        "research_time": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11460
+            },
+            {
+              "quantity": 1,
+              "typeID": 9836
+            },
+            {
+              "quantity": 3,
+              "typeID": 3814
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3403
+            },
+            {
+              "level": 1,
+              "typeID": 11442
+            },
+            {
+              "level": 1,
+              "typeID": 11529
+            },
+            {
+              "level": 1,
+              "typeID": 26254
+            }
+          ],
+          "time": 10500
+        }
+      },
+      "shop": {
+        "listed": true,
+        "price": 150000000
+      }
+    },
+    {
+      "blueprintTypeID": 341687,
+      "productTypeID": 341655,
+      "maxProductionLimit": 1,
+      "activities": {
+        "copying": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11460
+            },
+            {
+              "quantity": 5,
+              "typeID": 3812
+            }
+          ],
+          "skills": [
+            {
+              "level": 1,
+              "typeID": 11442
+            },
+            {
+              "level": 1,
+              "typeID": 11529
+            }
+          ],
+          "time": 48000
+        },
+        "manufacturing": {
+          "materials": [
+            {
+              "quantity": 10,
+              "typeID": 25617
+            },
+            {
+              "quantity": 2,
+              "typeID": 11475
+            },
+            {
+              "quantity": 16,
+              "typeID": 25620
+            },
+            {
+              "quantity": 12,
+              "typeID": 25614
+            },
+            {
+              "quantity": 1,
+              "typeID": 341654
+            }
+          ],
+          "products": [
+            {
+              "quantity": 1,
+              "typeID": 341655
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3380
+            },
+            {
+              "level": 3,
+              "typeID": 11442
+            },
+            {
+              "level": 3,
+              "typeID": 11529
+            },
+            {
+              "level": 5,
+              "typeID": 26254
+            }
+          ],
+          "time": 60000
+        },
+        "research_material": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11460
+            },
+            {
+              "quantity": 1,
+              "typeID": 9836
+            },
+            {
+              "quantity": 3,
+              "typeID": 3814
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3409
+            },
+            {
+              "level": 1,
+              "typeID": 11442
+            },
+            {
+              "level": 1,
+              "typeID": 11529
+            },
+            {
+              "level": 1,
+              "typeID": 26254
+            }
+          ],
+          "time": 21000
+        },
+        "research_time": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11460
+            },
+            {
+              "quantity": 1,
+              "typeID": 9836
+            },
+            {
+              "quantity": 3,
+              "typeID": 3814
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3403
+            },
+            {
+              "level": 1,
+              "typeID": 11442
+            },
+            {
+              "level": 1,
+              "typeID": 11529
+            },
+            {
+              "level": 1,
+              "typeID": 26254
+            }
+          ],
+          "time": 21000
+        }
+      },
+      "shop": {
+        "listed": true,
+        "price": 150000000
+      }
+    },
+    {
+      "blueprintTypeID": 341688,
+      "productTypeID": 341658,
+      "maxProductionLimit": 1,
+      "activities": {
+        "copying": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11460
+            },
+            {
+              "quantity": 10,
+              "typeID": 3812
+            }
+          ],
+          "skills": [
+            {
+              "level": 1,
+              "typeID": 11442
+            },
+            {
+              "level": 1,
+              "typeID": 11529
+            }
+          ],
+          "time": 72000
+        },
+        "manufacturing": {
+          "materials": [
+            {
+              "quantity": 42,
+              "typeID": 25617
+            },
+            {
+              "quantity": 2,
+              "typeID": 11475
+            },
+            {
+              "quantity": 72,
+              "typeID": 25620
+            },
+            {
+              "quantity": 60,
+              "typeID": 25614
+            },
+            {
+              "quantity": 1,
+              "typeID": 341657
+            }
+          ],
+          "products": [
+            {
+              "quantity": 1,
+              "typeID": 341658
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3380
+            },
+            {
+              "level": 3,
+              "typeID": 11442
+            },
+            {
+              "level": 3,
+              "typeID": 11529
+            },
+            {
+              "level": 5,
+              "typeID": 26254
+            }
+          ],
+          "time": 90000
+        },
+        "research_material": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11460
+            },
+            {
+              "quantity": 1,
+              "typeID": 9836
+            },
+            {
+              "quantity": 3,
+              "typeID": 3814
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3409
+            },
+            {
+              "level": 1,
+              "typeID": 11442
+            },
+            {
+              "level": 1,
+              "typeID": 11529
+            },
+            {
+              "level": 1,
+              "typeID": 26254
+            }
+          ],
+          "time": 31500
+        },
+        "research_time": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11460
+            },
+            {
+              "quantity": 1,
+              "typeID": 9836
+            },
+            {
+              "quantity": 3,
+              "typeID": 3814
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3403
+            },
+            {
+              "level": 1,
+              "typeID": 11442
+            },
+            {
+              "level": 1,
+              "typeID": 11529
+            },
+            {
+              "level": 1,
+              "typeID": 26254
+            }
+          ],
+          "time": 31500
+        }
+      },
+      "shop": {
+        "listed": true,
+        "price": 150000000
+      }
+    },
+    {
+      "blueprintTypeID": 341689,
+      "productTypeID": 341661,
+      "maxProductionLimit": 1,
+      "activities": {
+        "copying": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11460
+            },
+            {
+              "quantity": 50,
+              "typeID": 3812
+            }
+          ],
+          "skills": [
+            {
+              "level": 1,
+              "typeID": 11442
+            },
+            {
+              "level": 1,
+              "typeID": 11529
+            }
+          ],
+          "time": 96000
+        },
+        "manufacturing": {
+          "materials": [
+            {
+              "quantity": 210,
+              "typeID": 25617
+            },
+            {
+              "quantity": 2,
+              "typeID": 11475
+            },
+            {
+              "quantity": 360,
+              "typeID": 25620
+            },
+            {
+              "quantity": 300,
+              "typeID": 25614
+            },
+            {
+              "quantity": 1,
+              "typeID": 341660
+            }
+          ],
+          "products": [
+            {
+              "quantity": 1,
+              "typeID": 341661
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3380
+            },
+            {
+              "level": 3,
+              "typeID": 11442
+            },
+            {
+              "level": 3,
+              "typeID": 11529
+            },
+            {
+              "level": 5,
+              "typeID": 26254
+            }
+          ],
+          "time": 120000
+        },
+        "research_material": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11460
+            },
+            {
+              "quantity": 4,
+              "typeID": 9836
+            },
+            {
+              "quantity": 12,
+              "typeID": 3814
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3409
+            },
+            {
+              "level": 1,
+              "typeID": 11442
+            },
+            {
+              "level": 1,
+              "typeID": 11529
+            },
+            {
+              "level": 4,
+              "typeID": 26254
+            }
+          ],
+          "time": 42000
+        },
+        "research_time": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11460
+            },
+            {
+              "quantity": 4,
+              "typeID": 9836
+            },
+            {
+              "quantity": 12,
+              "typeID": 3814
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3403
+            },
+            {
+              "level": 1,
+              "typeID": 11442
+            },
+            {
+              "level": 1,
+              "typeID": 11529
+            },
+            {
+              "level": 4,
+              "typeID": 26254
+            }
+          ],
+          "time": 42000
+        }
+      },
+      "shop": {
+        "listed": true,
+        "price": 150000000
+      }
+    },
+    {
+      "blueprintTypeID": 341694,
+      "productTypeID": 341690,
+      "maxProductionLimit": 1,
+      "activities": {
+        "copying": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11466
+            },
+            {
+              "quantity": 3,
+              "typeID": 3812
+            }
+          ],
+          "skills": [
+            {
+              "level": 1,
+              "typeID": 11452
+            },
+            {
+              "level": 1,
+              "typeID": 11453
+            }
+          ],
+          "time": 24000
+        },
+        "manufacturing": {
+          "materials": [
+            {
+              "quantity": 2,
+              "typeID": 11481
+            },
+            {
+              "quantity": 2,
+              "typeID": 25619
+            },
+            {
+              "quantity": 2,
+              "typeID": 25617
+            },
+            {
+              "quantity": 2,
+              "typeID": 25615
+            },
+            {
+              "quantity": 1,
+              "typeID": 341663
+            }
+          ],
+          "products": [
+            {
+              "quantity": 1,
+              "typeID": 341690
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3380
+            },
+            {
+              "level": 3,
+              "typeID": 11452
+            },
+            {
+              "level": 3,
+              "typeID": 11453
+            },
+            {
+              "level": 5,
+              "typeID": 26255
+            }
+          ],
+          "time": 30000
+        },
+        "research_material": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11466
+            },
+            {
+              "quantity": 2,
+              "typeID": 9836
+            },
+            {
+              "quantity": 2,
+              "typeID": 3814
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3409
+            },
+            {
+              "level": 1,
+              "typeID": 11452
+            },
+            {
+              "level": 1,
+              "typeID": 11453
+            },
+            {
+              "level": 1,
+              "typeID": 26255
+            }
+          ],
+          "time": 10500
+        },
+        "research_time": {
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3403
+            },
+            {
+              "level": 1,
+              "typeID": 26255
+            }
+          ],
+          "time": 10500
+        }
+      },
+      "shop": {
+        "listed": true,
+        "price": 150000000
+      }
+    },
+    {
+      "blueprintTypeID": 341695,
+      "productTypeID": 341691,
+      "maxProductionLimit": 1,
+      "activities": {
+        "copying": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11466
+            },
+            {
+              "quantity": 5,
+              "typeID": 3812
+            }
+          ],
+          "skills": [
+            {
+              "level": 1,
+              "typeID": 11452
+            },
+            {
+              "level": 1,
+              "typeID": 11453
+            }
+          ],
+          "time": 48000
+        },
+        "manufacturing": {
+          "materials": [
+            {
+              "quantity": 2,
+              "typeID": 11481
+            },
+            {
+              "quantity": 10,
+              "typeID": 25619
+            },
+            {
+              "quantity": 10,
+              "typeID": 25617
+            },
+            {
+              "quantity": 6,
+              "typeID": 25615
+            },
+            {
+              "quantity": 1,
+              "typeID": 341665
+            }
+          ],
+          "products": [
+            {
+              "quantity": 1,
+              "typeID": 341691
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3380
+            },
+            {
+              "level": 3,
+              "typeID": 11452
+            },
+            {
+              "level": 3,
+              "typeID": 11453
+            },
+            {
+              "level": 5,
+              "typeID": 26255
+            }
+          ],
+          "time": 60000
+        },
+        "research_material": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11466
+            },
+            {
+              "quantity": 2,
+              "typeID": 9836
+            },
+            {
+              "quantity": 2,
+              "typeID": 3814
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3409
+            },
+            {
+              "level": 1,
+              "typeID": 11452
+            },
+            {
+              "level": 1,
+              "typeID": 11453
+            },
+            {
+              "level": 1,
+              "typeID": 26255
+            }
+          ],
+          "time": 21000
+        },
+        "research_time": {
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3403
+            },
+            {
+              "level": 1,
+              "typeID": 26255
+            }
+          ],
+          "time": 21000
+        }
+      },
+      "shop": {
+        "listed": true,
+        "price": 150000000
+      }
+    },
+    {
+      "blueprintTypeID": 341696,
+      "productTypeID": 341692,
+      "maxProductionLimit": 1,
+      "activities": {
+        "copying": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11466
+            },
+            {
+              "quantity": 10,
+              "typeID": 3812
+            }
+          ],
+          "skills": [
+            {
+              "level": 1,
+              "typeID": 11452
+            },
+            {
+              "level": 1,
+              "typeID": 11453
+            }
+          ],
+          "time": 72000
+        },
+        "manufacturing": {
+          "materials": [
+            {
+              "quantity": 2,
+              "typeID": 11481
+            },
+            {
+              "quantity": 46,
+              "typeID": 25619
+            },
+            {
+              "quantity": 40,
+              "typeID": 25617
+            },
+            {
+              "quantity": 24,
+              "typeID": 25615
+            },
+            {
+              "quantity": 1,
+              "typeID": 341667
+            }
+          ],
+          "products": [
+            {
+              "quantity": 1,
+              "typeID": 341692
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3380
+            },
+            {
+              "level": 3,
+              "typeID": 11452
+            },
+            {
+              "level": 3,
+              "typeID": 11453
+            },
+            {
+              "level": 5,
+              "typeID": 26255
+            }
+          ],
+          "time": 90000
+        },
+        "research_material": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11466
+            },
+            {
+              "quantity": 2,
+              "typeID": 9836
+            },
+            {
+              "quantity": 2,
+              "typeID": 3814
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3409
+            },
+            {
+              "level": 1,
+              "typeID": 11452
+            },
+            {
+              "level": 1,
+              "typeID": 11453
+            },
+            {
+              "level": 1,
+              "typeID": 26255
+            }
+          ],
+          "time": 31500
+        },
+        "research_time": {
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3403
+            },
+            {
+              "level": 1,
+              "typeID": 26255
+            }
+          ],
+          "time": 31500
+        }
+      },
+      "shop": {
+        "listed": true,
+        "price": 150000000
+      }
+    },
+    {
+      "blueprintTypeID": 341697,
+      "productTypeID": 341693,
+      "maxProductionLimit": 1,
+      "activities": {
+        "copying": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11466
+            },
+            {
+              "quantity": 50,
+              "typeID": 3812
+            }
+          ],
+          "skills": [
+            {
+              "level": 1,
+              "typeID": 11452
+            },
+            {
+              "level": 1,
+              "typeID": 11453
+            }
+          ],
+          "time": 96000
+        },
+        "manufacturing": {
+          "materials": [
+            {
+              "quantity": 2,
+              "typeID": 11481
+            },
+            {
+              "quantity": 226,
+              "typeID": 25619
+            },
+            {
+              "quantity": 196,
+              "typeID": 25617
+            },
+            {
+              "quantity": 120,
+              "typeID": 25615
+            },
+            {
+              "quantity": 1,
+              "typeID": 341669
+            }
+          ],
+          "products": [
+            {
+              "quantity": 1,
+              "typeID": 341693
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3380
+            },
+            {
+              "level": 3,
+              "typeID": 11452
+            },
+            {
+              "level": 3,
+              "typeID": 11453
+            },
+            {
+              "level": 5,
+              "typeID": 26255
+            }
+          ],
+          "time": 120000
+        },
+        "research_material": {
+          "materials": [
+            {
+              "quantity": 1,
+              "typeID": 11466
+            },
+            {
+              "quantity": 8,
+              "typeID": 9836
+            },
+            {
+              "quantity": 8,
+              "typeID": 3814
+            }
+          ],
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3409
+            },
+            {
+              "level": 1,
+              "typeID": 11452
+            },
+            {
+              "level": 1,
+              "typeID": 11453
+            },
+            {
+              "level": 4,
+              "typeID": 26255
+            }
+          ],
+          "time": 42000
+        },
+        "research_time": {
+          "skills": [
+            {
+              "level": 5,
+              "typeID": 3403
+            },
+            {
+              "level": 4,
+              "typeID": 26255
+            }
+          ],
+          "time": 42000
+        }
+      },
+      "shop": {
+        "listed": true,
+        "price": 150000000
       }
     }
   ]

@@ -99,7 +99,7 @@ module.exports = ({ test, skip }) => {
     const engage = entriesOf(service.callMethod("SetEngage", [{ type: "list", items: [501n] }, "on"], session));
     assert.deepStrictEqual([engage.ok, engage.reason, engage.results.length], [true, null, 1]);
     delete core.setMirrorEngage;
-    const out = service.callMethod("Command", [{ type: "list", items: [501n, 502] }, "launch", null, "extra", 9],
+    const out = service.callMethod("Command", [{ type: "list", items: [501n, 502] }, "launch", null, "card", "extra", 9],
       session, { charId: 1, commandId: "x" });
     const result = entriesOf(out);
     assert.strictEqual(result.ok, true);
@@ -229,6 +229,53 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual([bad.ok, bad.reason, calls.length], [false, "BAD_ARGS", 1]);
     core.collectCargo = () => { throw new Error("x"); };
     assert.strictEqual(plain(service.callMethod("CollectCargo", [], session)).reason, "INTERNAL");
+  });
+
+  test("CS-OB1 GetCargo carries open: true only with cargoOpenButtonEnabled; off -> no open key", () => {
+    const session = { characterID: CHAR };
+    const core = fakeCore();
+    core.cargoOn = true;
+    core.cargoOf = () => ({ ok: true, hostShipId: 1000000400, truncated: 0, ships: [] });
+    core.moveCargo = () => ({ ok: false, reason: "NO_ROOM", skipped: 0, results: [] });
+    const listWith = (extra) => plain(new (createShipWingServiceClass(FakeBaseService, createClientWindowChannel({
+      core, notify: () => ({ ok: true }), timers: { setTimeout() {}, clearTimeout() {} },
+      config: { clientWindowStateMinIntervalMs: 1000, clientWindowMaxCommandsPerSecond: 50,
+        clientWindowMaxShipsPerCommand: 20, clientWindowReportMinIntervalMs: 60000, ...extra } })))()
+      .callMethod("GetCargo", [], session));
+    assert.strictEqual(listWith({ cargoOpenButtonEnabled: true }).open, true);
+    assert.ok(!("open" in listWith({ cargoOpenButtonEnabled: false })), "flag off: no open key");
+    assert.ok(!("open" in listWith({})), "flag missing: no open key");
+  });
+
+  test("CS-WS1 Handle_EditWingSets only with core.wingSetsOn; wire args reach the channel, the result goes "
+    + "through toWire; missing args -> null / []; a throwing channel -> refusal INTERNAL with op and active", () => {
+    const session = { characterID: CHAR };
+    const names = (channel) => Object.getOwnPropertyNames(createShipWingServiceClass(FakeBaseService, channel)
+      .prototype).filter((n) => n.includes("WingSets"));
+    const off = fakeCore();
+    off.editWingSets = () => ({ ok: true });
+    assert.deepStrictEqual([names(channelOf(off)), "editWingSets" in channelOf(off)], [[], false]);
+    const core = fakeCore();
+    const calls = [];
+    core.wingSetsOn = true;
+    core.editWingSets = (charId, input) => {
+      calls.push([charId, input]);
+      return { ok: true, op: input.op, id: "w1", changed: 1, skipped: 0, persisted: true };
+    };
+    const service = new (createShipWingServiceClass(FakeBaseService, channelOf(core)))();
+    assert.deepStrictEqual(names(channelOf(core)), ["Handle_EditWingSets"]);
+    const out = plain(service.callMethod("EditWingSets", ["add", Buffer.from("w1"), null,
+      { type: "list", items: [501n] }], session));
+    assert.deepStrictEqual(out, { v: 2, ok: true, reason: null, op: "add", id: "w1", name: null, active: null,
+      changed: 1, skipped: 0, persisted: true, flyingOther: 0 });
+    plain(service.callMethod("EditWingSets", ["use"], session));
+    assert.deepStrictEqual(calls, [[CHAR, { op: "add", setId: "w1", name: null, ids: [501] }],
+      [CHAR, { op: "use", setId: null, name: null, ids: [] }]]);
+    const bad = plain(service.callMethod("EditWingSets", ["add", 5, null, []], session));
+    assert.deepStrictEqual([bad.ok, bad.reason, calls.length], [false, "BAD_ARGS", 2]);
+    const broken = new (createShipWingServiceClass(FakeBaseService, { editWingSets() { throw new Error("x"); } }))();
+    assert.deepStrictEqual(plain(broken.Handle_EditWingSets(["use"], session)),
+      { v: 2, ok: false, reason: "INTERNAL", op: null, active: null });
   });
 
   test("CS2 registration on world.serviceManager: ok, then SERVICE_NAME_TAKEN without overwrite "

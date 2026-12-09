@@ -33,7 +33,8 @@ const { markFootholdHolders } = require("./footholdHold");
 const { markHqHolders, planHqReturn } = require("./hqGarrison");
 const { planHiveBrood } = require("./hive");
 const { planHiveSwarm } = require("./hiveSwarm");
-const { markHomePool, planInvaderHomePool, homeYieldOf, invaderRaidNotes } = require("./invaderEconomy");
+const { markHomePool, planInvaderHomePool, homeYieldOf, invaderRaidNotes, invaderEmpoweredNotes } =
+  require("./invaderEconomy");
 
 function yieldOf(snapshot, E) {
   const y = homeYieldOf(snapshot.upkeep, E);
@@ -240,6 +241,7 @@ function decideReview(snapshot, params) {
     holdNotes.push(...markHqHolders(open, params, pseudo));
     holdNotes.push(...markHomePool(open, params.invaderEconomy || null, pseudo));
     holdNotes.push(...invaderRaidNotes(open, params.invaderEconomy || null));
+    holdNotes.push(...invaderEmpoweredNotes(open, params.invaderEconomy || null));
     const guard = defensePseudo(open, pseudo);
     const holders = freedHolders(pseudo, guard);
     const relief = planRelief(withPseudo(open, guard), upkept, params, { holders });

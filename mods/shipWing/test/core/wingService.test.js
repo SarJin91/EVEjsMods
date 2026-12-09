@@ -12,6 +12,7 @@ const { refusalText } = require("../../lib/channels/chat");
 const { resolveConfig } = require("../../config");
 const { slotPoint } = require("../../lib/core/formation");
 const { createWingTasks } = require("../../lib/core/wingTasks");
+const { createTickBudget } = require("../../lib/core/cycleSchedule");
 const { refusalText: refusalTextBoard } = require("../../lib/adapter/boardHook");
 
 const CHAR = 90000001;
@@ -22,7 +23,8 @@ const SCENE_KEY = "system:30000142";
 const MOD_DIR = path.join(__dirname, "..", "..");
 
 function config(extra = {}) {
-  return { ...resolveConfig({ modDir: MOD_DIR, env: { EVEJS_SHIPWING_ENABLED: "1" } }).config, ...extra };
+  return { ...resolveConfig({ modDir: MOD_DIR, env: { EVEJS_SHIPWING_ENABLED: "1" } }).config, maxWingPerPilot: 2,
+    ...extra };
 }
 
 function ship(itemID, extra = {}) {
@@ -107,6 +109,7 @@ function setup(opts = {}) {
     adapter: opts.noAdapter ? null : adapter, store, config: config(opts.config), clock,
     guardsReady: () => opts.guards !== false, lossReady: () => opts.loss !== false,
     derivedReady: () => opts.derived !== false, tickReady: () => opts.tick !== false,
+    warpSyncReady: opts.warpSyncReady,
     taskReady: opts.taskReady, taskEngines: opts.taskEngines,
     taskSidecars: opts.taskSidecars, planActive: opts.planActive,
     onOrderAccepted: opts.onOrderAccepted,
@@ -117,6 +120,7 @@ function setup(opts = {}) {
     cargo: opts.cargo,
     perf: opts.perf,
     wingRigs: opts.wingRigs,
+    wingSets: opts.wingSets,
   });
   const changes = [];
   svc.onWingChanged((id) => changes.push(id));
@@ -821,13 +825,14 @@ module.exports = ({ test }) => {
       t.w.calls.length = 0;
       t.clock.t += 500;
       t.svc.tick(t.clock.t);
-      const gotos = t.w.calls.filter((c) => c[0] === "gotoPoint");
+      const gotos = t.w.calls.filter((c) => c[0] === "gotoPoint").sort((a, b) => a[1] - b[1]);
       assert.deepStrictEqual(t.w.calls.map((c) => c[0]), ["gotoPoint", "gotoPoint"], "no follow");
       assert.deepStrictEqual(gotos.map((c) => c[1]), [twinOf(t, 501), twinOf(t, 502)]);
       const expectedSlot = (index) => slotPoint({ name: "wedge", index, count: 2, maxRadius: 0, cfg: config(),
         host: { position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 }, direction: { x: 1, y: 0, z: 0 } } });
       assert.deepStrictEqual([gotos[0][2], gotos[1][2]], [expectedSlot(0), expectedSlot(1)]);
-      assert.deepStrictEqual(seen.slice(-2), [[501, true], [502, true]], "ctx.formation reaches the task");
+      assert.deepStrictEqual(seen.slice(-2).sort((a, b) => a[0] - b[0]), [[501, true], [502, true]],
+        "ctx.formation reaches the task");
       t.w.calls.length = 0;
       t.clock.t += 1000;
       t.svc.tick(t.clock.t);
@@ -1595,14 +1600,14 @@ module.exports = ({ test }) => {
     }
   });
 
-  test("WSV-R1 wing rigs: the host's rigs raise the launch limit and listWing.limit up to the cap; flag off reads "
-    + "no rigs", () => {
+  test("WSV-R1 wing rigs: the host's rigs raise the launch limit and listWing.limit with no upper limit; flag off "
+    + "reads no rigs; no rig access gives the base", () => {
     const reads = [];
     const wingRigs = { fittedRigTypeIds: (hostId) => {
       reads.push(hostId);
       return hostId === HOST ? [341662] : [];
     } };
-    const on = setup({ wingRigs, config: { wingRigBonusesEnabled: true, maxWingPerPilotWithRigs: 6 } });
+    const on = setup({ wingRigs, config: { wingRigBonusesEnabled: true, wingRigBonuses: "341662:1" } });
     try {
       assert.strictEqual(on.svc.listWing(CHAR).limit, 3);
       assert.strictEqual(on.svc.orderCopy(CHAR, 501, "launch", { commandId: "c1" }).ok, true);
@@ -1614,15 +1619,21 @@ module.exports = ({ test }) => {
     } finally {
       cleanup(on.dir);
     }
-    const capped = setup({ wingRigs: { fittedRigTypeIds: () => [341663, 341665, 341667] },
-      config: { wingRigBonusesEnabled: true, maxWingPerPilotWithRigs: 5 } });
+    const big = setup({ wingRigs: { fittedRigTypeIds: () => [341669, 341669] },
+      config: { maxWingPerPilot: 10, wingRigBonusesEnabled: true } });
     try {
-      assert.strictEqual(capped.svc.listWing(CHAR).limit, 5);
+      assert.strictEqual(big.svc.listWing(CHAR).limit, 40, "default table: two Capital II rigs, no cap");
     } finally {
-      cleanup(capped.dir);
+      cleanup(big.dir);
+    }
+    const noAccess = setup({ config: { maxWingPerPilot: 10, wingRigBonusesEnabled: true } });
+    try {
+      assert.strictEqual(noAccess.svc.listWing(CHAR).limit, 10);
+    } finally {
+      cleanup(noAccess.dir);
     }
     reads.length = 0;
-    const off = setup({ wingRigs });
+    const off = setup({ wingRigs, config: { wingRigBonusesEnabled: false } });
     try {
       assert.strictEqual(off.svc.listWing(CHAR).limit, 2);
       assert.strictEqual(off.svc.orderCopy(CHAR, 501, "launch", { commandId: "c1" }).ok, true);
@@ -1644,7 +1655,7 @@ module.exports = ({ test }) => {
         readFittedRigs: () => ({ ok: false, reason }),
         fittedRigTypeIds: () => [],
       };
-      const t = setup({ wingRigs, log, config: { wingRigBonusesEnabled: true, maxWingPerPilotWithRigs: 6 } });
+      const t = setup({ wingRigs, log, config: { wingRigBonusesEnabled: true } });
       try {
         assert.strictEqual(t.svc.listWing(CHAR).limit, 2);
         assert.strictEqual(t.svc.orderCopy(CHAR, 501, "launch", { commandId: "c1" }).ok, true);
@@ -1665,15 +1676,46 @@ module.exports = ({ test }) => {
         cleanup(t.dir);
       }
       const throwing = setup({ wingRigs: { fittedRigTypeIds: () => { throw new Error("store gone"); } }, log,
-        config: { wingRigBonusesEnabled: true, maxWingPerPilotWithRigs: 6 } });
+        config: { maxWingPerPilot: 10, wingRigBonusesEnabled: true } });
       try {
-        assert.strictEqual(throwing.svc.listWing(CHAR).limit, 2);
+        assert.strictEqual(throwing.svc.listWing(CHAR).limit, 10);
         assert.strictEqual(throwing.svc.stats().counters["rigs.readError"], 1);
-        assert.ok(lines.some((line) => /wing rigs not read.*store gone/u.test(line)));
+        assert.strictEqual(lines.filter((line) => /wing rigs not read.*store gone/u.test(line)).length, 1);
       } finally {
         cleanup(throwing.dir);
       }
     });
+
+  test("WSV-RT1 tick order rotates: budget 1 and three copies with work every tick -> each copy gets the budget "
+    + "once in three ticks; a launch records perf `launch` when perf is on", () => {
+    const budget = createTickBudget(1);
+    let tickAt = 0;
+    const got = [];
+    const tasks = {
+      start() {}, drop() {}, suspend() {}, beforeEnd() {}, dropAll() {}, view: () => null, context: () => null,
+      supports: () => false, stats: () => ({ tasks: 0, counters: {} }),
+      step(record) {
+        if (budget.take(tickAt)) got.push(record.shipItemId);
+        return { controlsMovement: false };
+      },
+    };
+    const recorded = [];
+    const perf = { start: () => 0, record: (name, _at, detail) => recorded.push([name, detail()]), observe() {} };
+    const t = setup({ tasks, perf, config: { maxWingPerPilot: 3 } });
+    try {
+      for (const id of [501, 502, 503]) assert.strictEqual(t.svc.orderCopy(CHAR, id, "launch", { commandId: "c" }).ok, true);
+      assert.deepStrictEqual(recorded.filter((r) => r[0] === "launch").map((r) => r[1]),
+        ["live=1 pending=0", "live=2 pending=0", "live=3 pending=0"]);
+      for (let k = 0; k < 3; k += 1) {
+        t.clock.t += 500;
+        tickAt = t.clock.t;
+        t.svc.tick(t.clock.t);
+      }
+      assert.deepStrictEqual([...got].sort(), [501, 502, 503], `order ${got.join(",")}`);
+    } finally {
+      cleanup(t.dir);
+    }
+  });
 
   const startWarp = (host) => {
     host.mode = "WARP";
@@ -1842,6 +1884,291 @@ module.exports = ({ test }) => {
     run(true);
     run(false);
   });
+
+  test("WS-SY1 sync: the align registers the copy, the destiny pre-tick waits while the pilot is not aligned, then "
+    + "in the pilot's activation tick warps the copy and turns it onto its warp line; the mod tick sends no second "
+    + "warp and no catch-up", () => {
+    const sync = { hostAligned: false, copyAligned: false, stamp: 100 };
+    const t = setup({ formationReady: () => true, warpSyncReady: () => true, adapterExtra: (w) => ({
+      ...warpAdapter(w),
+      warpAlignedNow: () => sync.hostAligned,
+      wouldAlignForWarp: () => sync.copyAligned,
+      hasQueuedMovement: () => false,
+      destinyStampOf: () => sync.stamp,
+      hostWarpStampOf: (e) => (e.mode === "WARP" && e.effectStamp >= 0 ? e.effectStamp : null),
+      alignForWarp: (_scene, e, point) => {
+        w.calls.push(["alignForWarp", e.itemID, point]);
+        return { ok: true };
+      },
+    }) });
+    try {
+      assert.strictEqual(t.svc.wingWarpSyncCapable, true);
+      t.w.scene.sceneKey = SCENE_KEY;
+      assert.strictEqual(t.svc.orderCopy(CHAR, 501, "launch", { commandId: "c" }).ok, true);
+      t.clock.t += 500;
+      t.svc.tick(t.clock.t);
+      const twinId = twinOf(t, 501);
+      const host = t.w.scene.entities.get(HOST);
+      const names = () => t.w.calls.map((call) => call[0]);
+      startWarp(host);
+      t.w.calls.length = 0;
+      t.clock.t += 500;
+      t.svc.tick(t.clock.t);
+      assert.deepStrictEqual(names(), ["gotoPoint"]);
+      assert.strictEqual(t.svc.syncPendingCount(), 1);
+      t.w.calls.length = 0;
+      t.svc.onDestinyPreTick(t.w.scene);
+      assert.deepStrictEqual(names(), [], "pilot not aligned: wait");
+      sync.hostAligned = true;
+      t.svc.onDestinyPreTick(t.w.scene);
+      assert.deepStrictEqual(t.w.calls.map((call) => [call[0], call[1]]), [["warpTwin", twinId],
+        ["alignForWarp", twinId]]);
+      assert.deepStrictEqual(t.w.calls[0][3], { warpSpeedAU: 3 });
+      assert.deepStrictEqual(t.w.calls[1][2], t.w.calls[0][2], "turned toward its landing slot");
+      assert.strictEqual(t.svc.syncPendingCount(), 0);
+      host.effectStamp = 100;
+      host.warpDestination.activatedAtMs = 0;
+      t.w.calls.length = 0;
+      for (let i = 0; i < 8; i += 1) {
+        t.clock.t += 500;
+        t.svc.tick(t.clock.t);
+        t.svc.onDestinyPreTick(t.w.scene);
+      }
+      assert.deepStrictEqual(names(), [], "no second warp, no catch-up");
+      const c = t.svc.stats().counters;
+      assert.deepStrictEqual([c["wingWarp.sync.together"], c["wingWarp.sync.snap"], c["wingWarp.release"],
+        c["wingWarp.catchUp"], c["end.WARP"]], [1, 1, 1, 0, 0]);
+    } finally {
+      cleanup(t.dir);
+    }
+  });
+
+  test("WS-SY2 sync of an aligned pilot's queued warp: the pre-tick of the order's tick warps and turns the copy "
+    + "(no mod tick needed); the mod tick adopts the pilot's applied warp, sends no second order and holds a copy "
+    + "that lands first; a pilot not aligned yet goes the usual way; a failed snap is counted", () => {
+    const sync = { hostAligned: true, queued: false, snapOk: true, stamp: 100 };
+    const ORDER_KEY = "1000000000:0:0:0";
+    const t = setup({ formationReady: () => true, warpSyncReady: () => true, adapterExtra: (w) => {
+      const base = warpAdapter(w);
+      return { ...base,
+        warpStateOf: (e) => {
+          const s = base.warpStateOf(e);
+          return { ...s, orderKey: (e.warpDestination && e.warpDestination.orderKey) || null };
+        },
+        warpAlignedNow: () => false,
+        wouldAlignForWarp: (e) => (e.itemID === HOST ? sync.hostAligned : false),
+        hasQueuedMovement: () => sync.queued,
+        hasQueuedWarpOrder: (_scene, e) => e.itemID === HOST && sync.queued,
+        destinyStampOf: () => sync.stamp,
+        hostWarpStampOf: (e) => (e.mode === "WARP" && e.effectStamp >= 0 ? e.effectStamp : null),
+        alignForWarp: (_scene, e, point) => {
+          w.calls.push(["alignForWarp", e.itemID, point]);
+          return sync.snapOk ? { ok: true } : { ok: false, reason: "NO_HEADING" };
+        },
+        warpCapacitorPlan: () => ({ ok: true, partial: false }),
+      };
+    } });
+    const order = { characterId: CHAR, orderKey: ORDER_KEY, targetPoint: { x: 1e9, y: 0, z: 0 },
+      rawDestination: { x: 1e9, y: 0, z: 0 }, warpSpeedAU: 3, dungeonInstanceId: null, hasDestinationKeys: false };
+    try {
+      t.w.scene.sceneKey = SCENE_KEY;
+      assert.strictEqual(t.svc.orderCopy(CHAR, 501, "launch", { commandId: "c" }).ok, true);
+      t.clock.t += 500;
+      t.svc.tick(t.clock.t);
+      const twinId = twinOf(t, 501);
+      const twin = t.w.scene.entities.get(twinId);
+      const host = t.w.scene.entities.get(HOST);
+      const warpCalls = () => t.w.calls.filter((call) => ["warpTwin", "alignForWarp", "forceStartWarp", "gotoPoint"]
+        .includes(call[0])).map((call) => [call[0], call[1]]);
+      t.svc.onPilotWarpQueued(t.w.scene, order);
+      sync.queued = true;
+      t.w.calls.length = 0;
+      t.clock.t += 500;
+      t.svc.tick(t.clock.t);
+      assert.deepStrictEqual(warpCalls(), [], "a mod tick before the destiny tick changes nothing");
+      t.svc.onDestinyPreTick(t.w.scene);
+      assert.deepStrictEqual(warpCalls(), [["warpTwin", twinId], ["alignForWarp", twinId]], "same tick as the pilot");
+      assert.deepStrictEqual(t.w.calls.find((call) => call[0] === "warpTwin")[3], { warpSpeedAU: 3 });
+      sync.queued = false;
+      host.mode = "WARP";
+      host.effectStamp = 100;
+      host.warpDestination = { targetPoint: { x: 1e9, y: 0, z: 0 }, requestedAtMs: 777, warpSpeedAU: 3,
+        activatedAtMs: 0, orderKey: ORDER_KEY };
+      twin.effectStamp = 100;
+      t.w.calls.length = 0;
+      for (let i = 0; i < 4; i += 1) {
+        t.clock.t += 500;
+        t.svc.tick(t.clock.t);
+        t.svc.onDestinyPreTick(t.w.scene);
+      }
+      twin.mode = "STOP";
+      for (let i = 0; i < 4; i += 1) {
+        t.clock.t += 500;
+        t.svc.tick(t.clock.t);
+        t.svc.onDestinyPreTick(t.w.scene);
+      }
+      assert.deepStrictEqual(warpCalls(), [], "no second warp, no catch-up, no new align after landing first");
+      host.mode = "STOP";
+      t.clock.t += 500;
+      t.svc.tick(t.clock.t);
+      const c = t.svc.stats().counters;
+      assert.deepStrictEqual([c["wingWarp.sync.together"], c["wingWarp.sync.queued"], c["wingWarp.sync.snap"],
+        c["wingWarp.release"], c["wingWarp.align"], c["wingWarp.landed"], c["wingWarp.catchUp"], c["end.WARP"]],
+      [1, 1, 1, 1, 0, 1, 0, 0]);
+      assert.strictEqual(t.store.get(501).state, "ACTIVE");
+
+      sync.hostAligned = false;
+      sync.snapOk = false;
+      t.svc.onPilotWarpQueued(t.w.scene, { ...order, orderKey: "5:5:5:0" });
+      sync.queued = true;
+      t.w.calls.length = 0;
+      t.svc.onDestinyPreTick(t.w.scene);
+      assert.deepStrictEqual(warpCalls(), [], "pilot not aligned: the usual align path");
+      sync.hostAligned = true;
+      t.svc.onDestinyPreTick(t.w.scene);
+      assert.deepStrictEqual(warpCalls(), [], "one pre-tick per queued order");
+      t.svc.onPilotWarpQueued(t.w.scene, { ...order, orderKey: "6:6:6:0" });
+      t.svc.onDestinyPreTick(t.w.scene);
+      assert.deepStrictEqual(warpCalls(), [["warpTwin", twinId], ["alignForWarp", twinId]]);
+      assert.strictEqual(t.svc.stats().counters["wingWarp.sync.snapFailed"], 1);
+    } finally {
+      cleanup(t.dir);
+    }
+  });
+
+  test("WS-SY3 queued warp of a pilot whose warp may fall short: a partial capacitor plan, a refused plan, a "
+    + "scrambled pilot or no capacitor seam skip the queued path (no copy warp, counted); the copy then goes the "
+    + "usual align path once the pilot's warp applies; a full plan still syncs", () => {
+    const run = (variant) => {
+      const sync = { plan: { ok: true, partial: false }, scrambled: false, queued: false };
+      const planCalls = [];
+      const t = setup({ formationReady: () => true, warpSyncReady: () => true, adapterExtra: (w) => {
+        const extra = { ...warpAdapter(w),
+          isWarpScrambled: (_scene, e) => e.itemID === HOST && sync.scrambled,
+          warpAlignedNow: () => false,
+          wouldAlignForWarp: (e) => e.itemID === HOST,
+          hasQueuedMovement: () => false,
+          hasQueuedWarpOrder: (_scene, e) => e.itemID === HOST && sync.queued,
+          destinyStampOf: () => 100,
+          hostWarpStampOf: (e) => (e.mode === "WARP" && e.effectStamp >= 0 ? e.effectStamp : null),
+          alignForWarp: (_scene, e, point) => {
+            w.calls.push(["alignForWarp", e.itemID, point]);
+            return { ok: true };
+          },
+          warpCapacitorPlan: (e, raw) => {
+            planCalls.push([e.itemID, raw]);
+            return sync.plan;
+          },
+        };
+        if (variant === "noSeam") delete extra.warpCapacitorPlan;
+        return extra;
+      } });
+      if (variant === "partial") sync.plan = { ok: true, partial: true };
+      if (variant === "refused") sync.plan = { ok: false, reason: "THREW" };
+      if (variant === "scrambled") sync.scrambled = true;
+      const raw = { x: 1e9 + 2500, y: 0, z: 0 };
+      const order = { characterId: CHAR, orderKey: "1000002500:0:0:2500", targetPoint: { x: 1e9, y: 0, z: 0 },
+        rawDestination: raw, warpSpeedAU: 3, dungeonInstanceId: null, hasDestinationKeys: false };
+      try {
+        t.w.scene.sceneKey = SCENE_KEY;
+        assert.strictEqual(t.svc.orderCopy(CHAR, 501, "launch", { commandId: "c" }).ok, true);
+        t.clock.t += 500;
+        t.svc.tick(t.clock.t);
+        const twinId = twinOf(t, 501);
+        const host = t.w.scene.entities.get(HOST);
+        const warpCalls = () => t.w.calls.filter((call) => ["warpTwin", "alignForWarp", "forceStartWarp", "gotoPoint"]
+          .includes(call[0])).map((call) => [call[0], call[1]]);
+        t.svc.onPilotWarpQueued(t.w.scene, order);
+        sync.queued = true;
+        t.w.calls.length = 0;
+        t.svc.onDestinyPreTick(t.w.scene);
+        const c = t.svc.stats().counters;
+        if (variant === "full") {
+          assert.deepStrictEqual(warpCalls(), [["warpTwin", twinId], ["alignForWarp", twinId]], variant);
+          assert.deepStrictEqual([c["wingWarp.sync.queued"], c["wingWarp.sync.queuedSkipped"]], [1, 0], variant);
+          assert.deepStrictEqual(planCalls, [[HOST, raw]], variant);
+          return;
+        }
+        assert.deepStrictEqual(warpCalls(), [], variant);
+        assert.deepStrictEqual([c["wingWarp.sync.queued"], c["wingWarp.sync.together"],
+          c["wingWarp.sync.queuedSkipped"]], [0, 0, 1], variant);
+        sync.queued = false;
+        startWarp(host);
+        t.clock.t += 500;
+        t.svc.tick(t.clock.t);
+        assert.deepStrictEqual(warpCalls(), [["gotoPoint", twinId]], `${variant}: usual align`);
+        assert.strictEqual(t.svc.syncPendingCount(), 1, variant);
+        assert.strictEqual(t.store.get(501).state, "ACTIVE", variant);
+      } finally {
+        cleanup(t.dir);
+      }
+    };
+    for (const variant of ["full", "partial", "refused", "scrambled", "noSeam"]) run(variant);
+  });
+
+  test("WSV-HC1 a new view signature after tasks.step notifies once, the same signature does not, "
+    + "clientWindowTaskPushEnabled=false never; signatureOf = task|sub|wait|targetId|hold bucket, null without a task",
+  () => {
+    const real = createWingTasks({});
+    const rec = { shipItemId: 501 };
+    assert.strictEqual(real.signatureOf(501, 10), null);
+    real.start(rec);
+    const rt = real.context(501);
+    rt.hold.capacityByFlag.set(134, 1000);
+    rt.hold.capacityByFlag.set(5, 100);
+    rt.hold.cargoFlag = 5;
+    rt.hold.usedM3 = 250;
+    assert.strictEqual(real.signatureOf(501, 10), "FOLLOW||||2");
+    assert.deepStrictEqual([real.view(501).holdCapM3, real.view(501).holdKind], [1100, "mining"]);
+    rt.hold.capacityByFlag.delete(134);
+    assert.deepStrictEqual([real.signatureOf(501, 10), real.view(501).holdKind], ["FOLLOW||||25", "cargo"]);
+
+    const run = (push) => {
+      let sig = "A";
+      const tasks = {
+        start() {}, drop() {}, suspend() {}, beforeEnd() {}, dropAll() {}, view: () => null, context: () => null,
+        supports: () => false, stats: () => ({ tasks: 0, counters: {} }), step: () => ({ controlsMovement: false }),
+        signatureOf: (_id, step) => (step === 10 ? sig : null),
+      };
+      const t = setup({ tasks, config: { clientWindowTaskPushEnabled: push } });
+      try {
+        assert.strictEqual(t.svc.orderCopy(CHAR, 501, "launch", { commandId: "c" }).ok, true);
+        const seen = [];
+        for (const next of ["A", "A", "B", "B"]) {
+          sig = next;
+          t.clock.t += 500;
+          t.svc.tick(t.clock.t);
+          seen.push(t.changes.length);
+        }
+        return [seen, t.svc.stats().counters["notify.task"]];
+      } finally {
+        cleanup(t.dir);
+      }
+    };
+    assert.deepStrictEqual(run(true), [[2, 2, 3, 3], 2]);
+    assert.deepStrictEqual(run(false), [[1, 1, 1, 1], 0]);
+  });
+
+  test("WSV-HD1 signatureOf ends with out/max of the drone sidecar; a change of out changes it; no drones view or "
+    + "no sidecar keeps the signature without a tail", () => {
+    const drones = { mode: "auto", out: 1, max: 3 };
+    const real = createWingTasks({ sidecars: [{ view: () => ({ drones: { ...drones } }) }] });
+    real.start({ shipItemId: 501 });
+    const first = real.signatureOf(501, 10);
+    assert.ok(first.endsWith("|1/3"), first);
+    drones.out = 2;
+    const second = real.signatureOf(501, 10);
+    assert.notStrictEqual(second, first);
+    assert.ok(second.endsWith("|2/3"), second);
+    drones.out = 0;
+    drones.max = null;
+    assert.ok(real.signatureOf(501, 10).endsWith("|0/"), real.signatureOf(501, 10));
+    const bare = createWingTasks({ sidecars: [{ view: () => ({ ewar: { on: true } }) }] });
+    bare.start({ shipItemId: 501 });
+    const none = createWingTasks({});
+    none.start({ shipItemId: 501 });
+    assert.deepStrictEqual([bare.signatureOf(501, 10), none.signatureOf(501, 10)], ["FOLLOW||||-1", "FOLLOW||||-1"]);
+  });
 };
 
 function warpAdapter(w) {
@@ -1854,7 +2181,7 @@ function warpAdapter(w) {
       return { warpish, aligning: warpish && !inWarp, inWarp,
         key: d.requestedAtMs === undefined ? null : `k${d.requestedAtMs}`, targetPoint: d.targetPoint || null,
         warpSpeedAU: d.warpSpeedAU === undefined ? null : d.warpSpeedAU,
-        activatedAtMs: d.activatedAtMs === undefined ? null : d.activatedAtMs, dungeon: false };
+        activatedAtMs: d.activatedAtMs === undefined ? null : d.activatedAtMs, hasDestinationKeys: false };
     },
     warpTwin: (_scene, e, point, opts) => {
       w.calls.push(["warpTwin", e.itemID, point, opts]);

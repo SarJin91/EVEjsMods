@@ -263,7 +263,7 @@ module.exports = ({ test }) => {
         ["customTypes", "cleanup", { EVEJS_CUSTOMTYPES_CLEANUP: "1" }, true, false],
         ["moonOreAnomalies", "verbose", { EVEJS_MOON_ORE_ANOMALIES_VERBOSE: "1" }, true, false],
         ["soloProgressionBalance", "miningYieldScale", { EVEJS_SOLO_MINING_YIELD_SCALE: "6" }, 6, 7],
-        ["smbForEveryShip", "volumeRatio", { EVEJS_SMB_VOLUME_RATIO: "0.5" }, 0.5, 0.8],
+        ["smbForEveryShip", "maxCapacityM3", { EVEJS_SMB_MAX_CAPACITY_M3: "500" }, 500, 800],
       ];
       for (const [mod, key, envPart, envValue, over] of cases) {
         const cfg = modConfig(mod);
@@ -299,13 +299,13 @@ module.exports = ({ test }) => {
       assert.deepStrictEqual([ctOver.cleanup, ctOver.shop], [true, shopNone], "customTypes: the shop is outside");
       const smb = modConfig("smbForEveryShip");
       const smbDir = path.join(MODS_ROOT, "smbForEveryShip");
-      writeOverride(dir, "smbForEveryShip", { excludedGroupIds: "29, 30", volumeRatio: 0 });
+      writeOverride(dir, "smbForEveryShip", { excludedGroupIds: "29, 30", maxCapacityM3: -1 });
       const s = smb.load(smbDir, { EVEJS_DATA_ROOT: dir });
-      assert.deepStrictEqual([s.excludedGroupIds, s.volumeRatio], [[29, 30], 0.75]);
-      assert.ok(s.problems.some((p) => p.startsWith("volumeRatio")), "out of range = a problem, as from env");
+      assert.deepStrictEqual([s.excludedGroupIds, s.maxCapacityM3], [[29, 30], 0]);
+      assert.ok(s.problems.some((p) => p.startsWith("maxCapacityM3")), "out of range = a problem, as from env");
     }));
 
-  test("B2 flat providers: rows and types, resolve override, locks, smbForEveryShip excludedGroupIds and volumeRatio",
+  test("B2 flat providers: rows and types, resolve override, locks, smbForEveryShip excludedGroupIds and rigRatios",
   () =>
     withDir((dir) => {
       const env = { EVEJS_DATA_ROOT: dir };
@@ -352,25 +352,17 @@ module.exports = ({ test }) => {
       assert.deepStrictEqual(solo.rows().filter((r) => /^smb/.test(r.key)), [], "no SMB rows in Solo");
       const smb = providers.smbForEveryShip;
       assert.deepStrictEqual(smb.rows().map((r) => r.key),
-        ["enabled", "volumeRatio", "excludedGroupIds", "maxCapacityM3", "fittingService", "verbose", "mode",
-          "rigRatios"]);
-      assert.deepStrictEqual(smb.rows().find((r) => r.key === "mode").type, "enum");
-      assert.strictEqual(smb.validate("mode", "rig").ok, true);
-      assert.strictEqual(smb.validate("mode", "rigs").ok, false);
+        ["enabled", "excludedGroupIds", "maxCapacityM3", "fittingService", "verbose", "rigRatios"]);
       assert.strictEqual(smb.validate("rigRatios", "341650:0.5,341653:1.2").ok, true);
       assert.deepStrictEqual(smb.validate("rigRatios", "341650:abc"), { ok: false, reason: "BAD_VALUE" });
-      assert.strictEqual(smb.resolve({ mode: "rig" }).values.mode, "rig");
       assert.strictEqual(smb.resolve({ rigRatios: "341653:1.2,341650:0.5" }).values.rigRatios, "341650:0.5,341653:1.2");
       assert.deepStrictEqual(smb.validate("excludedGroupIds", "29,x"), { ok: false, reason: "BAD_VALUE" });
       assert.deepStrictEqual(smb.validate("excludedGroupIds", "29,0"), { ok: false, reason: "BAD_VALUE" });
-      assert.deepStrictEqual(smb.validate("volumeRatio", 0.7505), { ok: false, reason: "BAD_VALUE" });
-      assert.deepStrictEqual(smb.validate("volumeRatio", 0), { ok: false, reason: "OUT_OF_RANGE" });
-      assert.deepStrictEqual(smb.validate("volumeRatio", 10.5), { ok: false, reason: "OUT_OF_RANGE" });
       assert.strictEqual(smb.resolve(null).values.excludedGroupIds, "29");
-      assert.strictEqual(smb.resolve({ volumeRatio: 0.9 }).values.volumeRatio, 0.9);
-      const legacyEnv = createProvider("smbForEveryShip", { adapter, env: { ...env, EVEJS_SOLO_SMB_RATIO_PERMILLE: "900" } });
+      const legacyEnv = createProvider("smbForEveryShip",
+        { adapter, env: { ...env, EVEJS_SOLO_SMB_MAX_CAPACITY_M3: "900" } });
       const legacyResolved = legacyEnv.provider.resolve(null);
-      assert.deepStrictEqual([legacyResolved.values.volumeRatio, legacyResolved.sources.volumeRatio], [0.9, "env"]);
+      assert.deepStrictEqual([legacyResolved.values.maxCapacityM3, legacyResolved.sources.maxCapacityM3], [900, "env"]);
       const autopilot = providers.autopilotJumpZero.rows().find((row) => row.key === "warpInDistanceMeters");
       assert.deepStrictEqual([autopilot.type, autopilot.min, autopilot.max], ["number", 0, 1000000]);
       const envMade = createProvider("marketAllRegions",

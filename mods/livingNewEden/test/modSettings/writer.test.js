@@ -228,13 +228,22 @@ module.exports = ({ test }) => {
       assert.deepStrictEqual([s.registry.rejectedNames(), registry.rejectedNames()], [[], []], "no BAD_NAME");
     }));
 
-  test("MW5 shipWing (): no row of the shipWing SCHEMA is locked while its config does not refuse "
-    + "locked keys on read", () => {
-    const { SCHEMA: SW_SCHEMA } = require(path.join(SHIP_WING_DIR, "config.js"));
+  test("MW5 shipWing: only the preset row of the shipWing SCHEMA is locked and its config refuses it on read",
+    () => {
+    const { SCHEMA: SW_SCHEMA, resolveConfig: swResolve } = require(path.join(SHIP_WING_DIR, "config.js"));
     const locks = createLocks(SHIP_WING_LOCKS);
     assert.ok(SW_SCHEMA.length > 0);
-    assert.deepStrictEqual(SW_SCHEMA.filter((row) => locks.locked(row).locked).map((row) => row.key), [],
-      "a locked shipWing row needs the read-side refusal of LNE config.js in mods/shipWing/config.js first");
+    const locked = SW_SCHEMA.filter((row) => locks.locked(row).locked).map((row) => row.key);
+    assert.deepStrictEqual(locked, ["preset"]);
+    for (const key of locked) {
+      const input = { settings: {}, envFile: {}, env: {}, modDir: SHIP_WING_DIR };
+      const base = swResolve(input);
+      const value = SW_SCHEMA.find((row) => row.key === key).def === "none" ? "recommended" : "x";
+      const r = swResolve({ ...input, overrides: { [key]: value } });
+      assert.strictEqual(r.config[key], base.config[key],
+        "a locked shipWing row needs the read-side refusal in mods/shipWing/config.js");
+      assert.ok(r.warnings.some((w) => w.includes(`"${key}" cannot be set in game (BOOT_CRITICAL)`)), key);
+    }
   });
 
   test("MW6 review: a file value the parser drops is BAD_VALUE, not changed:false; a throw "

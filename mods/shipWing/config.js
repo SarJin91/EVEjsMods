@@ -4,8 +4,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { OVERRIDE_FILE_NAME, IGNORE_ENV: OVERRIDE_IGNORE_ENV, overridePathOf, readOverrideFile } =
   require("./lib/settingsOverride");
-const { parseTypeMap, typeMapText } = require("./lib/core/wingLimit");
+const { DEFAULT_WING_RIG_BONUSES, parseTypeMap, typeMapText } = require("./lib/core/wingLimit");
 const { LANGUAGES, normalizeLanguage } = require("./lib/i18n");
+const { PRESET_SOURCE, presetNames, selectPreset, summarizePreset } = require("./lib/settingsPreset");
+const { PRESETS } = require("./lib/presetTable");
 
 const MOD_ID = "shipWing";
 const SOURCE_OVERRIDE = "override";
@@ -15,6 +17,8 @@ const ENV_PREFIX = "EVEJS_SHIPWING_";
 const STATE_FILE_NAME = "wings.json";
 const CLIENT_WINDOW_POLL_MIN_MS = 1000;
 const ORDER_RANGE_OVER_CONTROL_M = 15000;
+const PRESET_KEY = "preset";
+const PRESET_INSTALL_DEFAULT = "recommended";
 
 function row(key, type, def, extra = {}) {
   const env = ENV_PREFIX + key.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase();
@@ -22,12 +26,11 @@ function row(key, type, def, extra = {}) {
 }
 
 const SCHEMA = Object.freeze([
-  row("enabled", "bool", false),
-  row("maxWingPerPilot", "int", 2, { min: 1, max: 10 }),
-  row("wingRigBonusesEnabled", "bool", false),
-  row("maxWingPerPilotWithRigs", "int", 6, { min: 1, max: 10 }),
-  row("wingRigBonuses", "typeMap",
-    "341662:1,341663:2,341664:1,341665:2,341666:1,341667:2,341668:1,341669:2"),
+  row(PRESET_KEY, "preset", PRESET_INSTALL_DEFAULT),
+  row("enabled", "bool", true),
+  row("maxWingPerPilot", "int", 10, { min: 1, max: 100 }),
+  row("wingRigBonusesEnabled", "bool", true),
+  row("wingRigBonuses", "typeMap", DEFAULT_WING_RIG_BONUSES),
   row("controlRangeMeters", "int", 20000, { min: 1000, max: 250000 }),
   row("outOfRangeGraceMs", "int", 10000, { min: 0, max: 600000 }),
   row("launchOffsetMeters", "int", 500, { min: 0, max: 50000 }),
@@ -40,6 +43,7 @@ const SCHEMA = Object.freeze([
   row("commandCooldownMs", "int", 2000, { min: 0, max: 60000 }),
   row("guardMaxScannedIds", "int", 4096, { min: 1, max: 100000 }),
   row("guardErrorLogIntervalMs", "int", 60000, { min: 1000, max: 3600000 }),
+  row("guardCargoMovesEnabled", "bool", false),
   row("telemetryIntervalMs", "int", 600000, { min: 10000, max: 86400000 }),
   row("perfStatsEnabled", "bool", false),
   row("perfSampleWindow", "int", 512, { min: 32, max: 8192 }),
@@ -47,10 +51,10 @@ const SCHEMA = Object.freeze([
   row("perfSlowLogMinIntervalMs", "int", 10000, { min: 0, max: 3600000 }),
   row("chatTrigger", "trigger", "!wing"),
   row("language", "language", "auto"),
-  row("clientWindowEnabled", "bool", false),
+  row("clientWindowEnabled", "bool", true),
   row("clientWindowStateMinIntervalMs", "int", 1000, { min: 100, max: 60000 }),
   row("clientWindowMaxCommandsPerSecond", "int", 5, { min: 1, max: 50 }),
-  row("clientWindowMaxShipsPerCommand", "int", 20, { min: 1, max: 100 }),
+  row("clientWindowMaxShipsPerCommand", "int", 100, { min: 1, max: 500 }),
   row("clientWindowReportMinIntervalMs", "int", 60000, { min: 1000, max: 3600000 }),
   row("clientWindowOpenMinIntervalMs", "int", 1000, { min: 0, max: 60000 }),
   row("clientWindowPollMs", "int", 5000, { min: 0, max: 60000 }),
@@ -58,7 +62,7 @@ const SCHEMA = Object.freeze([
   row("clientWindowHpRefreshMs", "int", 1000, { min: 250, max: 10000 }),
   row("clientWindowRowReasonMs", "int", 8000, { min: 1000, max: 60000 }),
   row("clientWindowAutoOpen", "bool", true),
-  row("clientWindowMaxRows", "int", 30, { min: 10, max: 100 }),
+  row("clientWindowMaxRows", "int", 60, { min: 10, max: 200 }),
   row("clientWindowActiveChars", "int", 24, { min: 0, max: 60 }),
   row("hpWarnPct", "int", 90, { min: 1, max: 99 }),
   row("hpCriticalPct", "int", 50, { min: 1, max: 99 }),
@@ -66,7 +70,39 @@ const SCHEMA = Object.freeze([
   row("clientWindowEventMinIntervalMs", "int", 1000, { min: 0, max: 60000 }),
   row("clientWindowOpenAtLoginEnabled", "bool", true),
   row("clientWindowLoginOpenDelayMs", "int", 3000, { min: 0, max: 30000 }),
+  row("clientCardsEnabled", "bool", false),
+  row("clientCardMenuEnabled", "bool", true),
+  row("clientCardOrdersEnabled", "bool", true),
+  row("clientCardOrderCellPx", "int", 40, { min: 24, max: 96 }),
+  row("clientCardButtonsSide", "enum", "right", { values: Object.freeze(["right", "left"]) }),
+  row("clientSpaceMenuEnabled", "bool", false),
+  row("clientNeocomEnabled", "bool", false),
+  row("clientCargoMenuEnabled", "bool", true),
+  row("clientWindowTaskPushEnabled", "bool", true),
+  row("clientCardsPollMs", "int", 15000, { min: 5000, max: 120000 }),
+  row("clientCardsRefreshMs", "int", 500, { min: 250, max: 5000 }),
+  row("clientCardsPerRow", "int", 10, { min: 1, max: 30 }),
+  row("clientCardWidthPx", "int", 96, { min: 64, max: 160 }),
+  row("clientCardHeightPx", "int", 142, { min: 96, max: 220 }),
+  row("clientCardGapPx", "int", 4, { min: 0, max: 32 }),
+  row("clientCardGaugePx", "int", 86, { min: 48, max: 128 }),
+  row("clientCardArcWidthPx", "int", 2, { min: 1, max: 6 }),
+  row("clientCardArcMode", "enum", "auto",
+    { values: Object.freeze(["auto", "trace", "gauge", "arc", "segments", "text"]) }),
+  row("clientCardArcSegments", "int", 48, { min: 12, max: 120 }),
+  row("clientCardArcSweepDeg", "int", 270, { min: 90, max: 360 }),
+  row("clientProbeIntrospectEnabled", "bool", false),
+  row("clientCardHoldWarnPct", "int", 80, { min: 1, max: 99 }),
+  row("clientHoldPushStepPct", "int", 10, { min: 1, max: 50 }),
+  row("clientSpaceMenuMaxNames", "int", 10, { min: 0, max: 30 }),
   row("uiPrefsMaxPilots", "int", 4096, { min: 1, max: 100000 }),
+  row("wingSetsEnabled", "bool", false),
+  row("wingSetsMaxPerHost", "int", 8, { min: 1, max: 20 }),
+  row("wingSetMaxShips", "int", 60, { min: 1, max: 500 }),
+  row("wingSetNameMaxChars", "int", 24, { min: 6, max: 32 }),
+  row("wingSetsMaxHostsPerPilot", "int", 16, { min: 1, max: 100 }),
+  row("wingSetsMaxPilots", "int", 4096, { min: 1, max: 100000 }),
+  row("wingSetsKeepBackups", "int", 5, { min: 1, max: 100 }),
   row("clientWindowHandshakeHashes", "hashList",
     Object.freeze(["c9c35b26438d26e455f10898bad5c67907510543908a760c1e781ae89894036a"]), { min: 1, max: 8 }),
   row("durableWreck", "bool", true),
@@ -113,6 +149,7 @@ const SCHEMA = Object.freeze([
   row("cargoCollectMinIntervalMs", "int", 5000, { min: 0, max: 600000 }),
   row("cargoCollectBudgetMs", "int", 20, { min: 1, max: 1000 }),
   row("cargoCollectConfirmMs", "int", 4000, { min: 0, max: 30000 }),
+  row("cargoOpenButtonEnabled", "bool", false),
   row("combatEnabled", "bool", false),
   row("combatAssistOnLaunch", "bool", true),
   row("combatDefendWhenAttacked", "bool", true),
@@ -121,7 +158,7 @@ const SCHEMA = Object.freeze([
   row("combatEngageRangeMeters", "int", 15000, { min: 1000, max: 250000 }),
   row("combatOrbitMaxMeters", "int", 5000, { min: 500, max: 100000 }),
   row("combatReacquireMs", "int", 2000, { min: 100, max: 60000 }),
-  row("combatMaxVolleysPerTick", "int", 16, { min: 1, max: 500 }),
+  row("combatMaxVolleysPerTick", "int", 32, { min: 1, max: 500 }),
   row("combatFxEnabled", "bool", true),
   row("combatAmmoWriteBack", "bool", true),
   row("combatApproachRetuneMs", "int", 2000, { min: 500, max: 60000 }),
@@ -156,6 +193,7 @@ const SCHEMA = Object.freeze([
   row("activeMaxCyclesPerTick", "int", 32, { min: 1, max: 1000 }),
   row("activeFxEnabled", "bool", true),
   row("activeRetryMs", "int", 5000, { min: 100, max: 600000 }),
+  row("activePassiveReuse", "bool", false),
   row("logiEnabled", "bool", false),
   row("logiRepairThresholdPct", "int", 90, { min: 1, max: 100 }),
   row("logiRetargetMs", "int", 1000, { min: 100, max: 60000 }),
@@ -179,8 +217,11 @@ const SCHEMA = Object.freeze([
   row("droneMaxPerPilot", "int", 0, { min: 0, max: 100 }),
   row("droneIdleRecallMs", "int", 60000, { min: 0, max: 3600000 }),
   row("droneLaunchesPerTick", "int", 5, { min: 1, max: 50 }),
-  row("droneMaxCyclesPerTick", "int", 16, { min: 1, max: 500 }),
+  row("droneMaxCyclesPerTick", "int", 32, { min: 1, max: 500 }),
   row("droneFxEnabled", "bool", true),
+  row("droneLimitsCache", "bool", false),
+  row("droneLimitsCacheTtlMs", "int", 30000, { min: 0, max: 600000 }),
+  row("droneLimitsCacheMax", "int", 256, { min: 1, max: 65536 }),
   row("droneRepairEnabled", "bool", false),
   row("droneMiningEnabled", "bool", false),
   row("droneReclaimOnBoot", "bool", true),
@@ -204,7 +245,10 @@ const SCHEMA = Object.freeze([
   row("wingWarpCatchUpMs", "int", 2000, { min: 0, max: 30000 }),
   row("wingWarpStartTimeoutMs", "int", 5000, { min: 1000, max: 60000 }),
   row("wingWarpMaxMs", "int", 300000, { min: 30000, max: 1800000 }),
-  row("wingWarpOrdersPerTick", "int", 8, { min: 1, max: 100 }),
+  row("wingWarpOrdersPerTick", "int", 64, { min: 1, max: 500 }),
+  row("wingWarpIntoSitesEnabled", "bool", true),
+  row("wingWarpSyncEnabled", "bool", true),
+  row("wingWarpSiteGateRangeMeters", "int", 15000, { min: 1000, max: 100000 }),
   row("salvageEnabled", "bool", false),
   row("salvageAchievementMode", "enum", "deferred", { values: Object.freeze(["deferred", "off", "vendor"]) }),
   row("salvageSearchRangeMeters", "int", 15000, { min: 1000, max: 100000 }),
@@ -288,6 +332,10 @@ function parseValue(r, raw) {
     const lang = normalizeLanguage(word);
     return lang === null ? { ok: false } : { ok: true, value: lang };
   }
+  if (r.type === "preset") {
+    const word = typeof raw === "string" ? raw.trim() : "";
+    return presetNames(PRESETS).includes(word) ? { ok: true, value: word } : { ok: false };
+  }
   return { ok: false };
 }
 
@@ -298,6 +346,7 @@ function describe(r) {
   if (r.type === "enum") return `one of ${r.values.join("|")}`;
   if (r.type === "typeMap") return "comma-separated typeID:bonus pairs of distinct positive integers";
   if (r.type === "language") return `auto or one of ${LANGUAGES.join("|")}`;
+  if (r.type === "preset") return `one of ${presetNames(PRESETS).join("|")}`;
   return "! followed by 1-31 letters, digits, _ or -";
 }
 
@@ -336,11 +385,26 @@ function resolveConfig(input) {
   const overrides = isPlainObject(input.overrides) ? input.overrides : {};
   const values = {};
   const sources = {};
+  const presetEnv = SCHEMA_BY_KEY.get(PRESET_KEY).env;
+  const { selection, warnings: presetWarnings } = selectPreset({ presets: PRESETS, layers: [
+    { source: "settings.json", label: `settings.json "${PRESET_KEY}"`, raw: settings[PRESET_KEY] },
+    { source: ".env", label: `${presetEnv} in the .env`, raw: envFile[presetEnv] },
+    { source: "environment", label: `${presetEnv} in the environment`, raw: env[presetEnv] },
+  ], fallback: input.defaultPreset });
+  warnings.push(...presetWarnings);
   for (const r of SCHEMA) {
-    values[r.key] = r.def;
-    sources[r.key] = "default";
+    if (Object.prototype.hasOwnProperty.call(selection.values, r.key)) {
+      values[r.key] = selection.values[r.key];
+      sources[r.key] = PRESET_SOURCE;
+    } else {
+      values[r.key] = r.def;
+      sources[r.key] = "default";
+    }
   }
+  values[PRESET_KEY] = selection.name;
+  sources[PRESET_KEY] = selection.layer;
   for (const key of Object.keys(settings)) {
+    if (key === PRESET_KEY) continue;
     const r = SCHEMA_BY_KEY.get(key);
     if (!r) {
       warnings.push(`settings.json: unknown key "${key}" - ignored`);
@@ -356,7 +420,7 @@ function resolveConfig(input) {
   }
   for (const [layer, label] of [[envFile, ".env"], [env, "environment"]]) {
     for (const name of Object.keys(layer)) {
-      if (!name.startsWith(ENV_PREFIX)) continue;
+      if (!name.startsWith(ENV_PREFIX) || name === presetEnv) continue;
       const raw = layer[name];
       if (raw === undefined || raw === null || String(raw).trim() === "") continue;
       const r = SCHEMA_BY_ENV.get(name);
@@ -385,6 +449,10 @@ function resolveConfig(input) {
       }
       continue;
     }
+    if (key === PRESET_KEY) {
+      warnings.push(`${OVERRIDE_FILE_NAME} "${key}" cannot be set in game (BOOT_CRITICAL) - ignored`);
+      continue;
+    }
     const parsed = parseValue(r, overrides[key]);
     if (parsed.ok) {
       values[key] = parsed.value;
@@ -398,11 +466,8 @@ function resolveConfig(input) {
     warnings.push(`${OVERRIDE_FILE_NAME}: +${unknown - MAX_OVERRIDE_UNKNOWN_WARNINGS} more unknown keys - ignored`);
   }
   if (overridden > 0) warnings.push(`${overridden} keys overridden in game (${OVERRIDE_FILE_NAME})`);
-  if (values.wingRigBonusesEnabled === true && values.maxWingPerPilotWithRigs <= values.maxWingPerPilot) {
-    warnings.push(`maxWingPerPilotWithRigs (${values.maxWingPerPilotWithRigs}) is not above maxWingPerPilot `
-      + `(${values.maxWingPerPilot}) - wing rigs add no ships`);
-  }
-  if (values.clientWindowEnabled === true && values.enabled !== true) {
+  if (values.clientWindowEnabled === true && values.enabled !== true && sources.clientWindowEnabled !== PRESET_SOURCE
+    && sources.clientWindowEnabled !== "default") {
     warnings.push("clientWindowEnabled has no effect while enabled is off");
   }
   if (values.clientWindowPollMs > 0 && values.clientWindowPollMs < CLIENT_WINDOW_POLL_MIN_MS) {
@@ -426,13 +491,24 @@ function resolveConfig(input) {
   for (const key of ["miningEnabled", "commandMirrorEnabled", "combatEnabled", "activeModulesEnabled",
     "safeLogoffAbortOnOrder", "safeLogoffBlockWhileDeployed", "burstEnabled", "dronesEnabled", "npcAggroEnabled",
     "salvageEnabled", "cargoPanelEnabled", "cargoCollectAllEnabled"]) {
-    if (values[key] === true && values.enabled !== true) warnings.push(`${key} has no effect while enabled is off`);
+    if (values[key] === true && values.enabled !== true && sources[key] !== PRESET_SOURCE) {
+      warnings.push(`${key} has no effect while enabled is off`);
+    }
   }
-  if (values.cargoCollectAllEnabled === true && values.cargoPanelEnabled !== true) {
+  const fromPreset = (key) => sources[key] === PRESET_SOURCE;
+  if (values.cargoCollectAllEnabled === true && values.cargoPanelEnabled !== true
+    && !fromPreset("cargoCollectAllEnabled")) {
     warnings.push("cargoCollectAllEnabled has no effect while cargoPanelEnabled is off");
+  }
+  if (values.cargoOpenButtonEnabled === true && values.cargoPanelEnabled !== true
+    && sources.cargoOpenButtonEnabled !== "default") {
+    warnings.push("cargoOpenButtonEnabled has no effect while cargoPanelEnabled is off");
   }
   if (values.formationEnabled === true && values.enabled !== true && sources.formationEnabled !== "default") {
     warnings.push("formationEnabled has no effect while enabled is off");
+  }
+  if (values.wingSetsEnabled === true && values.enabled !== true && sources.wingSetsEnabled !== PRESET_SOURCE) {
+    warnings.push("wingSetsEnabled has no effect while enabled is off");
   }
   if (values.formationRelaunchEnabled === true && values.formationEnabled !== true
     && sources.formationRelaunchEnabled !== "default") {
@@ -442,6 +518,9 @@ function resolveConfig(input) {
     warnings.push(`wingWarpJoinRangeMeters (${values.wingWarpJoinRangeMeters}) above controlRangeMeters `
       + `(${values.controlRangeMeters}) has no effect beyond the control range`);
   }
+  if (values.wingWarpSyncEnabled === true && values.wingWarpSpeedMode === "own") {
+    warnings.push("wingWarpSyncEnabled keeps copies beside the pilot only with wingWarpSpeedMode=host");
+  }
   if (values.formationEnabled === true && values.formationMaxDistanceMeters >= values.controlRangeMeters) {
     warnings.push(`formationMaxDistanceMeters (${values.formationMaxDistanceMeters}) is not below controlRangeMeters `
       + `(${values.controlRangeMeters}) - slots outside control range - twins would end OUT_OF_RANGE`);
@@ -449,20 +528,24 @@ function resolveConfig(input) {
   if (values.dronesEnabled === true && values.combatEnabled !== true) {
     warnings.push("dronesEnabled without combatEnabled - combat drones off");
   }
-  if (values.boardBackCargoUnloadEnabled === true
+  if (values.boardBackCargoUnloadEnabled === true && !fromPreset("boardBackCargoUnloadEnabled")
     && (values.boardEnabled !== true || values.boardBackStowEnabled !== true)) {
     warnings.push("boardBackCargoUnloadEnabled has no effect while boardEnabled/boardBackStowEnabled is off");
   }
-  if (values.miningRealCargoEnabled === true && values.miningEnabled !== true) {
+  if (values.miningRealCargoEnabled === true && values.miningEnabled !== true
+    && !fromPreset("miningRealCargoEnabled")) {
     warnings.push("miningRealCargoEnabled has no effect while miningEnabled is off");
   }
-  if (values.droneMiningEnabled === true && (values.dronesEnabled !== true || values.miningEnabled !== true)) {
+  if (values.droneMiningEnabled === true && !fromPreset("droneMiningEnabled")
+    && (values.dronesEnabled !== true || values.miningEnabled !== true)) {
     warnings.push("droneMiningEnabled without dronesEnabled and miningEnabled - drone mining off");
   }
-  if (values.droneSalvageEnabled === true && (values.dronesEnabled !== true || values.salvageEnabled !== true)) {
+  if (values.droneSalvageEnabled === true && !fromPreset("droneSalvageEnabled")
+    && (values.dronesEnabled !== true || values.salvageEnabled !== true)) {
     warnings.push("droneSalvageEnabled without dronesEnabled and salvageEnabled - drone salvage off");
   }
-  if (values.npcAggroEnabled === true && values.enabled === true && values.combatEnabled !== true) {
+  if (values.npcAggroEnabled === true && values.enabled === true && values.combatEnabled !== true
+    && !fromPreset("npcAggroEnabled")) {
     warnings.push("npcAggroEnabled without combatEnabled - twins cannot fire back");
   }
   if (values.burstShipStatsEnabled === true && values.burstEnabled !== true && sources.burstShipStatsEnabled
@@ -479,23 +562,24 @@ function resolveConfig(input) {
   if (values.commandMirrorEngageCopyDefault === true && values.commandMirrorEngageEnabled !== true) {
     warnings.push("commandMirrorEngageCopyDefault has no effect while commandMirrorEngageEnabled is off");
   }
-  if (values.combatMissilesEnabled === true && values.combatEnabled !== true) {
+  if (values.combatMissilesEnabled === true && values.combatEnabled !== true && !fromPreset("combatMissilesEnabled")) {
     warnings.push("combatMissilesEnabled has no effect while combatEnabled is off - twins fire no missiles");
   }
-  if (values.combatPrecursorEnabled === true && values.combatEnabled !== true) {
+  if (values.combatPrecursorEnabled === true && values.combatEnabled !== true
+    && !fromPreset("combatPrecursorEnabled")) {
     warnings.push("combatPrecursorEnabled has no effect while combatEnabled is off - twins fire no Precursor weapons");
   }
-  if (values.combatVortonEnabled === true && values.combatEnabled !== true) {
+  if (values.combatVortonEnabled === true && values.combatEnabled !== true && !fromPreset("combatVortonEnabled")) {
     warnings.push("combatVortonEnabled has no effect while combatEnabled is off - twins fire no Vorton Projectors");
   }
-  if (values.combatAreaEnabled === true && values.combatEnabled !== true) {
+  if (values.combatAreaEnabled === true && values.combatEnabled !== true && !fromPreset("combatAreaEnabled")) {
     warnings.push("combatAreaEnabled has no effect while combatEnabled is off - twins fire no smartbombs or point "
       + "defense");
   }
-  if (values.combatBreacherEnabled === true && values.combatEnabled !== true) {
+  if (values.combatBreacherEnabled === true && values.combatEnabled !== true && !fromPreset("combatBreacherEnabled")) {
     warnings.push("combatBreacherEnabled has no effect while combatEnabled is off - twins fire no breacher pods");
   }
-  if (values.combatBombsEnabled === true && values.combatEnabled !== true) {
+  if (values.combatBombsEnabled === true && values.combatEnabled !== true && !fromPreset("combatBombsEnabled")) {
     warnings.push("combatBombsEnabled has no effect while combatEnabled is off - twins launch no bombs");
   }
   if (values.combatAutoTargetEnabled === true && values.combatEnabled !== true
@@ -519,10 +603,10 @@ function resolveConfig(input) {
     warnings.push("activePropEnabled has no effect while activeModulesEnabled is off - AB/MWD off");
     values.activePropEnabled = false;
   }
-  if (values.ewarEnabled === true && values.activeModulesEnabled !== true) {
+  if (values.ewarEnabled === true && values.activeModulesEnabled !== true && !fromPreset("ewarEnabled")) {
     warnings.push("ewarEnabled without activeModulesEnabled - twins use no EWAR");
   }
-  if (values.ewarEnabled === true && values.combatEnabled !== true) {
+  if (values.ewarEnabled === true && values.combatEnabled !== true && !fromPreset("ewarEnabled")) {
     warnings.push("ewarEnabled without combatEnabled - twins have no EWAR target");
   }
   if (values.miningSearchRangeMeters > values.controlRangeMeters) {
@@ -568,17 +652,20 @@ function resolveConfig(input) {
   }
   const dataDir = resolveDataDir(env, input.modDir);
   const config = Object.freeze({ ...values, dataDir, stateFile: path.join(dataDir, STATE_FILE_NAME) });
-  return { ok: errors.length === 0, config, sources, warnings, errors };
+  const preset = summarizePreset(selection, (key) => values[key], (key) => sources[key]);
+  return { ok: errors.length === 0, config, sources, warnings, errors, preset };
 }
 
 function failedConfig(err) {
   const values = Object.fromEntries(SCHEMA.map((r) => [r.key, r.def]));
+  const { selection } = selectPreset({ presets: PRESETS, layers: [] });
   return {
     ok: false,
-    config: Object.freeze({ ...values, enabled: false }),
+    config: Object.freeze({ ...values, [PRESET_KEY]: selection.name, enabled: false }),
     sources: {},
     warnings: [],
     errors: [`config_load_failed: ${(err && err.message) || err}`],
+    preset: summarizePreset(selection, () => undefined, () => "default"),
   };
 }
 
@@ -618,12 +705,13 @@ function loadConfig(options = {}) {
     const overrideRead = preview ? { values: options.overrideValues, warnings: [] }
       : readOverrideFile(options.overrideFilePath || overridePathOf(resolveDataDir(env, modDir)), env);
     fileWarnings.push(...overrideRead.warnings);
-    return resolveConfig({ settings, envFile, env, modDir, fileErrors, fileWarnings, overrides: overrideRead.values });
+    return resolveConfig({ settings, envFile, env, modDir, fileErrors, fileWarnings, overrides: overrideRead.values,
+      defaultPreset: PRESET_INSTALL_DEFAULT });
   } catch (err) {
     return failedConfig(err);
   }
 }
 
 module.exports = {
-  MOD_ID, ENV_PREFIX, STATE_FILE_NAME, SCHEMA, parseEnvFile, resolveDataDir, resolveConfig, loadConfig,
+  MOD_ID, ENV_PREFIX, STATE_FILE_NAME, PRESET_INSTALL_DEFAULT, SCHEMA, parseEnvFile, resolveDataDir, resolveConfig, loadConfig,
 };

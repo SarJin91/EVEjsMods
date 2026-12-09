@@ -2,12 +2,17 @@
 
 const fs = require("fs");
 const path = require("path");
-const { IGNORE_ENV: OVERRIDE_IGNORE_ENV, overridePathOf, readOverrideFile } = require("./lib/settingsOverride");
+const { OVERRIDE_FILE_NAME, IGNORE_ENV: OVERRIDE_IGNORE_ENV, overridePathOf, readOverrideFile } =
+  require("./lib/settingsOverride");
 const { parseGateTypes } = require("./lib/schedulerDueGate");
+const { PRESET_SOURCE, selectPreset, summarizePreset } = require("./lib/settingsPreset");
+const { PRESETS } = require("./lib/presetTable");
 
 const DATA_ID = "hotPathPerf";
+const PRESET_KEY = "preset";
 
 const DEFAULTS = Object.freeze({
+  preset: "recommended",
   enabled: true,
   slowCallMs: 250,
   statsLogMinutes: 10,
@@ -92,6 +97,8 @@ const DEFAULTS = Object.freeze({
   sovBootSkipDryRun: false,
   sovBootSkipBusyTimeoutMs: 2000,
   sovBootSkipMirrorSliceMs: 250,
+  sovStoreSingleCopy: false,
+  sovStateWriteNoCopy: false,
   authorityCache: true,
   authorityCacheVerify: false,
   authorityCacheHashMode: "sha256",
@@ -181,6 +188,7 @@ const SCHEDULER_REQUEST_TIMEOUT_CAP_MS = 600000;
 const CONFIG_SNAPSHOT_MEMO_REVALIDATE_CAP_MS = 60000;
 
 const ENV = Object.freeze({
+  preset: "HOTPATH_PRESET",
   enabled: "HOTPATH_ENABLED",
   slowCallMs: "HOTPATH_SLOW_CALL_MS",
   statsLogMinutes: "HOTPATH_STATS_MINUTES",
@@ -265,6 +273,8 @@ const ENV = Object.freeze({
   sovBootSkipDryRun: "HOTPATH_SOV_BOOT_SKIP_DRY_RUN",
   sovBootSkipBusyTimeoutMs: "HOTPATH_SOV_BOOT_SKIP_BUSY_MS",
   sovBootSkipMirrorSliceMs: "HOTPATH_SOV_BOOT_SKIP_MIRROR_SLICE_MS",
+  sovStoreSingleCopy: "HOTPATH_SOV_STORE_SINGLE_COPY",
+  sovStateWriteNoCopy: "HOTPATH_SOV_STATE_WRITE_NO_COPY",
   authorityCache: "HOTPATH_AUTHORITY_CACHE",
   authorityCacheVerify: "HOTPATH_AUTHORITY_CACHE_VERIFY",
   authorityCacheHashMode: "HOTPATH_AUTHORITY_CACHE_HASH",
@@ -345,16 +355,43 @@ function loadConfig(options = {}) {
   } catch (_error) {
     settings = {};
   }
-  const over = overrideValuesOf(options, env, options.warn || ((m) => console.warn(`[hotPathPerf] ${m}`)));
-  const config = {};
+  const warnConfig = options.warn || ((m) => console.warn(`[hotPathPerf] ${m}`));
+  const over = overrideValuesOf(options, env, warnConfig);
+  const { selection, warnings: presetWarnings } = selectPreset({ presets: PRESETS, layers: [
+    { source: "settings.json", label: `settings.json "${PRESET_KEY}"`, raw: settings[PRESET_KEY] },
+    { source: "environment", label: `${ENV[PRESET_KEY]} in the environment`, raw: env[ENV[PRESET_KEY]] },
+  ], fallback: DEFAULTS.preset });
+  for (const line of presetWarnings) warnConfig(`WARN ${line}`);
+  if (Object.prototype.hasOwnProperty.call(over, PRESET_KEY)) {
+    warnConfig(`WARN ${OVERRIDE_FILE_NAME} "${PRESET_KEY}" cannot be set in game (BOOT_CRITICAL) - ignored`);
+  }
+  const config = { [PRESET_KEY]: selection.name };
+  const sources = {};
   for (const key of Object.keys(DEFAULTS)) {
+    if (key === PRESET_KEY) continue;
     let value = DEFAULTS[key];
-    if (Object.prototype.hasOwnProperty.call(settings, key)) value = parseValue(key, settings[key]);
-    if (env[ENV[key]] !== undefined && env[ENV[key]] !== "") value = parseValue(key, env[ENV[key]]);
+    let source = "default";
+    if (Object.prototype.hasOwnProperty.call(selection.values, key)) {
+      value = selection.values[key];
+      source = PRESET_SOURCE;
+    }
+    if (Object.prototype.hasOwnProperty.call(settings, key)) {
+      value = parseValue(key, settings[key]);
+      source = "settings.json";
+    }
+    if (env[ENV[key]] !== undefined && env[ENV[key]] !== "") {
+      value = parseValue(key, env[ENV[key]]);
+      source = "environment";
+    }
     if (Object.prototype.hasOwnProperty.call(over, key) && sameKind(over[key], DEFAULTS[key])) {
       value = parseValue(key, over[key]);
+      source = "override";
     }
     config[key] = value;
+    sources[key] = source;
+  }
+  if (typeof options.onPreset === "function") {
+    options.onPreset(summarizePreset(selection, (key) => config[key], (key) => sources[key]));
   }
   config.tickStructuresMinIntervalMs = Math.floor(config.tickStructuresMinIntervalMs);
   if (config.tickStructuresMinIntervalMs > TICK_STRUCTURES_MAX_INTERVAL_MS) {
@@ -422,7 +459,7 @@ function loadConfig(options = {}) {
   config.preloadSkipTables = skipTables.join(",");
   const gateTypes = parseGateTypes(config.schedulerDueGateTypes);
   if (gateTypes.dropped.length > 0) {
-    warnGate(`WARN schedulerDueGateTypes: skipped ${gateTypes.dropped.length} (≤ 16 types, ≤ 160 characters, no *)`);
+    warnGate(`WARN schedulerDueGateTypes: skipped ${gateTypes.dropped.length} (<= 16 types, <= 160 characters, no *)`);
   }
   config.schedulerDueGateTypes = gateTypes.types.join(",");
   return Object.freeze(config);

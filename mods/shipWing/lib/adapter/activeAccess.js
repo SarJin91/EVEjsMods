@@ -38,6 +38,8 @@ const RESONANCE_ATTRIBUTE_NAMES = Object.freeze([
   "kineticDamageResonance", "thermalDamageResonance",
 ]);
 const ITEM_MODIFIER = "ItemModifier";
+const PASSIVE_REUSE_SKIP = Object.freeze(["owner", "nativeNpc", "stub", "fitted", "skillMap", "system"]);
+const STUB_INT_FIELDS = Object.freeze(["itemID", "typeID", "groupID", "categoryID"]);
 
 const ACCESS_COUNTER_NAMES = Object.freeze([
   "active.plan.ok", "active.plan.refused.CAP_UNSTABLE", "active.plan.error", "active.plan.noWeaponsData",
@@ -47,6 +49,7 @@ const ACCESS_COUNTER_NAMES = Object.freeze([
   "active.alwaysOn.applied", "active.fx.error",
   ...EWAR_KIND.map((k) => `active.ewar.${k}`),
   "active.cap.nosCredit",
+  "active.plan.passiveReused", ...PASSIVE_REUSE_SKIP.map((r) => `active.plan.passiveReuseSkipped.${r}`),
 ]);
 
 function toInt(value, fallback = 0) {
@@ -220,6 +223,18 @@ function createActiveAccess(input) {
     }) || null;
   }
 
+  function passiveReuseSkip(spec, stub, owner, fitted, skillMap, systemID, ctx) {
+    if (owner !== toInt(spec.pilotCharacterID ?? spec.characterID, 0)) return "owner";
+    if (spec.nativeNpc === true) return "nativeNpc";
+    if (STUB_INT_FIELDS.some((f) => stub[f] !== toInt(spec[f], 0)) || stub.itemName !== spec.itemName
+      || num(stub.radius) !== num(spec.radius)) return "stub";
+    if (fitted !== spec.fittedItems) return "fitted";
+    if (skillMap !== spec.skillMap) return "skillMap";
+    const spawnSystemID = ctx.spawnSystemID;
+    if (!Number.isSafeInteger(spawnSystemID) || spawnSystemID !== systemID) return "system";
+    return null;
+  }
+
   function plan(spec, ctx) {
     const owner = toInt(ctx.ownerCharId, 0);
     const systemID = toInt(ctx.systemID, 0);
@@ -301,6 +316,10 @@ function createActiveAccess(input) {
       passiveResourceState = resistState(spec, stub, owner, systemID, keptAlwaysOn, wh, skillMap, fitted);
       if (!isObj(passiveResourceState)) return { ok: false, reason: "ERROR" };
       count("active.alwaysOn.applied", keptAlwaysOn.length);
+    } else if (config.activePassiveReuse === true) {
+      const skip = passiveReuseSkip(spec, stub, owner, fitted, skillMap, systemID, ctx);
+      if (skip === null) passiveResourceState = p0;
+      count(skip === null ? "active.plan.passiveReused" : `active.plan.passiveReuseSkipped.${skip}`);
     }
     const typeOf = new Map(fitted.filter(isObj).map((m) => [toInt(m.itemID, 0), toInt(m.typeID, 0)]));
     const strip = (m) => ({ moduleId: m.moduleId, flagId: m.flagId, typeId: m.typeId, effectRecord: m.effectRecord,

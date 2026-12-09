@@ -1,13 +1,27 @@
 # Custom Types (EveJS loader mod)
 
+## For players
+
+- **What you see:** extra items and their blueprints, for example PI blueprints, Planetary Drills and Mobile Sentries, used by other mods too.
+- **Where:** in your hangar and in industry, like any other item. **Blueprint shop in the trade hubs** (Configure, off by default) sells the blueprints as NPC contracts.
+- **What to turn on:** the mod in the launcher and also **Custom Types client data**, which puts the item data into your EVE client. Without it the items show as unknown.
+- **Check:** with Living New Eden on, `!mods setup` in Local chat shows what is missing.
+
+## Overview
+
 Server half of custom item types and their industry blueprints. Each pack in
 `data/*.json` (loaded in file-name order) declares types cloned from an
 existing type and, optionally, blueprint definitions for them. The mod adds
 them in memory when EveJS starts; no EveJS table is written. The client half
-(type row, name, blueprint activity data) is written by the operator with
-`client/ApplyClientData.bat` from the same pack files (`client/README.md`).
+(type row, name, blueprint activity data) comes from the same pack files: the
+launcher package **Custom Types client data** applies it (see "Client data"),
+`client/ApplyClientData.bat` does the same without the launcher
+(`client/README.md`).
 
-Off by default. Shipped packs:
+On as soon as the mod is turned on in the launcher (`enabled` defaults to on).
+Before you turn it off again read "Remove": items of the pack types become
+unknown to the server and industry jobs of pack blueprints are never
+delivered. Shipped packs:
 
 - `data/pi-blueprints.json`: **68 blueprints, one per SDE planet schematic**,
   typeID = 340300 + schematicID (340365-340435; P1 15, P2 24, P3 21, P4 8).
@@ -144,22 +158,34 @@ Off by default. Shipped packs:
   9 600 s, ME/TE 4 200 s and max 10 runs as the vanilla large battery
   blueprints 2805/2804/2830/2822. Shop: listed, 750 000 000 ISK each
   (`shop.price`).
-- `data/hangar-fleet-rigs.json`: **20 rigs 341650-341669** and **16
-  blueprints 341670-341685** (typeID range 341650-341699, size then tier).
+- `data/hangar-fleet-rigs.json`: **24 rigs** (341650-341669 and
+  341690-341693) and **24 blueprints** (341670-341689 and 341694-341697)
+  (typeID range 341650-341699, 341698-341699 reserved).
   12 Ship Maintenance Bay rigs 341650-341661 (Small, Medium, Large, Capital;
-  T1, T2, Elite) for the rig mode of `mods/smbForEveryShip`
-  (`EVEJS_SMB_MODE=rig`, ratios in `EVEJS_SMB_RIG_RATIOS`) and 8 wing rigs
-  341662-341669 (T1 341662/341664/341666/341668 +1 copy, T2
-  341663/341665/341667/341669 +2) for `mods/shipWing`
-  (`EVEJS_SHIPWING_WING_RIG_BONUSES_ENABLED=1`). Each rig is a clone of a
-  vanilla rig of the same size with its bonus and drawback set to 0. Each
-  blueprint copies materials, skills, copying, research and times of the
-  source rig blueprint (no invention). Elite rigs have no blueprint. Shop:
-  T1 5 000 000 ISK, T2 50 000 000 ISK. Without the two mods the rigs fit but
-  do nothing.
+  T1, T2, Elite) for `mods/smbForEveryShip` (ratios in
+  `EVEJS_SMB_RIG_RATIOS`) and 12 Hangar Wing Coordinator rigs for
+  `mods/shipWing`: T1 341662/341664/341666/341668, T2
+  341663/341665/341667/341669, Elite 341690-341693. Default extra copies
+  (Small / Medium / Large / Capital): T1 +5 / +6 / +8 / +10, T2 +7 / +9 / +11
+  / +15, Elite +10 / +13 / +16 / +22; the server's shipWing config
+  (`EVEJS_SHIPWING_WING_RIG_BONUSES`) sets the values. The bonuses of several
+  wing rigs add up with no upper limit; the ship's calibration decides how
+  many fit (wing rig calibration T1 150, T2 200, Elite 250). Each rig is a
+  clone of a vanilla rig of the same size with its bonus and drawback set to
+  0. Each T1/T2 blueprint copies materials, skills, copying, research and
+  times of the source rig blueprint (no invention). The Elite blueprints
+  (341686-341689 bay, 341694-341697 wing) need twice the materials of the T2
+  blueprint plus one T2 rig, higher skills and twice the time. Shop: T1
+  5 000 000 ISK, T2 50 000 000 ISK, Elite 150 000 000 ISK. All 24 blueprints
+  have a market group (Rig Blueprints in the client's market tree) and are
+  also sold as market orders (see "Market orders"). Without the two mods the
+  rigs fit but do nothing.
 
-**Every new or changed pack needs `client\ApplyClientData.bat apply` again**
-(a new pack = a new sha256: the tool rolls back and applies everything).
+**Every new or changed pack needs the client data applied again** (a new pack
+= a new sha256: the tool rolls back and applies everything). The launcher
+package **Custom Types client data** does this by itself before the next game
+start; without it run `client\ApplyClientData.bat apply` (double-clicking it
+does this for the client set in EveJS Client Setup).
 
 ## PI blueprints (list)
 
@@ -321,7 +347,7 @@ as the client tool):
 
 Known limits: a custom ship has no insurance (`shipInsurancePrices`) and no
 SKINs; the client shows the source's (or empty) traits text; the client overlay
-"SMB for every ship" is built from the SDE ships, so a custom ship does not get
+for the Ship Maintenance Bay is built from the SDE ships, so a custom ship does not get
 it in Show Info.
 
 Log: `pack <id>: N types (S ships), B blueprints, I icons` (the ships and icons
@@ -378,11 +404,16 @@ Practically unlikely: the plan already read this table.
 - A text probe of the vendor files runs at install. DRIFT = no hooks, vanilla
   EveJS, a named log line.
 
-## Settings (`.env` next to the mod or the environment)
+## Settings (`.env` next to the mod, the environment or the launcher)
+
+Layers, the higher wins: the in-game settings panel of Living New Eden
+(`<EVEJS_DATA_ROOT>/mods/customTypes/settings.override.json`), the environment,
+`.env` next to the mod, the launcher's `settings.json` (only `enabled`,
+`shopEnabled` and `shopMarketEnabled`, true/false), the default.
 
 | Key | Default | Effect |
 |---|---|---|
-| `EVEJS_CUSTOMTYPES_ENABLED` | `0` | `1` = the pack types and blueprints exist on the server |
+| `EVEJS_CUSTOMTYPES_ENABLED` (`settings.json`: `enabled`) | `1` | `1` = the pack types and blueprints exist on the server; `0` = off (read "Remove" first) |
 | `EVEJS_CUSTOMTYPES_CLEANUP` | `0` | **Danger.** `1` (with ENABLED) = after the world boots, delete every item of a typeID of an accepted pack (refused packs and typeIDs present in vanilla `itemTypes` are never touched); an item that holds other items (container, ship with cargo) is skipped and logged, its contents are not moved. Refused while an outstanding or in-progress courier contract holds such an item (see "Remove") |
 | `EVEJS_CUSTOMTYPES_CONNECTJOB_TRACE` | `1` | Diagnostic, log only. The `industryMonitor.Handle_ConnectJob` prototype method is wrapped; when the Industry window opens a blueprint of an accepted pack, one `CONNECTJOB_TRACE` line (blueprint item and owner, facility, input location, definition materials, the materials sent to the client, `short=` types below 1 run, error of the vendor handler) per character/blueprint/activity per window. The reply and exceptions are not changed. A bad value or a probe DRIFT turns off the trace only |
 | `EVEJS_CUSTOMTYPES_CONNECTJOB_TRACE_MINUTES` | `10` | Window of the trace, 1-1440 minutes |
@@ -391,15 +422,16 @@ The `EVEJS_CUSTOMTYPES_SHOP_*` keys are in "Blueprint shop" below.
 
 ## Blueprint shop (public NPC contracts in the trade hubs)
 
-With `EVEJS_CUSTOMTYPES_SHOP_ENABLED=1` (the mod default is `0`; the Docker
+With `EVEJS_CUSTOMTYPES_SHOP_ENABLED=1` (launcher: `shopEnabled`; the mod default is `0`; the Docker
 `compose.yaml` of this project sets it to `1`) the world process keeps
 **public item exchange contracts** of the NPC corporation **Outer Ring
 Excavations (1000129)** in Jita IV-4 CNAP (60003760), Amarr VIII Oris EFA
 (60008494), Dodixie IX-19 FNAP (60011866), Rens VI-8 BTT (60004588) and Hek
 VIII-12 BC (60005686). One contract = 1 blueprint; every listed blueprint of
 an accepted pack (except officer blueprints, see below) gets
-`CONTRACTS_PER_TYPE` contracts per hub (default 3). No market orders: the
-types have no market group, a contract needs none.
+`CONTRACTS_PER_TYPE` contracts per hub (default 3). The blueprints that have
+a market group are also sold as market orders, with or without the contracts
+(see "Market orders" below).
 
 - A player finds them in **Contracts -> Search**, location = current station,
   type Item Exchange, category Blueprint; accepts, pays the price and gets the
@@ -475,6 +507,69 @@ to `BACKOFF_MAX_MINUTES`.
 | `MAX_ISSUERS` | `64` | 1-200; ceiling of the shop issuer pool (60 contracts each) |
 | `ISSUER_CREATES_PER_START` | `64` | 0-200; issuers created at one start, `0` = existing pool only |
 
+### Market orders
+
+With `EVEJS_CUSTOMTYPES_SHOP_MARKET_ENABLED=1` (launcher: `shopMarketEnabled`;
+default on, independent of `SHOP_ENABLED`, so it works without the contracts)
+the world process keeps **NPC sell orders** of the issuer corporation for every
+listed blueprint of an accepted pack that has a market group. Today these are
+the 24 rig blueprints 341670-341689 and 341694-341697 of `hangar-fleet-rigs`
+(Ship Maintenance Bay I/II, Hangar Wing Coordinator I/II, Elite Ship
+Maintenance Bay, Elite Hangar Wing Coordinator); the other
+packs have no market group and stay contract-only.
+
+- Hubs: the `SHOP_STATIONS` hubs (Jita, Amarr, Dodixie, Rens, Hek by default).
+  One order per hub and blueprint, `SHOP_MARKET_QUANTITY` (5) blueprint
+  originals at the shop price (pack `shop.price`, `SHOP_PRICE_OVERRIDES`
+  apply). BPO only: `SHOP_BLUEPRINT_KIND=copy` turns the market orders off.
+- A player finds them in the **Market** window (Blueprints -> Rig
+  Blueprints, with the client data applied) in the hub's region, buys like any
+  NPC order and gets the BPO in the hangar of the hub station. The order range
+  is the station: a Market filter that shows only orders available in the
+  current station hides them anywhere else.
+- Every `SHOP_MARKET_PASS_SECONDS` (120 s) a pass places a missing order,
+  replaces an order below the quantity (the full order first, then the old
+  one is cancelled) and cancels orders at a wrong price, extra orders and
+  orders of a blueprint or hub that is no longer listed. At most
+  `SHOP_MARKET_MAX_ACTIONS_PER_PASS` daemon actions per pass; while actions
+  are left over the pass also reads every order of the issuer again.
+- No state file: the truth is the market daemon (open sell orders of the issuer
+  with source `seed`). A restart never duplicates; a duplicate after an
+  uncertain place is cancelled by a later pass. An order is cancelled only
+  after the daemon confirms it belongs to the issuer (an order of a character
+  is never touched).
+- Issuer change (`SHOP_ISSUER_CORPORATION_ID`): change it while the market
+  orders are on. The first pass after the restart cancels the seed sell
+  orders of these blueprints of the old corporation in the configured hubs
+  (`market: order N of corporation C cancelled - a seed sell order of a
+  previous issuer`). With the market orders off they are not found.
+- A market daemon that stores the order as a player order (no `source`
+  support) turns the mode off at the first order: the order is cancelled and
+  the log says `market mode off: the market daemon stored the order as player`.
+  A missing EveJS seed order seam: `market mode off: <key> missing (...)`.
+- Off: `SHOP_MARKET_ENABLED=0` cancels the open orders at the next start
+  (`market cleanup: ...`, then `market cleanup done, 0 orders left`) and
+  places none. `EVEJS_CUSTOMTYPES_ENABLED=0` (the world process installs only
+  this cleanup, no types) and `EVEJS_CUSTOMTYPES_CLEANUP=1` cancel them the
+  same way.
+- A bad market key, or a bad shared key it uses (`STATIONS`,
+  `OFFICER_STATIONS`, `ISSUER_CORPORATION_ID`, `BLUEPRINT_KIND`, `PRICE_*`,
+  `PRICE_OVERRIDES`), turns off the market orders only: nothing is placed or
+  cancelled.
+
+Log: `[customTypes] market: N types at M stations, quantity Q` at start, then
+`[customTypes] market: placed P, cancelled C, deferred D, open O` on every pass
+with actions; when the daemon cannot be reached one line
+`market: pass failed (UNAVAILABLE) - <detail>; retrying every 120 s` and,
+once it works again, `market: passes work again after N failed`.
+
+| Key (`EVEJS_CUSTOMTYPES_SHOP_` + ) | Default | Range / effect |
+|---|---|---|
+| `MARKET_ENABLED` | `1` (compose: `1`) | `0` = cancel the market orders at the next start |
+| `MARKET_QUANTITY` | `5` | 1-1000 blueprints per order |
+| `MARKET_PASS_SECONDS` | `120` | 30-3600, the first pass runs this long after `bootWorld` (cleanup: at once) |
+| `MARKET_MAX_ACTIONS_PER_PASS` | `20` | 1-500 (places + cancels) |
+
 ### Shop issuers
 
 EveJS counts open contracts per issuing character (Corporation Contracting:
@@ -523,12 +618,38 @@ outside the valid hubs logs `shop: officer hub <id> skipped - not a shop hub`.
 
 1. `docker/entrypoint.sh`: `--require /app/mods/customTypes/loader.js` in both
    blocks, before `livingNewEden`; `EVEJS_CUSTOMTYPES_ENABLED=true` in the
-   environment of the server.
+   environment of the server. Its position relative to `smbForEveryShip` does
+   not matter (the launcher loads customTypes first because smbForEveryShip
+   requires it; the Docker list has it later, which also works).
 2. `docker compose build init`, `docker compose up -d server`.
 3. `docker compose logs server | grep customTypes` shows the lines of "Guards"
-   above plus `[customTypes] v1.1.0 active - wrapped referenceData.readStaticTable/readStaticRows (probe ok)`.
-4. Client (see "Client data" below): `client\ApplyClientData.bat apply --client "<client folder>"`.
+   above plus `[customTypes] v1.4.0 active - wrapped referenceData.readStaticTable/readStaticRows (probe ok)`.
+4. Client (see "Client data" below): on the PC with the EVE client, enable
+   **Custom Types client data** in the launcher, or run
+   `client\ApplyClientData.bat apply --client "<client folder>"`.
 5. In game, docked: the `/createitem` examples below.
+
+## Enable (launcher)
+
+1. Mods: turn on Custom Types in the mod list. The types and blueprints are
+   on by default ("Custom types and blueprints on the server", `enabled`,
+   stored in `settings.json` of the mod).
+2. Optional, in Configure: "Blueprint shop in the trade hubs"
+   (`shopEnabled`). Restart the game server.
+3. The server log shows the lines of "Guards" above plus
+   `[customTypes] v1.4.0 active - ...`. A line with `settings.json` means the
+   file is broken; the mod then installs nothing.
+4. Client: close the client and turn on **Custom Types client data** in the
+   mod list (see "Client data").
+
+A launcher update of the mod keeps `settings.json`, the mod's `.env` and
+`client/dogma-overlays.json`. Client profiles made with
+`ApplyClientData.bat profile` for a new client build (`client/profiles/build-<n>.json`)
+are not kept: run `profile` again after the update if the new version does
+not ship one for your build.
+
+Do not turn `enabled` or the mod in the mod list off while industry jobs of
+custom blueprints run or players own custom items (see "Remove").
 
 ## `/createitem` examples (docked, GM chat)
 
@@ -554,10 +675,23 @@ Sentry blueprints (enough for any of 340510-340513): `/createitem 34 8258`
 (Mexallon). The server row of a blueprint is unpublished (see "Known
 interactions"): the reply says "[unpublished]".
 
-## Client data (apply / rollback)
+## Client data
 
-Details: `client/README.md`. With the **EVE client and the launcher closed**,
-from the repo root:
+Close the EVE client and enable **Custom Types client data** in the launcher.
+It applies the client data of all packs and keeps it in sync: before each game
+start it checks the data and applies it again after a pack update or when SMB
+Rigs (`mods/smbForEveryShip`) is turned on or off. With SMB Rigs on, the client
+lists a small marker bay (1 m3) on every ship; the real size comes from the
+SMB rig on the server; nothing fits without a rig; Show Info shows 1 m3
+(`client/dogma-overlays.json`, `client/README.md`). Turning it off restores the original client files. It is a
+separate package in the mod list: a launcher update of this mod does not add
+it, add it yourself once. Details: `../customTypesClient/README.md`.
+
+### Advanced / Docker (apply / rollback)
+
+Without the launcher package (a server in Docker, a manual setup). Details:
+`client/README.md`. With the **EVE client and the launcher closed**, from the
+repo root:
 
 ```bat
 mods\customTypes\client\ApplyClientData.bat apply --client "D:\EVE Online"
@@ -574,10 +708,36 @@ mods\customTypes\client\ApplyClientData.bat status
 - Server and client must carry the same pack (otherwise `MISMATCH_TIME` /
   `MISMATCH_MATERIAL` in the Industry window).
 
+### Client data code (server log)
+
+The server prints the client data code of its packs at every start:
+
+```text
+[customTypes] client data: 10 packs, code ct-1a2b3c4d - players compare it with ApplyClientData.bat status or !mods setup; the launcher package updates the client data before Play
+```
+
+`ApplyClientData.bat status` prints the code of the data applied to the client.
+The same code means the same pack files; a different code means the player
+applies the client data again (or the server and the client run different mod
+versions). The code covers the pack files of `data/*.json` and the client data
+format, not the SMB marker bay.
+
+The server remembers the packs of the last start in
+`<EVEJS_DATA_ROOT>/mods/customTypes/client-data.json` (`_local/mods/customTypes`
+without `EVEJS_DATA_ROOT`). When they differ, one error line names them:
+
+```text
+[customTypes] packs changed since the last start (new: hangar-fleet-rigs) - every player must apply the client data again
+```
+
+The first start only writes the file. If the file cannot be written, one error
+line says so and the mod runs as usual (the next start compares again).
+
 ## Remove
 
 > **Warning: do not switch the mod off while industry jobs of custom
-> blueprints are running.** With `EVEJS_CUSTOMTYPES_ENABLED=0` (or the
+> blueprints are running.** With `EVEJS_CUSTOMTYPES_ENABLED=0`, `enabled`
+> off in the mod settings, the mod turned off in the launcher (or the
 > `--require` line removed) the server no longer knows the blueprint
 > definitions: such a job is never settled (no product delivered, the
 > materials already consumed) and the custom items (blueprints 3403xx/3404xx,
@@ -589,7 +749,16 @@ mods\customTypes\client\ApplyClientData.bat status
 Items of a custom type become unknown to the server when the mod is off, and
 an industry job of a custom blueprint is never delivered. Before removing:
 
-0. blueprint shop: `EVEJS_CUSTOMTYPES_SHOP_DELIST=1`, restart, wait until the
+0. market orders: turn `shopMarketEnabled` off in the launcher (or
+   `EVEJS_CUSTOMTYPES_SHOP_MARKET_ENABLED=0`), start the server once and wait
+   for `market cleanup done, 0 orders left` (the first cleanup pass runs right
+   after the world boots, then every `SHOP_MARKET_PASS_SECONDS`). Only then
+   turn off or remove the mod: once the mod is gone nothing cancels these
+   orders (see "Known interactions"). `EVEJS_CUSTOMTYPES_CLEANUP=1` cancels
+   them as well and removes no item while any is open
+   (`cleanup waits: N market orders still open - nothing removed; ...`):
+   restart once more after `market cleanup done, 0 orders left`;
+   blueprint shop: `EVEJS_CUSTOMTYPES_SHOP_DELIST=1`, restart, wait until the
    `shop pass:` lines show `live 0/0` and no more deletes; players' own
    contracts with custom items must be finished or deleted as well (CLEANUP
    refuses with `CLEANUP refused: N outstanding contracts hold custom types`
@@ -606,7 +775,8 @@ an industry job of a custom blueprint is never delivered. Before removing:
    means the SDE item types could not be read, so nothing is removed (the check
    against other mods' typeIDs would be blind);
 3. remove the `--require` line, `CLEANUP=0`, `SHOP_ENABLED=0`, rebuild, restart;
-4. client: `client\ApplyClientData.bat rollback`.
+4. client: turn off the "Custom Types client data" package in the launcher;
+   without the launcher run `client\ApplyClientData.bat rollback`.
 
 Example of a non-blueprint type:
 `{ "typeID": 340001, "sourceTypeID": 81826, "overrides": { "name": "Planetary Drill (probe)" } }`.
@@ -694,8 +864,74 @@ changed).
   keeps it). `blueprintDrops` builds its drop pool from published category-9
   `itemTypes` rows, so custom blueprints never drop. Industry does not read
   `published`; `/createitem 340431` works and reports "[unpublished]".
+- **Market orders left behind** (mod removed or turned off in the launcher
+  without the market cleanup above): the orders stay in the market daemon.
+  Read from the EveJS source (`marketProxyService.js`
+  `deliverSeedItemToCharacter` -> `marketItemCustody.grantSeedItem`): a buyer
+  pays, the daemon fills the order, then the delivery of the unknown type fails
+  (`Failed to deliver purchased item type N to the destination hangar.`). The
+  fill is not rolled back: EveJS queues a market fill recovery job that retries
+  the delivery, which only succeeds once the type exists again (mod back on).
+  Run the market cleanup before removing the mod.
+
+## Changes
+
+### 1.4.0
+
+- `hangar-fleet-rigs` pack version 3: Elite Small/Medium/Large/Capital Hangar
+  Wing Coordinator rigs 341690-341693 (calibration 250) and their blueprints
+  341694-341697 (150 000 000 ISK, shop and market orders), made like the Elite
+  Ship Maintenance Bay blueprints from the T2 wing blueprint of the size.
+- The wing rig descriptions name the default extra copies of the shipWing
+  config (T1 +5 / +6 / +8 / +10, T2 +7 / +9 / +11 / +15, Elite +10 / +13 /
+  +16 / +22 for Small / Medium / Large / Capital) and say that the bonuses of
+  several rigs add up with no upper limit.
+- Players must apply the client data again (the pack changed).
+- Market orders: the 24 rig blueprints 341670-341689 and 341694-341697
+  (including the 8 Elite blueprints, 150 000 000 ISK) are sold as
+  NPC sell orders in the hub Market windows, also without the shop contracts.
+  New launcher setting `shopMarketEnabled` (default on); turning it off,
+  `EVEJS_CUSTOMTYPES_ENABLED=0` or `EVEJS_CUSTOMTYPES_CLEANUP=1` cancel the
+  orders at the next start (README "Market orders", "Remove").
+- `ApplyClientData.bat status` starts with one sentence that names the new,
+  changed and removed packs and the client data code `ct-xxxxxxxx`;
+  `status --verdict` exits 0/3/4/5; a double-click checks first and applies
+  only when needed, and leaves a client managed by the launcher package alone.
+- The server log prints the same client data code at every start and warns
+  once when the packs changed since the last start (`client-data.json` in the
+  mod's data folder).
+- SMB client overlay for smbForEveryShip 2.0.0 (bays only from SMB rigs): the
+  client lists a small marker bay (1 m3, `markerCapacityM3` in
+  `client/dogma-overlays.json`) on every ship type without its own bay; the
+  real size comes from the SMB rig on the server, nothing fits without a rig,
+  Show Info shows 1 m3. `volumeRatio`, `ratioPermille` and `maxCapacityM3` in
+  an older `dogma-overlays.json` are ignored with one line. Client data applied
+  with the old overlay is rolled back and applied again by the next `apply`
+  (double-click or the launcher package before Play).
+
+### 1.3.2
+
+- The client data step names the launcher package **Custom Types client data**
+  first; `ApplyClientData.bat` stays for Docker and manual setups (manifest
+  texts, README, `client/README.md`).
+
+### 1.3.1
+
+- `ApplyClientData.bat status --json` prints the applied state as JSON, used by
+  the new `customTypesClient` launcher package.
+
+### 1.3.0
+
+- Turned on in the launcher now means on: `enabled` defaults to on, so the pack
+  types and blueprints exist as soon as the mod is turned on in the mod list.
+  To keep the old behaviour switch `enabled` off in the mod settings (or set
+  `EVEJS_CUSTOMTYPES_ENABLED=0`) before the first start with players. Once
+  players own custom items or run jobs of custom blueprints, follow "Remove"
+  before you turn it off.
 
 ## Tests
+
+Source repository only: the release zip has no `test/` folder or `RunTests.bat`.
 
 `RunTests.bat` or `node mods/customTypes/test/run.js` (about 1 s, no server).
 The tests build the PI pack from a 3-schematic fixture through the generator;

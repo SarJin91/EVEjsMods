@@ -258,7 +258,11 @@ module.exports = ({ test, skip }) => {
       registryWrite: false, registryRowsPerTx: 128, registryDrainPerPass: 64, registryPendingMax: 20000,
       bandWeights: "highsec:50,lowsec:30,nullsec:20",
       archetypeWeights: "miner:20,hauler:15,ratter:15,explorer:10,industrialist:10,missioner:15",
-      maxCorpsPerHomeSystem: 3, maxHomeAttempts: 8, maxNameAttempts: 8, initialIsk: 200000000, observerMaxRows: 200 });
+      maxCorpsPerHomeSystem: 3, maxHomeAttempts: 8, maxNameAttempts: 8, initialIsk: 200000000, observerMaxRows: 200,
+      marketOrdersEnabled: false, marketSharePermille: 300, marketMaxOpenPerCorp: 1, marketMaxOpenPerStation: 10,
+      marketMaxCallsPerRun: 4, marketMaxLotIsk: 10000000, marketDurationDays: 7, marketBrokerFeePermille: 30,
+      marketSalesTaxPermille: 45, marketOrphanScanMs: 600000, marketMaxOrphansPerScan: 4,
+      marketOrphanVoidMaxAttempts: 5, marketSeamWaitGraceMs: 3600000, marketHubOnly: false, marketHubMaxJumps: 0 });
     assert.deepStrictEqual(which(def), []);
     assert.deepStrictEqual(which(resolve(ON_ENV)), [], "on with virtualCorps, defaults");
     const band = resolve({ EVEJS_LNE_FREE_CORPS_BAND_WEIGHTS: "highsec:0" });

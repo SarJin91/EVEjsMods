@@ -241,6 +241,12 @@ function describeConfig(input) {
       overrides.push({ key: row.key, value: shownValue, default: shownDefault, source, differs, pinned });
     }
   }
+  if (isPlainObject(input.preset)) {
+    const p = input.preset;
+    summary.preset = { name: String(p.name), layer: String(p.layer),
+      applied: Array.isArray(p.applied) ? [...p.applied] : [],
+      overridden: Array.isArray(p.overridden) ? p.overridden.map((o) => ({ key: o.key, source: o.source })) : [] };
+  }
   return {
     summary,
     flags,

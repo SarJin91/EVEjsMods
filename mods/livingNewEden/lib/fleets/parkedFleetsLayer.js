@@ -1,6 +1,7 @@
 "use strict";
 
 const { crewSummaryIn, crewSuffix } = require("./crewSummary");
+const { VIRTUAL_HINT } = require("./fleetsLayer");
 
 const LAYER_ID = "layer-fleets-parked";
 const LAYER_ORDER = 15;
@@ -119,7 +120,8 @@ function buildParkedFleetsLayerView(deps) {
     const now = clock.now();
     const legend = LEGEND.map((l) => [...l]);
     if (maxSystems === 0) {
-      return { available: true, key: keyAt(now), legend, items: [], note: "0 parked fleets (layer limit 0)" };
+      return { available: true, key: keyAt(now), legend, items: [], note: "0 parked fleets (layer limit 0)",
+        hint: VIRTUAL_HINT };
     }
     const t0 = nowMs();
     const tx = store.transaction("observer.galaxyParkedFleets", (db) => {
@@ -140,7 +142,8 @@ function buildParkedFleetsLayerView(deps) {
     const items = built.slice(0, maxSystems).map((b) => b.item);
     observe(nowMs() - t0);
     const note = `${fleets} parked fleets in ${built.length} systems (label = fleets/ships)`;
-    return { available: true, key: keyAt(now), legend, items, note: truncated ? `${note} (truncated)` : note };
+    return { available: true, key: keyAt(now), legend, items, note: truncated ? `${note} (truncated)` : note,
+      hint: VIRTUAL_HINT };
   }
 
   function cacheKey() {

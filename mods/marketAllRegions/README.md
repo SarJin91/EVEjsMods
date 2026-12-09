@@ -1,4 +1,12 @@
-# Market All Regions (EveJS 0.12.9 loader mod)
+# Market All Regions (EveJS loader mod)
+
+## For players
+
+- **What you see:** the market window lists sell and buy orders of a type from every region, not only your current region.
+- **Where:** the order list of the market window.
+- **What to turn on:** only the mod in the launcher. You still buy and sell only in your current region.
+
+## Overview
 
 The market window's order list for a type (`marketProxy.GetOrders`) shows sell
 and buy orders from **every region**, not only the session region. Jump counts
@@ -35,8 +43,10 @@ mod logs one `DRIFT` line and stays inert: vanilla market.
 
 ## Settings
 
-Environment variables (a real variable wins over `mods/marketAllRegions/.env`;
-see `.env.example` for every key, default and range):
+Environment variables (a value saved in the launcher's mod settings panel,
+`settings.override.json` in the data folder, wins over a real variable, which
+wins over `mods/marketAllRegions/.env`; see `.env.example` for every key,
+default and range):
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -62,13 +72,15 @@ of `docker/entrypoint.sh`, then `docker compose build init` and
 server's `environment:` in `compose.yaml` (no rebuild), or remove the
 `--require` line.
 
-Startup log: `[marketAllRegions] v1.0.0 active - ...`, then, once the market
+Startup log: `[marketAllRegions] v1.0.3 active - ...`, then, once the market
 modules load, `wrapped daemon (...)` and `wrapped proxy (...)`. `active`
 without both `wrapped` lines means the wraps are still pending (target not
 loaded or at another path); `stats()` on `Symbol.for("evejs.marketAllRegions")`
 reports `proxyWrapped` / `daemonWrapped`.
 
 ## Tests
+
+Source repository only: the release zip has no `test/` folder or `RunTests.bat`.
 
 `node mods/marketAllRegions/test/run.js` (or `RunTests.bat`).
 

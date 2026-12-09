@@ -298,7 +298,7 @@ module.exports = ({ test, skip }) => {
       at: 0, gang_id: 1, victim_kind: "PLAYER", victim_pilot_id: null, victim_identity_key: null,
       victim_character_id: 90000002, victim_type_id: 20185, victim_class: "FREIGHTER", escorts: 0, gankers: 2,
       value_isk: 0, opened_at: 0, deadline_at: S.liveMaxMs }));
-    again.runLivePass(t0 + 2);
+    again.runLivePass(t0 + 2 + S.liveRecoverIntervalMs);
     rows = liveRows(env);
     const stale = rows.find((r) => r.gank_key === v2Key(SYS, bucket + 1));
     assert.deepStrictEqual([stale.state, stale.end_reason], ["ABORTED", "STALE"]);

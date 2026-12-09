@@ -10,8 +10,7 @@ const config = require("../config");
 const capacity = require("../lib/capacity");
 const loader = require("../loader");
 
-// The same table is in mods/customTypes/client/test_apply_client_data.py (client parity).
-// [label, groupID, volume, type SMB, volumeRatio, maxCapacityM3, expected capacity]
+// [label, groupID, volume, type SMB, ratio, maxCapacityM3, expected capacity]
 const PARITY_VECTORS = Object.freeze([
   ["myrmidon", 419, 270000, null, 0.75, 0, 202500],
   ["orca", 941, 10250000, 400000, 0.75, 0, 7687500],
@@ -20,6 +19,9 @@ const PARITY_VECTORS = Object.freeze([
   ["orca limited", 941, 10250000, 400000, 0.75, 100000, 400000],
   ["limit cuts the extension", 419, 270000, null, 0.75, 100000, 100000],
 ]);
+
+const REMOVED_NOTE = "global mode was removed in 2.0.0, a ship gets a bay only from an SMB rig";
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
 function tempDir(label) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `smb-${label}-`));
@@ -48,86 +50,84 @@ function captureConsole(operation) {
   }
 }
 
-function cfgOf(volumeRatio, maxCapacityM3 = 0) {
+function cfgOf(ratio, maxCapacityM3 = 0) {
   return capacity.normalizeSmbConfig({
-    ratioPermille: Math.round(volumeRatio * 1000), excludedGroupIds: [29], maxCapacityM3,
+    ratioPermille: Math.round(ratio * 1000), excludedGroupIds: [29], maxCapacityM3,
   });
 }
 
 module.exports = function register({ test }) {
+  test("SM0 manifest: valid JSON, version equals MOD_VERSION, requires customTypes, no removed fields", () => {
+    const text = fs.readFileSync(path.join(__dirname, "..", "evejs-launcher.mod.json"), "utf8");
+    const manifest = JSON.parse(text);
+    assert.strictEqual(manifest.id, "smbForEveryShip");
+    assert.strictEqual(manifest.version, loader.MOD_VERSION);
+    assert.deepStrictEqual(manifest.requires, ["customTypes"]);
+    assert.strictEqual(manifest.settings.fields.find((field) => field.id === "enabled").default, config.DEFAULTS.enabled);
+    for (const id of config.REMOVED_KEYS.settings) {
+      assert.strictEqual(manifest.settings.fields.some((field) => field.id === id), false, id);
+      assert.strictEqual(hasOwn(config.DEFAULTS, id), false, id);
+    }
+    assert.deepStrictEqual(manifest.updates.preserveFiles, [".env"]);
+    const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
+    assert.ok(readme.includes(`v${loader.MOD_VERSION} active`), "README start log shows MOD_VERSION");
+  });
+
+  test("SM0b client data hint names the marker bay", () => {
+    const hint = loader._testing.RIG_CLIENT_DATA_HINT;
+    assert.ok(hint.startsWith("client data:"));
+    assert.ok(hint.includes("marker bay (1 m3 by default, markerCapacityM3"));
+    assert.ok(!hint.includes("0.6"));
+  });
+
   test("SM1 config: defaults, layer order, refusals, legacy keys, invalid config installs nothing", () => {
     withModDir(null, (dir) => {
       const loaded = config.load(dir, {});
       assert.deepStrictEqual(
-        [loaded.enabled, loaded.volumeRatio, loaded.ratioPermille, [...loaded.excludedGroupIds], loaded.maxCapacityM3,
-          loaded.fittingService, loaded.verbose, [...loaded.legacyKeysUsed], [...loaded.problems]],
-        [false, 0.75, 750, [29], 0, false, false, [], []],
+        [loaded.enabled, [...loaded.excludedGroupIds], loaded.maxCapacityM3, loaded.fittingService, loaded.verbose,
+          [...loaded.legacyKeysUsed], [...loaded.removedKeysUsed], [...loaded.problems]],
+        [true, [29], 0, false, false, [], [], []],
       );
+      fs.writeFileSync(path.join(dir, ".env"), "EVEJS_SMB_ENABLED=0\n");
+      assert.strictEqual(config.load(dir, {}).enabled, false, ".env turns the default off");
     });
 
     withModDir({
-      "settings.json": JSON.stringify({ volumeRatio: 0.5, excludedGroupIds: [29, 31], maxCapacityM3: 1000 }),
+      "settings.json": JSON.stringify({ excludedGroupIds: [29, 31], maxCapacityM3: 1000 }),
     }, (dir) => {
       const fromSettings = config.load(dir, {});
-      assert.deepStrictEqual([fromSettings.volumeRatio, fromSettings.ratioPermille, [...fromSettings.excludedGroupIds],
-        fromSettings.maxCapacityM3], [0.5, 500, [29, 31], 1000]);
-      fs.writeFileSync(path.join(dir, ".env"), "EVEJS_SMB_VOLUME_RATIO=0.6\nEVEJS_SMB_MAX_CAPACITY_M3=2000\n");
-      assert.strictEqual(config.load(dir, {}).volumeRatio, 0.6, ".env over settings.json");
-      const env = { EVEJS_SMB_VOLUME_RATIO: " 0.7 ", EVEJS_SMB_ENABLED: "1", EVEJS_SMB_FITTING_SERVICE: "true" };
+      assert.deepStrictEqual([[...fromSettings.excludedGroupIds], fromSettings.maxCapacityM3], [[29, 31], 1000]);
+      fs.writeFileSync(path.join(dir, ".env"), "EVEJS_SMB_MAX_CAPACITY_M3=2000\n");
+      assert.strictEqual(config.load(dir, {}).maxCapacityM3, 2000, ".env over settings.json");
+      const env = { EVEJS_SMB_MAX_CAPACITY_M3: " 3000 ", EVEJS_SMB_ENABLED: "1", EVEJS_SMB_FITTING_SERVICE: "true" };
       const fromEnv = config.load(dir, env);
-      assert.deepStrictEqual([fromEnv.volumeRatio, fromEnv.ratioPermille, fromEnv.maxCapacityM3, fromEnv.enabled,
-        fromEnv.fittingService], [0.7, 700, 2000, true, true], "process env over .env");
-      const over = config.load(dir, env, { overrideValues: { volumeRatio: 0.8, enabled: false, verbose: "yes" } });
-      assert.deepStrictEqual([over.volumeRatio, over.enabled, over.verbose], [0.8, false, false],
+      assert.deepStrictEqual([fromEnv.maxCapacityM3, fromEnv.enabled, fromEnv.fittingService], [3000, true, true],
+        "process env over .env");
+      const over = config.load(dir, env, { overrideValues: { maxCapacityM3: 4000, enabled: false, verbose: "yes" } });
+      assert.deepStrictEqual([over.maxCapacityM3, over.enabled, over.verbose], [4000, false, false],
         "override over env; a value of another JSON type is skipped");
     });
 
-    for (const bad of ["0", "0.0005", "10.5", "0.7505", "0,75", "3/4", "x", "-0.5"]) {
-      withModDir(null, (dir) => {
-        const loaded = config.load(dir, { EVEJS_SMB_VOLUME_RATIO: bad });
-        assert.strictEqual(loaded.problems.length, 1, `ratio ${bad} must be refused`);
-        assert.match(loaded.problems[0], /^volumeRatio must be a number from 0\.001 to 10 /u);
-        assert.strictEqual(loaded.volumeRatio, 0.75);
-      });
-    }
-    for (const bad of [0.7505, true, 0]) {
-      withModDir({ "settings.json": JSON.stringify({ volumeRatio: bad }) }, (dir) => {
-        assert.strictEqual(config.load(dir, {}).problems.length, 1, `settings.json volumeRatio ${bad}`);
-      });
-    }
-    for (const good of ["0.001", "10", "1.5", "0.75"]) {
-      withModDir(null, (dir) => {
-        const loaded = config.load(dir, { EVEJS_SMB_VOLUME_RATIO: good });
-        assert.deepStrictEqual([loaded.problems.length, loaded.ratioPermille], [0, Math.round(Number(good) * 1000)]);
-      });
-    }
-
     withModDir(null, (dir) => {
       const legacy = config.load(dir, {
-        EVEJS_SOLO_SMB_FOR_EVERY_SHIP: "1", EVEJS_SOLO_SMB_RATIO_PERMILLE: "900",
-        EVEJS_SOLO_SMB_EXCLUDED_GROUP_IDS: "29, 30", EVEJS_SOLO_SMB_MAX_CAPACITY_M3: "5000000",
-        EVEJS_SOLO_SMB_FITTING_SERVICE: "1",
+        EVEJS_SOLO_SMB_FOR_EVERY_SHIP: "1", EVEJS_SOLO_SMB_EXCLUDED_GROUP_IDS: "29, 30",
+        EVEJS_SOLO_SMB_MAX_CAPACITY_M3: "5000000", EVEJS_SOLO_SMB_FITTING_SERVICE: "1",
       });
       assert.deepStrictEqual(
-        [legacy.enabled, legacy.volumeRatio, legacy.ratioPermille, [...legacy.excludedGroupIds], legacy.maxCapacityM3,
-          legacy.fittingService, legacy.problems.length],
-        [true, 0.9, 900, [29, 30], 5000000, true, 0],
+        [legacy.enabled, [...legacy.excludedGroupIds], legacy.maxCapacityM3, legacy.fittingService,
+          legacy.problems.length],
+        [true, [29, 30], 5000000, true, 0],
       );
       assert.deepStrictEqual([...legacy.legacyKeysUsed].sort(), Object.values(config.LEGACY_KEYS).sort());
-      const newWins = config.load(dir, { EVEJS_SMB_VOLUME_RATIO: "0.5", EVEJS_SOLO_SMB_RATIO_PERMILLE: "900" });
-      assert.deepStrictEqual([newWins.volumeRatio, [...newWins.legacyKeysUsed]], [0.5, []]);
-      const blankNew = config.load(dir, { EVEJS_SMB_VOLUME_RATIO: "", EVEJS_SOLO_SMB_RATIO_PERMILLE: "800" });
-      assert.deepStrictEqual([blankNew.volumeRatio, [...blankNew.legacyKeysUsed]],
-        [0.8, ["EVEJS_SOLO_SMB_RATIO_PERMILLE"]]);
-      for (const bad of ["1.5", "0", "10001", "x"]) {
-        const refused = config.load(dir, { EVEJS_SOLO_SMB_RATIO_PERMILLE: bad });
-        assert.strictEqual(refused.problems.length, 1, `legacy ${bad}`);
-        assert.match(refused.problems[0], /^EVEJS_SOLO_SMB_RATIO_PERMILLE must be an integer from 1 to 10000/u);
-      }
-      fs.writeFileSync(path.join(dir, ".env"), "EVEJS_SOLO_SMB_RATIO_PERMILLE=600\n");
+      const newWins = config.load(dir, { EVEJS_SMB_MAX_CAPACITY_M3: "5", EVEJS_SOLO_SMB_MAX_CAPACITY_M3: "9" });
+      assert.deepStrictEqual([newWins.maxCapacityM3, [...newWins.legacyKeysUsed]], [5, []]);
+      const blankNew = config.load(dir, { EVEJS_SMB_MAX_CAPACITY_M3: "", EVEJS_SOLO_SMB_MAX_CAPACITY_M3: "8" });
+      assert.deepStrictEqual([blankNew.maxCapacityM3, [...blankNew.legacyKeysUsed]],
+        [8, ["EVEJS_SOLO_SMB_MAX_CAPACITY_M3"]]);
+      fs.writeFileSync(path.join(dir, ".env"), "EVEJS_SOLO_SMB_MAX_CAPACITY_M3=600\n");
       const fromFile = config.load(dir, {});
-      assert.deepStrictEqual([fromFile.volumeRatio, [...fromFile.legacyKeysUsed]],
-        [0.6, ["EVEJS_SOLO_SMB_RATIO_PERMILLE"]], "legacy key in the .env of the mod");
+      assert.deepStrictEqual([fromFile.maxCapacityM3, [...fromFile.legacyKeysUsed]],
+        [600, ["EVEJS_SOLO_SMB_MAX_CAPACITY_M3"]], "legacy key in the .env of the mod");
     });
 
     withModDir({ "settings.json": JSON.stringify({ smbRatioPermille: 750 }) }, (dir) => {
@@ -146,14 +146,16 @@ module.exports = function register({ test }) {
     withModDir(null, (dir) => {
       const { result, lines } = captureConsole(() => loader.install({
         modDir: dir, runtimeRoot: dir,
-        environment: { EVEJS_SMB_ENABLED: "1", EVEJS_SMB_VOLUME_RATIO: "0,75", EVEJS_SMB_MAX_CAPACITY_M3: "-1" },
+        environment: { EVEJS_SMB_ENABLED: "1", EVEJS_SMB_EXCLUDED_GROUP_IDS: "29,x", EVEJS_SMB_MAX_CAPACITY_M3: "-1" },
       }));
       assert.strictEqual(result.reason, "invalid-config");
       assert.strictEqual(result.active, false);
       assert.strictEqual(lines.error.length, 1, lines.error.join("\n"));
-      assert.match(lines.error[0], /^\[smbForEveryShip\] invalid configuration, SMB not installed: volumeRatio .*; maxCapacityM3 /u);
+      assert.match(lines.error[0],
+        /^\[smbForEveryShip\] invalid configuration, SMB not installed: excludedGroupIds .*; maxCapacityM3 /u);
       assert.strictEqual(globalThis[loader.INSTALL_SYMBOL], undefined);
-      const disabled = captureConsole(() => loader.install({ modDir: dir, runtimeRoot: dir, environment: {} }));
+      const disabled = captureConsole(() => loader.install({ modDir: dir, runtimeRoot: dir,
+        environment: { EVEJS_SMB_ENABLED: "0" } }));
       assert.strictEqual(disabled.result.reason, "disabled");
       assert.deepStrictEqual(disabled.lines.log, ["[smbForEveryShip] inert — mod disabled; vanilla EveJS behavior retained"]);
       const legacy = captureConsole(() => loader.install({ modDir: dir, runtimeRoot: dir,
@@ -174,9 +176,48 @@ module.exports = function register({ test }) {
     assert.strictEqual(Math.floor(100 * 0.29), 28, "why the ratio is kept as an integer per mille");
     assert.strictEqual(capacity.computeSmbCapacity({ categoryID: 6, groupID: 419, volume: 100 }, null, cfgOf(0.29)), 29);
     withModDir(null, (dir) => {
-      const loaded = config.load(dir, { EVEJS_SMB_VOLUME_RATIO: "0.7" });
+      const loaded = config.load(dir, { EVEJS_SMB_MAX_CAPACITY_M3: "150000" });
+      const fromConfig = { ...capacity.normalizeSmbConfig(loaded), ratioPermille: 700 };
       assert.strictEqual(capacity.computeSmbCapacity({ categoryID: 6, groupID: 419, volume: 270000 }, null,
-        capacity.normalizeSmbConfig(loaded)), 189000);
+        fromConfig), 150000);
+    });
+  });
+
+  test("RM1 removed settings: ignored in every layer with the source, no unknown setting, one log line", () => {
+    withModDir({ "settings.json": JSON.stringify({ mode: "global" }) }, (dir) => {
+      const loaded = config.load(dir, { EVEJS_SMB_VOLUME_RATIO: "0.5" });
+      assert.deepStrictEqual([...loaded.removedKeysUsed],
+        ["mode (settings.json)", "EVEJS_SMB_VOLUME_RATIO (environment)"]);
+      assert.deepStrictEqual([...loaded.problems], []);
+      for (const key of ["mode", "volumeRatio", "ratioPermille"]) assert.strictEqual(hasOwn(loaded, key), false, key);
+      fs.writeFileSync(path.join(dir, ".env"), "EVEJS_SMB_MODE=global\nEVEJS_SMB_VOLUME_RATIO=\n");
+      const layers = config.load(dir, {}, { overrideValues: { volumeRatio: 0.8 } });
+      assert.deepStrictEqual([...layers.removedKeysUsed],
+        ["mode (settings.json)", "volumeRatio (settings.override.json)", "EVEJS_SMB_MODE (.env)"]);
+      assert.deepStrictEqual([...layers.problems], []);
+      const { result, lines } = captureConsole(() => loader.install({ modDir: dir, runtimeRoot: dir,
+        environment: { EVEJS_SMB_ENABLED: "0" } }));
+      assert.strictEqual(result.reason, "disabled");
+      assert.deepStrictEqual(lines.log.filter((line) => line.includes("removed settings ignored")),
+        [`[smbForEveryShip] removed settings ignored: mode (settings.json), EVEJS_SMB_MODE (.env); ${REMOVED_NOTE}`]);
+    });
+  });
+
+  test("RM2 legacy switch of a kept field still works", () => {
+    withModDir(null, (dir) => {
+      const loaded = config.load(dir, { EVEJS_SOLO_SMB_FOR_EVERY_SHIP: "0" });
+      assert.strictEqual(loaded.enabled, false);
+      assert.ok(loaded.legacyKeysUsed.includes("EVEJS_SOLO_SMB_FOR_EVERY_SHIP"));
+      assert.deepStrictEqual([...loaded.removedKeysUsed], []);
+    });
+  });
+
+  test("RM3 legacy ratio key is a removed key, not a legacy one", () => {
+    withModDir(null, (dir) => {
+      const loaded = config.load(dir, { EVEJS_SOLO_SMB_RATIO_PERMILLE: "750" });
+      assert.deepStrictEqual([...loaded.removedKeysUsed], ["EVEJS_SOLO_SMB_RATIO_PERMILLE (environment)"]);
+      assert.deepStrictEqual([...loaded.legacyKeysUsed], []);
+      assert.deepStrictEqual([...loaded.problems], []);
     });
   });
 };

@@ -4,11 +4,12 @@ const fs = require("node:fs");
 const Module = require("node:module");
 const path = require("node:path");
 const { isMainThread } = require("node:worker_threads");
-const { createLeaseGuard } = require("./lib/leaseGuard");
+const { createLeaseGuard, mainThreadRenewalIsInert } = require("./lib/leaseGuard");
 const { createMirrorSkip } = require("./lib/mirrorSkip");
 const { createWriteTiming } = require("./lib/writeTiming");
+const structureDelta = require("./lib/structureDelta");
 
-const MOD_VERSION = "1.3.3";
+const MOD_VERSION = "1.4.2";
 const MOD_DIR = __dirname;
 const RUNTIME_ROOT = path.resolve(MOD_DIR, "../..");
 const LOG_PREFIX = "[sharedStorePerfFix]";
@@ -23,13 +24,19 @@ const VENDOR_BUSY_TIMEOUT_MS = 5000;
 const VENDOR_DEFAULT_LEASE_MS = 30000;
 const VENDOR_MIN_RENEW_MS = 1000;
 const LEASE_ENV = "EVEJS_PERSISTENCE_OWNER_LEASE_MS";
+const DELTA_LEFT_ADVICE = "the EveJS structures trigger text is unavailable, so the incremental save trigger stays in the "
+  + "database and saves structures like the EveJS version it was built from; to remove it stop the server and run "
+  + "tools/plannerPin.js --delta-remove --runtime-root <that EveJS root> <gamestore.sqlite>, or restore a database backup";
 
 const TARGET = "server/src/gameStore/sqliteStore.js";
 const MIRROR_TARGET = "server/src/services/structure/structureState.js";
 const VENDOR_FILES = Object.freeze({
   structureSchema: "server/src/gameStore/shared-schema/structureSchema.js",
+  inventorySchema: "server/src/gameStore/shared-schema/inventorySchema.js",
+  killmailSchema: "server/src/gameStore/shared-schema/killmailSchema.js",
   version: "server/src/gameStore/shared-schema/version.js",
   leasePolicy: "server/src/gameStore/persistenceLeasePolicy.js",
+  gameStoreIndex: "server/src/gameStore/index.js",
   packageJson: "server/package.json",
 });
 
@@ -83,6 +90,14 @@ function readVendorVersion(runtimeRoot) {
   }
 }
 
+function loadLeaseRenewalInert(runtimeRoot) {
+  try {
+    return mainThreadRenewalIsInert(fs.readFileSync(vendorPath(runtimeRoot, VENDOR_FILES.gameStoreIndex), "utf8"));
+  } catch (_error) {
+    return false;
+  }
+}
+
 function loadVendorFacts(runtimeRoot) {
   const version = require(vendorPath(runtimeRoot, VENDOR_FILES.version));
   const schema = require(vendorPath(runtimeRoot, VENDOR_FILES.structureSchema));
@@ -92,8 +107,20 @@ function loadVendorFacts(runtimeRoot) {
     ok: true,
     applicationId: version.APPLICATION_ID,
     vendorSchemaSql: () => schema.structuresSchema(),
+    dependencySql: () => [
+      require(vendorPath(runtimeRoot, VENDOR_FILES.killmailSchema)).killmailSchema(),
+      require(vendorPath(runtimeRoot, VENDOR_FILES.inventorySchema)).inventorySchema(),
+    ],
     vendorVersion: readVendorVersion(runtimeRoot),
   };
+}
+
+function describeDelta(result) {
+  const parts = [`v${MOD_VERSION} structures incremental save ${result.reason}`];
+  if (result.restored) parts.push("vendor trigger restored");
+  if (result.detail) parts.push(`(${result.detail})`);
+  if (Number.isFinite(result.probeMs)) parts.push(`(probe ${result.probeMs}ms)`);
+  return parts.join(" ");
 }
 
 function describe(result, vendorVersion) {
@@ -141,26 +168,31 @@ function createRuntime({
   logErrorFn = logError,
   vendorFacts = null,
   applyPin = null,
+  applyDelta = null,
   roleFn = () => String(process.env[ROLE_ENV] || "").trim(),
   mainThread = isMainThread,
   leaseMsFn = null,
   leaseGuard = null,
+  leaseObsolete = false,
   writeTiming = null,
 } = {}) {
   const stats = { inits: 0, errors: 0, lockWaitMs: 0, lockWait: { waitMs: 0, workerWaitMs: 0, leaseMs: 0, clampMs: 0 } };
   for (const name of Object.values(COUNTERS)) stats[name] = 0;
+  stats.structureDelta = { state: null, installs: 0, restores: 0, probeFailed: 0, drift: 0, busy: 0, errors: 0, probeMs: null };
   const state = {
     inert: false,
     wrapped: false,
     facts: vendorFacts,
     logged: new Set(),
     settled: new WeakMap(),
+    deltaSettled: new WeakMap(),
     cache: {},
     leaseMs: null,
     lockWaitLine: null,
   };
   const pin = applyPin || require("./lib/plannerPin").applyPlannerPin;
-  const guard = leaseGuard || createLeaseGuard({ config, warnFn, logErrorFn, mainThread, version: MOD_VERSION });
+  const delta = applyDelta || structureDelta.applyStructureDelta;
+  const guard = leaseGuard || createLeaseGuard({ config, warnFn, logErrorFn, mainThread, version: MOD_VERSION, obsolete: leaseObsolete });
   const timing = writeTiming || createWriteTiming({
     config,
     logFn: warnFn,
@@ -247,22 +279,68 @@ function createRuntime({
     if (state.inert || !db || typeof db.prepare !== "function" || typeof db.pragma !== "function") return;
     const readOnly = Boolean(options && options.readOnly === true);
     if (!readOnly) applyLockWait(db, roleFn());
-    if (state.settled.has(db)) return;
+    const pinDone = state.settled.has(db);
+    const deltaDone = typeof config.structureDelta !== "boolean" || state.deltaSettled.has(db);
+    if (pinDone && deltaDone) return;
     const vendor = facts();
     if (!vendor.ok) {
       drift(vendor.detail);
       return;
     }
-    const result = pin(db, {
-      enabled: config.enabled,
-      readOnly,
-      pinRows: config.pinRows,
-      applicationId: vendor.applicationId,
-      vendorSchemaSql: vendor.vendorSchemaSql,
-      cache: state.cache,
-    });
-    report(result);
-    if (result.reason !== "BUSY") state.settled.set(db, result.reason);
+    if (!pinDone) {
+      const result = pin(db, {
+        enabled: config.enabled,
+        readOnly,
+        pinRows: config.pinRows,
+        applicationId: vendor.applicationId,
+        vendorSchemaSql: vendor.vendorSchemaSql,
+        deltaTriggerSql: structureDelta.deltaTriggerFor,
+        cache: state.cache,
+      });
+      report(result);
+      if (result.reason !== "BUSY") state.settled.set(db, result.reason);
+    }
+    if (!deltaDone) runStructureDelta(db, readOnly, vendor);
+  }
+
+  function runStructureDelta(db, readOnly, vendor) {
+    const counters = stats.structureDelta;
+    let result;
+    try {
+      result = delta(db, {
+        enabled: config.structureDelta,
+        readOnly,
+        applicationId: vendor.applicationId,
+        vendorSchemaSql: vendor.vendorSchemaSql,
+        dependencySql: vendor.dependencySql,
+        cache: state.cache,
+      });
+    } catch (error) {
+      counters.errors += 1;
+      state.deltaSettled.set(db, "ERROR");
+      if (counters.errors === 1) logErrorFn("structures incremental save check failed - structures writes stay as they are", error);
+      return;
+    }
+    if (result.reason !== "BUSY") state.deltaSettled.set(db, result.reason);
+    if (result.reason === "READ_ONLY" || result.reason === "NOT_SHARED") return;
+    counters.state = result.reason;
+    if (Number.isFinite(result.probeMs)) counters.probeMs = result.probeMs;
+    if (result.reason === "INSTALLED") counters.installs += 1;
+    if (result.reason === "RESTORED" || result.restored) counters.restores += 1;
+    if (result.reason === "PROBE_FAILED") counters.probeFailed += 1;
+    if (result.reason === "DRIFT") counters.drift += 1;
+    const line = describeDelta(result);
+    if (result.reason === "BUSY") {
+      counters.busy += 1;
+      warnFn(`${line} - will retry on the next store open`);
+      return;
+    }
+    const key = `structureDelta:${result.reason}`;
+    if (state.logged.has(key)) return;
+    state.logged.add(key);
+    if (result.reason === "DRIFT" && result.deltaLeft) logErrorFn(`${line} - ${DELTA_LEFT_ADVICE}`);
+    else if (result.reason === "PROBE_FAILED" || result.reason === "DRIFT") logErrorFn(`${line} - structures writes stay as vanilla`);
+    else if (mainThread) logFn(line);
   }
 
   function wrapInit(exports) {
@@ -379,7 +457,10 @@ function install(options = {}) {
   }
   if (!config.enabled) return { active: false, reason: "disabled", config };
 
+  const leaseObsolete = config.leaseGuard === true && isMainThread
+    && (typeof options.leaseObsolete === "boolean" ? options.leaseObsolete : loadLeaseRenewalInert(runtimeRoot));
   const runtime = createRuntime({
+    leaseObsolete,
     runtimeRoot,
     config,
     logFn,
@@ -397,6 +478,7 @@ function install(options = {}) {
     stats: () => ({
       ...runtime.stats,
       lockWait: { ...runtime.stats.lockWait },
+      structureDelta: { ...runtime.stats.structureDelta },
       lease: { ...runtime.leaseGuard.stats },
       writes: { ...runtime.writeTiming.stats },
       inert: runtime.state.inert,
@@ -413,6 +495,10 @@ function install(options = {}) {
   if (isMainThread && options.quiet !== true) {
     const mirrorPart = mirror ? " and skips sovereignty mirror writes that change nothing" : "";
     logFn(`v${MOD_VERSION} active - pins the structures planner statistic after each game store open${mirrorPart}`);
+  }
+  if (leaseObsolete && options.quiet !== true) {
+    logFn(`v${MOD_VERSION} lease guard: not needed on this EveJS version - the world, scheduler and wallet owners `
+      + "renew their lease only in the persistence worker, so leaseGuard and leaseSkipPermille have no effect");
   }
   const installState = Object.freeze({ active: true, api, config, runtimeRoot, runtime, mirror, hookState });
   globalThis[INSTALL_FLAG] = installState;
@@ -444,5 +530,5 @@ module.exports = {
   install,
   installResult,
   VENDOR_BUSY_TIMEOUT_MS,
-  _testing: Object.freeze({ canonicalize, createRuntime, describe, installModuleHook, loadLeaseMs, loadVendorFacts, lockWaitMs }),
+  _testing: Object.freeze({ canonicalize, createRuntime, describe, installModuleHook, loadLeaseMs, loadLeaseRenewalInert, loadVendorFacts, lockWaitMs }),
 };

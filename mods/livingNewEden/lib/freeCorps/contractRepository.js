@@ -1,7 +1,8 @@
 "use strict";
 
 const { toBind } = require("../persistence/repository");
-const { CONTRACT_KINDS, CONTRACT_GOODS, CONTRACT_STATES, MAX_RETURN_PLAN, MAX_CONTRACT_END_REASON } = require("./schema");
+const { CONTRACT_KINDS, CONTRACT_GOODS, CONTRACT_STATES, CONTRACT_CHANNELS, MAX_RETURN_PLAN,
+  MAX_CONTRACT_END_REASON } = require("./schema");
 
 const TX_REQUIRED = Object.freeze({ ok: false, reason: "TX_REQUIRED" });
 const CAS_CONFLICT = Object.freeze({ ok: false, reason: "CAS_CONFLICT" });
@@ -10,6 +11,7 @@ const txMissing = (tx) => !tx || typeof tx.prepare !== "function";
 const isTime = (v) => Number.isSafeInteger(v) && v >= 0;
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
 const isKey = (v) => typeof v === "string" && v.length >= 7 && v.length <= 48;
+const isOrderId = (v) => typeof v === "string" && /^[1-9][0-9]{0,19}$/.test(v);
 const isReason = (v) => typeof v === "string" && v.length >= 1 && v.length <= MAX_CONTRACT_END_REASON;
 const invalid = (detail) => ({ ok: false, reason: "INVALID_INPUT", detail });
 const num = (v) => (v === null || v === undefined ? null : Number(v));
@@ -20,11 +22,12 @@ const COLUMNS = "contract_key, outbox_key, venture_id, corp_id, kind, goods, sta
   + "system_id, issuer_character_id, issuer_corporation_id, lot_isk, quantity, price_isk, vendor_contract_id, "
   + "return_plan, revenue_isk, close_attempts, created_at, opened_at, expires_at, next_check_at, updated_at, ended_at, "
   + "end_reason, version, "
-  + "dest_station_id, dest_system_id, reward_isk, collateral_isk, deadline_at, refund_isk";
+  + "dest_station_id, dest_system_id, reward_isk, collateral_isk, deadline_at, refund_isk, "
+  + "channel, vendor_order_id, sold_quantity";
 const INT_COLUMNS = Object.freeze(["corp_id", "open", "type_id", "station_id", "system_id", "issuer_character_id",
   "issuer_corporation_id", "lot_isk", "quantity", "price_isk", "vendor_contract_id", "revenue_isk", "close_attempts",
   "created_at", "opened_at", "expires_at", "next_check_at", "updated_at", "ended_at", "version", "dest_station_id",
-  "dest_system_id", "reward_isk", "collateral_isk", "deadline_at", "refund_isk"]);
+  "dest_system_id", "reward_isk", "collateral_isk", "deadline_at", "refund_isk", "sold_quantity"]);
 const COURIER = "COURIER";
 const COURIER_GOODS = Object.freeze(["ORE", "MINERAL"]);
 
@@ -55,13 +58,16 @@ function createFreeCorpContractRepository() {
     s = {
       insert: db.prepare(`INSERT INTO world_free_corp_contracts (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, 'PLANNED', 1, `
         + "?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, 0, 0, ?, NULL, NULL, NULL, ?, NULL, NULL, 1, ?, ?, ?, NULL, NULL, "
-        + "NULL)"),
+        + "NULL, 'CONTRACT', NULL, 0)"),
       countOpenKind: db.prepare("SELECT COUNT(*) AS n FROM world_free_corp_contracts WHERE open = 1 AND kind = ?"),
       freezeCourier: db.prepare("UPDATE world_free_corp_contracts SET state = 'ISSUING', quantity = ?, price_isk = ?, "
         + "collateral_isk = ?, updated_at = ?, version = version + 1 "
         + "WHERE contract_key = ? AND version = ? AND state = 'PLANNED' AND kind = 'COURIER'"),
       accept: db.prepare("UPDATE world_free_corp_contracts SET state = 'ACCEPTED', deadline_at = ?, next_check_at = ?, "
         + "updated_at = ?, version = version + 1 "
+        + "WHERE contract_key = ? AND version = ? AND state = 'OPEN' AND kind = 'COURIER'"),
+      npcHaul: db.prepare("UPDATE world_free_corp_contracts SET state = 'NPC_HAUL', deadline_at = ?, "
+        + "next_check_at = ?, updated_at = ?, version = version + 1 "
         + "WHERE contract_key = ? AND version = ? AND state = 'OPEN' AND kind = 'COURIER'"),
       planCourierReturn: db.prepare("UPDATE world_free_corp_contracts SET state = 'RETURNING', return_plan = ?, "
         + "refund_isk = ?, end_reason = ?, next_check_at = ?, updated_at = ?, version = version + 1 "
@@ -78,7 +84,24 @@ function createFreeCorpContractRepository() {
       stalePlanned: db.prepare(`SELECT ${COLUMNS} FROM world_free_corp_contracts WHERE open = 1 `
         + "AND state = 'PLANNED' AND created_at < ? ORDER BY created_at, contract_key LIMIT ?"),
       freeze: db.prepare("UPDATE world_free_corp_contracts SET state = 'ISSUING', quantity = ?, price_isk = ?, "
-        + "updated_at = ?, version = version + 1 WHERE contract_key = ? AND version = ? AND state = 'PLANNED'"),
+        + "channel = ?, updated_at = ?, version = version + 1 "
+        + "WHERE contract_key = ? AND version = ? AND state = 'PLANNED'"),
+      marketOpenCorp: db.prepare("SELECT COUNT(*) AS n FROM world_free_corp_contracts "
+        + "WHERE open = 1 AND channel = 'MARKET' AND corp_id = ?"),
+      marketOpenStation: db.prepare("SELECT COUNT(*) AS n FROM world_free_corp_contracts "
+        + "WHERE open = 1 AND channel = 'MARKET' AND station_id = ?"),
+      marketOpenTotal: db.prepare("SELECT COUNT(*) AS n FROM world_free_corp_contracts "
+        + "WHERE open = 1 AND channel = 'MARKET'"),
+      openMarket: db.prepare("UPDATE world_free_corp_contracts SET state = 'OPEN', vendor_order_id = ?, "
+        + "expires_at = ?, next_check_at = ?, updated_at = ?, version = version + 1 "
+        + "WHERE contract_key = ? AND version = ? AND state = 'ISSUING' AND channel = 'MARKET'"),
+      marketProgress: db.prepare("UPDATE world_free_corp_contracts SET sold_quantity = ?, revenue_isk = ?, "
+        + "updated_at = ?, version = version + 1 WHERE contract_key = ? AND version = ? AND state = 'OPEN' "
+        + "AND channel = 'MARKET' AND sold_quantity < ? AND ? <= quantity"),
+      marketSold: db.prepare("UPDATE world_free_corp_contracts SET state = 'SOLD', open = 0, sold_quantity = ?, "
+        + "revenue_isk = ?, next_check_at = NULL, ended_at = ?, end_reason = 'SOLD', updated_at = ?, "
+        + "version = version + 1 WHERE contract_key = ? AND version = ? AND state = 'OPEN' AND channel = 'MARKET' "
+        + "AND ? = quantity"),
       open: db.prepare("UPDATE world_free_corp_contracts SET state = 'OPEN', vendor_contract_id = ?, opened_at = ?, "
         + "expires_at = ?, next_check_at = ?, updated_at = ?, version = version + 1 "
         + "WHERE contract_key = ? AND version = ? AND state = 'ISSUING'"),
@@ -188,13 +211,57 @@ function createFreeCorpContractRepository() {
     return { ok: true, rows: stmts(tx).stalePlanned.all(toBind(before), toBind(limit)).map(rowOf) };
   }
 
-  function freezeIssueInTx(tx, { contractKey, expectedVersion, quantity, priceIsk, now } = {}) {
+  function freezeIssueInTx(tx, { contractKey, expectedVersion, quantity, priceIsk, now, channel = "CONTRACT" } = {}) {
     if (txMissing(tx)) return TX_REQUIRED;
-    if (!transitionArgs(contractKey, expectedVersion, now) || !isId(quantity) || !isId(priceIsk)) {
+    if (!transitionArgs(contractKey, expectedVersion, now) || !isId(quantity) || !isId(priceIsk)
+      || !CONTRACT_CHANNELS.includes(channel)) {
       return invalid("freeze");
     }
-    return cas(stmts(tx).freeze.run(toBind(quantity), toBind(priceIsk), toBind(now), contractKey,
+    return cas(stmts(tx).freeze.run(toBind(quantity), toBind(priceIsk), channel, toBind(now), contractKey,
       toBind(expectedVersion)));
+  }
+
+  function countOpenMarketInTx(tx, { corpId, stationId } = {}) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!isId(corpId) || !isId(stationId)) return invalid("corpId/stationId");
+    const s = stmts(tx);
+    return { ok: true, total: num(s.marketOpenTotal.get().n), forCorp: num(s.marketOpenCorp.get(toBind(corpId)).n),
+      atStation: num(s.marketOpenStation.get(toBind(stationId)).n) };
+  }
+
+  function openMarketInTx(tx, { contractKey, expectedVersion, vendorOrderId, now, expiresAt, nextCheckAt } = {}) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!transitionArgs(contractKey, expectedVersion, now) || !isOrderId(vendorOrderId) || !isTime(expiresAt)
+      || !isTime(nextCheckAt)) {
+      return invalid("openMarket");
+    }
+    try {
+      return cas(stmts(tx).openMarket.run(vendorOrderId, toBind(expiresAt), toBind(nextCheckAt), toBind(now),
+        contractKey, toBind(expectedVersion)));
+    } catch (err) {
+      if (isUnique(err)) return DUPLICATE;
+      throw err;
+    }
+  }
+
+  const isCount = (v) => Number.isSafeInteger(v) && v >= 0;
+
+  function marketProgressInTx(tx, { contractKey, expectedVersion, soldQuantity, revenueIsk, now } = {}) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!transitionArgs(contractKey, expectedVersion, now) || !isId(soldQuantity) || !isCount(revenueIsk)) {
+      return invalid("marketProgress");
+    }
+    return cas(stmts(tx).marketProgress.run(toBind(soldQuantity), toBind(revenueIsk), toBind(now), contractKey,
+      toBind(expectedVersion), toBind(soldQuantity), toBind(soldQuantity)));
+  }
+
+  function marketSoldInTx(tx, { contractKey, expectedVersion, soldQuantity, revenueIsk, now } = {}) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!transitionArgs(contractKey, expectedVersion, now) || !isId(soldQuantity) || !isCount(revenueIsk)) {
+      return invalid("marketSold");
+    }
+    return cas(stmts(tx).marketSold.run(toBind(soldQuantity), toBind(revenueIsk), toBind(now), toBind(now),
+      contractKey, toBind(expectedVersion), toBind(soldQuantity)));
   }
 
   function openInTx(tx, { contractKey, expectedVersion, vendorContractId, now, expiresAt, nextCheckAt } = {}) {
@@ -221,7 +288,7 @@ function createFreeCorpContractRepository() {
   function rescheduleCheckInTx(tx, { contractKey, expectedVersion, state, nextCheckAt, closeAttempts, now } = {}) {
     if (txMissing(tx)) return TX_REQUIRED;
     if (!transitionArgs(contractKey, expectedVersion, now)
-      || ![S.ISSUING, S.OPEN, S.RETURNING, S.ACCEPTED].includes(state)
+      || ![S.ISSUING, S.OPEN, S.RETURNING, S.ACCEPTED, S.NPC_HAUL].includes(state)
       || !(nextCheckAt === null || isTime(nextCheckAt)) || !Number.isSafeInteger(closeAttempts) || closeAttempts < 0) {
       return invalid("reschedule");
     }
@@ -309,12 +376,19 @@ function createFreeCorpContractRepository() {
       contractKey, toBind(expectedVersion)));
   }
 
+  function npcHaulInTx(tx, { contractKey, expectedVersion, deadlineAt, now } = {}) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!transitionArgs(contractKey, expectedVersion, now) || !isTime(deadlineAt)) return invalid("npcHaul");
+    return cas(stmts(tx).npcHaul.run(toBind(deadlineAt), toBind(deadlineAt), toBind(now), contractKey,
+      toBind(expectedVersion)));
+  }
+
   function planCourierReturnInTx(tx, { contractKey, expectedVersion, from, plan, refundIsk, reason, now,
     nextCheckAt } = {}) {
     if (txMissing(tx)) return TX_REQUIRED;
     const text = planText(plan);
-    if (!transitionArgs(contractKey, expectedVersion, now) || ![S.ISSUING, S.OPEN, S.ACCEPTED].includes(from)
-      || text === null || !isReason(reason) || !Number.isSafeInteger(refundIsk) || refundIsk < 0) {
+    if (!transitionArgs(contractKey, expectedVersion, now)
+      || ![S.ISSUING, S.OPEN, S.ACCEPTED, S.NPC_HAUL].includes(from) || text === null || !isReason(reason) || !Number.isSafeInteger(refundIsk) || refundIsk < 0) {
       return invalid("planCourierReturn");
     }
     const at = nextCheckAt === undefined ? now : nextCheckAt;
@@ -348,7 +422,8 @@ function createFreeCorpContractRepository() {
   return Object.freeze({ insertPlannedInTx, countOpenInTx, countOpenForCorpInTx, lotTakenInTx, getInTx,
     getByVendorIdInTx, listStalePlannedInTx, freezeIssueInTx, openInTx, listDueChecksInTx, rescheduleCheckInTx,
     soldInTx, planReturnInTx, closeInTx, cancelInTx, pruneInTx, statsInTx, recentInTx, countOpenByKindInTx,
-    freezeCourierInTx, acceptInTx, planCourierReturnInTx, courierStatsInTx });
+    freezeCourierInTx, acceptInTx, npcHaulInTx, planCourierReturnInTx, courierStatsInTx, countOpenMarketInTx, openMarketInTx,
+    marketProgressInTx, marketSoldInTx });
 }
 
 module.exports = { createFreeCorpContractRepository, STATE_VALUES };

@@ -23,7 +23,8 @@ Commands (the operator runs them, the client and the launcher closed):
 All data/*.json packs are applied together by default (one plan, one backup, one rollback);
 --pack (repeatable) selects packs.
     rollback  restore the backed-up index files, delete the created payloads
-    status    show the recorded state and whether the client index still matches it
+    status    show the recorded state and whether the client index still matches it; with --json one JSON
+              object on stdout (no compilation, nothing written)
     profile   derive the item-table profile of the client's build (layout check, content hash, encoder
               proof read back by the client loader from a temporary folder); writes only to profiles/
 
@@ -47,7 +48,7 @@ import struct
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 
 CLIENT_TOOL_DIR = Path(__file__).resolve().parent
@@ -104,6 +105,15 @@ TEMPLATE_BLUEPRINT_TYPE_ID = 971
 CLIENT_PROCESS = "exefile.exe"
 STATE_FILE = "state.json"
 ACTIVE_STATUSES = ("applied", "applying")
+CLIENT_DATA_FORMAT = 1
+CODE_PREFIX = "ct-"
+CODE_LENGTH = 8
+FINGERPRINT_HEADER = "customTypes-client-data\nformat:{format}\n"
+LAUNCHER_STATE_RELATIVE = Path("_local") / "customTypes-client"
+LAUNCHER_PACKAGE_NAME = "Custom Types client data"
+VERDICT_EXIT = {"upToDate": 0, "stale": 3, "notApplied": 3, "otherBuild": 3,
+                "managedByLauncher": 4, "unknownBuild": 5, "interrupted": 5, "indexChanged": 5, "packsUnreadable": 5}
+VERDICT_LIST_LIMIT = 5
 CLIENT_ACTIVITY_FIELDS = ("skills", "materials", "products", "time")
 CLIENT_ITEM_FIELDS = {
     "skills": ("typeID", "level"),
@@ -113,17 +123,45 @@ CLIENT_ITEM_FIELDS = {
 DOGMA_OVERLAYS_FILE = CLIENT_TOOL_DIR / "dogma-overlays.json"
 ROOT_ENV_FILE = REPO_ROOT / ".env"
 SMB_OVERLAY_ID = "overlay:smbForEveryShip"
+SMB_OVERLAY_FORMAT = "marker"
 ATTRIBUTE_HAS_SMB = 907
 ATTRIBUTE_SMB_CAPACITY = 908
 CATEGORY_SHIP = 6
 TYPEDOGMA_ATTRIBUTE_SIZE = 16
-SMB_RATIO_RANGE = range(1, 10001)
 SMB_VOLUME_RATIO_MIN = 0.001
 SMB_VOLUME_RATIO_MAX = 10.0
 SMB_RATIO_SCALE = 1000
-SMB_DEFAULT_PERMILLE = 750
-SMB_ENV_RATIO = "EVEJS_SMB_VOLUME_RATIO"
-SMB_ENV_RATIO_LEGACY = "EVEJS_SOLO_SMB_RATIO_PERMILLE"
+SMB_DEFAULT_MARKER_M3 = 1.0
+SMB_MAX_MARKER_M3 = 1000.0
+SMB_IGNORED_OVERLAY_KEYS = ("volumeRatio", "ratioPermille", "maxCapacityM3")
+SMB_ENV_ENABLED = "EVEJS_SMB_ENABLED"
+SMB_ENV_ENABLED_LEGACY = "EVEJS_SOLO_SMB_FOR_EVERY_SHIP"
+SMB_FIELD_KEYS = {
+    "enabled": (SMB_ENV_ENABLED, SMB_ENV_ENABLED_LEGACY),
+    "excludedGroupIds": ("EVEJS_SMB_EXCLUDED_GROUP_IDS", "EVEJS_SOLO_SMB_EXCLUDED_GROUP_IDS"),
+    "maxCapacityM3": ("EVEJS_SMB_MAX_CAPACITY_M3", "EVEJS_SOLO_SMB_MAX_CAPACITY_M3"),
+    "fittingService": ("EVEJS_SMB_FITTING_SERVICE", "EVEJS_SOLO_SMB_FITTING_SERVICE"),
+    "verbose": ("EVEJS_SMB_VERBOSE", None),
+    "rigRatios": ("EVEJS_SMB_RIG_RATIOS", None),
+}
+SMB_SETTING_KINDS = {
+    "enabled": "boolean",
+    "excludedGroupIds": "idList",
+    "maxCapacityM3": "number",
+    "fittingService": "boolean",
+    "verbose": "boolean",
+    "rigRatios": "string",
+}
+SMB_REMOVED_SETTINGS = ("mode", "volumeRatio")
+SMB_MOD_DIR = MOD_DIR.parent / "smbForEveryShip"
+SMB_LOADER_FILE = "loader.js"
+SMB_DEFAULT_ENABLED = True
+SMB_TRUE_WORDS = ("1", "true", "yes", "on", "enabled")
+SMB_FALSE_WORDS = ("0", "false", "no", "off", "disabled")
+DATA_ROOT_ENV = "EVEJS_DATA_ROOT"
+OVERRIDE_FILE_NAME = "settings.override.json"
+OVERRIDE_IGNORE_ENV = "EVEJS_MOD_SETTINGS_OVERRIDES_IGNORE"
+OVERRIDE_SCHEMA_VERSION = 1
 SMB_RATIO_TEXT = re.compile(r"\s*\+?(\d+(\.\d*)?|\.\d+)\s*")
 SMB_NATIVE_PROBES = 40
 
@@ -349,9 +387,8 @@ def state_packs(state: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def same_packs(state: dict[str, Any], packs: list[dict[str, Any]]) -> bool:
-    """True when the state was applied from exactly these pack files (packID and content)."""
-    key = lambda entries: sorted((entry.get("packID"), entry.get("sha256")) for entry in entries)  # noqa: E731
-    return key(state_packs(state)) == key(packs)
+    """True when the state was applied from exactly these pack files (packID, content and overlay format)."""
+    return _pack_key(state_packs(state)) == _pack_key(packs)
 
 
 def client_activity(activity: dict[str, Any]) -> dict[str, Any]:
@@ -551,8 +588,32 @@ def compile_items(profile: ClientProfile, requests: list[ItemCloneRequest]) -> I
     return compile_tables(lambda name: profile.table(name).resource_path.read_bytes(), requests)
 
 
-def load_dogma_overlays(path: Path = DOGMA_OVERLAYS_FILE) -> dict[str, Any] | None:
-    """The enabled SMB overlay ({"config", "pack"}) or None (file missing or overlay disabled)."""
+def smb_installed(mod_dir: Path = SMB_MOD_DIR) -> bool:
+    """The launcher renames loader.js to loader.js.disabled when the mod is turned off."""
+    return (mod_dir / SMB_LOADER_FILE).is_file()
+
+
+def smb_overlay_auto(
+    mod_dir: Path = SMB_MOD_DIR,
+    layers: list[dict[str, Any]] | None = None,
+) -> tuple[bool, str]:
+    """(on, source) of "enabled": "auto": on iff smbForEveryShip is installed, turned on in the launcher and its
+    settings turn it on."""
+    if not smb_installed(mod_dir):
+        return False, f"{mod_dir} not installed or turned off in the launcher"
+    state = smb_server_state(smb_server_layers(mod_dir) if layers is None else layers)
+    return state["enabled"], f"smbForEveryShip enabled={str(state['enabled']).lower()} ({state['enabledSource']})"
+
+
+def load_dogma_overlays(
+    path: Path = DOGMA_OVERLAYS_FILE,
+    log: Callable[[str], None] | None = None,
+    smb_mod_dir: Path = SMB_MOD_DIR,
+    smb_layers: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """The enabled SMB marker overlay ({"config", "pack"}) or None (file missing or overlay disabled).
+    "enabled": "auto" follows the smbForEveryShip settings; true/false force the overlay on/off.
+    The bay size fields of older files are ignored: the server sizes the bay from the SMB rig."""
     if not path.is_file():
         return None
     raw = path.read_bytes()
@@ -565,37 +626,42 @@ def load_dogma_overlays(path: Path = DOGMA_OVERLAYS_FILE) -> dict[str, Any] | No
     smb = document.get("smbForEveryShip")
     if smb is None:
         return None
-    if not isinstance(smb, dict) or not isinstance(smb.get("enabled"), bool):
-        raise ToolError(f"{path}: smbForEveryShip.enabled must be true or false")
-    if not smb["enabled"]:
-        return None
-    if ("volumeRatio" in smb) == ("ratioPermille" in smb):
-        raise ToolError(f"{path}: smbForEveryShip needs exactly one of volumeRatio and ratioPermille (older files)")
-    if "volumeRatio" in smb:
-        ratio = volume_ratio_permille(smb["volumeRatio"])
-        if ratio is None:
-            raise ToolError(f"{path}: smbForEveryShip.volumeRatio must be a number from 0.001 to 10 "
-                            "with at most 3 decimals")
+    if not isinstance(smb, dict) or not (isinstance(smb.get("enabled"), bool) or smb.get("enabled") == "auto"):
+        raise ToolError(f"{path}: smbForEveryShip.enabled must be true, false or \"auto\"")
+    if smb["enabled"] == "auto":
+        enabled, source = smb_overlay_auto(smb_mod_dir, smb_layers)
+        decision = f"SMB overlay: auto -> {'on' if enabled else 'off'} ({source})"
     else:
-        ratio = smb["ratioPermille"]
-        if isinstance(ratio, bool) or not isinstance(ratio, int) or ratio not in SMB_RATIO_RANGE:
-            raise ToolError(f"{path}: smbForEveryShip.ratioPermille must be an integer 1..10000")
+        enabled = smb["enabled"]
+        decision = f"SMB overlay: {'on' if enabled else 'off'} (enabled={str(enabled).lower()} in {path})"
+    if log:
+        log(decision)
+    if not enabled:
+        return None
+    marker = smb.get("markerCapacityM3", SMB_DEFAULT_MARKER_M3)
+    if (isinstance(marker, bool) or not isinstance(marker, (int, float)) or not math.isfinite(marker)
+            or marker <= 0 or marker > SMB_MAX_MARKER_M3):
+        raise ToolError(f"{path}: smbForEveryShip.markerCapacityM3 must be a number above 0 and at most "
+                        f"{SMB_MAX_MARKER_M3:g}")
     excluded = smb.get("excludedGroupIds", [])
     if not isinstance(excluded, list) or any(
         isinstance(value, bool) or not isinstance(value, int) or value <= 0 for value in excluded
     ):
         raise ToolError(f"{path}: smbForEveryShip.excludedGroupIds must be a list of integers > 0")
-    maximum = smb.get("maxCapacityM3", 0)
-    if isinstance(maximum, bool) or not isinstance(maximum, (int, float)) or maximum < 0:
-        raise ToolError(f"{path}: smbForEveryShip.maxCapacityM3 must be a number >= 0 (0 = no limit)")
+    ignored = [key for key in SMB_IGNORED_OVERLAY_KEYS if key in smb]
+    if ignored and log:
+        names = ", ".join(ignored[:-1]) + f" and {ignored[-1]}" if len(ignored) > 1 else ignored[0]
+        log(f"SMB overlay: {names} {'are' if len(ignored) > 1 else 'is'} ignored; the client gets a {marker:g} m3 "
+            "marker bay and the server sizes the bay from the SMB rig")
     return {
-        "config": {"ratioPermille": ratio, "excludedGroupIds": frozenset(excluded), "maxCapacityM3": maximum},
-        "pack": {"packID": SMB_OVERLAY_ID, "file": str(path), "sha256": hashlib.sha256(raw).hexdigest()},
+        "config": {"markerCapacityM3": float(marker), "excludedGroupIds": frozenset(excluded)},
+        "pack": {"packID": SMB_OVERLAY_ID, "file": str(path), "sha256": hashlib.sha256(raw).hexdigest(),
+                 "overlayFormat": SMB_OVERLAY_FORMAT},
     }
 
 
 def volume_ratio_permille(value: Any) -> int | None:
-    """A volumeRatio (number or decimal text) as an integer per mille, None when not a number from 0.001 to 10
+    """A rig volume ratio (number or decimal text) as an integer per mille, None when not a number from 0.001 to 10
     with at most 3 decimals. The same rule as mods/smbForEveryShip/config.js."""
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
@@ -614,18 +680,15 @@ def overlay_pack_entries(overlay: dict[str, Any] | None) -> list[dict[str, Any]]
     return [overlay["pack"]] if overlay else []
 
 
-def smb_capacity(group_id: int, volume: float | None, base: float | None, config: dict[str, Any]) -> float | None:
-    """Same rule as the server (mods/smbForEveryShip/lib/capacity.js computeSmbCapacity):
-    max(type SMB, floor(volume x ratio / 1000)), limit (>0) never below the type SMB. None = not applicable."""
+def smb_capacity(group_id: int, base: float | None, config: dict[str, Any]) -> float | None:
+    """The marker bay of a ship type without its own bay; None = the type stays as it is (excluded group or a
+    type with its own bay). The client needs attribute 907 to list the bay at all; the size it shows in the bay
+    window comes from the server."""
     if group_id in config["excludedGroupIds"]:
         return None
-    if volume is None or not math.isfinite(volume) or volume <= 0:
+    if base is not None and math.isfinite(base) and base > 0:
         return None
-    base_value = base if base is not None and math.isfinite(base) and base > 0 else 0.0
-    capacity = max(base_value, float(math.floor(volume * config["ratioPermille"] / 1000)))
-    if config["maxCapacityM3"] > 0:
-        capacity = max(base_value, min(capacity, float(config["maxCapacityM3"])))
-    return capacity
+    return config["markerCapacityM3"]
 
 
 def load_sde_ships(sde_dir: Path) -> dict[int, tuple[int, float | None]]:
@@ -715,7 +778,7 @@ def _set_dogma_attributes(body: bytearray, context: Any, type_id: int, wanted: d
 def apply_smb_overlay(
     payload: bytes, ships: dict[int, tuple[int, float | None]], config: dict[str, Any]
 ) -> tuple[bytes, dict[str, Any]]:
-    """907 = 1 and 908 = smb_capacity on every ship record of a typedogma payload.
+    """907 = 1 and 908 = smb_capacity on every ship record of a typedogma payload without its own bay.
 
     Batch form of `rewrite_integer_record` (fsd/cfsd.py): the same shadow-and-append per record,
     but one split and one content hash for the whole table (the pure-Python hash per record would take
@@ -726,7 +789,7 @@ def apply_smb_overlay(
     report: dict[str, Any] = {"shipTypes": len(ships), "excluded": 0, "notApplicable": 0,
                               "withoutDogmaRecord": 0, "unchanged": 0, "changed": 0}
     for type_id in sorted(ships):
-        group_id, volume = ships[type_id]
+        group_id = ships[type_id][0]
         if group_id in config["excludedGroupIds"]:
             report["excluded"] += 1
             continue
@@ -734,7 +797,7 @@ def apply_smb_overlay(
             report["withoutDogmaRecord"] += 1
             continue
         attributes = read_dogma_attributes(body, type_id) or {}
-        capacity = smb_capacity(group_id, volume, attributes.get(ATTRIBUTE_SMB_CAPACITY), config)
+        capacity = smb_capacity(group_id, attributes.get(ATTRIBUTE_SMB_CAPACITY), config)
         if capacity is None or capacity <= 0:
             report["notApplicable"] += 1
             continue
@@ -762,46 +825,234 @@ def apply_smb_overlay(
     return result, report
 
 
-def root_env_value(key: str, path: Path = ROOT_ENV_FILE) -> str | None:
-    """A key of the repository .env (the Docker server reads it through compose), None when unset."""
+def env_file_values(path: Path) -> dict[str, str]:
+    """KEY=value lines of a .env file (the last one of a key wins); {} when the file is missing."""
     if not path.is_file():
-        return None
-    value = None
+        return {}
+    values: dict[str, str] = {}
     for line in path.read_text("utf-8", errors="replace").splitlines():
         stripped = line.strip()
         if stripped.startswith("#") or "=" not in stripped:
             continue
         name, _, raw = stripped.partition("=")
-        if name.strip() == key:
-            value = raw.strip().strip("\"'")
-    return value or None
+        if name.strip():
+            values[name.strip()] = raw.strip().strip("\"'")
+    return values
 
 
-def smb_ratio_warning(config: dict[str, Any], env_path: Path = ROOT_ENV_FILE) -> str | None:
-    """A client ratio other than the server's only changes Show Info; warn, do not refuse."""
-    server = root_env_value(SMB_ENV_RATIO, env_path)
-    key = SMB_ENV_RATIO
-    if server is not None:
-        server_ratio = volume_ratio_permille(server)
-        if server_ratio is None:
-            return (f"{SMB_ENV_RATIO}={server!r} in {env_path} is not a number from 0.001 to 10 with at most "
-                    "3 decimals; the server refuses it")
-    else:
-        legacy = root_env_value(SMB_ENV_RATIO_LEGACY, env_path)
-        if legacy is None:
-            server_ratio = SMB_DEFAULT_PERMILLE
-        else:
-            key = SMB_ENV_RATIO_LEGACY
-            try:
-                server_ratio = int(legacy)
-            except ValueError:
-                return (f"{SMB_ENV_RATIO_LEGACY}={legacy!r} in {env_path} is not an integer; the server refuses it "
-                        f"(rename it to {SMB_ENV_RATIO})")
-    if server_ratio != config["ratioPermille"]:
-        return (f"SMB overlay volume ratio {config['ratioPermille'] / SMB_RATIO_SCALE:g} differs from the server's "
-                f"{server_ratio / SMB_RATIO_SCALE:g} ({key} in {env_path}); set {SMB_ENV_RATIO} and volumeRatio "
-                "to the same value: Show Info and the client capacity check will differ from the server")
+def json_object_file(path: Path) -> dict[str, Any] | None:
+    """A JSON object file (BOM allowed), None when missing or not a JSON object."""
+    if not path.is_file():
+        return None
+    try:
+        document = json.loads(path.read_text("utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def smb_server_layers(
+    mod_dir: Path = SMB_MOD_DIR,
+    root_env: Path = ROOT_ENV_FILE,
+    environ: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """The settings layers of mods/smbForEveryShip, highest first, as its config.js reads them: the in-game panel
+    override, the environment (Docker takes it from the repository .env), the mod's .env, the launcher's
+    settings.json. `fields` = the values are keyed by setting name, else by environment key."""
+    environ = os.environ if environ is None else environ
+    layers: list[dict[str, Any]] = []
+    if environ.get(OVERRIDE_IGNORE_ENV) != "1":
+        configured = str(environ.get(DATA_ROOT_ENV) or "").strip()
+        data_root = Path(configured) if configured else mod_dir.parent.parent / "_local"
+        override_path = data_root / "mods" / mod_dir.name / OVERRIDE_FILE_NAME
+        override = json_object_file(override_path)
+        if override and override.get("schemaVersion") == OVERRIDE_SCHEMA_VERSION and isinstance(override.get("values"), dict):
+            values = {field: value for field, value in override["values"].items()
+                      if field in SMB_SETTING_KINDS and _smb_override_value_ok(field, value)}
+            layers.append({"label": str(override_path), "fields": True, "values": values})
+    layers.append({"label": str(root_env), "fields": False, "values": env_file_values(root_env)})
+    mod_env = mod_dir / ".env"
+    layers.append({"label": str(mod_env), "fields": False, "values": env_file_values(mod_env)})
+    settings_path = mod_dir / "settings.json"
+    values, problems = smb_settings_file(settings_path)
+    layers.append({"label": str(settings_path), "fields": True, "values": values, "problems": problems})
+    return layers
+
+
+def _smb_override_value_ok(field: str, value: Any) -> bool:
+    """The server ignores a panel override value whose JSON type differs from the default of the field."""
+    kind = SMB_SETTING_KINDS[field]
+    if kind == "idList":
+        return (isinstance(value, str) and value.strip() != "") or (
+            isinstance(value, list) and all(_is_number(item) for item in value))
+    if kind == "boolean":
+        return isinstance(value, bool)
+    if kind == "string":
+        return isinstance(value, str)
+    return _is_number(value) and math.isfinite(value)
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def smb_settings_file(path: Path) -> tuple[dict[str, Any], list[str]]:
+    """(known settings, problems) of the launcher's settings.json of smbForEveryShip; the server refuses to install
+    on any problem."""
+    if not path.is_file():
+        return {}, []
+    try:
+        text = path.read_text("utf-8-sig")
+    except OSError:
+        return {}, []
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return {}, [f"{path.name} is not valid JSON"]
+    if not isinstance(document, dict):
+        return {}, [f"{path.name} must contain an object"]
+    values = {key: value for key, value in document.items() if key in SMB_SETTING_KINDS}
+    problems = [f"{path.name}: unknown setting {key}" for key in document
+                if key not in SMB_SETTING_KINDS and key not in SMB_REMOVED_SETTINGS]
+    return values, problems
+
+
+def _blank(value: Any) -> bool:
+    return value is None or (not isinstance(value, (list, dict)) and str(value).strip() == "")
+
+
+def smb_server_setting(layers: list[dict[str, Any]], field: str) -> tuple[Any, str, bool] | None:
+    """(raw value, source, legacy key) of a smbForEveryShip setting from the highest layer that has it."""
+    key, legacy_key = SMB_FIELD_KEYS[field]
+    for layer in layers:
+        values = layer["values"]
+        if layer["fields"]:
+            if field in values:
+                return values[field], f"{field} in {layer['label']}", False
+            continue
+        if not _blank(values.get(key)):
+            return values[key], f"{key} in {layer['label']}", False
+        if legacy_key and not _blank(values.get(legacy_key)):
+            return values[legacy_key], f"{legacy_key} in {layer['label']}", True
     return None
+
+
+def _smb_word(value: Any) -> str | None:
+    """The text of a boolean word candidate as the server sees it, None for other JSON types."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if not isinstance(value, (str, int, float)):
+        return None
+    return str(value).strip().lower()
+
+
+def _smb_number(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if _is_number(value):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            number = float(value.strip())
+        except ValueError:
+            return None
+        return number if math.isfinite(number) else None
+    return None
+
+
+def smb_rig_ratios_ok(value: Any) -> bool:
+    """The rigRatios rule of the server: a non-empty map of distinct type IDs > 0 to volume ratios."""
+    if isinstance(value, str):
+        entries = []
+        for part in (piece.strip() for piece in value.split(",")):
+            if part:
+                type_id, separator, ratio = part.partition(":")
+                entries.append((type_id.strip(), ratio.strip()) if separator and type_id.strip() else (part, None))
+    elif isinstance(value, dict):
+        entries = list(value.items())
+    else:
+        return False
+    seen: set[int] = set()
+    for raw_type_id, raw_ratio in entries:
+        if not re.fullmatch(r"\d+", str(raw_type_id)):
+            return False
+        type_id = int(raw_type_id)
+        if type_id <= 0 or type_id in seen or volume_ratio_permille(raw_ratio) is None:
+            return False
+        seen.add(type_id)
+    return bool(entries)
+
+
+def smb_server_problems(layers: list[dict[str, Any]]) -> list[str]:
+    """The configuration problems for which the smbForEveryShip server installs nothing (mods/smbForEveryShip/config.js)."""
+    problems = [problem for layer in layers for problem in layer.get("problems", [])]
+    for field, kind in SMB_SETTING_KINDS.items():
+        picked = smb_server_setting(layers, field)
+        if picked is None or _blank(picked[0]):
+            continue
+        raw, source, legacy = picked
+        if kind == "boolean":
+            word = _smb_word(raw)
+            if word not in SMB_TRUE_WORDS and word not in SMB_FALSE_WORDS:
+                problems.append(f"{field} must be true or false ({source})")
+        elif field == "maxCapacityM3":
+            number = _smb_number(raw)
+            if number is None or number < 0:
+                problems.append(f"maxCapacityM3 must be a finite number of 0 or more ({source})")
+        elif kind == "idList":
+            parts = raw if isinstance(raw, list) else [part.strip() for part in str(raw).split(",")]
+            numbers = [_smb_number(part) for part in parts]
+            if any(number is None or not number.is_integer() or number <= 0 for number in numbers):
+                problems.append(f"{field} must be a comma-separated list of integers greater than 0 ({source})")
+        elif field == "rigRatios" and not smb_rig_ratios_ok(raw):
+            problems.append(f"rigRatios must be a comma-separated list of typeID:ratio ({source})")
+    return problems
+
+
+def smb_server_state(layers: list[dict[str, Any]]) -> dict[str, Any]:
+    """{"enabled", "enabledSource", "problems"} of the server; a configuration the server refuses counts as off."""
+    picked = smb_server_setting(layers, "enabled")
+    enabled, source = SMB_DEFAULT_ENABLED, "default"
+    if picked is not None and not _blank(picked[0]):
+        raw, source, _legacy = picked
+        word = _smb_word(raw)
+        enabled = word in SMB_TRUE_WORDS
+        if not enabled and word not in SMB_FALSE_WORDS:
+            source = f"{source}, not true/false: the server refuses it"
+    problems = smb_server_problems(layers)
+    if problems and enabled:
+        more = f" (+{len(problems) - 1} more)" if len(problems) > 1 else ""
+        enabled = False
+        source = f"{source}, but the server installs nothing: {problems[0]}{more}"
+    return {"enabled": enabled, "enabledSource": source, "problems": problems}
+
+
+def smb_overlay_warnings(
+    config: dict[str, Any] | None,
+    mod_dir: Path = SMB_MOD_DIR,
+    layers: list[dict[str, Any]] | None = None,
+) -> list[str]:
+    """Differences between the SMB overlay (None = off) and the smbForEveryShip settings the server uses.
+    With "enabled": "auto" the on/off cases cannot differ: auto reads the same settings."""
+    if not smb_installed(mod_dir):
+        if config is None:
+            return []
+        return [f"SMB overlay is on but {mod_dir} is not installed or turned off in the launcher: the client shows "
+                "bays the server does not have; "
+                "set enabled to \"auto\" or false in dogma-overlays.json"]
+    state = smb_server_state(smb_server_layers(mod_dir) if layers is None else layers)
+    if not state["enabled"]:
+        if config is None:
+            return []
+        return [f"SMB overlay is on but smbForEveryShip is off on the server ({state['enabledSource']}): the client "
+                "lists bays the server does not have; set enabled to \"auto\" or false in dogma-overlays.json"]
+    if config is None:
+        return [f"smbForEveryShip is on on the server ({state['enabledSource']}) but the SMB overlay is off: the "
+                "client lists no bay on ships whose type data has none, also with an SMB rig fitted; set enabled to "
+                "\"auto\" or true in dogma-overlays.json"]
+    return []
 
 
 def apply_dogma_overlays(
@@ -864,18 +1115,29 @@ def allocate_messages(index: ResourceIndex, count: int) -> list[int]:
 def verify_types_natively(host: NativeLoaderHost, profile: ClientProfile, payload: bytes,
                           requests: list[ItemCloneRequest], staging: Path) -> list[str]:
     """Reads the compiled types table back with the client's own FSD loader and checks every custom record."""
-    report = native_read(host, profile, "types", payload, [request.target_type_id for request in requests], staging)
+    market_sources = sorted({request.source_type_id for request in requests if request.market_group_id is not None})
+    keys = [request.target_type_id for request in requests] + market_sources
+    report = native_read(host, profile, "types", payload, keys, staging)
     if not report.success:
         raise ToolError(f"native loader could not read the compiled types table: {report.error}")
+    records = {probe.get("key"): probe.get("value") or {} for probe in report.probes}
+    without_market = [request for request in requests if request.market_group_id is not None
+                      and records.get(request.source_type_id, {}).get("marketGroupID") is None]
+    if without_market:
+        raise ToolError("; ".join(f"type {request.target_type_id}: overrides.marketGroupID {request.market_group_id}, "
+                                  f"but the source type {request.source_type_id} has no market group"
+                                  for request in without_market)
+                        + " - pick a source that has one (the encoder can only change a market group the source carries)")
     warnings: list[str] = []
     for request in requests:
-        record = next((probe.get("value") for probe in report.probes if probe.get("key") == request.target_type_id), None)
-        record = record or {}
+        record = records.get(request.target_type_id, {})
         expected = {
             "typeID": request.target_type_id,
             "typeNameID": request.name_message_id,
             **{key: value for key, value in request.field_overrides.items() if key in NATIVE_FIELD_CHECKS},
         }
+        if request.market_group_id is not None:
+            expected["marketGroupID"] = request.market_group_id
         actual = {key: record.get(key) for key in expected}
         if actual != expected:
             raise ToolError(f"native read of type {request.target_type_id}: {actual} != {expected}")
@@ -1018,6 +1280,11 @@ def item_description(pack_id: str, entry: dict[str, Any], name: str) -> str:
     return f"{name}. Custom type {entry['typeID']} (customTypes pack {pack_id})."
 
 
+def market_group_override(overrides: dict[str, Any]) -> int | None:
+    value = overrides.get("marketGroupID")
+    return None if value is None else int(value)
+
+
 def default_sde_dir(build: int) -> Path:
     return SDE_ROOT / f"eve-online-static-data-{build}-jsonl"
 
@@ -1091,7 +1358,7 @@ def build_plan(
                 name_message_id=item.name_message_id,
                 description_message_id=item.description_message_id,
                 icon_id=0 if overrides["iconID"] is None else int(overrides["iconID"]),
-                market_group_id=None,
+                market_group_id=market_group_override(overrides),
                 published=bool(overrides.get("published", True)),
                 source_icon_id=icon["templateIconID"] if icon else None,
                 dogma_overrides=dogma_overrides,
@@ -1133,9 +1400,7 @@ def build_plan(
                 overlay_report["nativeCheck"] = "skipped (--skip-proof)"
             else:
                 verify_smb_natively(host, profile, dogma_payload, overlay_report, staging)
-        ratio_warning = smb_ratio_warning(overlay["config"])
-        if ratio_warning:
-            warnings.append(ratio_warning)
+    warnings.extend(smb_overlay_warnings(overlay["config"] if overlay else None))
     timings["dogmaOverlays"] = time.perf_counter() - phase
 
     payloads: dict[str, bytes] = {}
@@ -1338,7 +1603,7 @@ def command_plan(args: argparse.Namespace) -> int:
         print("Note: a previous apply is active. `plan` reads the CURRENT client index, so it refuses the "
               "types applied already; `apply` rolls the previous apply back first (README, Re-apply).")
     plan = build_plan(args.client, args.pack, staging, args.skip_proof,
-                      load_dogma_overlays(args.dogma_overlays), args.sde, args.python27, args.profiles_dir)
+                      load_dogma_overlays(args.dogma_overlays, print), args.sde, args.python27, args.profiles_dir)
     printed = {key: value for key, value in plan["summary"].items() if key != "blueprintRows"}
     printed["dogmaOverlays"] = {
         name: {key: value for key, value in report.items() if key != "changedTypeIDs"}
@@ -1361,7 +1626,7 @@ def index_as_applied(state: dict[str, Any]) -> bool:
 def command_apply(args: argparse.Namespace) -> int:
     """Re-apply = rollback, then a fresh apply (the encoder and blueprints.static refuse a type or a
     blueprint that is already in the client data, so an in-place rewrite is not possible). The same
-    pack files on an unchanged index: nothing to do."""
+    pack files on an unchanged index written by the same client data format: nothing to do."""
     build = require_client_build(args.client, args.profiles_dir)
     state = state_with_build(args.state_dir, read_state(args.state_dir))
     if other_build_state(state, build):
@@ -1372,8 +1637,13 @@ def command_apply(args: argparse.Namespace) -> int:
     if state and state.get("status") == "applying":
         raise ToolError(f"the apply at {state['appliedAt']} was interrupted - run `rollback --force` first")
     if state and state.get("status") == "applied":
-        packs = load_packs(args.pack)["packs"] + overlay_pack_entries(load_dogma_overlays(args.dogma_overlays))
-        if same_packs(state, packs) and index_as_applied(state):
+        if not state.get("tqRoot") or not isinstance(state.get("indexFiles"), dict):
+            raise ToolError(f"{args.state_dir / STATE_FILE} records an apply without its client index files, so it "
+                            f"cannot be rolled back; move it aside and verify the client files in the EVE launcher "
+                            f"before applying again")
+        packs = load_packs(args.pack)["packs"] + overlay_pack_entries(load_dogma_overlays(args.dogma_overlays, print))
+        if (same_packs(state, packs) and index_as_applied(state)
+                and state.get("clientDataFormat", 1) == CLIENT_DATA_FORMAT):
             print(f"Already applied at {state['appliedAt']} from the same pack files "
                   f"({', '.join(entry['packID'] for entry in packs)}); nothing to do.")
             return 0
@@ -1382,12 +1652,35 @@ def command_apply(args: argparse.Namespace) -> int:
     return apply_fresh(args)
 
 
+def applying_state(stamp: str, plan: dict[str, Any], index: ResourceIndex, backup: Path,
+                   index_files: dict[str, dict[str, str]], created: list[str]) -> dict[str, Any]:
+    """The state written before the first client file changes; `created` and `index_files` fill in later."""
+    return {
+        "status": "applying",
+        "appliedAt": stamp,
+        "build": plan["summary"]["build"],
+        "clientDataFormat": CLIENT_DATA_FORMAT,
+        "client": str(index.client_root),
+        "tqRoot": str(index.tq_root),
+        "backupDir": str(backup),
+        "indexFiles": index_files,
+        "plannedPayloads": [
+            str(index.client_root / "ResFiles" / Path(record.hashed_path))
+            for record in plan["replacements"].values()
+            if not (index.client_root / "ResFiles" / Path(record.hashed_path)).exists()
+        ],
+        "createdPayloads": created,
+        **{key: plan["summary"][key] for key in ("packID", "packIDs", "packs", "typeIDs", "messageIDs",
+                                                 "replacements")},
+    }
+
+
 def apply_fresh(args: argparse.Namespace) -> int:
     if client_running():
         raise ToolError(f"close the EVE client ({CLIENT_PROCESS}) first")
     stamp = now_stamp()
     plan = build_plan(args.client, args.pack, args.state_dir / f"apply-{stamp}", args.skip_proof,
-                      load_dogma_overlays(args.dogma_overlays), args.sde, args.python27, args.profiles_dir)
+                      load_dogma_overlays(args.dogma_overlays, print), args.sde, args.python27, args.profiles_dir)
     index: ResourceIndex = plan["index"]
     for path, digest in plan["summary"]["indexSha256Before"].items():
         if sha256_file(index.tq_root / path) != digest:
@@ -1404,23 +1697,7 @@ def apply_fresh(args: argparse.Namespace) -> int:
 
     created: list[str] = []
     written_index: list[Path] = []
-    state = {
-        "status": "applying",
-        "appliedAt": stamp,
-        "build": plan["summary"]["build"],
-        "client": str(index.client_root),
-        "tqRoot": str(index.tq_root),
-        "backupDir": str(backup),
-        "indexFiles": index_files,
-        "plannedPayloads": [
-            str(index.client_root / "ResFiles" / Path(record.hashed_path))
-            for record in plan["replacements"].values()
-            if not (index.client_root / "ResFiles" / Path(record.hashed_path)).exists()
-        ],
-        "createdPayloads": created,
-        **{key: plan["summary"][key] for key in ("packID", "packIDs", "packs", "typeIDs", "messageIDs",
-                                                 "replacements")},
-    }
+    state = applying_state(stamp, plan, index, backup, index_files, created)
     write_state(args.state_dir, state)
     try:
         for record in plan["replacements"].values():
@@ -1501,7 +1778,220 @@ def command_rollback(args: argparse.Namespace) -> int:
     return 0
 
 
+def index_as_original(state: dict[str, Any]) -> bool:
+    """True when every index file holds its content from before the apply again (a client repair undid it)."""
+    tq_root = Path(state["tqRoot"])
+    return all(
+        (tq_root / name).is_file() and sha256_file(tq_root / name) == digests.get("originalSha256")
+        for name, digests in state["indexFiles"].items()
+    )
+
+
+def _pack_key(entries: list[dict[str, Any]]) -> list[tuple[Any, Any, Any]]:
+    """An overlay applied by a tool that wrote another 908 keeps its file sha, so the format tag is compared too."""
+    return sorted((entry.get("packID"), entry.get("sha256"), entry.get("overlayFormat") or "") for entry in entries)
+
+
+def _without_overlay(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [entry for entry in entries if entry.get("packID") != SMB_OVERLAY_ID]
+
+
+def client_data_fingerprint(entries: list[dict[str, Any]], data_format: int) -> str | None:
+    """sha256 hex of the format and every pack file name with its sha256, sorted by file name; overlay
+    entries are left out. State files keep full paths, often from another computer, so only the name counts."""
+    lines = []
+    for entry in _without_overlay(entries):
+        if not entry.get("file") or not entry.get("sha256"):
+            return None
+        lines.append((PureWindowsPath(str(entry["file"])).name, str(entry["sha256"])))
+    text = FINGERPRINT_HEADER.format(format=data_format) + "".join(f"{name}:{sha}\n" for name, sha in sorted(lines))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def code_of(fingerprint: str | None) -> str | None:
+    return CODE_PREFIX + fingerprint[:CODE_LENGTH] if fingerprint else None
+
+
+def pack_changes(stored: list[dict[str, Any]], current: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """packIDs added, removed and changed (same packID, other sha256) from the stored packs to the current ones."""
+    before = {entry.get("packID"): entry.get("sha256") for entry in _without_overlay(stored)}
+    after = {entry.get("packID"): entry.get("sha256") for entry in _without_overlay(current)}
+    return {
+        "added": sorted(str(pack_id) for pack_id in after if pack_id not in before),
+        "removed": sorted(str(pack_id) for pack_id in before if pack_id not in after),
+        "changed": sorted(str(pack_id) for pack_id in after if pack_id in before and before[pack_id] != after[pack_id]),
+    }
+
+
+def is_default_state_dir(state_dir: Path) -> bool:
+    try:
+        return Path(state_dir).resolve() == DEFAULT_STATE_DIR.resolve()
+    except OSError:
+        return False
+
+
+def launcher_state(client: Path | None, packs: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    """The state of the launcher package in the client folder when it has client data applied, else None."""
+    if not client:
+        return None
+    try:
+        state = read_state(Path(client) / LAUNCHER_STATE_RELATIVE)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(state, dict) or state.get("status") not in ACTIVE_STATUSES:
+        return None
+    stored = state_packs(state)
+    data_format = state.get("clientDataFormat", 1)
+    return {
+        "code": code_of(client_data_fingerprint(stored, data_format)),
+        "upToDate": state.get("status") == "applied" and packs is not None and data_format == CLIENT_DATA_FORMAT
+        and _pack_key(_without_overlay(stored)) == _pack_key(packs),
+    }
+
+
+def status_report(args: argparse.Namespace) -> dict[str, Any]:
+    """The state compared with the client, the pack files and the overlay file, for the launcher helper."""
+    state = read_state(args.state_dir)
+    client = args.client or (Path(state["client"]) if state and state.get("client") else None)
+    build, profile_known, problem = 0, False, None
+    if client:
+        try:
+            build = require_client_build(Path(client), args.profiles_dir)
+            profile_known = True
+        except ToolError as error:
+            build, problem = client_build(Path(client)), str(error)
+    else:
+        problem = "no client folder (--client or EVEJS_CLIENT_PATH)"
+    status = state.get("status") if state else None
+    applied = status == "applied" and bool(state.get("tqRoot")) and isinstance(state.get("indexFiles"), dict)
+    stored = state_packs(state) if state else []
+    try:
+        overlay = overlay_pack_entries(load_dogma_overlays(args.dogma_overlays))
+        packs = load_packs(args.pack or default_pack_paths())["packs"]
+        packs_problem = None
+    except ToolError as error:
+        overlay, packs, packs_problem = None, None, str(error)
+    state_format = state.get("clientDataFormat", 1) if state else None
+    fingerprint = client_data_fingerprint(packs, CLIENT_DATA_FORMAT) if packs is not None else None
+    applied_fingerprint = client_data_fingerprint(stored, state_format) if state else None
+    changes = pack_changes(stored, packs) if applied and packs is not None else {"added": [], "removed": [], "changed": []}
+    report = {
+        "applied": applied,
+        "status": status,
+        "build": build,
+        "stateBuild": recorded_build(args.state_dir, state) if state else None,
+        "profileKnown": profile_known,
+        "problem": problem,
+        "indexMatches": applied and index_as_applied(state),
+        "indexOriginal": applied and index_as_original(state),
+        "packsMatch": applied and packs is not None
+        and _pack_key(_without_overlay(stored)) == _pack_key(packs),
+        "overlayMatches": applied and overlay is not None
+        and _pack_key([entry for entry in stored if entry.get("packID") == SMB_OVERLAY_ID]) == _pack_key(overlay),
+        "packsProblem": packs_problem,
+        "stateDir": str(args.state_dir),
+        "clientDataFormat": CLIENT_DATA_FORMAT,
+        "stateClientDataFormat": state_format,
+        "formatMatches": applied and state_format == CLIENT_DATA_FORMAT,
+        "packsFingerprint": fingerprint,
+        "packsCode": code_of(fingerprint),
+        "appliedPacksCode": code_of(applied_fingerprint),
+        "packCount": len(packs) if packs is not None else None,
+        "packsAdded": changes["added"],
+        "packsRemoved": changes["removed"],
+        "packsChanged": changes["changed"],
+        "launcher": launcher_state(client, packs) if is_default_state_dir(args.state_dir) else None,
+    }
+    report["verdict"] = verdict_of(report)
+    return report
+
+
+def verdict_of(report: dict[str, Any]) -> str:
+    """One word for the state of the client data, checked in this order; VERDICT_EXIT maps it to an exit code."""
+    if report.get("launcher"):
+        return "managedByLauncher"
+    if report.get("packsProblem"):
+        return "packsUnreadable"
+    if not report.get("profileKnown"):
+        return "unknownBuild"
+    if report.get("status") == "applying" and report.get("stateBuild") == report.get("build"):
+        return "interrupted"
+    if report.get("status") in ACTIVE_STATUSES and report.get("stateBuild") != report.get("build"):
+        return "otherBuild"
+    if not report.get("applied"):
+        return "notApplied"
+    if not report.get("indexMatches"):
+        return "indexChanged"
+    if not (report.get("packsMatch") and report.get("overlayMatches") and report.get("formatMatches")):
+        return "stale"
+    return "upToDate"
+
+
+def _names(pack_ids: list[str]) -> str:
+    shown = ", ".join(pack_ids[:VERDICT_LIST_LIMIT])
+    hidden = len(pack_ids) - VERDICT_LIST_LIMIT
+    return f"{shown} +{hidden} more" if hidden > 0 else shown
+
+
+def _stale_parts(report: dict[str, Any]) -> list[str]:
+    parts = []
+    added, changed, removed = report.get("packsAdded") or [], report.get("packsChanged") or [], report.get("packsRemoved") or []
+    if added:
+        parts.append(f"{len(added)} new pack{'s' if len(added) != 1 else ''} ({_names(added)})")
+    if changed:
+        parts.append(f"{len(changed)} changed ({_names(changed)})")
+    if removed:
+        parts.append(f"{len(removed)} removed ({_names(removed)})")
+    if not report.get("packsMatch") and not parts:
+        parts.append("the pack files changed")
+    if not report.get("overlayMatches"):
+        parts.append("the Ship Maintenance Bay size changed")
+    if not report.get("formatMatches"):
+        parts.append("the client data tool changed")
+    return parts
+
+
+def verdict_text(report: dict[str, Any]) -> str:
+    """One English sentence for a player: what the client data is and what to do."""
+    verdict = report.get("verdict") or verdict_of(report)
+    code = report.get("packsCode") or "unknown"
+    rerun = "Open cmd in this folder and run: ApplyClientData.bat rollback --force, then double-click again."
+    if verdict == "managedByLauncher":
+        launcher = report.get("launcher") or {}
+        freshness = "up to date" if launcher.get("upToDate") else "updated before the next Play"
+        return (f"This EVE client's custom item data is managed by the launcher package '{LAUNCHER_PACKAGE_NAME}' "
+                f"(code {launcher.get('code') or 'unknown'}, {freshness}). Start the game from the EveJS launcher.")
+    if verdict == "packsUnreadable":
+        return f"The pack files cannot be read: {report.get('packsProblem')}"
+    if verdict == "unknownBuild":
+        if report.get("build"):
+            return (f"EVE client build {report['build']} is not supported by this Custom Types version; update Custom "
+                    f"Types or play without custom items.")
+        return f"The EVE client folder cannot be used: {report.get('problem')}"
+    if verdict == "interrupted":
+        return f"The last apply was interrupted. {rerun}"
+    if verdict == "otherBuild":
+        return (f"The EVE client was updated (build {report.get('stateBuild') or 'unknown'} -> {report.get('build')}); "
+                f"the custom item data is applied again.")
+    if verdict == "indexChanged":
+        return f"The EVE client files changed after the last apply (client repair or another tool). {rerun}"
+    if verdict == "notApplied":
+        return (f"No custom item data is applied to this client yet (server packs: {report.get('packCount')}, "
+                f"code {code}).")
+    if verdict == "stale":
+        return (f"The custom item data of this client is out of date: {', '.join(_stale_parts(report))}. "
+                f"Code now {code}, applied {report.get('appliedPacksCode') or 'unknown'}.")
+    return f"The custom item data of this client is up to date ({report.get('packCount')} packs, code {code})."
+
+
 def command_status(args: argparse.Namespace) -> int:
+    if args.json:
+        print(json.dumps(status_report(args)))
+        return 0
+    report = status_report(args)
+    print(verdict_text(report))
+    if args.verdict:
+        return VERDICT_EXIT[report["verdict"]]
     state = read_state(args.state_dir)
     if not state:
         print("No state: nothing applied by this tool.")
@@ -1512,7 +2002,12 @@ def command_status(args: argparse.Namespace) -> int:
         current = "missing"
         if entry.get("file") and Path(entry["file"]).is_file():
             current = "same" if sha256_file(Path(entry["file"])) == entry.get("sha256") else "CHANGED since apply"
+            if (current == "same" and entry.get("packID") == SMB_OVERLAY_ID
+                    and entry.get("overlayFormat") != SMB_OVERLAY_FORMAT):
+                current = "applied by an older tool"
         print(f"pack {entry.get('packID')} ({entry.get('file')}): {current}")
+    for pack_id in report["packsAdded"]:
+        print(f"pack {pack_id}: NEW since apply")
     if state.get("status") == "applied":
         tq_root = Path(state["tqRoot"])
         for name, digests in state["indexFiles"].items():
@@ -1559,6 +2054,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--python27", type=Path, default=None,
                         help=f"Python 2.7 for the client loaders (or {PYTHON27_ENV}; default: {DEFAULT_PYTHON27})")
     parser.add_argument("--profiles-dir", type=Path, default=PROFILES_DIR, help="per-build item-table profiles")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="status: one JSON object on stdout")
+    output.add_argument("--verdict", action="store_true",
+                        help="status: one sentence; exit 0 up to date, 3 apply needed, 4 managed by the launcher "
+                             "package, 5 needs a fix by hand")
     args = parser.parse_args(argv)
     if args.command in ("plan", "apply", "profile") and not args.client:
         parser.error("--client is required (or set EVEJS_CLIENT_PATH)")

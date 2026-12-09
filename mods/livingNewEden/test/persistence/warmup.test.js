@@ -82,8 +82,9 @@ function spyFs(order) {
   };
 }
 
-async function settle(isDone, maxTurns = 2000) {
-  for (let i = 0; i < maxTurns && !isDone(); i += 1) await new Promise((r) => setImmediate(r));
+async function settle(isDone, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!isDone() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 1));
 }
 
 module.exports = ({ test, skip }) => {

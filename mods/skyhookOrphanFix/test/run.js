@@ -157,7 +157,7 @@ test("T3 chain: an earlier foreign get patch is called first and its answer wins
   assert.strictEqual(errors.length, 1);
 });
 
-test("T4 flag off -> no hook, snapshot untouched; invalid value refused; default on", () => {
+test("T4 flag off -> one disabled line when sovStaticData loads, export untouched; invalid value refused; default on", () => {
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), "sof-cfg-"));
   assert.strictEqual(configModule.load(empty, {}).enabled, true);
   assert.strictEqual(configModule.load(empty, { EVEJS_SKYHOOKFIX_ENABLED: "false" }).enabled, false);
@@ -165,11 +165,29 @@ test("T4 flag off -> no hook, snapshot untouched; invalid value refused; default
   fs.rmSync(empty, { recursive: true, force: true });
   const savedLoad = Module._load;
   const lines = [];
-  const disabled = loader.install({ runtimeRoot, environment: { EVEJS_SKYHOOKFIX_ENABLED: "0" }, logFn: (m) => lines.push(m) });
-  assert.strictEqual(disabled.reason, "disabled");
-  assert.strictEqual(Module._load, savedLoad);
-  assert.deepStrictEqual(lines, [], "disabled is silent");
-  assert.strictEqual(globalThis[loader.INSTALL_FLAG], undefined);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sof-off-"));
+  const sovFile = path.join(root, ...loader.TARGETS.sov.split("/"));
+  fs.mkdirSync(path.dirname(sovFile), { recursive: true });
+  fs.writeFileSync(sovFile, "module.exports = { getSovereigntyStaticSnapshot() { return null; } };\n");
+  try {
+    const disabled = loader.install({
+      runtimeRoot: root,
+      environment: { EVEJS_SKYHOOKFIX_ENABLED: "0", EVEJS_MOD_SETTINGS_OVERRIDES_IGNORE: "1" },
+      logFn: (m) => lines.push(m),
+    });
+    assert.strictEqual(disabled.reason, "disabled");
+    assert.deepStrictEqual(lines, [], "silent until sovStaticData loads");
+    const sov = require(sovFile);
+    require(sovFile);
+    assert.deepStrictEqual(lines, ["disabled - vanilla skyhooks (404 outside sov null-sec)"]);
+    assert.strictEqual(sov.getSovereigntyStaticSnapshot.name, "getSovereigntyStaticSnapshot");
+    assert.strictEqual(sov.getSovereigntyStaticSnapshot[Symbol.for("evejs.skyhookOrphanFix.wrapped")], undefined);
+    assert.strictEqual(globalThis[loader.INSTALL_FLAG], undefined);
+  } finally {
+    Module._load = savedLoad;
+    delete require.cache[sovFile];
+    fs.rmSync(root, { recursive: true, force: true });
+  }
   const invalid = loader.install({ runtimeRoot, environment: { EVEJS_SKYHOOKFIX_ENABLED: "maybe" }, logErrorFn: () => {} });
   assert.strictEqual(invalid.reason, "invalid-config");
   assert.strictEqual(Module._load, savedLoad);

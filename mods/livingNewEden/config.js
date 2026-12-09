@@ -95,6 +95,10 @@ const CIVIL_PROJECTION_TICK_WARN_TOTAL = 150;
 const CUSTOMS_OWNER_KINDS = Object.freeze([...new Set(CIVIL_FACTIONS.map((f) => f.kind))].sort());
 const { LEVELS: BOUNTY_LEVELS } = require("./lib/bounty/data/levels");
 const DEV_INDEX_SOURCE_COUNT = require("./lib/world/devIndices/schema").SOURCES.length;
+const { parsePrimaryIds: parseHubsPrimaryIds, parseRegionalIds: parseHubsRegionalIds, parseBands: parseHubsBands,
+  isRegionalMode: isHubsRegionalMode } = require("./lib/economy/hubs/schema");
+const HUB_ROUTE_COMMODITIES = require("./lib/economy/prices/catalog").COMMODITIES.length;
+const HUB_ROUTE_PASS_CELLS = 10000;
 const { BANDS: HIGHSEC_LIFE_BANDS, parseBands: parseHighsecLifeBands, parseNearHubPilots: parseHighsecNearHubPilots,
   parseHourCurve: parseHighsecHourCurve, parseHubSystemIds: parseHighsecHubSystemIds,
   parseGankSystemIds: parseHighsecGankSystemIds, parseExplorerFamilies: parseHighsecExplorerFamilies,
@@ -127,7 +131,8 @@ const { parseThresholds: parseWorldThresholds, parseTierWeights: parseWorldTierW
   parseOperationTypes: parseWorldOperationTypes } =
   require("./lib/heavyEvents/world/schema");
 const { tiersFromConfig } = require("./lib/economy/trade/standingTiers");
-const { validateBuyOrderConfig, validateSellOrderConfig } = require("./lib/economy/trade/marketRules");
+const { validateBuyOrderConfig, validateSellOrderConfig, BUY_ORDER_DURATIONS } =
+  require("./lib/economy/trade/marketRules");
 const { OPERATION_KINDS_V1 } = require("./lib/strategy/data/operationKinds");
 const { CAMP_ROLES: LOWSEC_CAMP_ROLES } = require("./lib/strategy/lowsec/data/lowsecRules");
 const { TRAFFIC_OPERATOR_KIND, SITUATION_OPERATOR_KIND, BOUNTY_OPERATOR_KIND, HEAVY_OPERATOR_KIND,
@@ -156,6 +161,7 @@ const { parseFactionKindList } = require("./lib/strategy/ai/capitalLadder");
 const { parseSecClassList } = require("./lib/strategy/data/capsuleers");
 const { parseNeutralPolicy, parseRoleList, parseObjectKinds,
   parseSecClassList: parsePursuitSecClasses, parseScaleTable, HULL_SCALE_CLASSES } = require("./lib/playerHunt/schema");
+const { parseCooldownTable } = require("./lib/playerHunt/policy");
 const { parsePatrolObjectKinds, parseCampPermille, isCampGatePolicy, PATROL_OBJECT_KINDS,
   CAMP_GATE_POLICIES, parseKindList: parseDefenseKindList, isDefenseWorkClass, isDefenseTrigger,
   DEFENSE_WORK_CLASSES, DEFENSE_TRIGGERS, parseLneTargetSources, LNE_TARGET_SOURCES }
@@ -173,6 +179,8 @@ const { ALARMS } = require("./lib/telemetry/snapshot");
 const { OVERRIDE_FILE_NAME, IGNORE_ENV: OVERRIDE_IGNORE_ENV, overridePathOf, readOverrideFile } =
   require("./lib/modSettings/overrideFile");
 const { LNE_LOCKS: OVERRIDE_LOCKS, staticLockOf } = require("./lib/modSettings/lockSpec");
+const { PRESET_SOURCE, presetNames, selectPreset, summarizePreset } = require("./lib/settingsPreset");
+const { PRESETS } = require("./lib/presetTable");
 
 const ENV_PREFIX = "EVEJS_LNE_";
 const RESERVED_ENV = Object.freeze(["EVEJS_LNE_NO_INSTALL"]);
@@ -181,6 +189,8 @@ const MAX_ENV_FILE_WARNINGS = 10;
 const SOURCE_OVERRIDE = "override";
 const MAX_OVERRIDE_UNKNOWN_WARNINGS = MAX_ENV_FILE_WARNINGS;
 const OVERRIDE_KEY_SHOWN_CHARS = 80;
+const PRESET_ROW_KEY = "preset";
+const PRESET_INSTALL_DEFAULT = "recommended";
 const LIVE_HULL_GROUPS = Object.freeze(["frigate", "tackle", "ewar", "destroyer", "cruiser", "logistics",
   "battlecruiser", "battleship"]);
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -221,6 +231,30 @@ const MODULE_LABELS = Object.freeze({
   structures: ["Upwell structures", "Projects faction Upwell stations onto real EveJS structures."],
 });
 
+const SHIPS_IN_SPACE_GROUP = "NPC ships in space";
+const RECOMMENDED_GROUP = "Recommended features";
+const RECOMMENDED_MODULES = Object.freeze(["events", "sites", "materialization"]);
+const SHIPS_IN_SPACE_NOTE = "Turn on all three switches of this group and restart the server to see faction fleets "
+  + "as ships in space and on the directional scanner; with any of them off, part of the fleets stays virtual and "
+  + "shows only on the web map.";
+
+function moduleDescription(name, description) {
+  if (RECOMMENDED_MODULES.includes(name)) {
+    return `${description} Creates objects in the game world the player can see. On by default with the `
+      + "Recommended preset." + (name === "materialization" ? ` ${SHIPS_IN_SPACE_NOTE}` : "");
+  }
+  if (DANGER_MODULES.includes(name)) {
+    return `${description} Creates objects in the game world the player can see. Off by default.`;
+  }
+  return `${description} Off puts this module to sleep.`;
+}
+
+function moduleGroup(name) {
+  if (name === "materialization") return SHIPS_IN_SPACE_GROUP;
+  if (RECOMMENDED_MODULES.includes(name)) return RECOMMENDED_GROUP;
+  return DANGER_MODULES.includes(name) ? "Danger" : "Modules";
+}
+
 function moduleRow(name) {
   const danger = DANGER_MODULES.includes(name);
   const [label, description] = MODULE_LABELS[name];
@@ -231,12 +265,10 @@ function moduleRow(name) {
     env: `${ENV_PREFIX}${name.toUpperCase()}_ENABLED`,
     origin: danger ? "Danger: visible objects in the game world, off by default" : "on by default",
     launcher: {
-      group: danger ? "Danger" : "Modules",
+      group: moduleGroup(name),
       label: `Module: ${label}`,
-      description: danger
-        ? `${description} Creates objects in the game world the player can see. Off by default.`
-        : `${description} Off puts this module to sleep.`,
-      advanced: true,
+      description: moduleDescription(name, description),
+      advanced: name !== "materialization",
     },
   };
 }
@@ -541,6 +573,13 @@ function frontChatRow(name, envSuffix, type, def, min, max, origin, check) {
 function modsHelpRow(name, envSuffix, type, def, min, max, origin) {
   const row = { key: `modsHelp.${name}`, type, default: def, env: `${ENV_PREFIX}MODS_HELP_${envSuffix}`,
     origin };
+  if (type === "integer") Object.assign(row, { min, max, outOfRange: "clamp" });
+  return row;
+}
+
+function playerSetupRow(name, envSuffix, type, def, min, max, origin, launcher) {
+  const row = { key: `playerSetup.${name}`, type, default: def, env: `${ENV_PREFIX}PLAYER_SETUP_${envSuffix}`,
+    origin, launcher: { group: "General", label: launcher[0], description: launcher[1], advanced: true } };
   if (type === "integer") Object.assign(row, { min, max, outOfRange: "clamp" });
   return row;
 }
@@ -961,6 +1000,13 @@ function lossReplacementRow(name, envSuffix, type, def, min, max, origin, check)
 function pricesRow(name, envSuffix, type, def, min, max, origin) {
   const row = { key: `prices.${name}`, type, default: def, env: `${ENV_PREFIX}PRICES_${envSuffix}`, origin };
   if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
+  return row;
+}
+
+function hubsRow(name, envSuffix, type, def, min, max, origin, check) {
+  const row = { key: `hubs.${name}`, type, default: def, env: `${ENV_PREFIX}HUBS_${envSuffix}`, origin };
+  if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
+  if (check) row.check = check;
   return row;
 }
 
@@ -1623,7 +1669,20 @@ const SCHEMA = deepFreeze([
   {
     key: "debug", type: "boolean", default: false, env: `${ENV_PREFIX}DEBUG`, origin: "quiet by default",
     launcher: { group: "General", label: "Debug log lines",
-      description: "Prints extra [debug] lines in the console window. Changes nothing in the game." },
+      description: "Prints extra [debug] lines in the console window. Changes nothing in the game.", advanced: true },
+  },
+  {
+    key: "preset", type: "string", default: "recommended", check: "preset", env: `${ENV_PREFIX}PRESET`,
+    origin: "settings preset: recommended (the install default of loadConfig) turns on the tested features seen in "
+      + "the game, none keeps the schema defaults; a value set in settings.json, .env or the environment always wins "
+      + "over the preset",
+    launcher: { group: "Start here", label: "Preset", position: "first",
+      description: "Recommended (the default) turns on the tested features you can see in the game: faction fleets as "
+        + "ships in space, events and salvage sites, war mail and news, NPC buy orders and war contracts. The switches "
+        + "below show the Recommended values; turn a feature off with its switch. None turns the whole set off, also "
+        + "where a switch below still shows on. Restart the server after a change.",
+      choices: [{ value: "none", label: "None (features of the Recommended set off)" },
+        { value: "recommended", label: "Recommended (default)" }] },
   },
   ...MODULE_NAMES.map(moduleRow),
   {
@@ -1746,7 +1805,7 @@ const SCHEMA = deepFreeze([
     "Sov write window (ms)", "Time window in milliseconds for the sovereignty write budget."),
   {
     key: "persistence.exclusiveLock", type: "boolean", default: true, env: `${ENV_PREFIX}PERSISTENCE_EXCLUSIVE_LOCK`,
-    origin: "(brief): EXCLUSIVE by default; 0 = NORMAL for debugging, no second-writer protection",
+    origin: "EXCLUSIVE by default; 0 = NORMAL for debugging, no second-writer protection",
   },
   {
     key: "persistence.busyTimeoutMs", type: "integer", default: 5000, min: 0, max: 10000, outOfRange: "clamp",
@@ -2964,7 +3023,7 @@ const SCHEMA = deepFreeze([
     origin: "Wrap sovCampaignState bind/unbindDurableScheduler and move the window ticks of LNE hubs",
   },
   {
-    key: "world.sovProjection.campaignSpreadMs", type: "integer", default: 3600000, min: 0, max: 21600000,
+    key: "world.sovProjection.campaignSpreadMs", type: "integer", default: 21600000, min: 0, max: 21600000,
     outOfRange: "clamp",
     env: `${ENV_PREFIX}WORLD_SOVPROJECTION_CAMPAIGN_SPREAD_MS`,
     origin: "Window tick of an LNE hub moves by fnv1a32(hubID) % this (ms); 0 = off",
@@ -2991,6 +3050,29 @@ const SCHEMA = deepFreeze([
     key: "world.sovProjection.campaignSpreadProvisionalEnabled", type: "boolean", default: false,
     env: `${ENV_PREFIX}WORLD_SOVPROJECTION_CAMPAIGN_SPREAD_PROVISIONAL_ENABLED`,
     origin: "provisional spread of the start window jobs, corrected after virtualCorps.whenReady",
+  },
+  {
+    key: "world.sovProjection.campaignCatchUpSpreadMs", type: "integer", default: 7200000, min: 0, max: 21600000,
+    outOfRange: "clamp",
+    env: `${ENV_PREFIX}WORLD_SOVPROJECTION_CAMPAIGN_CATCH_UP_SPREAD_MS`,
+    origin: "Overdue window tick of an LNE hub is re-armed at now + fnv1a32(hubID) % this (ms); 0 = off",
+  },
+  {
+    key: "world.sovProjection.campaignCatchUpGraceMs", type: "integer", default: 300000, min: 60000, max: 3600000,
+    outOfRange: "clamp",
+    env: `${ENV_PREFIX}WORLD_SOVPROJECTION_CAMPAIGN_CATCH_UP_GRACE_MS`,
+    origin: "A window tick later than this past its spread time counts as overdue (ms)",
+  },
+  {
+    key: "world.sovProjection.campaignCatchUpMax", type: "integer", default: 5000, min: 0, max: 50000,
+    outOfRange: "clamp",
+    env: `${ENV_PREFIX}WORLD_SOVPROJECTION_CAMPAIGN_CATCH_UP_MAX`,
+    origin: "max overdue window ticks re-armed and remembered per process; 0 = off",
+  },
+  {
+    key: "world.sovProjection.campaignCatchUpUnknownEnabled", type: "boolean", default: true,
+    env: `${ENV_PREFIX}WORLD_SOVPROJECTION_CAMPAIGN_CATCH_UP_UNKNOWN_ENABLED`,
+    origin: "re-arm overdue window ticks of hubs whose alliance is not known yet (virtualCorps not ready)",
   },
   {
     key: "world.essRepository.fastReadEnabled", type: "boolean", default: false,
@@ -3125,7 +3207,7 @@ const SCHEMA = deepFreeze([
   {
     key: "world.sovReconcile.governorWorkClass", type: "string", default: "OPERATIONAL", check: "workClass",
     env: `${ENV_PREFIX}WORLD_SOVRECONCILE_GOVERNOR_WORK_CLASS`,
-    origin: "audit: governor work class of a pass, governor.admits(workClass) (brief step 0)",
+    origin: "audit: governor work class of a pass, governor.admits(workClass)",
   },
   {
     key: "world.sovReconcile.maxProjectNudgesPerPass", type: "integer", default: 4, min: 0, max: 100, outOfRange: "clamp",
@@ -5624,7 +5706,7 @@ const SCHEMA = deepFreeze([
     origin: "On by default; no grant decision, no handler, no write call when off",
     launcher: { group: "General", label: "Standings for fighting pirates",
       description: "Killing pirate NPCs in a pirate-held or contested system gives a small standing plus with the "
-        + "empire fighting them (writes your character standings)." },
+        + "empire fighting them (writes your character standings).", advanced: true },
   },
   standingsRow("rawChangePerGrant", "RAW_CHANGE_PER_GRANT", "number", 0.0002, 0.00001, 0.002,
     "Raw change of one grant; delta = (10 - standing) x raw (0.002 at 0, +0.001 at 5)"),
@@ -6202,6 +6284,14 @@ const SCHEMA = deepFreeze([
     "Raids of an invader from its footholds (doctrine overlay raid + raidsBeyondTheatre, the footholds anchor "
       + "the raid scan, the front limits of invaderEconomy.<faction>.maxActiveFronts / maxRaidFronts); needs "
       + "invaderEconomy.enabled and invasions.reviewFootholdsEnabled; off = the review as before"),
+  invaderEconomyRow("deathlessEmpowered", "DEATHLESS_EMPOWERED", "boolean", false, undefined, undefined,
+    "Deathless Circle (500029) doctrine overlay in the strategy review: raid and defense operations, hunters and "
+      + "raids anchored at the HQ (Zarzakh, no stations needed); needs invaderEconomy.enabled, the HQ foothold "
+      + "(invasions.homeBaseEnabled + invasions.reviewFootholdsEnabled) and invaderEconomy.deathless.maxRaidFronts "
+      + "for raids; off = the Deathless plan as before"),
+  invaderEconomyRow("deathlessEmpoweredReachJumps", "DEATHLESS_EMPOWERED_REACH_JUMPS", "integer", 4, 0, 10,
+    "Jumps around the Deathless HQ for the target pool of the doctrine overlay (capped by graph.routeMaxJumps; only "
+      + "with invaderEconomy.deathlessEmpowered)"),
   ...["triglavian", "deathless"].flatMap((prefix) => {
     const trig = prefix === "triglavian";
     const up = prefix.toUpperCase();
@@ -6553,6 +6643,11 @@ const SCHEMA = deepFreeze([
     "Moon / PI buy offers of NPC stations may go out as market buy orders (needs commodityOffersEnabled and buyOrdersEnabled); false = contract WTB"),
   tradeRow("marketSellOrdersEnabled", "MARKET_SELL_ORDERS_ENABLED", "boolean", false, undefined, undefined,
     "Public mineral / moon / PI sell offers of NPC stations may go out as market sell orders with vendor escrow (needs wtsEnabled); false = WTS contracts only"),
+  tradeRow("marketSellHubRoutingEnabled", "MARKET_SELL_HUB_ROUTING_ENABLED", "boolean", false, undefined, undefined,
+    "Market sell offers only in a trade hub system (needs hubs.enabled and marketSellOrdersEnabled); other "
+    + "stations sell by WTS contract; false = market sell orders in every NPC station"),
+  tradeRow("marketSellHubMaxJumps", "MARKET_SELL_HUB_MAX_JUMPS", "integer", 0, 0, 10,
+    "Jumps from the nearest hub within which a station may still place market sell orders"),
   tradeRow("sellOrderDurationDays", "SELL_ORDER_DURATION_DAYS", "integer", 7, 1, 90,
     "Market sell order duration in days, one of 1/3/7/14/30/90 and >= wtsTtlMs + 1 day (W210)"),
   tradeRow("maxCommodityTypes", "MAX_COMMODITY_TYPES", "integer", 96, 0, 128,
@@ -6632,11 +6727,11 @@ const SCHEMA = deepFreeze([
   tradeRow("askCapIncludesExternal", "ASK_CAP_INCLUDES_EXTERNAL", "boolean", false, undefined, undefined,
     "True = ask cap min(local ask, Jita ask); false = the local in-game ask when known (Jita only without a local ask)"),
   tradeRow("privateContractsEnabled", "PRIVATE_CONTRACTS_ENABLED", "boolean", true, undefined, undefined,
-    "enable private contract path (assigneeCharacterId + standing threshold); false = public only"),
+    "second switch of the private offer path next to privateOffersEnabled; false = no private offers, public only"),
   tradeRow("privateOfferTtlMs", "PRIVATE_OFFER_TTL_MS", "integer", 86400000, 3600000, 2592000000,
     "private offer TTL in ms (default 1 day); contract TTL = min(contractTtlMs, privateOfferTtlMs)"),
   tradeRow("standingThreshold", "STANDING_THRESHOLD", "number", 5.0, 0.0, 10.0,
-    "minimum raw standing (0..10 scale) for private offer eligibility"),
+    "no effect; private offer eligibility uses the tiers standingThreshold1Min..standingThreshold3Min"),
   tradeRow("rejectedCleanupMs", "REJECTED_CLEANUP_MS", "integer", 604800000, 3600000, 2592000000,
     "cooldown before REJECTED contracts are purged (default 7 days)"),
   tradeRow("privateOffersEnabled", "PRIVATE_OFFERS_ENABLED", "boolean", false, undefined, undefined,
@@ -7047,6 +7142,9 @@ const SCHEMA = deepFreeze([
     "design signature of a sentry type without optimalSigRadius (the missile battery)"),
   sentriesRow("battle.gridEnabled", "BATTLE_GRID_ENABLED", "boolean", false, undefined, undefined,
     "grid: sentry battles, the LIVE hold and the garrison eyes per grid (off = the system rule)"),
+  sentriesRow("battle.protectOfflineOwners", "BATTLE_PROTECT_OFFLINE_OWNERS", "boolean", true, undefined, undefined,
+    "a player sentry whose corporation has no member online takes no part in the off-scene battle "
+      + "(off = it fights and can be destroyed while the owner is offline)"),
   sentriesRow("liveHold.enabled", "LIVE_HOLD_ENABLED", "boolean", false, undefined, undefined,
     "a hostile fleet STAGED under live hostile sentries in the system of a player "
       + "gets EveJS ships at the sentry and fights it (one settlement through the fleet exposure lock)"),
@@ -7086,7 +7184,7 @@ const SCHEMA = deepFreeze([
   sentriesRow("live.defendMaxCandidates", "LIVE_DEFEND_MAX_CANDIDATES", "integer", 64, 1, 512,
     "defend candidates per sentry after the sort"),
   sentriesRow("live.maxEngageTriesPerSentry", "LIVE_MAX_ENGAGE_TRIES_PER_SENTRY", "integer", 3, 1, 64,
-    "sentry brief step 6 /: engage calls (refused ones too) per sentry and pass"),
+    "engage calls (refused ones too) per sentry and pass"),
   sentriesRow("live.defendRefuseTtlPasses", "LIVE_DEFEND_REFUSE_TTL_PASSES", "integer", 10, 0, 1000,
     "with defendEnabled a refused engage of a player sentry on an entity is not tried "
       + "again for this many pump passes (no try, no engage budget; sentries.defendRefuseSkipped); 0 = no memory"),
@@ -7618,6 +7716,47 @@ const SCHEMA = deepFreeze([
     "D-scan range from the spawn anchor (AU)"),
   playerHuntRow("dscanNoisePermille", "DSCAN_NOISE_PERMILLE", "integer", 300, 0, 1000,
     "Noise of the d-scan ranking (- permille of the distance)"),
+  playerHuntRow("profileCheckEnabled", "PROFILE_CHECK_ENABLED", "boolean", true, undefined, undefined,
+    "A fleet whose ships have no NPC profile is no hunt candidate (no warning, approach or start)"),
+  playerHuntRow("profileCacheMax", "PROFILE_CACHE_MAX", "integer", 256, 16, 4096,
+    "Remembered profile checks per faction and hull mix (the cache is cleared when full)"),
+  playerHuntRow("trailEnabled", "TRAIL_ENABLED", "boolean", false, undefined, undefined,
+    "A player jumping on keeps the notice clock of the previous system"),
+  playerHuntRow("trailGapMs", "TRAIL_GAP_MS", "integer", 120000, 0, 600000,
+    "Longest time between two sightings of a player for the notice clock to carry over"),
+  playerHuntRow("trailMaxCarryMs", "TRAIL_MAX_CARRY_MS", "integer", 300000, 0, 3600000,
+    "Most notice time a player carries into the next system"),
+  playerHuntRow("trailSecClasses", "TRAIL_SEC_CLASSES", "string", "lowsec,nullsec", undefined, undefined,
+    "Security classes where the notice clock carries over (none = nowhere)", "playerHuntSecClassList"),
+  playerHuntRow("cooldownByEndReason", "COOLDOWN_BY_END_REASON", "string", "", undefined, undefined,
+    "Cooldown per end reason of the last hunt (<REASON>:<ms>,...; empty = cooldownMs for all)",
+    "playerHuntCooldownTable"),
+  playerHuntRow("sortie.enabled", "SORTIE_ENABLED", "boolean", false, undefined, undefined,
+    "A faction controlling the system sends a detachment of a nearby idle fleet through a gate after a player"),
+  playerHuntRow("sortie.factionKinds", "SORTIE_FACTION_KINDS", "string", "pirate,invader", undefined, undefined,
+    "Faction kinds of the system controller that send a sortie", "factionKindList"),
+  playerHuntRow("sortie.secClasses", "SORTIE_SEC_CLASSES", "string", "lowsec,nullsec", undefined, undefined,
+    "Security classes of the player system for a sortie (none = nowhere)", "playerHuntSecClassList"),
+  playerHuntRow("sortie.roles", "SORTIE_ROLES", "string", "garrison,patrol,reserve,invasion", undefined, undefined,
+    "Fleet roles that may send a sortie", "playerHuntRoleList"),
+  playerHuntRow("sortie.maxJumps", "SORTIE_MAX_JUMPS", "integer", 4, 1, 6,
+    "Gate jumps between the source fleet and the player system"),
+  playerHuntRow("sortie.maxSystems", "SORTIE_MAX_SYSTEMS", "integer", 64, 1, 256,
+    "Systems searched for a source fleet"),
+  playerHuntRow("sortie.keepShipsMin", "SORTIE_KEEP_SHIPS_MIN", "integer", 4, 0, 64,
+    "Ships the source fleet keeps at home"),
+  playerHuntRow("sortie.maxShips", "SORTIE_MAX_SHIPS", "integer", 6, 1, 16, "Ships of one sortie detachment"),
+  playerHuntRow("sortie.musterMs", "SORTIE_MUSTER_MS", "integer", 30000, 0, 600000,
+    "Time to muster the detachment before it leaves"),
+  playerHuntRow("sortie.jumpMs", "SORTIE_JUMP_MS", "integer", 45000, 5000, 600000, "Travel time per gate jump"),
+  playerHuntRow("sortie.graceMs", "SORTIE_GRACE_MS", "integer", 120000, 0, 900000,
+    "Wait after the arrival for the player to be reachable before the sortie lapses"),
+  playerHuntRow("sortie.retargetMaxJumps", "SORTIE_RETARGET_MAX_JUMPS", "integer", 2, 0, 4,
+    "Gate jumps the player may move away from the planned system and still be followed"),
+  playerHuntRow("sortie.cooldownMs", "SORTIE_COOLDOWN_MS", "integer", 900000, 0, 86400000,
+    "No new sortie against one player for this long after the last one ended or lapsed"),
+  playerHuntRow("sortie.maxActive", "SORTIE_MAX_ACTIVE", "integer", 2, 0, 16, "Planned and open sorties"),
+  playerHuntRow("sortie.maxPerPass", "SORTIE_MAX_PER_PASS", "integer", 1, 0, 4, "New sortie plans per pump pass"),
   garrisonPatrolRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Feature flag (Danger: needs modules.materialization and battle.liveLossImport.enabled)"),
   garrisonPatrolRow("roles", "ROLES", "string", "garrison", undefined, undefined,
@@ -7737,6 +7876,9 @@ const SCHEMA = deepFreeze([
   {
     key: "fleetExposure.enabled", type: "boolean", default: false, env: `${ENV_PREFIX}FLEET_EXPOSURE_ENABLED`,
     origin: "off = no new exposure (claimInTx refuses), the recovery still runs",
+    launcher: { group: SHIPS_IN_SPACE_GROUP, label: "Live convoys and miners",
+      description: "Convoys crossing the system of a player and mining fleets STAGED there become ships you can see "
+        + `and attack (cargo loot, mining beams). ${SHIPS_IN_SPACE_NOTE}`, advanced: false },
   },
   fleetExposureRow("convoysEnabled", "CONVOYS_ENABLED", "boolean", true, undefined, undefined,
     "convoys in flight through the system of a player get ships"),
@@ -7861,9 +8003,14 @@ const SCHEMA = deepFreeze([
     "Follow range of the approach (kept below minerBeamStartMeters)"),
   fleetExposureRow("minerBeamRetryMs", "MINER_BEAM_RETRY_MS", "integer", 5000, 1000, 60000,
     "Gap between two approach checks of a miner without a beam"),
-  fleetExposureRow("presence.enabled", "PRESENCE_ENABLED", "boolean", false, undefined, undefined,
+  { ...fleetExposureRow("presence.enabled", "PRESENCE_ENABLED", "boolean", false, undefined, undefined,
     "every fleet IDLE / PLANNED / STAGED / REFITTING / RETREATING of the system of a "
     + "player gets passive ships (needs battle.liveLossImport.enabled)"),
+  launcher: { group: SHIPS_IN_SPACE_GROUP, label: "Live fleets at rest or passing through",
+    description: "Every other fleet in the system of a player, waiting, gathering, refitting or passing through (for "
+      + "example a STAGED mining fleet or a fleet in transit), becomes passive ships in space. Needs "
+      + `battle.liveLossImport.enabled (on by default). ${SHIPS_IN_SPACE_NOTE}`,
+    advanced: false } },
   fleetExposureRow("presence.maxShipsPerFleet", "PRESENCE_MAX_SHIPS_PER_FLEET", "integer", 3, 1, 32,
     "Ships of one presence fleet at most (the fair share gives each fleet 1 before any gets 2)"),
   fleetExposureRow("presence.maxShipsPerSystem", "PRESENCE_MAX_SHIPS_PER_SYSTEM", "integer", 24, 0, 256,
@@ -8196,12 +8343,12 @@ const SCHEMA = deepFreeze([
       + "unchanged histograms reuse their summary, the other changed ones wait for a later pass",
   },
   {
-    key: "telemetry.maxMetrics", type: "integer", default: 4096, min: 32, max: 16384, outOfRange: "clamp",
+    key: "telemetry.maxMetrics", type: "integer", default: 8192, min: 32, max: 16384, outOfRange: "clamp",
     env: `${ENV_PREFIX}TELEMETRY_MAX_METRICS`,
     origin: "guard against unbounded names: above the closed name sets of lib/ (test MN3): 512 -> 768 "
       + "(526 closed names with sites.*; worst-case snapshot ~139 KB < observer.maxResponseBytes): "
       + "battle.liveLoss.* and battle.liveEnd.* -> 800; then 800 -> 4096, max 16384 (worst case ~1.2 MB < "
-      + "observer.maxResponseBytes 4 MiB)",
+      + "observer.maxResponseBytes 4 MiB); 4096 -> 8192 at 4100 closed names (worst case ~2.4 MB)",
   },
   {
     key: "telemetry.slowOpMs", type: "integer", default: 100, min: 10, max: 5000, outOfRange: "clamp",
@@ -8594,7 +8741,7 @@ const SCHEMA = deepFreeze([
   observerRow("requestTimeoutMs", "REQUEST_TIMEOUT_MS", "integer", 5000, 1000, 60000,
     "request, headers, keep-alive and idle socket timeout"),
   observerRow("maxResponseBytes", "MAX_RESPONSE_BYTES", "integer", 4194304, 65536, 8388608,
-    "hard ceiling of one view's serialized data: 1 MiB -> 4 MiB for the telemetry worst case at maxMetrics 4096"),
+    "hard ceiling of one view's serialized data: 1 MiB -> 4 MiB for the telemetry worst case at maxMetrics 8192"),
   observerRow("maxStaleMs", "MAX_STALE_MS", "integer", 300000, 0, 86400000,
     "A view held by the governor older than this gets one forced refresh (not in SHED); 0 = off"),
   observerRow("maxForcedRefreshesPerMinute", "MAX_FORCED_REFRESHES_PER_MINUTE", "integer", 6, 0, 60,
@@ -8602,7 +8749,7 @@ const SCHEMA = deepFreeze([
   observerRow("galaxyEnabled", "GALAXY_ENABLED", "boolean", true, undefined, undefined,
     "rule 8: the map panel can be switched off; off = none of its 3 views is registered",
     ["Galaxy map", "Shows a map of the galaxy (systems, gates, territory control) on the observer page. "
-      + "Changes nothing in the game.", false]),
+      + "Changes nothing in the game.", true]),
   observerRow("galaxyGridSize", "GALAXY_GRID_SIZE", "integer", 10000, 1000, 100000,
     "Integer grid of the top-down projection (~0.01 ly), size of the static JSON"),
   observerRow("galaxyFirstBuildBypassesGovernor", "GALAXY_FIRST_BUILD_BYPASSES_GOVERNOR", "boolean", true, undefined,
@@ -8616,7 +8763,7 @@ const SCHEMA = deepFreeze([
   observerRow("galaxyPlayersEnabled", "GALAXY_PLAYERS_ENABLED", "boolean", true, undefined, undefined,
     "Off = the view layer-players is not registered",
     ["Players on the galaxy map", "Marks systems with logged-in players and their character names on the observer "
-      + "map. Changes nothing in the game.", false]),
+      + "map. Changes nothing in the game.", true]),
   observerRow("galaxyPlayersMaxNames", "GALAXY_PLAYERS_MAX_NAMES", "integer", 10, 0, 50,
     "tooltip size; 0 = counts only, no names",
     ["Player names per system", "Most character names the galaxy map lists per system; 0 shows counts only.", true]),
@@ -8811,7 +8958,7 @@ const SCHEMA = deepFreeze([
   observerRow("sovProjectionEnabled", "SOV_PROJECTION_ENABLED", "boolean", true, undefined, undefined,
     "off = the view layer-sov-projection is not registered (needs galaxyEnabled)",
     ["Sovereignty projection layer", "Shows systems with virtual alliance sovereignty projections on the galaxy map. "
-      + "Changes nothing in the game.", false]),
+      + "Changes nothing in the game.", true]),
   observerRow("sovProjectionMaxSystems", "SOV_PROJECTION_MAX_SYSTEMS", "integer", 1000, 0, 5000,
     "limit of systems in the layer response (0 = empty layer)"),
   observerRow("sovProjectionRefreshMs", "SOV_PROJECTION_REFRESH_MS", "integer", 15000, 1000, 300000,
@@ -9569,6 +9716,14 @@ const SCHEMA = deepFreeze([
     "Cargo value of one freighter"),
   highsecTrafficRow("cargoMaxIskFreightersPerWindow", "CARGO_MAX_ISK_FREIGHTERS_PER_WINDOW", "integer", 1000000000, 1,
     50000000000, "Freighter cargo value in one window"),
+  highsecTrafficRow("routeCargoEnabled", "ROUTE_CARGO_ENABLED", "boolean", false, undefined, undefined,
+    "Haulers in a system on a trade route carry the strongest good of the route (needs hubs.routes.enabled)"),
+  highsecTrafficRow("routeCargoPermille", "ROUTE_CARGO_PERMILLE", "integer", 600, 0, 1000,
+    "Chance that a hauler on a trade route carries the route good instead of a profile good"),
+  highsecTrafficRow("routeFillBonusPermille", "ROUTE_FILL_BONUS_PERMILLE", "integer", 200, 0, 1000,
+    "Hold fill added at full route flow (x min(1, flow / highsecLife.routeFlowRefIsk))"),
+  highsecLifeRow("routeFlowRefIsk", "ROUTE_FLOW_REF_ISK", "integer", 2000000000, 1, 1000000000000,
+    "Route flow through a system (ISK per day) that gives the full route bonus of haulers and ganks"),
   highsecLifeRow("civilianHullsEnabled", "CIVILIAN_HULLS_ENABLED", "boolean", false, undefined, undefined,
     "Traffic ships use the civilian hulls lne_civ_* (miners, haulers, frigates, cruisers; restart needed)"),
   highsecGankRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
@@ -9677,6 +9832,18 @@ const SCHEMA = deepFreeze([
     "Gang corporations requested per live step"),
   highsecGankRow("gankerCorpEnsureStaleMs", "GANKER_CORP_ENSURE_STALE_MS", "integer", 600000, 60000, 86400000,
     "Wait before a gang corporation is requested again"),
+  highsecGankRow("liveRecoverIntervalMs", "LIVE_RECOVER_INTERVAL_MS", "integer", 60000, 0, 3600000,
+    "Interval between scans for abandoned live ganks (0 = every live step)"),
+  highsecGankRow("gankerCorpEnsureIntervalMs", "GANKER_CORP_ENSURE_INTERVAL_MS", "integer", 60000, 0, 3600000,
+    "Interval between gang corporation checks when nothing changed (0 = every live step)"),
+  highsecGankRow("routeBonusEnabled", "ROUTE_BONUS_ENABLED", "boolean", false, undefined, undefined,
+    "Ganks are more frequent and victims richer in systems with trade route flow (needs hubs.routes.enabled)"),
+  highsecGankRow("routeGankBonusPermille", "ROUTE_GANK_BONUS_PERMILLE", "integer", 500, 0, 5000,
+    "Gank chance added at full route flow (x min(1, flow / highsecLife.routeFlowRefIsk), chance capped at 1000)"),
+  highsecGankRow("routeValueBonusPermille", "ROUTE_VALUE_BONUS_PERMILLE", "integer", 300, 0, 5000,
+    "Virtual victim value added at full route flow"),
+  highsecGankRow("routeSystemsMax", "ROUTE_SYSTEMS_MAX", "integer", 0, 0, 16,
+    "High security route systems with the most flow added to the gank pipes (0 = none)"),
   highsecConcordRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Player aggression on LNE civilians in high security space is a criminal offense"),
   highsecConcordRow("requireRedSafety", "REQUIRE_RED_SAFETY", "boolean", true, undefined, undefined,
@@ -10201,6 +10368,93 @@ const SCHEMA = deepFreeze([
     "regions with priced hull costs kept in memory at most, cleared when the index changes"),
   pricesRow("freeCorps.enabled", "FREE_CORPS_ENABLED", "boolean", false, undefined, undefined,
     "free corporation ore and mineral contracts are priced at the index of the contract region; off = base prices"),
+  pricesRow("newsEnabled", "NEWS_ENABLED", "boolean", false, undefined, undefined,
+    "price spikes and crashes become news facts (needs prices.enabled and news.enabled, W402)"),
+  pricesRow("newsThresholdPermille", "NEWS_THRESHOLD_PERMILLE", "integer", 250, 1, 5000,
+    "day change of an index, relative to its open, that makes a news fact"),
+  pricesRow("newsCooldownDays", "NEWS_COOLDOWN_DAYS", "integer", 3, 0, 30,
+    "days after a price fact before the same region and commodity can make another; 0 = once per day and kind"),
+  pricesRow("newsMaxPerPass", "NEWS_MAX_PER_PASS", "integer", 3, 1, 50, "price facts written in one pass at most"),
+  pricesRow("view.pageRows", "VIEW_PAGE_ROWS", "integer", 50, 1, 500,
+    "index cells and flow rows in the prices view"),
+  pricesRow("view.topMovers", "VIEW_TOP_MOVERS", "integer", 10, 1, 100,
+    "rows in each movers list of the prices view"),
+  pricesRow("view.flowDays", "VIEW_FLOW_DAYS", "integer", 7, 1, 30, "days of market flow in the prices view"),
+  hubsRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "Feature flag: trade hub registry (primary hubs and one regional hub per k-space region with an NPC station) "
+    + "and the hubs view; off = no registry"),
+  hubsRow("primarySystemIds", "PRIMARY_SYSTEM_IDS", "string", "30000142,30002187,30002659,30002510,30002053",
+    undefined, undefined, "Primary trade hubs in order (Jita, Amarr, Dodixie, Rens, Hek; 1..16 distinct system ids)",
+    "hubsPrimarySystemIds"),
+  hubsRow("regionalMode", "REGIONAL_MODE", "string", "auto", undefined, undefined,
+    "auto = one regional hub in each region without a primary hub (most NPC stations, tie -> lower id); "
+    + "off = primary hubs only", "hubsRegionalMode"),
+  hubsRow("regionalSystemIds", "REGIONAL_SYSTEM_IDS", "string", "", undefined, undefined,
+    "Regional hub overrides (0..128 distinct system ids, one per region); empty = automatic pick only",
+    "hubsRegionalSystemIds"),
+  hubsRow("bands", "BANDS", "string", "highsec,lowsec,nullsec", undefined, undefined,
+    "Security bands that may hold a hub", "hubsBands"),
+  hubsRow("regionalMinStations", "REGIONAL_MIN_STATIONS", "integer", 1, 1, 50,
+    "NPC stations a system needs to become a regional hub"),
+  hubsRow("maxHubJumps", "MAX_HUB_JUMPS", "integer", 20, 0, 60,
+    "jumps searched from the hubs for the nearest hub of each system"),
+  hubsRow("bootSystemsPerSlice", "BOOT_SYSTEMS_PER_SLICE", "integer", 500, 50, 5000,
+    "systems whose NPC stations are counted before the boot yields to the event loop"),
+  hubsRow("stationsMaxFailedPercent", "STATIONS_MAX_FAILED_PERCENT", "integer", 50, 0, 100,
+    "share of NPC station reads in percent that may fail at boot before the hub registry fails; all reads failing "
+    + "always fails it, and then trade keeps the market rules as with hub routing off"),
+  hubsRow("view.pageRows", "VIEW_PAGE_ROWS", "integer", 100, 10, 500, "hub and dropped rows in the hubs view"),
+  hubsRow("routes.enabled", "ROUTES_ENABLED", "boolean", false, undefined, undefined,
+    "Feature flag: routes between trade hubs with risk and goods flow per day (RAM only), the route table of the "
+    + "hubs view and the trade routes map layer; needs hubs.enabled; off = route methods answer ROUTES_OFF"),
+  hubsRow("routes.passMs", "ROUTES_PASS_MS", "integer", 1800000, 60000, 86400000,
+    "ms between two route passes (risk and flow are computed again from prices, losses and ganks)"),
+  hubsRow("routes.maxPassMs", "ROUTES_MAX_PASS_MS", "integer", 50, 1, 10000,
+    "pass time budget in ms; a longer pass counts hubs.passOverBudget"),
+  hubsRow("routes.maxRoutes", "ROUTES_MAX_ROUTES", "integer", 120, 1, 2000,
+    "routes kept at most (all primary hub pairs first, then each regional hub to its nearest primary hub)"),
+  hubsRow("routes.routesPerSlice", "ROUTES_PER_SLICE", "integer", 10, 1, 500,
+    "routes searched in the graph before the route build yields to the event loop"),
+  hubsRow("routes.routeRiskCacheSize", "ROUTES_RISK_CACHE_SIZE", "integer", 256, 1, 10000,
+    "routeRisk answers cached until the next pass"),
+  hubsRow("routes.baseFlowPrimaryIskPerDay", "ROUTES_BASE_FLOW_PRIMARY_ISK_PER_DAY", "integer", 2000000000, 0,
+    1000000000000, "steady goods flow in ISK per day on a route between primary hubs, without prices"),
+  hubsRow("routes.baseFlowRegionalIskPerDay", "ROUTES_BASE_FLOW_REGIONAL_ISK_PER_DAY", "integer", 200000000, 0,
+    1000000000000, "steady goods flow in ISK per day on a route from a regional hub, without prices"),
+  hubsRow("routes.capacityPrimaryIskPerDay", "ROUTES_CAPACITY_PRIMARY_ISK_PER_DAY", "integer", 5000000000, 0,
+    1000000000000, "largest arbitrage flow in ISK per day of one commodity on a route between primary hubs"),
+  hubsRow("routes.capacityRegionalIskPerDay", "ROUTES_CAPACITY_REGIONAL_ISK_PER_DAY", "integer", 500000000, 0,
+    1000000000000, "largest arbitrage flow in ISK per day of one commodity on a route from a regional hub"),
+  hubsRow("routes.weightMineralPermille", "ROUTES_WEIGHT_MINERAL_PERMILLE", "integer", 500, 0, 1000,
+    "share of the steady flow for minerals (the three group weights are normalised to their sum)"),
+  hubsRow("routes.weightOrePermille", "ROUTES_WEIGHT_ORE_PERMILLE", "integer", 200, 0, 1000,
+    "share of the steady flow for ore"),
+  hubsRow("routes.weightHullPermille", "ROUTES_WEIGHT_HULL_PERMILLE", "integer", 300, 0, 1000,
+    "share of the steady flow for hulls"),
+  hubsRow("routes.minGapPermille", "ROUTES_MIN_GAP_PERMILLE", "integer", 30, 0, 5000,
+    "price index gap between the route end regions below which there is no arbitrage flow"),
+  hubsRow("routes.gapRefPermille", "ROUTES_GAP_REF_PERMILLE", "integer", 300, 1, 5000,
+    "index gap above minGapPermille that gives the full arbitrage capacity"),
+  hubsRow("routes.maxFlowsPerRoute", "ROUTES_MAX_FLOWS_PER_ROUTE", "integer", 6, 1, 19,
+    "commodities a route carries (the largest flows)"),
+  hubsRow("routes.riskLowsecPerJumpPermille", "ROUTES_RISK_LOWSEC_PER_JUMP_PERMILLE", "integer", 30, 0, 1000,
+    "route risk added by each lowsec system on the route"),
+  hubsRow("routes.riskNullsecPerJumpPermille", "ROUTES_RISK_NULLSEC_PER_JUMP_PERMILLE", "integer", 60, 0, 1000,
+    "route risk added by each nullsec system on the route"),
+  hubsRow("routes.riskWarWeightPermille", "ROUTES_RISK_WAR_WEIGHT_PERMILLE", "integer", 300, 0, 1000,
+    "route risk of the region on the route with the largest losses, at riskWarRefIsk lost or more"),
+  hubsRow("routes.riskWarRefIsk", "ROUTES_RISK_WAR_REF_ISK", "integer", 20000000000, 1, 1000000000000000,
+    "ISK lost in a region within riskWindowDays that gives the full war risk"),
+  hubsRow("routes.riskGankPerKillPermille", "ROUTES_RISK_GANK_PER_KILL_PERMILLE", "integer", 20, 0, 1000,
+    "route risk added by each gank kill in a system on the route within riskWindowDays"),
+  hubsRow("routes.riskGankCapPermille", "ROUTES_RISK_GANK_CAP_PERMILLE", "integer", 200, 0, 1000,
+    "gank risk of one system at most"),
+  hubsRow("routes.riskWindowDays", "ROUTES_RISK_WINDOW_DAYS", "integer", 3, 1, 30,
+    "days of losses and ganks read for the route risk"),
+  hubsRow("routes.riskMaxPermille", "ROUTES_RISK_MAX_PERMILLE", "integer", 800, 0, 1000,
+    "route risk at most; the flow is scaled by (1000 - risk) / 1000"),
+  hubsRow("routes.gankScanLimit", "ROUTES_GANK_SCAN_LIMIT", "integer", 2000, 1, 100000,
+    "gank events read in one pass at most"),
   marketRow("populationSales.enabled", "POPULATION_SALES_ENABLED", "boolean", false, undefined, undefined,
     "a hull bought with ISK by a population corporation or pilot wallet pays the treasury of the faction that owns "
     + "the region system and leaves one hull of its station stock; no faction, station or stock = import, ISK burned; "
@@ -10584,6 +10838,51 @@ const SCHEMA = deepFreeze([
     "Wait after the deadline before the issuer fails an accepted courier"),
   freeCorpsCourierRow("maxVolumeM3", "MAX_VOLUME_M3", "integer", 60000, 1000, 1200000,
     "Ceiling of the courier volume (m3, at most the vendor COURIER_MAX_VOLUME)"),
+  freeCorpsCourierRow("hubDestinationEnabled", "HUB_DESTINATION_ENABLED", "boolean", false, undefined, undefined,
+    "Feature flag: the courier goes to an NPC station of the nearest trade hub of the home system (needs hubs.enabled, "
+    + "W412)"),
+  freeCorpsCourierRow("maxHubJumps", "MAX_HUB_JUMPS", "integer", 15, 1, 60,
+    "A hub farther from the home system keeps the venture destination"),
+  freeCorpsCourierRow("npcHaulEnabled", "NPC_HAUL_ENABLED", "boolean", false, undefined, undefined,
+    "Feature flag: an open courier nobody accepted is taken over by an NPC hauler (W411, W412)"),
+  freeCorpsCourierRow("npcTakeAfterMs", "NPC_TAKE_AFTER_MS", "integer", 21600000, 60000, 2592000000,
+    "Age of an open courier before an NPC hauler takes it over (below contracts.contractTtlMs, W411)"),
+  freeCorpsCourierRow("npcTransitMsPerJump", "NPC_TRANSIT_MS_PER_JUMP", "integer", 600000, 1000, 86400000,
+    "Transit time of an NPC hauler per jump of the route"),
+  freeCorpsCourierRow("npcLossMaxPermille", "NPC_LOSS_MAX_PERMILLE", "integer", 300, 0, 1000,
+    "Loss chance of an NPC haul on a route of full risk (scaled by the route risk of hubs.routes)"),
+  freeCorpsRow("marketOrdersEnabled", "MARKET_ORDERS_ENABLED", "boolean", false, undefined, undefined,
+    "Feature flag of the market sell orders of free corporations (needs contracts.enabled, W399)"),
+  freeCorpsRow("marketSharePermille", "MARKET_SHARE_PERMILLE", "integer", 300, 0, 1000,
+    "Share of the WTS lots that go to a market sell order instead of a contract"),
+  freeCorpsRow("marketMaxOpenPerCorp", "MARKET_MAX_OPEN_PER_CORP", "integer", 1, 1, 8,
+    "Open market orders of one corporation at most"),
+  freeCorpsRow("marketMaxOpenPerStation", "MARKET_MAX_OPEN_PER_STATION", "integer", 10, 1, 500,
+    "Open free corporation market orders in one station at most"),
+  freeCorpsRow("marketMaxCallsPerRun", "MARKET_MAX_CALLS_PER_RUN", "integer", 4, 1, 100,
+    "Market daemon calls (place, read, cancel) per pump run"),
+  freeCorpsRow("marketMaxLotIsk", "MARKET_MAX_LOT_ISK", "integer", 10000000, 100000, 1000000000,
+    "A lot worth more goes to a contract"),
+  freeCorpsRow("marketDurationDays", "MARKET_DURATION_DAYS", "integer", 7, 1, 90,
+    "Duration of the order in the market daemon (1, 3, 7, 14, 30 or 90; W400, W401)"),
+  freeCorpsRow("marketBrokerFeePermille", "MARKET_BROKER_FEE_PERMILLE", "integer", 30, 0, 500,
+    "Broker fee taken from the corporation treasury when the order opens"),
+  freeCorpsRow("marketSalesTaxPermille", "MARKET_SALES_TAX_PERMILLE", "integer", 45, 0, 500,
+    "Sales tax taken from the proceeds of every sale"),
+  freeCorpsRow("marketOrphanScanMs", "MARKET_ORPHAN_SCAN_MS", "integer", 600000, 60000, 86400000,
+    "Rhythm of the scan for tagged escrows without an open order row"),
+  freeCorpsRow("marketMaxOrphansPerScan", "MARKET_MAX_ORPHANS_PER_SCAN", "integer", 4, 0, 100,
+    "Orphan orders closed per scan (0 = scan off)"),
+  freeCorpsRow("marketOrphanVoidMaxAttempts", "MARKET_ORPHAN_VOID_MAX_ATTEMPTS", "integer", 5, 1, 100,
+    "Void attempts of a withdrawn orphan before it is dropped (counter ctMarketOrphanVoidDropped)"),
+  freeCorpsRow("marketSeamWaitGraceMs", "MARKET_SEAM_WAIT_GRACE_MS", "integer", 3600000, 0, 2592000000,
+    "Wait after expiry plus the daemon order duration before a row stuck on a missing market seam is closed "
+    + "(ctMarketSeamWait and ctCourierSeamWait count deferred checks, one per waiting row and run, not rows)"),
+  freeCorpsRow("marketHubOnly", "MARKET_HUB_ONLY", "boolean", false, undefined, undefined,
+    "Feature flag: market sell orders only in a trade hub system or within marketHubMaxJumps of one; elsewhere the "
+    + "lot stays a contract (needs hubs.enabled, W412)"),
+  freeCorpsRow("marketHubMaxJumps", "MARKET_HUB_MAX_JUMPS", "integer", 0, 0, 30,
+    "Jumps from the nearest trade hub that still allow a market sell order (0 = the hub system only)"),
   freeCorpsRecycleRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Feature flag of the mergers and the recycling (off = no move, no row; dissolveEnabled unchanged)"),
   freeCorpsRecycleRow("maxRecruitsPerFounding", "MAX_RECRUITS_PER_FOUNDING", "integer", 7, 0, 9,
@@ -10850,11 +11149,40 @@ const SCHEMA = deepFreeze([
   populationRow("maxPassMs", "MAX_PASS_MS", "number", 4, 0.5, 50, "Time budget of one pass"),
   populationRow("maxRoutesPerPass", "MAX_ROUTES_PER_PASS", "integer", 8, 0, 100,
     "Route searches in one pass (more = the travel waits one pass)"),
+  populationRow("maxRouteMsPerPass", "MAX_ROUTE_MS_PER_PASS", "number", 2, 0, 50,
+    "Route search time in one pass (the first search always runs, cache hits cost almost nothing), 0 = count"
+    + " population.maxRoutesPerPass"),
+  populationRow("routeBudgetHoldsHead", "ROUTE_BUDGET_HOLDS_HEAD", "boolean", true, undefined, undefined,
+    "A pilot refused by the route budget ends the pass and stays at the queue head (false = waits one pass)"),
+  populationRow("catchUp.coalesceLagMs", "CATCH_UP_COALESCE_LAG_MS", "integer", 1800000, 0, 86400000,
+    "Queue head lag above which a late FAR pilot that is not travelling only dwells in place, 0 = off"),
+  populationRow("governorTrickleMsPerSec", "GOVERNOR_TRICKLE_MS_PER_SEC", "number", 1, 0, 20,
+    "Pass time per wall second while the governor refuses OPERATIONAL work, 0 = the queue waits"),
+  populationRow("governorTrickleMaxPassMs", "GOVERNOR_TRICKLE_MAX_PASS_MS", "number", 6, 0.5, 50,
+    "Cap of one pass while the governor refuses OPERATIONAL work"),
+  populationRow("nearFirst.enabled", "NEAR_FIRST_ENABLED", "boolean", true, undefined, undefined,
+    "Overdue pilots in NEAR / LIVE systems step before the rest of the queue (needs population.near.enabled)"),
+  populationRow("nearFirst.maxScanPerPass", "NEAR_FIRST_MAX_SCAN_PER_PASS", "integer", 64, 1, 2000,
+    "Pilots in NEAR / LIVE systems checked per pass"),
+  populationRow("lagWarnMs", "LAG_WARN_MS", "integer", 900000, 0, 86400000,
+    "Queue head lag that raises the population.lagWarn alarm and one log line, 0 = off"),
   populationRow("maxTripJumps", "MAX_TRIP_JUMPS", "integer", 12, 1, 40, "Longest trip (longer = dwell in place)"),
   populationRow("hubSystemIds", "HUB_SYSTEM_IDS", "string", "30000142,30002187,30002659,30002510,30002053", undefined,
     undefined, "Trade hubs of the population (own key: works without highsecLife)", "highsecLifeHubSystemIds"),
   populationRow("hubPermille", "HUB_PERMILLE", "integer", 400, 0, 1000, "Share of trips to a hub"),
   populationRow("maxHubJumps", "MAX_HUB_JUMPS", "integer", 30, 1, 80, "Hub distance that still weighs a home"),
+  populationRow("hubs.fromRegistry", "HUBS_FROM_REGISTRY", "boolean", false, undefined, undefined,
+    "Hub trips go to the hubs registry (primary and regional, weighted by route inflow; needs hubs.enabled, W410)"),
+  populationRow("hubs.waitMs", "HUBS_WAIT_MS", "integer", 60000, 0, 600000,
+    "Longest boot wait for the hubs registry, then population.hubSystemIds"),
+  populationRow("hubs.primaryHubWeight", "HUBS_PRIMARY_HUB_WEIGHT", "integer", 4000, 0, 100000,
+    "Pick weight of a primary hub (a regional hub weighs 1000)"),
+  populationRow("hubs.flowWeightPermille", "HUBS_FLOW_WEIGHT_PERMILLE", "integer", 2000, 0, 100000,
+    "Extra pick weight of a hub at full route inflow"),
+  populationRow("hubs.flowRefIsk", "HUBS_FLOW_REF_ISK", "integer", 5000000000, 1, 1000000000000,
+    "Route inflow ISK per day that earns the full extra weight"),
+  populationRow("hubs.weightsRefreshMs", "HUBS_WEIGHTS_REFRESH_MS", "integer", 600000, 60000, 86400000,
+    "Rebuild period of the hub pick weights"),
   populationRow("bandPermille", "BAND_PERMILLE", "string", "700,150,150", undefined, undefined,
     "Home band weights highsec,lowsec,nullsec (k-space only)", "populationBandPermille"),
   populationRow("archetypePermille", "ARCHETYPE_PERMILLE", "string", "300,200,200,100,200", undefined, undefined,
@@ -11671,6 +11999,9 @@ const SCHEMA = deepFreeze([
   bountyRow("preAlignEnabled", "PRE_ALIGN_ENABLED", "boolean", true, undefined, undefined,
     "A RUNNER / SMUGGLER boss aligns to the gate of its escape neighbour after the spawn, so the flee warp starts"
       + " from an aligned course (needs escapeViaGate; renewed every fleeRetryMs while a pilot is in the scene)"),
+  bountyRow("preAlignMaxDriftMeters", "PRE_ALIGN_MAX_DRIFT_METERS", "integer", 30000, 0, 300000,
+    "A pre-aligned boss farther than this from the point of its first align stops there, so it stays on the grid"
+      + " of its anchor (0 = no limit, it flies toward the gate until a threat)"),
   bountyRow("escortCoverEnabled", "ESCORT_COVER_ENABLED", "boolean", true, undefined, undefined,
     "At the escape start the escorts attack the pilots holding the boss, after its jump the free escorts follow it"
       + " through the same gate (off = the escorts fight on and vanish with the boss)"),
@@ -12797,6 +13128,41 @@ const SCHEMA = deepFreeze([
   modsHelpRow("cooldownMs", "COOLDOWN_MS", "integer", 5000, 1000, 600000, "Cooldown per character"),
   modsHelpRow("maxReplyChars", "MAX_REPLY_CHARS", "integer", 1000, 200, 4000,
     "Characters of a reply; a longer list is split into pages (`!mods 2`), texts never shortened"),
+  playerSetupRow("enabled", "ENABLED", "boolean", true, undefined, undefined,
+    "On by default (read only, no state): `!mods setup` and the setup line at start; off = neither",
+    ["Mods setup check", "Checks which of the mods are on, off or need a setting and answers `!mods setup` in Local "
+      + "chat with how to turn them on. Reads settings only."]),
+  playerSetupRow("logLineEnabled", "LOG_LINE_ENABLED", "boolean", true, undefined, undefined,
+    "One setup line in the server log at start",
+    ["Mods setup line in the log", "Prints one line at server start: how many mods are on and which need a setting."]),
+  playerSetupRow("logMaxItems", "LOG_MAX_ITEMS", "integer", 5, 1, 20,
+    "Mods named in the setup line at start; more are counted as +N more",
+    ["Mods named in the setup line", "How many mods that need a setting the setup line names; the rest are counted."]),
+  playerSetupRow("welcomeMailEnabled", "WELCOME_MAIL_ENABLED", "boolean", true, undefined, undefined,
+    "One welcome EVE mail per character after its first login: what is on, what needs action, commands; "
+      + "a change needs a restart",
+    ["Welcome mail", "Sends each character one EVE mail after its first login: which mods work, which need a "
+      + "setting and the chat commands. Never sent twice to the same character."]),
+  playerSetupRow("welcomePollMs", "WELCOME_POLL_MS", "integer", 30000, 5000, 600000,
+    "Interval of the online characters check of the welcome mail; a change needs a restart",
+    ["Welcome mail check interval (ms)", "How often the server looks for characters who did not get the welcome "
+      + "mail yet."]),
+  playerSetupRow("welcomeDelayMs", "WELCOME_DELAY_MS", "integer", 60000, 0, 600000,
+    "Delay after a character is first seen online before its welcome mail",
+    ["Welcome mail delay (ms)", "How long after login the welcome mail is sent."]),
+  playerSetupRow("welcomeMaxPerPass", "WELCOME_MAX_PER_PASS", "integer", 20, 1, 200,
+    "Welcome mails sent per check at most; the rest wait for the next check",
+    ["Welcome mails per check", "How many welcome mails one check sends at most; the rest wait for the next "
+      + "check."]),
+  playerSetupRow("clientDataMailEnabled", "CLIENT_DATA_MAIL_ENABLED", "boolean", true, undefined, undefined,
+    "One EVE mail per character when the custom items code of the server changes (also once after an update); "
+      + "a change needs a restart",
+    ["Custom items change mail", "Sends each character one EVE mail when the custom items of the server change: "
+      + "the new code and how to update the client data. Once per character and code."]),
+  playerSetupRow("clientDataMaxPerPass", "CLIENT_DATA_MAX_PER_PASS", "integer", 20, 1, 200,
+    "Custom items change mails sent per check at most; the rest wait for the next check; a change needs a restart",
+    ["Custom items change mails per check", "How many custom items change mails one check sends at most; the rest "
+      + "wait for the next check."]),
   inGameMapRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Master of the in-game map, off = no `!map` (plain chat text)"),
   inGameMapRow("chatEnabled", "CHAT_ENABLED", "boolean", true, undefined, undefined,
@@ -13563,6 +13929,8 @@ const SCHEMA = deepFreeze([
     + "changes (needs population.corps.enabled, W372)"),
   newsRow("maxPopulationCorpsEventsPerPass", "MAX_POPULATION_CORPS_EVENTS_PER_PASS", "integer", 50, 1, 1000,
     "Population corporation events read per news pass (<= persistence.maxRowsPerTransaction - 1)"),
+  newsRow("maxPriceFactsPerPass", "MAX_PRICE_FACTS_PER_PASS", "integer", 20, 1, 500,
+    "Price facts read by one news pass at most (<= persistence.maxRowsPerTransaction - 1)"),
   {
     key: "testing.timeScale", type: "number", default: NO_TIME_SCALE, min: 1, max: 100, outOfRange: "reject",
     env: `${ENV_PREFIX}TEST_TIME_SCALE`, origin: "real time; tests only",
@@ -13618,7 +13986,7 @@ const SCHEMA = deepFreeze([
   {
     key: "hunt.pinBaseMs", type: "integer", default: 900000, min: 60000, max: 3600000, outOfRange: "clamp",
     env: `${ENV_PREFIX}HUNT_PIN_BASE_MS`,
-    origin: "base pin duration (ms) before cover/speed modifiers (D-6 formula)",
+    origin: "base pin duration (ms) before cover/speed modifiers",
   },
   {
     key: "hunt.pinMinMs", type: "integer", default: 120000, min: 1000, max: 3600000, outOfRange: "clamp",
@@ -13638,7 +14006,7 @@ const SCHEMA = deepFreeze([
   {
     key: "hunt.speedPenaltyPermille", type: "integer", default: 500, min: 0, max: 10000, outOfRange: "clamp",
     env: `${ENV_PREFIX}HUNT_SPEED_PENALTY_PERMILLE`,
-    origin: "speed penalty per speed class difference (permille) in D-6 formula",
+    origin: "speed penalty per speed class difference (permille) in the pin duration formula",
   },
   {
     key: "hunt.strikeMaxJumps", type: "integer", default: 5, min: 1, max: 40, outOfRange: "clamp",
@@ -14433,6 +14801,10 @@ const CHECKS = Object.freeze({
     expected: `a comma list of <class>:<1..64> with distinct classes among ${HULL_SCALE_CLASSES.join("|")}`,
     test: (value) => parseScaleTable(value) !== null,
   }),
+  playerHuntCooldownTable: Object.freeze({
+    expected: "empty or a comma list of <END_REASON>:<0..86400000> with distinct end reasons of the hunt",
+    test: (value) => parseCooldownTable(value) !== null,
+  }),
   garrisonPatrolObjectKinds: Object.freeze({
     expected: `a comma list of distinct object kinds among ${PATROL_OBJECT_KINDS.join("|")}`,
     test: (value) => parsePatrolObjectKinds(value) !== null,
@@ -14655,6 +15027,22 @@ const CHECKS = Object.freeze({
   highsecLifeHubSystemIds: Object.freeze({
     expected: "1..16 distinct positive system ids separated by commas (the first is the prime hub)",
     test: (value) => parseHighsecHubSystemIds(value) !== null,
+  }),
+  hubsPrimarySystemIds: Object.freeze({
+    expected: "1..16 distinct positive system ids separated by commas",
+    test: (value) => parseHubsPrimaryIds(value) !== null,
+  }),
+  hubsRegionalSystemIds: Object.freeze({
+    expected: "empty or 1..128 distinct positive system ids separated by commas",
+    test: (value) => parseHubsRegionalIds(value) !== null,
+  }),
+  hubsRegionalMode: Object.freeze({
+    expected: "auto|off",
+    test: (value) => isHubsRegionalMode(value),
+  }),
+  hubsBands: Object.freeze({
+    expected: "distinct bands of highsec,lowsec,nullsec separated by commas",
+    test: (value) => parseHubsBands(value) !== null,
   }),
   highsecTrafficExplorerFamilies: Object.freeze({
     expected: "distinct site families of data,relic separated by commas",
@@ -15057,6 +15445,10 @@ const CHECKS = Object.freeze({
     expected: "legacy or off",
     test: (value) => value === "legacy" || value === "off",
   }),
+  preset: Object.freeze({
+    expected: `one of ${presetNames(PRESETS).join(", ")}`,
+    test: (value) => presetNames(PRESETS).includes(value),
+  }),
 });
 
 function applyRange(row, value, shown, label, warnings) {
@@ -15155,6 +15547,16 @@ function resolveDataDir(env, modDir) {
   return path.join(root, "mods", MOD_ID);
 }
 
+function presetLayers(settings, envFile, env) {
+  const name = `${ENV_PREFIX}PRESET`;
+  return [
+    { source: "settings.json", label: `settings.json "${PRESET_ROW_KEY}"`,
+      raw: getPath(settings, PRESET_ROW_KEY).value },
+    { source: ".env", label: `${name} in the .env`, raw: envFile[name] },
+    { source: "environment", label: `${name} in the environment`, raw: env[name] },
+  ];
+}
+
 function resolveConfig(input) {
   const settings = isPlainObject(input.settings) ? input.settings : {};
   const envFile = isPlainObject(input.envFile) ? input.envFile : {};
@@ -15165,13 +15567,29 @@ function resolveConfig(input) {
   const config = {};
   const sources = {};
   let overridden = 0;
+  const { selection, warnings: presetWarnings } = selectPreset({ presets: PRESETS,
+    layers: presetLayers(settings, envFile, env), fallback: input.defaultPreset });
+  warnings.push(...presetWarnings);
 
   for (const row of SCHEMA) {
     let value = row.default;
     let source = "default";
     let settingsValue;
+    if (hasOwn(selection.values, row.key)) {
+      value = selection.values[row.key];
+      source = PRESET_SOURCE;
+    }
     const fromSettings = getPath(settings, row.key);
-    if (fromSettings.found && row.envOnly === true) {
+    if (row.key === PRESET_ROW_KEY) {
+      value = selection.name;
+      source = selection.layer;
+      const launcherValue = fromSettings.found && typeof fromSettings.value === "string"
+        ? fromSettings.value.trim() : "";
+      if (source !== "default" && source !== "settings.json" && launcherValue !== "" && launcherValue !== value
+        && presetNames(PRESETS).includes(launcherValue)) {
+        warnings.push(`${row.env} in the ${source} overrides the launcher setting "${row.key}"`);
+      }
+    } else if (fromSettings.found && row.envOnly === true) {
       warnings.push(`settings.json "${row.key}" is env-only (set ${row.env}) - ignored`);
     } else if (fromSettings.found) {
       const parsed = parseLayerValue(row, fromSettings.value, true, `settings.json "${row.key}"`, warnings);
@@ -15181,7 +15599,7 @@ function resolveConfig(input) {
         settingsValue = parsed;
       }
     }
-    for (const [layer, layerSource] of [[envFile, ".env"], [env, "environment"]]) {
+    for (const [layer, layerSource] of row.key === PRESET_ROW_KEY ? [] : [[envFile, ".env"], [env, "environment"]]) {
       const parsed = parseLayerValue(row, layer[row.env], false, row.env, warnings);
       if (parsed === undefined) continue;
       if (settingsValue !== undefined && parsed !== settingsValue) {
@@ -16463,7 +16881,7 @@ function resolveConfig(input) {
   if (config.trade.enabled === true && config.trade.privateOfferTtlMs > config.trade.contractTtlMs) {
     warnings.push("trade.privateOfferTtlMs > trade.contractTtlMs - privateOfferTtlMs exceeds contractTtlMs, effective TTL will be contractTtlMs");
   }
-  if (tradeOn && config.trade.privateOffersEnabled === true) {
+  if (tradeOn && config.trade.privateOffersEnabled === true && config.trade.privateContractsEnabled !== false) {
     if (config.trade.maxPrivateOffersPerReview > config.trade.maxOffersPerReview) {
       warnings.push("trade.maxPrivateOffersPerReview > trade.maxOffersPerReview - private offers cannot exceed total offers per review");
     }
@@ -16651,6 +17069,13 @@ function resolveConfig(input) {
     }
   }
   const fxp =config.fleetExposure && config.fleetExposure.presence;
+  const fxOn = [["fleetExposure.enabled", config.fleetExposure && config.fleetExposure.enabled === true],
+    ["fleetExposure.presence.enabled", fxp && fxp.enabled === true]].filter(([, on]) => on).map(([key]) => key);
+  const matModule = config.modules && config.modules.materialization;
+  if (fxOn.length > 0 && !(matModule && matModule.enabled === true)) {
+    warnings.push(`${fxOn.join(" / ")} without modules.materialization - no exposure (only the materialization pump `
+      + "reports them)");
+  }
   if (fxp && fxp.enabled === true) {
     const lli = config.battle && config.battle.liveLossImport;
     if (!lli || lli.enabled !== true) {
@@ -16662,7 +17087,10 @@ function resolveConfig(input) {
       warnings.push(`fleetExposure.presence.maxShipsPerSystem=${fxp.maxShipsPerSystem} above `
         + `limits.maxLiveMaterializationsPerSystem=${lim.maxLiveMaterializationsPerSystem} - the budget caps it`);
     }
-    if (lim && fxp.maxShipsPerSystem * fxp.maxSystemsPerScan > lim.maxLiveMaterializationsGlobal) {
+    const budgetSetByPlayer = ["fleetExposure.presence.maxShipsPerSystem", "fleetExposure.presence.maxSystemsPerScan",
+      "limits.maxLiveMaterializationsGlobal"].some((key) => sources[key] !== "default" && sources[key] !== PRESET_SOURCE);
+    if (lim && budgetSetByPlayer
+      && fxp.maxShipsPerSystem * fxp.maxSystemsPerScan > lim.maxLiveMaterializationsGlobal) {
       warnings.push(`fleetExposure.presence.maxShipsPerSystem x maxSystemsPerScan = `
         + `${fxp.maxShipsPerSystem * fxp.maxSystemsPerScan} above limits.maxLiveMaterializationsGlobal=`
         + `${lim.maxLiveMaterializationsGlobal} - the budget caps busy scans (informational)`);
@@ -16726,7 +17154,7 @@ function resolveConfig(input) {
     const mt = config.materialization;
     if (mt && mt.industryProfilesEnabled !== true) {
       warnings.push("fleetExposure.enabled without materialization.industryProfilesEnabled - carriers and mining hulls "
-        + "get the industry / ORE fallback profiles (profileFallback)");
+        + "get the industry / ORE fallback profiles (profileFallback, informational)");
     }
     const lim = config.limits;
     if (lim && fx.maxVisible * fx.maxShipsPerExposure > lim.maxLiveMaterializationsGlobal) {
@@ -17019,6 +17447,25 @@ function resolveConfig(input) {
   const ie = config.invaderEconomy;
   if (ie.sleepersEnabled === true && ie.enabled !== true) {
     warnings.push("invaderEconomy.sleepersEnabled without invaderEconomy.enabled - no effect");
+  }
+  if (ie.deathlessEmpowered === true
+    && (ie.enabled === true || sources["invaderEconomy.deathlessEmpowered"] !== PRESET_SOURCE)) {
+    const inv = config.invasions;
+    if (ie.enabled !== true) {
+      warnings.push("invaderEconomy.deathlessEmpowered without invaderEconomy.enabled - no effect");
+    }
+    if (inv.homeBaseEnabled !== true || inv.reviewFootholdsEnabled !== true) {
+      warnings.push("invaderEconomy.deathlessEmpowered without invasions.homeBaseEnabled and "
+        + "invasions.reviewFootholdsEnabled - no HQ anchor, raids from footholds only");
+    }
+    if (inv.refitAtHomeEnabled !== true) {
+      warnings.push("invaderEconomy.deathlessEmpowered without invasions.refitAtHomeEnabled - fleets retreating "
+        + "without a station stay refit pending");
+    }
+    if (ie.raidsEnabled !== true || ie.deathless.maxRaidFronts === 0) {
+      warnings.push("invaderEconomy.deathlessEmpowered with invaderEconomy.raidsEnabled off or "
+        + "invaderEconomy.deathless.maxRaidFronts=0 - no raid fronts");
+    }
   }
   if (ie.conduitEnabled === true) {
     for (const [factionId, prefix] of Object.entries(INVADER_ECONOMY_FACTIONS)) {
@@ -17487,7 +17934,7 @@ function resolveConfig(input) {
   } else if (dvi) {
     for (const k of ["commandEnabled", "observerLayerEnabled", "investEnabled", "garrisonEnabled",
       "tradeDiscountEnabled", "gmHintEnabled", "anomaliesEnabled", "stationsEnabled", "clientIndicesEnabled"]) {
-      if (sources[`devIndices.${k}`] !== undefined && sources[`devIndices.${k}`] !== "default") {
+      if (dvi[k] === true && sources[`devIndices.${k}`] !== undefined && sources[`devIndices.${k}`] !== "default") {
         warnings.push(`devIndices.${k} without devIndices.enabled - no effect`);
       }
     }
@@ -18373,6 +18820,9 @@ function resolveConfig(input) {
     if (cpm.trade && cpm.trade.enabled === true) {
       if (!(config.trade && config.trade.privateOffersEnabled === true)) {
         warnings.push("corpMemory.trade.enabled without trade.privateOffersEnabled - no effect (W385)");
+      } else if (config.trade.privateContractsEnabled === false) {
+        warnings.push("corpMemory.trade.enabled with trade.privateContractsEnabled false - private offers are off, "
+          + "no effect (W385)");
       } else if (cpm.favorEnabled !== true) {
         warnings.push("corpMemory.trade.enabled without corpMemory.favorEnabled - no favored supplier, only the "
           + "grudge refusal works (W385)");
@@ -18467,6 +18917,93 @@ function resolveConfig(input) {
   if (config.trade && config.trade.priceIndexEnabled === true && !(pricesCfg && pricesCfg.enabled === true)) {
     warnings.push("trade.priceIndexEnabled without prices.enabled - every index reads 1000 and faction offers keep "
       + "their reference prices (W398)");
+  }
+  if (pricesCfg && pricesCfg.newsEnabled === true
+    && (pricesCfg.enabled !== true || !(config.news && config.news.enabled === true))) {
+    warnings.push(`prices.newsEnabled without ${pricesCfg.enabled !== true ? "prices.enabled" : "news.enabled"} `
+      + "- no price news (W402)");
+  }
+  const hubsCfg = config.hubs;
+  const hubRoutingTrade = config.trade;
+  if (hubRoutingTrade && hubRoutingTrade.marketSellHubRoutingEnabled === true) {
+    if (!(hubsCfg && hubsCfg.enabled === true)) {
+      warnings.push("trade.marketSellHubRoutingEnabled without hubs.enabled - hub routing is inactive and market "
+        + "sell orders keep their rules (W403)");
+    }
+    if (hubRoutingTrade.marketSellOrdersEnabled !== true || hubRoutingTrade.wtsEnabled !== true) {
+      warnings.push("trade.marketSellHubRoutingEnabled without trade.marketSellOrdersEnabled and trade.wtsEnabled "
+        + "- no effect (W404)");
+    }
+  }
+  if (hubsCfg && hubsCfg.enabled === true && config.highsecLife && config.highsecLife.enabled === true) {
+    const hubIds = parseHubsPrimaryIds(hubsCfg.primarySystemIds);
+    const lifeIds = parseHighsecHubSystemIds(config.highsecLife.hubSystemIds);
+    if (hubIds && lifeIds && hubIds.join(",") !== lifeIds.join(",")) {
+      warnings.push("hubs.primarySystemIds differs from highsecLife.hubSystemIds - civilian traffic keeps its own "
+        + "hub list (W405)");
+    }
+  }
+  const hubRoutes = hubsCfg && hubsCfg.routes;
+  if (hubRoutes && hubRoutes.enabled === true) {
+    if (hubsCfg.enabled !== true) {
+      warnings.push("hubs.routes.enabled without hubs.enabled - no routes are built (W406)");
+    }
+    if (hubRoutes.minGapPermille >= hubRoutes.gapRefPermille) {
+      warnings.push("hubs.routes.minGapPermille is not below hubs.routes.gapRefPermille - the arbitrage flow jumps "
+        + "from 0 to full capacity (W407)");
+    }
+    if (hubRoutes.maxRoutes * HUB_ROUTE_COMMODITIES > HUB_ROUTE_PASS_CELLS) {
+      warnings.push(`hubs.routes.maxRoutes x ${HUB_ROUTE_COMMODITIES} commodities is above ${HUB_ROUTE_PASS_CELLS} `
+        + "- a route pass may exceed hubs.routes.maxPassMs (W408)");
+    }
+  }
+  const lifeRoutes = config.highsecLife || {};
+  const routeFlags = [
+    ["highsecLife.traffic.routeCargoEnabled", lifeRoutes.traffic && lifeRoutes.traffic.routeCargoEnabled],
+    ["highsecLife.gank.routeBonusEnabled", lifeRoutes.gank && lifeRoutes.gank.routeBonusEnabled],
+  ].filter(([, on]) => on === true).map(([key]) => key);
+  if (routeFlags.length > 0 && !(hubRoutes && hubRoutes.enabled === true && hubsCfg.enabled === true)) {
+    warnings.push(`${routeFlags.join(", ")} without hubs.enabled and hubs.routes.enabled - haulers and ganks keep `
+      + "their behaviour without trade routes (W409)");
+  }
+  const popHubs = config.population && config.population.hubs;
+  if (popHubs && popHubs.fromRegistry === true && !(hubsCfg && hubsCfg.enabled === true)) {
+    warnings.push("population.hubs.fromRegistry without hubs.enabled - population hub trips keep "
+      + "population.hubSystemIds (W410)");
+  }
+  const fcMarket = config.freeCorps;
+  if (fcMarket && fcMarket.marketOrdersEnabled === true) {
+    const fcContracts = fcMarket.contracts;
+    if (!(fcContracts && fcContracts.enabled === true)) {
+      warnings.push("freeCorps.marketOrdersEnabled without freeCorps.contracts.enabled - no market order is placed "
+        + "(W399)");
+    }
+    const days = fcMarket.marketDurationDays;
+    if (fcContracts && Number.isFinite(fcContracts.contractTtlMs)
+      && fcContracts.contractTtlMs + 86400000 > days * 86400000) {
+      warnings.push(`freeCorps.contracts.contractTtlMs=${fcContracts.contractTtlMs} + 1 day is above `
+        + `marketDurationDays=${days} - the market daemon may expire an order before the mod closes it (W400)`);
+    }
+    if (!BUY_ORDER_DURATIONS.includes(days)) {
+      warnings.push(`freeCorps.marketDurationDays=${days} not in ${BUY_ORDER_DURATIONS.join(",")} - every lot stays `
+        + "a contract (W401)");
+    }
+  }
+  const fcCourierHub = fcMarket && fcMarket.contracts && fcMarket.contracts.courier;
+  if (fcCourierHub && fcCourierHub.npcHaulEnabled === true
+    && Number.isFinite(fcMarket.contracts.contractTtlMs)
+    && fcCourierHub.npcTakeAfterMs >= fcMarket.contracts.contractTtlMs) {
+    warnings.push(`freeCorps.contracts.courier.npcTakeAfterMs=${fcCourierHub.npcTakeAfterMs} is not below `
+      + `freeCorps.contracts.contractTtlMs=${fcMarket.contracts.contractTtlMs} - no NPC hauler ever takes a courier `
+      + "(W411)");
+  }
+  const fcHubFlags = [
+    ["freeCorps.contracts.courier.hubDestinationEnabled", fcCourierHub && fcCourierHub.hubDestinationEnabled === true],
+    ["freeCorps.contracts.courier.npcHaulEnabled", fcCourierHub && fcCourierHub.npcHaulEnabled === true],
+    ["freeCorps.marketHubOnly", fcMarket && fcMarket.marketHubOnly === true]].filter((f) => f[1]).map((f) => f[0]);
+  if (fcHubFlags.length > 0 && !(hubsCfg && hubsCfg.enabled === true)) {
+    warnings.push(`${fcHubFlags.join(" and ")} without hubs.enabled - couriers keep the venture destination, NPC `
+      + "hauls run without route risk and market orders stay contracts (W412)");
   }
   const regAff = config.affiliation;
   const regFlags = [["corpMemory.registryEnabled", cpm && cpm.registryEnabled === true],
@@ -19043,13 +19580,14 @@ function resolveConfig(input) {
     }
   }
 
+  const preset = summarizePreset(selection, (key) => getPath(config, key).value, (key) => sources[key]);
   if (errors.length > 0) {
     config.enabled = false;
     for (const name of MODULE_NAMES) config.modules[name].enabled = false;
   }
   config.dataDir = resolveDataDir(env, input.modDir);
 
-  return { ok: errors.length === 0, config: deepFreeze(config), sources, warnings, errors };
+  return { ok: errors.length === 0, config: deepFreeze(config), sources, warnings, errors, preset };
 }
 
 function readOptionalFile(filePath, label) {
@@ -19097,12 +19635,14 @@ function loadConfig(opts = {}) {
       : readOverrideFile(opts.overrideFilePath || overridePathOf(resolveDataDir(env, modDir)), env);
     warnings.push(...overrideRead.warnings);
 
-    const result = resolveConfig({ settings, envFile, env, modDir, fileErrors, overrides: overrideRead.values });
+    const result = resolveConfig({ settings, envFile, env, modDir, fileErrors, overrides: overrideRead.values,
+      defaultPreset: typeof opts.defaultPreset === "string" ? opts.defaultPreset : PRESET_INSTALL_DEFAULT });
     return { ...result, warnings: [...warnings, ...result.warnings] };
   } catch (err) {
     return {
       ok: false, config: sleepingConfig(), sources: {}, warnings: [],
       errors: [`config_internal: ${(err && err.message) || err}`],
+      preset: summarizePreset(selectPreset({ presets: PRESETS, layers: [] }).selection, () => undefined, () => "default"),
     };
   }
 }
@@ -19112,6 +19652,12 @@ function effectiveTimeScale(config) {
   if (!testing || testing.accelerationEnabled !== true) return NO_TIME_SCALE;
   const scale = testing.timeScale;
   return typeof scale === "number" && Number.isFinite(scale) ? scale : NO_TIME_SCALE;
+}
+
+function installDefaultOf(row) {
+  if (row.key === PRESET_ROW_KEY) return PRESET_INSTALL_DEFAULT;
+  const values = PRESETS[PRESET_INSTALL_DEFAULT];
+  return hasOwn(values, row.key) ? values[row.key] : row.default;
 }
 
 function isModuleEnabled(config, name) {
@@ -19126,6 +19672,9 @@ function isStandingsEnabled(config) {
 
 module.exports = {
   CIVIL_PROJECTION_TICK_WARN_TOTAL,
+  DANGER_MODULES,
+  PRESET_INSTALL_DEFAULT,
+  installDefaultOf,
   ENV_PREFIX,
   DEFAULT_DB_FILE,
   RESERVED_ENV,

@@ -47,7 +47,7 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(field.choices.map((choice) => choice.value), ["auto", ...i18nLib.LANGUAGES]);
     const broken = JSON.parse(JSON.stringify(manifest));
     broken.displayName = { en: "Planetary Drill" };
-    broken.settings.fields[0].label = { en: "Language", de: "Sprache" };
+    broken.settings.fields[broken.settings.fields.findIndex((entry) => entry.id === "language")].label = { en: "Language", de: "Sprache" };
     const result = i18nLib.checkManifest(broken);
     assert.strictEqual(result.ok, false);
     assert.ok(result.problems.includes("displayName: must be plain text"), result.problems.join(" | "));

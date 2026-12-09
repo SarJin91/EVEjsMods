@@ -2014,7 +2014,7 @@ module.exports = ({ test, skip }) => {
       return (holder.mutate && holder.mutate(d)) || d;
     } };
     const e = await bootAll(opened, shared, { ...TRIBUTE_ENV, ...env }, { hooks, production: true, logistics: true,
-      strategyViews: holder.views });
+      strategyViews: holder.views, telemetry: holder.observed ? observeTap(holder.observed) : undefined });
     const stationOf = (f) => e.q("SELECT station_id AS id, system_id AS sys FROM world_stations WHERE owner_faction_id = ? "
       + "AND state = 'ONLINE' AND kind = 'upwell' ORDER BY station_id", f)[0];
     return { e, pay: stationOf(AMARR), rcv: stationOf(CONCORD) };
@@ -2033,6 +2033,9 @@ module.exports = ({ test, skip }) => {
     + "FROM world_convoys WHERE purpose = 'TRIBUTE' ORDER BY convoy_id").map((c) => [c.f, c.src, c.dst]);
   const tributeMarkers = (e) => e.q("SELECT idempotency_key AS k, event_type AS t FROM world_event_journal "
     + "WHERE idempotency_key LIKE 'tribute:%' ORDER BY journal_id").map((x) => [x.k, x.t]);
+  const observeTap = (list) => Object.freeze({ observe: (name, value) => list.push([name, value]), count() {},
+    gauge() {} });
+  const observedOf = (holder, name) => holder.observed.filter(([n]) => n === name).length;
   const tributeNotes = (seen) => seen.flatMap((x) => x.notes).filter((n) => n.startsWith("TRIBUTE_"));
   const tributeIntents = (seen) => seen.flatMap((x) => x.intents).filter((i) => i.purpose === "TRIBUTE");
   const stopAll = (e) => ["logistics", "production", "strategy"].forEach((k) => e[k] && e[k].stop("test"));
@@ -2048,7 +2051,7 @@ module.exports = ({ test, skip }) => {
     const clock = createManualClock(START_MS);
     const shared = { clock, ids: createIdGenerator({ clock, rng: createRng(41) }), graph: graphOf(),
       controllers: new Map(THEATRE.map((id) => [id, SANSHA])) };
-    const holder = { seen: [], mutate: null, views: createViewRegistry() };
+    const holder = { seen: [], mutate: null, views: createViewRegistry(), observed: [] };
     const opened = reopen();
     const { e: env, pay, rcv } = await tributeBoot(opened, shared, { EVEJS_LNE_TRIBUTE_ENABLED: "1" }, holder);
     assert.ok(pay && rcv && pay.sys === SAMINER, JSON.stringify([pay, rcv]));
@@ -2059,6 +2062,9 @@ module.exports = ({ test, skip }) => {
     await passesAt(env, shared, START_MS + I);
     const first = holder.seen.filter((x) => x.f === AMARR);
     assert.strictEqual(first.length, 1, JSON.stringify(holder.seen.map((x) => [x.f, x.notes])));
+    assert.ok(holder.seen.some((x) => x.f === CONCORD), JSON.stringify(holder.seen.map((x) => x.f)));
+    assert.deepStrictEqual([observedOf(holder, "strategy.tributeReadMs"), observedOf(holder, "strategy.reviewReadMs")],
+      [first.length, holder.seen.length], "only the payer review observes the tribute read");
     const T = first[0].snapshot.tribute;
     assert.deepStrictEqual([T.mode, T.paid, T.bucket, T.recipientFactionId, T.recipientStations.map((s) => s.stationId)],
       ["ready", false, Math.floor(first[0].snapshot.at / 86400000), CONCORD, [rcv.id]]);
@@ -2077,6 +2083,8 @@ module.exports = ({ test, skip }) => {
     await passesAt(env, shared, START_MS + 2 * I);
     const second = holder.seen.filter((x) => x.f === AMARR);
     assert.ok(second.length === 1 && second[0].snapshot.tribute.paid === true, JSON.stringify(second.map((x) => x.notes)));
+    assert.deepStrictEqual([second[0].snapshot.tribute.recipientStations, second[0].snapshot.tribute.recipientMineralUnits],
+      [[], 0], "a paid period skips the recipient station read");
     assert.deepStrictEqual([tributeNotes(second), tributeIntents(second).length, tributeConvoys(env).length,
       tributeMarkers(env).length], [[], 0, 1, 1]);
 
@@ -2176,7 +2184,7 @@ module.exports = ({ test, skip }) => {
       const clock = createManualClock(START_MS);
       const shared = { clock, ids: createIdGenerator({ clock, rng: createRng(47) }), graph: graphOf(),
         controllers: new Map(THEATRE.map((id) => [id, SANSHA])) };
-      const holder = { seen: [], mutate: null };
+      const holder = { seen: [], mutate: null, observed: [] };
       const { e, pay } = await tributeBoot(reopen(), shared, env, holder);
       tributeSeed(e, pay.id, richDeltas, "tb3:seed");
       amarrHauler(e, "tb3:h1");
@@ -2184,13 +2192,16 @@ module.exports = ({ test, skip }) => {
       const of = (f) => holder.seen.filter((x) => x.f === f);
       assert.ok(of(AMARR).length === 1 && of(CONCORD).length === 1, JSON.stringify(holder.seen.map((x) => x.f)));
       const out = { amarr: of(AMARR)[0], concord: of(CONCORD)[0], convoys: tributeConvoys(e).length,
-        markers: tributeMarkers(e).length, notes: tributeNotes(holder.seen), intents: tributeIntents(holder.seen).length };
+        markers: tributeMarkers(e).length, notes: tributeNotes(holder.seen), intents: tributeIntents(holder.seen).length,
+        tributeReads: observedOf(holder, "strategy.tributeReadMs"),
+        reviewReads: observedOf(holder, "strategy.reviewReadMs") };
       stopAll(e);
       return out;
     });
     const off = await run({});
     assert.deepStrictEqual(["tribute" in off.amarr.snapshot, "tribute" in off.concord.snapshot, off.notes, off.intents,
       off.convoys, off.markers], [false, false, [], 0, 0, 0]);
+    assert.deepStrictEqual([off.tributeReads, off.reviewReads], [0, 2], "no tribute read is observed with the flag off");
     assert.deepStrictEqual([off.concord.snapshot.doctrine.hullsRequired, off.amarr.snapshot.doctrine.hullsRequired],
       [false, true]);
     const on = await run({ EVEJS_LNE_TRIBUTE_ENABLED: "1", EVEJS_LNE_TRIBUTE_RECIPIENT_BUILDS_HULLS: "1" });

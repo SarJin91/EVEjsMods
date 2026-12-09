@@ -46,7 +46,7 @@ module.exports = ({ test }) => {
     const d = describe(r, null);
     assert.strictEqual(d.flags.length, SCHEMA.filter(isFlagRow).length);
     for (const n of MODULE_NAMES) flagOf(d, `modules.${n}.enabled`);
-    assert.strictEqual(d.summary.differs, 0);
+    assert.strictEqual(d.summary.differs, 1, "preset: none without the install default against the schema default");
     assert.strictEqual(d.summary.pinned, 0);
     assert.deepStrictEqual(d.overrides, []);
     assert.deepStrictEqual(d.masked, ["alerts.webhookUrl", "chatterAi.apiKey", "chatterAi.dailyTokenBudget",
@@ -88,7 +88,7 @@ module.exports = ({ test }) => {
     const mat = flagOf(d, "modules.materialization.enabled");
     assert.deepStrictEqual([mat.state, mat.by], ["shadowed", "dependency_disabled:battle"]);
     assert.strictEqual(flagOf(d, "observer.enabled").state, "on");
-    assert.strictEqual(d.summary.differs, 3, JSON.stringify(d.flags.filter((f) => f.differs).map((f) => f.key)));
+    assert.strictEqual(d.summary.differs, 4, JSON.stringify(d.flags.filter((f) => f.differs).map((f) => f.key)));
     assert.strictEqual(d.summary.pinned, 2, "limits.maxVirtualFleets and hunt.enabled (default true)");
 
     const keys = new Set(SCHEMA.map((x) => x.key));

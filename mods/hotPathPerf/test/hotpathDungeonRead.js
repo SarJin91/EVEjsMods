@@ -190,7 +190,7 @@ function register(ctx) {
     const ref = createDungeonInstanceRef({ config: {}, log: (l) => refLines.push(l) });
     assert.deepStrictEqual(ref.checkSources(sources), { ok: true, obsolete: ["anchors"] });
     assert.strictEqual(ref.status().anchors, "obsolete");
-    assert.deepStrictEqual(refLines, ["WARN dungeonInstanceRef anchors disabled: obsolete (EveJS reads it itself: tickSceneSiteBehaviorsInPass → getInstanceReadOnly)"]);
+    assert.deepStrictEqual(refLines, ["WARN dungeonInstanceRef anchors disabled: obsolete (EveJS reads it itself: tickSceneSiteBehaviorsInPass -> getInstanceReadOnly)"]);
     assert.strictEqual(computeAnchors(sources.site), null, "261115.2: getInstance anchors are gone");
     const fixed = anchorsFixedUpstream(sources.site);
     const lines = sources.site.replace(/\r\n/g, "\n").split("\n");

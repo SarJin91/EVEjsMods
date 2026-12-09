@@ -2,6 +2,8 @@
 
 const INDEX_TABLE = "world_price_index";
 const DAYS_TABLE = "world_price_index_days";
+const NEWS_TABLE = "world_price_news";
+const NEWS_KINDS = Object.freeze(["PRICE_SPIKE", "PRICE_CRASH"]);
 const DAY_MS = 86400000;
 const MAX_PERMILLE = 100000;
 
@@ -37,4 +39,22 @@ function upPrices(db) {
   `);
 }
 
-module.exports = { INDEX_TABLE, DAYS_TABLE, DAY_MS, MAX_PERMILLE, upPrices };
+function upPriceNews(db) {
+  db.exec(`
+    CREATE TABLE ${NEWS_TABLE} (
+      seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+      fact_key        TEXT    NOT NULL UNIQUE CHECK (length(fact_key) BETWEEN 1 AND 120),
+      region_id       INTEGER NOT NULL CHECK (region_id >= 0),
+      commodity       TEXT    NOT NULL CHECK (length(commodity) BETWEEN 1 AND 32),
+      day             INTEGER NOT NULL CHECK (day >= 0),
+      kind            TEXT    NOT NULL CHECK (kind IN ('PRICE_SPIKE', 'PRICE_CRASH')),
+      from_permille   INTEGER NOT NULL CHECK (from_permille BETWEEN 1 AND 100000),
+      to_permille     INTEGER NOT NULL CHECK (to_permille BETWEEN 1 AND 100000),
+      delta_permille  INTEGER NOT NULL,
+      at              INTEGER NOT NULL CHECK (at >= 0)
+    ) STRICT;
+    CREATE INDEX ${NEWS_TABLE}_series ON ${NEWS_TABLE} (region_id, commodity, day);
+  `);
+}
+
+module.exports = { INDEX_TABLE, DAYS_TABLE, NEWS_TABLE, NEWS_KINDS, DAY_MS, MAX_PERMILLE, upPrices, upPriceNews };

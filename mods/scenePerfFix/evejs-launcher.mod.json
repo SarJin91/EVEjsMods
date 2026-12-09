@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "scenePerfFix",
   "displayName": "Scene Performance Fix",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Speeds up busy solar systems: wrecks that are not moving are left out of the per-tick movement planning (which otherwise grows with the square of the object count), and item-type lookups by name, done for every NPC wreck, are remembered. No gameplay change.",
   "kind": "loader",
   "supportedBackends": [
@@ -101,6 +101,8 @@
     "asset": "scenePerfFix-{version}.zip",
     "channel": "stable",
     "tagPrefix": "scenePerfFix-v",
-    "preserveFiles": []
+    "preserveFiles": [
+      ".env"
+    ]
   }
 }

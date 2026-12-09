@@ -456,6 +456,8 @@ module.exports = ({ test, skip }) => {
           "disabled",
           "disabled",
           "disabled",
+          "disabled",
+          "disabled",
           "running"], reason);
       const refusals = logger.lines.filter((l) => l.startsWith("services not started - "));
       assert.strictEqual(refusals.length, 1, logger.lines.join("\n"));

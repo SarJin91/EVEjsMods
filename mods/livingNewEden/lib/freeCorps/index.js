@@ -32,7 +32,7 @@ const contractPumpModule = require("./contractPump");
 const { CONTRACT_PUMP_MODE } = contractPumpModule;
 const CT_PLAN_COUNTERS = Object.freeze({ NOT_ELIGIBLE: "ctSkipNotEligible", CHANCE: "ctSkipChance",
   NO_IDENTITY: "ctSkipNoIdentity", NO_GOODS: "ctSkipNoGoods", SMALL_LOT: "ctSkipSmallLot" });
-const { planCourier } = require("./couriers");
+const { planCourier, courierHubOf } = require("./couriers");
 const CR_PLAN_COUNTERS = Object.freeze({ NOT_ELIGIBLE: "ctCourierSkipNotEligible", CHANCE: "ctCourierSkipChance",
   NO_IDENTITY: "ctCourierSkipNoIdentity", NO_GOODS: "ctCourierSkipNoGoods", SMALL_LOT: "ctCourierSkipSmallLot",
   NO_DESTINATION: "ctCourierSkipNoDestination" });
@@ -342,6 +342,8 @@ function startFreeCorps(deps) {
     stationsMemo.set(systemId, list);
     return list;
   }
+
+  const hubsOf = () => (typeof deps.getHubs === "function" ? safe(() => deps.getHubs(), null) : null);
 
   let reachGraph = null;
   const reachMemo = new Map();
@@ -927,8 +929,14 @@ function startFreeCorps(deps) {
         return;
       }
       const venture = r.venture.row;
-      const p = planCourier({ corp: { ...row, ...r.corp }, venture, identity, goods: ct, S: C, now,
-        payout: ventures.payoutOf(venture, P.ventures) });
+      const corp = { ...row, ...r.corp };
+      const hub = CU.hubDestinationEnabled === true ? safe(() => courierHubOf({ corp, venture, CS: CU,
+        hubOf: (systemId) => {
+          const hubs = hubsOf();
+          return hubs && typeof hubs.hubOf === "function" ? hubs.hubOf(systemId) : null;
+        }, stationsOf }), null) : null;
+      const p = planCourier({ corp, venture, identity, goods: ct, S: C, now,
+        payout: ventures.payoutOf(venture, P.ventures), ...(hub ? { hub } : {}) });
       if (!p.ok) {
         tally(CR_PLAN_COUNTERS[p.reason]);
         return;
@@ -972,6 +980,7 @@ function startFreeCorps(deps) {
       crOpen += 1;
       ctPlans += 1;
       tally("ctCourierPlanned");
+      if (p.toHub === true) tally("ctCourierHub");
     }
 
     function applySkirmish(row, attackerVenture, sk) {
@@ -1728,6 +1737,9 @@ function startFreeCorps(deps) {
         : { ventureRetentionMs: 0, pruneBatch: 0 }, mode,
       courierMode: CU && mode === CONTRACT_PUMP_MODE.RUN ? CONTRACT_PUMP_MODE.RUN : CONTRACT_PUMP_MODE.CLEANUP,
       courierSeams: () => (typeof deps.freeCorpsCourierSeams === "function" ? deps.freeCorpsCourierSeams()
+        : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
+      market: P, getHubs: hubsOf,
+      marketSeams: () => (typeof deps.freeCorpsMarketSeams === "function" ? deps.freeCorpsMarketSeams()
         : { ok: false, reason: "ADAPTER_UNAVAILABLE" }) });
   }
   if (C) ctPump = contractPumpOf(CONTRACT_PUMP_MODE.RUN);

@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert");
-const { slotPoint, normalizeFormation, FORMATIONS } = require("../../lib/core/formation");
+const { slotPoint, normalizeFormation, maxOffsetNorm, FORMATIONS } = require("../../lib/core/formation");
 
 const CFG = Object.freeze({ formationSpacingMeters: 1000, formationMaxDistanceMeters: 12000, formationLeadMs: 1000,
   formationWedgeAngleDeg: 45 });
@@ -42,5 +42,21 @@ module.exports = ({ test }) => {
     assert.strictEqual(point("line", 0, 1, { host: { ...host(), position: { x: NaN, y: 0, z: 0 } } }), null);
     assert.deepStrictEqual([normalizeFormation(" Wedge "), normalizeFormation("foo")], ["wedge", null]);
     assert.deepStrictEqual(FORMATIONS, ["none", "wedge", "line", "column", "sphere"]);
+  });
+
+  test("FM-N1 slotPoint with a precomputed norm gives the same point as without; the norm given is the one used", () => {
+    const cfg = { ...CFG, formationMaxDistanceMeters: 5000 };
+    for (const name of ["line", "column", "wedge", "sphere"]) {
+      const count = 20;
+      const norm = maxOffsetNorm(name, count, cfg.formationWedgeAngleDeg);
+      for (const index of [0, 7, 19]) {
+        const base = { name, index, count, host: host({ x: 50, y: 0, z: 0 }), maxRadius: 100, cfg };
+        assert.deepStrictEqual(slotPoint({ ...base, norm }), slotPoint(base), `${name} ${index}`);
+      }
+    }
+    const column = { name: "column", index: 9, count: 10, host: host(), maxRadius: 0, cfg };
+    near(slotPoint(column).x, -5000, "computed norm scales");
+    near(slotPoint({ ...column, norm: 0 }).x, -10000, "norm 0 = no scaling");
+    near(slotPoint({ ...column, norm: -1 }).x, -5000, "a negative norm is computed again");
   });
 };

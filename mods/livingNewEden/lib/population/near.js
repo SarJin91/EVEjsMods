@@ -316,6 +316,10 @@ function createNearLayer(deps) {
     return { near, live, systemsNear, systemsLive };
   }
 
+  function forEachNearSystem(fn, tier) {
+    for (const [id, t] of tiers) if (tier === undefined || t === tier) fn(id);
+  }
+
   function status() {
     return Object.freeze({ ...counts(), version: seenVersion, refreshes, pending: pending.length - head,
       prewarmed: prewarmedTotal, arrivals: ringCount, activities: actCount, names: names.size });
@@ -342,7 +346,7 @@ function createNearLayer(deps) {
   }
 
   return Object.freeze({ refresh, prewarmPass, afterCommit, attract, arrivalsInto, eventsInto, activitiesInto,
-    onTierChange, counts, status, viewOf, tierOf: (systemId) => TIER_NAMES[tierCode(Number(systemId))], tierCode,
+    onTierChange, counts, forEachNearSystem, status, viewOf, tierOf: (systemId) => TIER_NAMES[tierCode(Number(systemId))], tierCode,
     ringSize, activityRingSize, approxBytes });
 }
 

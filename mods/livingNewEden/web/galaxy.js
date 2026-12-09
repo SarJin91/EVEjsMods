@@ -55,6 +55,7 @@
   const MARK_DOUBLE_GAP_PX = 3;
   const PATH_LINE_PX = 1.5;
   const PATH_ALPHA = 0.55;
+  const PATH_WIDTH_MAX = 6;
   const FLEET_MARK_RADIUS_PX = 3.5;
   const FLEET_MARK_LABEL_OFFSET_PX = 5;
   const AREA_FILL_ALPHA = 0.18;
@@ -205,6 +206,9 @@
     for (const id of extra) out.push([id, `${nameOf(id, null)} (fleets only)`]);
     return out;
   }
+  function layerHint(data) {
+    return data && typeof data.hint === "string" && data.hint !== "" ? data.hint : null;
+  }
   function ingestMarks(data, idToIndex) {
     const styles = new Map();
     const legend = [];
@@ -235,7 +239,7 @@
       const lines = Array.isArray(item[3]) ? item[3].map(String) : null;
       byIndex.set(i, { color, shape, scale, dash, label, lines, factions: ingestFactions(item[4]) });
     }
-    return { byIndex, legend, offMap };
+    return { byIndex, legend, offMap, hint: layerHint(data) };
   }
 
   function ingestPaths(data, idToIndex) {
@@ -277,7 +281,9 @@
       const label = item[3] === null || item[3] === undefined ? null : String(item[3]);
       const lines = Array.isArray(item[4]) ? item[4].map(String) : null;
       const factionId = isFactionId(item[5]) ? item[5] : null;
-      items.push({ idx, color, dash, factionId, progress, label, lines, at });
+      const rawWidth = Number(item[6]);
+      const width = Number.isFinite(rawWidth) && rawWidth > 0 ? Math.min(rawWidth, PATH_WIDTH_MAX) : 1;
+      items.push({ idx, color, dash, factionId, progress, label, lines, at, width });
       const here = byIndex.get(at);
       if (here) {
         here.count += 1;
@@ -287,7 +293,7 @@
         byIndex.set(at, { count: 1, label: "1", lines: lines ? lines.slice() : null });
       }
     }
-    return { items, byIndex, legend, offMap };
+    return { items, byIndex, legend, offMap, hint: layerHint(data) };
   }
 
   function ingestAreas(data, idToIndex) {
@@ -508,6 +514,30 @@
       linesAt(layer, i) {
         const here = layer.byIndex.get(i);
         return here ? { label: here.label, lines: here.lines } : null;
+      },
+    },
+    routes: {
+      ingest: ingestPaths,
+      draw(layer, env) {
+        const c = env.ctx;
+        for (const item of layer.items) {
+          if (!item.idx.some((i) => env.visible(i))) continue;
+          const pts = Array.from(item.idx, (i) => env.point(i));
+          c.globalAlpha = PATH_ALPHA;
+          c.strokeStyle = itemColour(item.color, item.factionId, env.mode, env.colourOf);
+          c.lineWidth = PATH_LINE_PX * item.width;
+          c.setLineDash(dashPattern(item.dash));
+          c.beginPath();
+          c.moveTo(pts[0].sx, pts[0].sy);
+          for (let k = 1; k < pts.length; k += 1) c.lineTo(pts[k].sx, pts[k].sy);
+          c.stroke();
+          c.setLineDash([]);
+          c.globalAlpha = 1;
+        }
+      },
+      linesAt(layer, i) {
+        const here = layer.byIndex.get(i);
+        return here ? { label: null, lines: here.lines } : null;
       },
     },
     marks: {
@@ -1200,7 +1230,12 @@
       return el("span", { cls: "gx-legend-item" }, [swatch(color, shape, dash), el("span", { text })]);
     }
     function drawLayerLegend(neutral) {
+      const hints = new Set();
       for (const l of shownLayers()) {
+        if (l.data.hint && !hints.has(l.data.hint)) {
+          hints.add(l.data.hint);
+          legend.appendChild(el("span", { cls: "gx-legend-item note", text: l.data.hint }));
+        }
         if (l.kind === "areas") {
           for (const [id, name, areas, systems] of l.data.factions) {
             const known = ui.state && ui.state.names.get(id);

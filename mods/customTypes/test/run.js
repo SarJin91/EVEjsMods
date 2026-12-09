@@ -346,14 +346,20 @@ test("T3 pack with a product collision or a typeID out of range is refused whole
   assert.match(errors[0], /^pack collision \(a\.json\) refused: .*whole pack skipped$/u);
 });
 
-test("T4 ENABLED=false (default) or DRIFT: no hook, exports and caches untouched", () => {
-  assert.strictEqual(configModule.load(path.join(modDir, "no-such-dir"), {}).enabled, false);
+test("T4 ENABLED=false installs the market cleanup hook only, DRIFT no hook; exports and caches untouched", () => {
+  assert.strictEqual(configModule.load(path.join(modDir, "no-such-dir"), {}).enabled, true);
   assert.strictEqual(configModule.DEFAULTS.cleanup, false);
   const reference = makeFakeReference({ itemTypes: { types: clone(VANILLA_TYPES) } });
   const before = { table: reference.readStaticTable, rows: reference.readStaticRows, load: Module._load };
   const disabled = loader.install({ environment: { EVEJS_CUSTOMTYPES_ENABLED: "0" } });
   assert.strictEqual(disabled.active, false);
   assert.strictEqual(disabled.reason, "disabled");
+  assert.ok(disabled.marketCleanup, "market cleanup hook only");
+  Module._load = disabled.marketCleanup.hookState.previousLoad;
+  delete globalThis[loader.INSTALL_FLAG];
+  const quiet = loader.install({ environment: { EVEJS_CUSTOMTYPES_ENABLED: "0", EVEJS_CUSTOMTYPES_SHOP_MARKET_QUANTITY: "0" },
+    logErrorFn: () => {} });
+  assert.deepStrictEqual([quiet.reason, quiet.marketCleanup], ["disabled", undefined]);
   const drift = loader.install({
     environment: { EVEJS_CUSTOMTYPES_ENABLED: "1" },
     inspect: () => ({ ok: false, reports: [{ key: "referenceData", ok: false, reason: "seam count 0" }] }),
@@ -970,7 +976,7 @@ test("T-S1 shop config: defaults, lists, prices, overrides; a bad shop key goes 
     assert.strictEqual(loaded.shopProblems.length, 1, key);
     assert.match(loaded.shopProblems[0], pattern, key);
   }
-  const orphan = configModule.load(NO_DIR, { EVEJS_CUSTOMTYPES_SHOP_ENABLED: "1" });
+  const orphan = configModule.load(NO_DIR, { EVEJS_CUSTOMTYPES_ENABLED: "0", EVEJS_CUSTOMTYPES_SHOP_ENABLED: "1" });
   assert.deepStrictEqual(orphan.problems, []);
   assert.deepStrictEqual(orphan.shopProblems, ["EVEJS_CUSTOMTYPES_SHOP_ENABLED=1 needs EVEJS_CUSTOMTYPES_ENABLED=1"]);
 });
@@ -2142,19 +2148,28 @@ function hangarRigFacts(facts) {
     dogmaOf: (typeID) => (sources.has(typeID) ? { attributes: clone(sources.get(typeID).attributes) } : before(typeID)) };
 }
 
-test("HF1 data/hangar-fleet-rigs.json: 20 rigs + 16 blueprints in 341650-341699, size then tier, rigSize of the "
-  + "source matches the name, source bonus and drawback 0, calibration, shop T1/T2, Elite without a blueprint", () => {
+const HANGAR_RIG_BLUEPRINT_SOURCES = Object.freeze({
+  bay: Object.freeze({ Small: [31118, 1240, 31117], Medium: [31120, 1241, 31119], Large: [26073, 1242, 26072],
+    Capital: [31122, 1720, 31121] }),
+  wing: Object.freeze({ Small: [32026, 1243, 32025], Medium: [32028, 1244, 32027], Large: [25909, 1245, 25908],
+    Capital: [33278, 1721, 33277] }),
+});
+
+test("HF1 data/hangar-fleet-rigs.json: 24 rigs + 24 blueprints in 341650-341699, size then tier, rigSize of the "
+  + "source matches the name, source bonus and drawback 0, calibration, shop T1/T2/Elite, blueprint sources with a "
+  + "market group", () => {
   const entries = realEntries(HANGAR_RIG_PACK);
   const [{ pack: shipped }] = entries;
   assert.strictEqual(shipped.packID, "hangar-fleet-rigs");
+  assert.strictEqual(shipped.version, 3);
   const typeIDs = shipped.types.map((entry) => entry.typeID);
-  assert.deepStrictEqual([shipped.types.length, shipped.blueprints.length], [36, 16]);
-  assert.deepStrictEqual(typeIDs, Array.from({ length: 36 }, (_, index) => 341650 + index));
+  assert.deepStrictEqual([shipped.types.length, shipped.blueprints.length], [48, 24]);
+  assert.deepStrictEqual(typeIDs, Array.from({ length: 48 }, (_, index) => 341650 + index));
   assert.ok(typeIDs.every((typeID) => typeID >= 341650 && typeID <= 341699), "range");
 
   const sources = new Map(HANGAR_RIG_SOURCES.map((source) => [source.typeID, source]));
-  const rigs = shipped.types.filter((entry) => entry.sourceTypeID !== 33196);
-  assert.strictEqual(rigs.length, 20);
+  const rigs = shipped.types.filter((entry) => entry.overrides.groupID !== 787);
+  assert.strictEqual(rigs.length, 24);
   const expected = [];
   for (const size of Object.keys(RIG_SIZES)) {
     for (const tier of ["I", "II", "Elite"]) {
@@ -2162,6 +2177,7 @@ test("HF1 data/hangar-fleet-rigs.json: 20 rigs + 16 blueprints in 341650-341699,
     }
   }
   for (const size of Object.keys(RIG_SIZES)) for (const tier of ["I", "II"]) expected.push(`${size} Hangar Wing Coordinator ${tier}`);
+  for (const size of Object.keys(RIG_SIZES)) expected.push(`Elite ${size} Hangar Wing Coordinator`);
   assert.deepStrictEqual(rigs.map((entry) => entry.overrides.name), expected);
   for (const entry of rigs) {
     const label = String(entry.typeID);
@@ -2174,7 +2190,7 @@ test("HF1 data/hangar-fleet-rigs.json: 20 rigs + 16 blueprints in 341650-341699,
     assert.strictEqual(source.bonusAttributeID, smb ? 614 : 459, label);
     const elite = name.startsWith("Elite ");
     assert.strictEqual(source.techLevel, name.endsWith(" I") ? 1 : 2, `${label} tier of the source`);
-    const cost = smb ? (elite ? 300 : name.endsWith(" II") ? 250 : 200) : (name.endsWith(" II") ? 200 : 150);
+    const cost = smb ? (elite ? 300 : name.endsWith(" II") ? 250 : 200) : (elite ? 250 : name.endsWith(" II") ? 200 : 150);
     assert.deepStrictEqual(entry.dogma, { attributes: { [source.bonusAttributeID]: 0, 1138: 0, 1153: cost } }, label);
     assert.deepStrictEqual([entry.overrides.iconID, entry.overrides.marketGroupID, entry.overrides.published],
       [smb ? 3196 : 3200, null, true], label);
@@ -2185,19 +2201,32 @@ test("HF1 data/hangar-fleet-rigs.json: 20 rigs + 16 blueprints in 341650-341699,
   assert.deepStrictEqual(plan.rejected, []);
   const [pack] = plan.packs;
   const rows = new Map(pack.typeRows.map((row) => [row.typeID, row]));
-  const blueprintIDs = Array.from({ length: 16 }, (_, index) => 341670 + index);
+  const blueprintIDs = [...Array.from({ length: 20 }, (_, index) => 341670 + index), 341694, 341695, 341696, 341697];
   assert.ok(blueprintIDs.every((id) => rows.get(id).groupID === 787 && rows.get(id).categoryID === 9), "rig blueprint group");
-  const eliteIDs = [341652, 341655, 341658, 341661];
+  const eliteIDs = [341652, 341655, 341658, 341661, 341690, 341691, 341692, 341693];
+  const productOrder = [...rigs.map((entry) => entry.typeID).filter((typeID) => !eliteIDs.includes(typeID)), ...eliteIDs];
   assert.deepStrictEqual(pack.definitions.map((d) => [d.blueprintTypeID, d.productTypeID]), blueprintIDs.map((id, index) =>
-    [id, rigs.map((entry) => entry.typeID).filter((typeID) => !eliteIDs.includes(typeID))[index]]));
+    [id, productOrder[index]]));
   for (const definition of pack.definitions) {
     assert.ok(!("invention" in definition.activities), String(definition.blueprintTypeID));
     assert.deepStrictEqual(definition.activities.manufacturing.products, [{ quantity: 1, typeID: definition.productTypeID }]);
+    const blueprint = shipped.types.find((entry) => entry.typeID === definition.blueprintTypeID);
+    const productName = shipped.types.find((entry) => entry.typeID === definition.productTypeID).overrides.name;
+    const [sourceTypeID, marketGroupID] = HANGAR_RIG_BLUEPRINT_SOURCES[productName.includes("Ship Maintenance Bay") ? "bay" : "wing"][
+      Object.keys(RIG_SIZES).find((key) => productName.split(" ").includes(key))];
+    assert.deepStrictEqual([blueprint.sourceTypeID, blueprint.overrides.marketGroupID, rows.get(blueprint.typeID).marketGroupID,
+      blueprint.overrides.name], [sourceTypeID, marketGroupID, marketGroupID, `${productName} Blueprint`], String(blueprint.typeID));
   }
   const t2 = new Set(rigs.filter((entry) => entry.overrides.name.endsWith(" II")).map((entry) => entry.typeID));
   const catalog = shopCatalog.buildCatalog(plan, shopConfig()).filter((entry) => entry.packID === "hangar-fleet-rigs");
   assert.deepStrictEqual(catalog.map((entry) => [entry.typeID, entry.price]), pack.definitions.map((d) =>
-    [d.blueprintTypeID, t2.has(d.productTypeID) ? 50000000 : 5000000]));
+    [d.blueprintTypeID, eliteIDs.includes(d.productTypeID) ? 150000000 : t2.has(d.productTypeID) ? 50000000 : 5000000]));
+  for (const family of Object.values(HANGAR_RIG_BLUEPRINT_SOURCES)) {
+    for (const [blueprintSource, , rigSource] of Object.values(family)) {
+      const sde = sdeRow("blueprints.jsonl", blueprintSource);
+      if (sde) assert.deepStrictEqual(sde.activities.manufacturing.products, [{ quantity: 1, typeID: rigSource }], String(blueprintSource));
+    }
+  }
 
   const others = realEntries().filter((entry) => entry.file !== HANGAR_RIG_PACK).flatMap(({ pack: p }) => [
     ...p.types.map((entry) => entry.typeID), ...(p.blueprints || []).map((b) => b.productTypeID)]);
@@ -2212,7 +2241,7 @@ test("HF1 data/hangar-fleet-rigs.json: 20 rigs + 16 blueprints in 341650-341699,
     assert.deepStrictEqual(sde.dogmaEffects.map((e) => e.effectID).sort((a, b) => a - b),
       HANGAR_RIG_EFFECTS[source.bonusAttributeID], `${source.typeID} effects`);
   }
-  for (const definition of pack.definitions) {
+  for (const definition of pack.definitions.filter((d) => !eliteIDs.includes(d.productTypeID))) {
     const product = shipped.types.find((entry) => entry.typeID === definition.productTypeID);
     const sourceBlueprint = sdeRow("blueprints.jsonl", product.sourceTypeID + 1);
     if (!sourceBlueprint) continue;
@@ -2225,6 +2254,70 @@ test("HF1 data/hangar-fleet-rigs.json: 20 rigs + 16 blueprints in 341650-341699,
   }
   const group = sdeRow("groups.jsonl", 787);
   if (group) assert.deepStrictEqual([group.categoryID, group.name.en], [9, "Rig Blueprint"]);
+});
+
+test("HF2 data/hangar-fleet-rigs.json: Elite bay blueprints derive from the grade II blueprint of the size "
+  + "(materials x2 + one rig II, skill levels, times x2, 1 run)", () => {
+  const [{ pack: shipped }] = realEntries(HANGAR_RIG_PACK);
+  const byName = new Map(shipped.types.map((entry) => [entry.overrides.name, entry.typeID]));
+  const blueprintOf = new Map(shipped.blueprints.map((blueprint) => [blueprint.productTypeID, blueprint]));
+  const raised = { 26254: 5, 11442: 3, 11529: 3 };
+  for (const size of Object.keys(RIG_SIZES)) {
+    const rigII = byName.get(`${size} Ship Maintenance Bay Rig II`);
+    const elite = byName.get(`Elite ${size} Ship Maintenance Bay Rig`);
+    const base = blueprintOf.get(rigII);
+    const blueprint = blueprintOf.get(elite);
+    assert.ok(base && blueprint, size);
+    assert.strictEqual(blueprint.blueprintTypeID, byName.get(`Elite ${size} Ship Maintenance Bay Rig Blueprint`), size);
+    const doubled = (activity) => ({ ...clone(activity), time: activity.time * 2 });
+    const manufacturing = base.activities.manufacturing;
+    assert.deepStrictEqual(blueprint.activities, {
+      copying: doubled(base.activities.copying),
+      research_material: doubled(base.activities.research_material),
+      research_time: doubled(base.activities.research_time),
+      manufacturing: {
+        materials: [...manufacturing.materials.map((m) => ({ quantity: m.quantity * 2, typeID: m.typeID })),
+          { quantity: 1, typeID: rigII }],
+        products: [{ quantity: 1, typeID: elite }],
+        skills: manufacturing.skills.map((s) => ({ level: raised[s.typeID] || s.level, typeID: s.typeID })),
+        time: manufacturing.time * 2,
+      },
+    }, size);
+    assert.ok(manufacturing.skills.some((s) => s.typeID === 3380 && s.level === 5), `${size} 3380 L5 kept`);
+    assert.deepStrictEqual([blueprint.maxProductionLimit, blueprint.shop], [1, { listed: true, price: 150000000 }], size);
+  }
+});
+
+test("HF3 data/hangar-fleet-rigs.json: Elite wing blueprints derive from the grade II wing blueprint of the size "
+  + "(materials x2 + one rig II, skill levels, times x2, 1 run)", () => {
+  const [{ pack: shipped }] = realEntries(HANGAR_RIG_PACK);
+  const byName = new Map(shipped.types.map((entry) => [entry.overrides.name, entry.typeID]));
+  const blueprintOf = new Map(shipped.blueprints.map((blueprint) => [blueprint.productTypeID, blueprint]));
+  const raised = { 26255: 5, 11452: 3, 11453: 3 };
+  for (const size of Object.keys(RIG_SIZES)) {
+    const rigII = byName.get(`${size} Hangar Wing Coordinator II`);
+    const elite = byName.get(`Elite ${size} Hangar Wing Coordinator`);
+    const base = blueprintOf.get(rigII);
+    const blueprint = blueprintOf.get(elite);
+    assert.ok(base && blueprint, size);
+    assert.strictEqual(blueprint.blueprintTypeID, byName.get(`Elite ${size} Hangar Wing Coordinator Blueprint`), size);
+    const doubled = (activity) => ({ ...clone(activity), time: activity.time * 2 });
+    const manufacturing = base.activities.manufacturing;
+    assert.deepStrictEqual(blueprint.activities, {
+      copying: doubled(base.activities.copying),
+      research_material: doubled(base.activities.research_material),
+      research_time: doubled(base.activities.research_time),
+      manufacturing: {
+        materials: [...manufacturing.materials.map((m) => ({ quantity: m.quantity * 2, typeID: m.typeID })),
+          { quantity: 1, typeID: rigII }],
+        products: [{ quantity: 1, typeID: elite }],
+        skills: manufacturing.skills.map((s) => ({ level: raised[s.typeID] || s.level, typeID: s.typeID })),
+        time: manufacturing.time * 2,
+      },
+    }, size);
+    assert.ok(manufacturing.skills.some((s) => s.typeID === 3380 && s.level === 5), `${size} 3380 L5 kept`);
+    assert.deepStrictEqual([blueprint.maxProductionLimit, blueprint.shop], [1, { listed: true, price: 150000000 }], size);
+  }
 });
 
 const LISTENING_POST_PACK = "listening-post.json";
@@ -2645,6 +2738,178 @@ test("R2 request memo: a target loaded after many non-targets is applied, a pend
     fixture.cleanup();
   }
 });
+
+test("T-L1 launcher settings.json: enabled/shopEnabled below .env and the environment; bad file installs nothing", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "customTypes-settings-"));
+  const env = { EVEJS_MOD_SETTINGS_OVERRIDES_IGNORE: "1" };
+  try {
+    const write = (name, text) => fs.writeFileSync(path.join(dir, name), text);
+    write("settings.json", JSON.stringify({ enabled: true, shopEnabled: true }));
+    let loaded = configModule.load(dir, env);
+    assert.deepStrictEqual([loaded.enabled, loaded.shop.enabled, loaded.problems.length], [true, true, 0]);
+    write(".env", "EVEJS_CUSTOMTYPES_SHOP_ENABLED=0\n");
+    loaded = configModule.load(dir, env);
+    assert.deepStrictEqual([loaded.enabled, loaded.shop.enabled], [true, false]);
+    loaded = configModule.load(dir, { ...env, EVEJS_CUSTOMTYPES_ENABLED: "0" });
+    assert.strictEqual(loaded.enabled, false);
+    write("settings.json", JSON.stringify({ enabled: "yes" }));
+    assert.ok(configModule.load(dir, env).problems.some((line) => line.includes("settings.json: enabled")));
+    write("settings.json", "{ broken");
+    assert.ok(configModule.load(dir, env).problems.some((line) => line.includes("not valid JSON")));
+    fs.unlinkSync(path.join(dir, "settings.json"));
+    fs.unlinkSync(path.join(dir, ".env"));
+    assert.deepStrictEqual(configModule.load(dir, env).problems, []);
+    assert.strictEqual(configModule.load(dir, env).enabled, true, "no settings.json, .env or env: on");
+    write(".env", "EVEJS_CUSTOMTYPES_ENABLED=0\n");
+    assert.strictEqual(configModule.load(dir, env).enabled, false, ".env turns the default off");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("T-L2 manifest: version = MOD_VERSION, launcher fields map to config, update keeps .env and the overlay", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(modDir, "evejs-launcher.mod.json"), "utf8"));
+  assert.strictEqual(manifest.version, loader.MOD_VERSION);
+  assert.deepStrictEqual(manifest.settings.files, [{ id: "settings", base: "mod", path: "settings.json", format: "json" }]);
+  const ids = manifest.settings.fields.map((field) => field.id);
+  assert.deepStrictEqual(ids, Object.keys(configModule.SETTINGS_KEYS));
+  const defaults = { enabled: configModule.DEFAULTS.enabled, shopEnabled: configModule.SHOP_DEFAULTS.enabled,
+    shopMarketEnabled: configModule.MARKET_DEFAULTS.enabled };
+  assert.deepStrictEqual(Object.keys(defaults), ids);
+  assert.strictEqual(defaults.shopMarketEnabled, true);
+  for (const field of manifest.settings.fields) {
+    assert.deepStrictEqual([field.type, field.default, field.key, field.restart, field.file],
+      ["boolean", defaults[field.id], [field.id], "game_server", "settings"]);
+  }
+  const loaded = configModule.load(path.join(modDir, "no-such-dir"), {});
+  assert.strictEqual(loaded.shop.market.enabled, defaults.shopMarketEnabled);
+  assert.deepStrictEqual(manifest.updates.preserveFiles, [".env", "client/dogma-overlays.json"]);
+});
+
+const clientDataLib = require(path.join(modDir, "lib", "clientData.js"));
+const CLIENT_DATA_VECTOR_HEX = "0f4c2c0dbdd3f48c469054738a7ac028dd23f0f89477b0ff11ed0e8ef8279432";
+const clientDataEntry = (packID, sha256) => ({ file: `${packID}.json`, pack: { packID }, sha256 });
+
+test("CD1 client data fingerprint: shared vector with the client tool, order free, format read from the tool", () => {
+  const entries = [clientDataEntry("b", "1".repeat(64)), clientDataEntry("a", "0".repeat(64))];
+  const described = clientDataLib.describe(entries);
+  assert.strictEqual(described.fingerprint, CLIENT_DATA_VECTOR_HEX);
+  assert.strictEqual(described.code, `ct-${CLIENT_DATA_VECTOR_HEX.slice(0, 8)}`);
+  assert.deepStrictEqual(described.packs.map((pack) => pack.packID), ["a", "b"]);
+  assert.strictEqual(clientDataLib.describe([...entries].reverse()).fingerprint, CLIENT_DATA_VECTOR_HEX);
+  assert.notStrictEqual(clientDataLib.describe(entries, 2).fingerprint, CLIENT_DATA_VECTOR_HEX);
+  const toolText = fs.readFileSync(path.join(modDir, "client", "apply_client_data.py"), "utf8");
+  const match = /^CLIENT_DATA_FORMAT = (\d+)\r?$/mu.exec(toolText);
+  assert.ok(match, "CLIENT_DATA_FORMAT in apply_client_data.py");
+  assert.strictEqual(clientDataLib.CLIENT_DATA_FORMAT, Number(match[1]));
+});
+
+test("CD2 reconcile: first start writes the base, same packs write nothing, a new pack is a change, broken file replaced", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ct-clientdata-"));
+  try {
+    let writes = 0;
+    const countingFs = { ...fs, writeFileSync: (...args) => { writes += 1; return fs.writeFileSync(...args); } };
+    const options = { fs: countingFs, now: () => new Date("2026-12-06T10:00:00.000Z"), pid: 7 };
+    const dataDir = path.join(root, "mods", "customTypes");
+    const file = path.join(dataDir, clientDataLib.FILE_NAME);
+    const a = clientDataEntry("a", "0".repeat(64));
+    const b = clientDataEntry("b", "1".repeat(64));
+    const first = clientDataLib.reconcile(dataDir, clientDataLib.describe([a]), options);
+    assert.deepStrictEqual([first.ok, first.first, first.changed, first.record.changedAt, first.record.previous, writes],
+      [true, true, false, null, null, 1]);
+    assert.strictEqual(JSON.parse(fs.readFileSync(file, "utf8")).fingerprint, clientDataLib.describe([a]).fingerprint);
+    const same = clientDataLib.reconcile(dataDir, clientDataLib.describe([a]), options);
+    assert.deepStrictEqual([same.ok, same.first, same.changed, writes], [true, false, false, 1]);
+    const changed = clientDataLib.reconcile(dataDir, clientDataLib.describe([a, b]), options);
+    assert.deepStrictEqual([changed.ok, changed.changed, changed.record.changedAt, writes],
+      [true, true, "2026-12-06T10:00:00.000Z", 2]);
+    assert.deepStrictEqual(changed.record.previous,
+      { code: first.record.code, format: 1, added: ["b"], removed: [], changed: [] });
+    assert.deepStrictEqual(fs.readdirSync(dataDir), [clientDataLib.FILE_NAME], "no temporary file left");
+    fs.writeFileSync(file, "{broken");
+    const broken = clientDataLib.reconcile(dataDir, clientDataLib.describe([a, b]), options);
+    assert.deepStrictEqual([broken.ok, broken.first, broken.unreadable, broken.record.changedAt], [true, true, true, null]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function installForClientData(root, packDir, extra = {}) {
+  const logs = [];
+  const errors = [];
+  const ok = () => ({ ok: true, reports: [] });
+  const result = loader.install({
+    environment: { EVEJS_DATA_ROOT: path.join(root, "state") },
+    runtimeRoot: path.join(root, "runtime"),
+    dataDir: packDir,
+    inspect: ok, inspectShop: ok, inspectMonitor: ok, inspectShips: ok,
+    now: () => new Date("2026-12-06T11:00:00.000Z"),
+    logFn: (line) => logs.push(line),
+    logErrorFn: (line) => errors.push(line),
+    ...extra,
+  });
+  if (result.hookState && Module._load === result.hookState.hookedLoad) Module._load = result.hookState.previousLoad;
+  delete globalThis[loader.INSTALL_FLAG];
+  delete globalThis[Symbol.for(loader.API_SYMBOL)];
+  return { result, logs, errors };
+}
+
+test("CD3 install: client data line and frozen api.clientData; pack change warns; a failing record write keeps the mod active", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ct-install-"));
+  const loadBefore = Module._load;
+  try {
+    const packDir = path.join(root, "data");
+    fs.mkdirSync(packDir);
+    fs.writeFileSync(path.join(packDir, "a.json"), JSON.stringify({ packID: "a" }));
+    fs.writeFileSync(path.join(packDir, "b.json"), JSON.stringify({ packID: "b" }));
+    const first = installForClientData(root, packDir);
+    const clientData = first.result.api.clientData;
+    assert.strictEqual(first.result.active, true);
+    assert.ok(clientData.code.startsWith("ct-"));
+    assert.deepStrictEqual([clientData.packCount, clientData.packIDs, clientData.changedAt, clientData.previous, clientData.format],
+      [2, ["a", "b"], null, null, clientDataLib.CLIENT_DATA_FORMAT]);
+    assert.ok(Object.isFrozen(clientData) && Object.isFrozen(clientData.packIDs));
+    assert.deepStrictEqual(first.logs.filter((line) => line.startsWith("client data:")),
+      [`client data: 2 packs, code ${clientData.code} - players compare it with ApplyClientData.bat status or !mods setup; `
+        + "the launcher package updates the client data before Play"]);
+    assert.deepStrictEqual(first.errors, []);
+
+    fs.writeFileSync(path.join(packDir, "b.json"), JSON.stringify({ packID: "b", version: 2 }));
+    const second = installForClientData(root, packDir);
+    assert.deepStrictEqual(second.errors, ["packs changed since the last start (changed: b) - every player must apply the client data again"]);
+    assert.deepStrictEqual([second.result.api.clientData.changedAt, second.result.api.clientData.previous.code],
+      ["2026-12-06T11:00:00.000Z", clientData.code]);
+    assert.ok(Object.isFrozen(second.result.api.clientData.previous.changed));
+
+    const denied = { ...fs, writeFileSync: () => { throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }); } };
+    const failing = installForClientData(path.join(root, "other"), packDir, { clientDataFs: denied });
+    assert.strictEqual(failing.result.active, true);
+    assert.strictEqual(failing.result.api.clientData.changedAt, null);
+    assert.strictEqual(failing.errors.length, 1);
+    assert.match(failing.errors[0], /client-data\.json not saved \(EACCES: permission denied\)/u);
+  } finally {
+    Module._load = loadBefore;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CD4 loadPackFiles: sha256 of the file bytes in every entry; a BOM still fails the parse as before", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ct-packsha-"));
+  try {
+    const bytes = Buffer.from(`${JSON.stringify({ packID: "a", description: "café" })}\r\n`, "utf8");
+    fs.writeFileSync(path.join(root, "a.json"), bytes);
+    fs.writeFileSync(path.join(root, "b.json"), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), bytes]));
+    const loaded = packLib.loadPackFiles(root);
+    assert.deepStrictEqual(loaded.entries.map((entry) => [entry.file, entry.pack.packID, entry.sha256]),
+      [["a.json", "a", crypto.createHash("sha256").update(bytes).digest("hex")]]);
+    assert.strictEqual(loaded.problems.length, 1);
+    assert.match(loaded.problems[0], /^pack file b\.json unreadable/u);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+require("./market.test.js")(test);
 
 async function main() {
   let passed = 0;

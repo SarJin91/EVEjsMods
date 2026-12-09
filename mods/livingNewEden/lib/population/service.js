@@ -8,6 +8,7 @@ const S_ = require("./schema");
 const repo = require("./repository");
 const rules = require("./rules");
 const { buildSystemTable } = require("./context");
+const { createHubSource } = require("./hubSource");
 const { createPilotStore } = require("./store");
 const { createNearLayer, displayNameOf, pilotNameOf } = require("./near");
 const { createLiveOwnership, activityIntentCodes } = require("./live");
@@ -37,7 +38,7 @@ const { identitySettingsOf } = require("./identities/schema");
 const { classToHullGroup } = require("../economy/prices/catalog");
 const { MAX_ROWS_PER_BUY } = require("../economy/market/mineralBuys");
 
-const { STATE, INTENT, ARCHETYPE, BANDS, PREWARM_MASK } = S_;
+const { STATE, INTENT, ARCHETYPE, BANDS, PREWARM_MASK, TIER } = S_;
 const UINT32_RANGE = 4294967296;
 const LIST_DEFAULT_LIMIT = 200;
 const COUNTER_NAMES = S_.COUNTER_NAMES;
@@ -62,6 +63,60 @@ function safeCall(fn, fallback = null) {
 }
 
 const defaultYield = () => new Promise((resolve) => setImmediate(resolve));
+
+const HELD = Object.freeze({ mode: "HELD", budgetMs: 0 });
+
+function passBudgetOf(a) {
+  if (a.admitted) return { mode: "FULL", budgetMs: a.maxPassMs };
+  if (a.trickleMsPerSec > 0) {
+    const budgetMs = Math.min(a.trickleMaxPassMs, (a.trickleMsPerSec * Math.max(0, a.sinceLastPassMs)) / 1000);
+    if (budgetMs > 0) return { mode: "TRICKLE", budgetMs };
+  }
+  return HELD;
+}
+
+function createNearScan({ pilots, near, size, skip }) {
+  const buf = new Int32Array(size);
+  let scanned = 0;
+  let due = 0;
+  let at = 0;
+  let skipFirst = 0;
+  let seen = 0;
+  let liveCursor = 0;
+  let nearCursor = 0;
+
+  function collect(systemId) {
+    if (scanned >= size) return;
+    for (const id of pilots.idsIn(systemId)) {
+      if (scanned >= size) return;
+      seen += 1;
+      if (seen <= skipFirst) continue;
+      scanned += 1;
+      if (skip(id) || pilots.dueOf(id) > at) continue;
+      buf[due] = id;
+      due += 1;
+    }
+  }
+
+  function scanTier(tier, cursor) {
+    skipFirst = cursor;
+    seen = 0;
+    const before = scanned;
+    near.forEachNearSystem(collect, tier);
+    return scanned >= size ? cursor + (scanned - before) : 0;
+  }
+
+  function collectDue(now) {
+    scanned = 0;
+    due = 0;
+    at = now;
+    liveCursor = scanTier(TIER.LIVE, liveCursor);
+    nearCursor = scanTier(TIER.NEAR, nearCursor);
+    return due;
+  }
+
+  return Object.freeze({ collectDue, idAt: (i) => buf[i] });
+}
 
 function createPopulationService(deps) {
   const store = deps.store;
@@ -125,7 +180,14 @@ function createPopulationService(deps) {
   let flushCycle = false;
   let failLogAt = -Infinity;
   let routesLeft = 0;
-  let lastPass = Object.freeze({ events: 0, ms: 0, lagMs: 0 });
+  let routeMsLeft = 0;
+  let routeStarved = false;
+  let routeSearched = false;
+  let routeExempt = false;
+  let headLagMs = 0;
+  let lastPass =Object.freeze({ events: 0, ms: 0, lagMs: 0, mode: null });
+  let lastPassAt = null;
+  let lagWarned = false;
   let lastFlush = Object.freeze({ rows: 0, ms: 0, at: 0 });
   let eventsTotal = 0;
   let runningAt = null;
@@ -186,7 +248,11 @@ function createPopulationService(deps) {
     hostileOnRoute: ctxView.hostileOnRoute }) : null;
   const opsHooks = corpsOn && S.corps.ops && S.corps.ops.enabled === true && standingOpts !== null;
   const warOn = alliancesOn && standingOpts !== null;
-  const rollOpts = near || worldCtx || activeLife ? Object.freeze({ ...(near ? { attract: near.attract } : {}),
+  const hubSource = S.hubs && S.hubs.fromRegistry === true && typeof deps.getHubs === "function"
+    ? createHubSource({ settings: S.hubs, getHubs: deps.getHubs, clock, setTimer: deps.setTimer, logger,
+      metric: (kind, name, value) => metric(kind, name, value) }) : null;
+  const rollOpts = near || worldCtx || activeLife || hubSource ? Object.freeze({
+    ...(near ? { attract: near.attract } : {}), ...(hubSource ? { hubWeights: hubSource.weights } : {}),
     ...(worldCtx ? { context: ctxView } : {}),
     ...(worldCtx || activeLife ? { note: (name) => bump(name) } : {}),
     ...(standingOpts ? { standing: standingOpts } : {}),
@@ -464,8 +530,13 @@ function createPopulationService(deps) {
       if (counters.stationsReadFailed > 0) {
         logger.log(`population: stations read failed in ${counters.stationsReadFailed} systems (counted as 0)`);
       }
-      table = buildSystemTable({ graph, stationCountOf: (id) => counts.get(id) || 0,
-        hubDistance: deps.buildHubDistance(graph, S.hubSystemIds, S.maxHubJumps), S });
+      const registryHubs = hubSource ? await hubSource.resolve() : null;
+      if (stopped) return;
+      table = registryHubs ? buildSystemTable({ graph, stationCountOf: (id) => counts.get(id) || 0, S,
+        hubIds: registryHubs.hubIds, hubJumpsOf: registryHubs.jumpsOf })
+        : buildSystemTable({ graph, stationCountOf: (id) => counts.get(id) || 0,
+          hubDistance: deps.buildHubDistance(graph, S.hubSystemIds, S.maxHubJumps), S });
+      if (registryHubs) hubSource.refresh(clock.now(), table.hubIds);
       if (lifecycle) lifecycle.boot(table);
       if (standingsOn) buildStandings();
       const now = clock.now();
@@ -578,14 +649,18 @@ function createPopulationService(deps) {
   }
 
   function findRouteBudgeted(from, to, restrictedHull) {
-    if (routesLeft <= 0) return { ok: false, reason: "ROUTE_BUDGET" };
-    routesLeft -= 1;
+    const msBudget = S.maxRouteMsPerPass > 0;
+    if (!routeExempt && (msBudget ? routeMsLeft <= 0 : routesLeft <= 0)) return { ok: false, reason: "ROUTE_BUDGET" };
+    routeSearched = true;
+    if (!msBudget) routesLeft -= 1;
     const t = nowMs();
     const useRestricted = restrictedHull === true && ROUTE_OPTS_RESTRICTED !== null;
     if (useRestricted) bump("hulls.restrictedRoutes");
     const opts = useRestricted ? ROUTE_OPTS_RESTRICTED : ROUTE_OPTS;
     const r = safeCall(() => graph.findRoute(from, to, opts));
-    metric("observe", "population.routeMs", Math.max(0, nowMs() - t));
+    const tookMs = Math.max(0, nowMs() - t);
+    if (msBudget) routeMsLeft -= tookMs;
+    metric("observe", "population.routeMs", tookMs);
     return r && r.ok === true && r.route ? { ok: true, route: r.route } : { ok: false, reason: "NO_ROUTE" };
   }
 
@@ -834,8 +909,15 @@ function createPopulationService(deps) {
     if (near) near.afterCommit(m.pilotId, m.systemId, jumped === true, now, m.state, m.intent);
   }
 
+  const holdsHead = S.routeBudgetHoldsHead === true && (S.maxRouteMsPerPass > 0 || S.maxRoutesPerPass > 0);
+  const coalesceLagMs = S.catchUp.coalesceLagMs;
+
   function defer(id, now) {
     bump("deferred.ROUTE_BUDGET");
+    if (holdsHead) {
+      routeStarved = true;
+      return;
+    }
     const dueAt = now + S.passIntervalMs;
     pilots.setDue(id, dueAt);
     queue.schedule(keyOf(id), dueAt, id);
@@ -897,6 +979,16 @@ function createPopulationService(deps) {
       commit(p, next, now);
       return;
     }
+    if (coalesceLagMs > 0 && stale && headLagMs > coalesceLagMs
+      && (p.state === STATE.DOCKED || p.state === STATE.ACTIVE)
+      && (near === null || near.tierCode(p.systemId) === TIER.FAR)) {
+      bump("catchUp.coalesced");
+      pilots.setRoute(id, null);
+      commit(p, rules.dwellInPlace(p, table, S, rng, now, rollOpts).next, now);
+      return;
+    }
+    // A held head must finish its whole decision, or a step that needs two searches never fits the budget.
+    routeExempt = holdsHead && !routeSearched;
     const routeOf = ROUTE_OPTS_RESTRICTED && isRouteRestricted(p.shipTypeId)
       ? (f, t) => findRouteBudgeted(f, t, true) : findRouteBudgeted;
     if (p.state === STATE.TRAVEL) {
@@ -1399,22 +1491,62 @@ function createPopulationService(deps) {
     return Math.floor((pilots.stateCount(STATE.DOCKED) * 1000) / Math.max(1, pilots.size()));
   }
 
+  const nearFirstOn = near !== null && S.nearFirst.enabled === true;
+  const nearScan = nearFirstOn ? createNearScan({ pilots, near, size: S.nearFirst.maxScanPerPass,
+    skip: (id) => (live !== null && live.isOwned(id)) || (groups !== null && groups.isMember(id)) }) : null;
+
+  function nearFirstPass(now, t0, budgetMs) {
+    const due = safeCall(() => nearScan.collectDue(now), 0);
+    let events = 0;
+    for (let i = 0; i < due; i += 1) {
+      if (routeStarved || events >= S.maxEventsPerPass || nowMs() - t0 >= budgetMs) break;
+      const id = nearScan.idAt(i);
+      if (pilots.dueOf(id) > now || (live && live.isOwned(id)) || (groups && groups.isMember(id))) continue;
+      step(id, now);
+      events += 1;
+    }
+    bump("nearFirstEvents", events);
+    return events;
+  }
+
+  function governorModeOf() {
+    const governor = typeof deps.getGovernor === "function" ? safeCall(deps.getGovernor) : null;
+    const policy = governor && typeof governor.getPolicy === "function" ? safeCall(() => governor.getPolicy()) : null;
+    return policy && typeof policy.mode === "string" ? policy.mode : "none";
+  }
+
   function runPass(now) {
     if (state !== "running" || stopped) return { ok: false, reason: stopped ? "stopped" : state };
     const t0 = nowMs();
     let events = 0;
+    if (hubSource) safeCall(() => hubSource.refresh(now, table.hubIds));
     if (near) safeCall(() => near.refresh());
     if (groups) groups.beginPass();
-    if (!admits("OPERATIONAL")) {
+    const budget = passBudgetOf({ admitted: admits("OPERATIONAL"), maxPassMs: S.maxPassMs,
+      trickleMsPerSec: S.governorTrickleMsPerSec, trickleMaxPassMs: S.governorTrickleMaxPassMs,
+      sinceLastPassMs: lastPassAt === null ? S.passIntervalMs : now - lastPassAt });
+    let loopMs = 0;
+    if (budget.mode === "HELD") {
       bump("deferred.GOVERNOR");
     } else {
       routesLeft = S.maxRoutesPerPass;
+      routeMsLeft = S.maxRouteMsPerPass;
+      routeStarved = false;
+      routeSearched = false;
+      const first = queue.peek();
+      headLagMs = first && first.dueAtMs <= now ? now - first.dueAtMs : 0;
       if (rookieOn) reequipLeft = lossCover.reequipPerPass;
-      while (events < S.maxEventsPerPass && nowMs() - t0 < S.maxPassMs) {
+      if (nearFirstOn) events += nearFirstPass(now, t0, budget.budgetMs);
+      while (!routeStarved && events < S.maxEventsPerPass && nowMs() - t0 < budget.budgetMs) {
         const head = queue.peek();
         if (!head || head.dueAtMs > now) break;
         step(head.payload, now);
         events += 1;
+      }
+      if (events > 0) loopMs = Math.max(0, nowMs() - t0);
+      if (budget.mode === "TRICKLE") {
+        bump("governorTrickle");
+        bump("trickleEvents", events);
       }
     }
     eventsTotal += events;
@@ -1447,10 +1579,23 @@ function createPopulationService(deps) {
     }
     const head = queue.peek();
     const lagMs = head && head.dueAtMs <= now ? now - head.dueAtMs : 0;
+    if (S.lagWarnMs > 0 && lagMs > S.lagWarnMs) {
+      if (!lagWarned) {
+        lagWarned = true;
+        bump("lagWarn");
+        logger.log(`population: queue lag ${Math.round(lagMs / 60000)} min above ${Math.round(S.lagWarnMs / 60000)} min`
+          + ` (mode ${budget.mode}, governor ${governorModeOf()})`);
+      }
+    } else {
+      lagWarned = false;
+    }
     const ms = Math.max(0, nowMs() - t0);
     if (inWarmup()) metric("observe", "population.warmupPassMs", ms);
     else metric("observe", "population.passMs", ms);
-    if (events > 0) metric("count", "population.events", events);
+    if (events > 0) {
+      metric("count", "population.events", events);
+      metric("gauge", "population.eventUs", Math.round((loopMs * 1000) / events));
+    }
     metric("gauge", "population.lagMs", lagMs);
     metric("gauge", "population.queue", queue.size);
     metric("gauge", "population.pilots", pilots.size());
@@ -1468,13 +1613,15 @@ function createPopulationService(deps) {
     if (slowLog.isSlow(ms)) slowLog.log(`population: slow pass ${Math.round(ms * 100) / 100}ms events=${events}`);
     flushStep(now);
     metric("gauge", "population.dirty", pilots.dirtyCount());
-    lastPass = Object.freeze({ events, ms, lagMs });
+    lastPass = Object.freeze({ events, ms, lagMs, mode: budget.mode });
+    lastPassAt = now;
     return { ok: true, events };
   }
 
   function stop() {
     if (stopped) return { ok: true, flushed: 0 };
     stopped = true;
+    if (hubSource) hubSource.stop();
     if (live) live.clear();
     if (memoryProbe) {
       const probe = memoryProbe;
@@ -1531,7 +1678,8 @@ function createPopulationService(deps) {
       ...(hullCounts ? { hulls: hullsStatus() } : {}),
       ...(walletOn ? { wallets: walletsStatus() } : {}),
       ...(lifecycle ? { lifecycle: lifecycle.status() } : {}),
-      ...(registryOn ? { registry: registryStatus() } : {}) });
+      ...(registryOn ? { registry: registryStatus() } : {}),
+      ...(hubSource ? { hubs: hubSource.status() } : {}) });
   }
 
   function registryStatus() {
@@ -1826,4 +1974,4 @@ function createPopulationService(deps) {
   });
 }
 
-module.exports = { createPopulationService };
+module.exports = { createPopulationService, passBudgetOf, createNearScan };

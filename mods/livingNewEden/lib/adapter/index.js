@@ -81,6 +81,7 @@ const {
 } = require("./tradeMarket");
 const { loadModsFrom: loadNativeWreckModsFrom, createNativeWrecksFacade } = require("./nativeWrecks");
 const { isTagStore, createTaggedEscrowState, createTaggedWreckStore } = require("./vendorTagViews");
+const { ESCROW_FREE_CORP_LOT, FREE_CORP_LOT_PREFIX } = require("./vendorTagFields");
 const { createNpcSpawn, checkNpcSpawnFrom } = require("./npcSpawn");
 const { createSceneNpcBudget } = require("./sceneNpcBudget");
 const { createHuntScene, checkHuntSceneFrom, factionResolverOf } = require("./huntScene");
@@ -104,6 +105,7 @@ const { createDeployGateTools } = require("./sovDeployGate");
 const { createCapsuleSweepTools } = require("./capsuleSweep");
 const { createBookmarkSiteWarpTools } = require("./bookmarkSiteWarp");
 const { createDscanNamesTools } = require("./dscanNames");
+const { readCustomTypesClientData: readClientDataFrom } = require("./customTypesClientData");
 const liveProfiles = require("./data/liveProfiles");
 const { NAVY_PROFILES_BY_FACTION_ID } = require("./empireNavyCatalog");
 const { CAPSULEER_LIVE_PROFILES } = require("./data/capsuleerLiveProfiles");
@@ -3035,6 +3037,78 @@ function createAdapter(deps = {}) {
     return returnSellEscrowFrom(seams.exports, spec);
   }
 
+  function freeCorpsMarketSeams() {
+    try {
+      const disabled = state.report ? state.report.disabledModules : null;
+      if (disabled && hasOwn(disabled, "freeCorpsMarket")) {
+        return { ok: false, reason: "SEAM_UNAVAILABLE", detail: String(disabled.freeCorpsMarket) };
+      }
+      const sell = tradeMarketSellSeams();
+      return sell.ok ? { ok: true }
+        : { ok: false, reason: "SEAM_UNAVAILABLE", detail: String(sell.detail || "marketSell").slice(0, 200) };
+    } catch (err) {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: String((err && err.message) || err).slice(0, 200) };
+    }
+  }
+
+  const isFreeCorpLot = (lotKey) => typeof lotKey === "string" && lotKey.startsWith(FREE_CORP_LOT_PREFIX);
+  const freeCorpSellSpec = (s) => ({ isCorp: false, ownerId: s.ownerId, offerId: s.lotKey,
+    tagField: ESCROW_FREE_CORP_LOT, accountKey: null, stationId: s.stationId, typeId: s.typeId,
+    quantity: s.quantity, priceCents: s.priceCents, durationDays: s.durationDays, grantItemIds: s.grantItemIds });
+  const lotInvalid = (extra) => ({ ok: false, reason: "MARKET_CALL_INVALID", detail: "lotKey", ...(extra || {}) });
+
+  function freeCorpMarketPlaceSell(spec) {
+    const s = spec || {};
+    if (!isFreeCorpLot(s.lotKey)) return Promise.resolve(lotInvalid({ permanent: true, ambiguous: false }));
+    const seams = sellMarketSeams();
+    if (!seams.ok) return Promise.resolve(seamDown(seams.detail, { permanent: false, ambiguous: false }));
+    const metadata = buyOrderStationMetadata(s.stationId);
+    return placeAndAttachSellOrderFrom(seams.exports, freeCorpSellSpec(s), Date.now(), metadata);
+  }
+
+  function freeCorpMarketFindSell(spec) {
+    const s = spec || {};
+    if (!isFreeCorpLot(s.lotKey)) return Promise.resolve(lotInvalid());
+    const md = marketDaemonSeam();
+    if (!md.ok) return Promise.resolve(seamDown(md.detail));
+    const es = taggedEscrowSeam();
+    if (!es.ok) return Promise.resolve(seamDown(es.detail));
+    return findSellOrderFrom(md.exports, es.exports, freeCorpSellSpec(s));
+  }
+
+  function freeCorpMarketDetach(spec) {
+    const s = spec || {};
+    if (!isFreeCorpLot(s.lotKey)) return lotInvalid();
+    const es = taggedEscrowSeam();
+    if (!es.ok) return seamDown(es.detail);
+    return detachEscrowFrom(es.exports, { orderId: s.orderId, offerId: s.lotKey, escrowType: "sell",
+      tagField: ESCROW_FREE_CORP_LOT });
+  }
+
+  function freeCorpMarketReturnEscrow(spec) {
+    const s = spec || {};
+    if (!isFreeCorpLot(s.lotKey)) return lotInvalid();
+    const seams = sellMarketSeams();
+    if (!seams.ok) return seamDown(seams.detail);
+    return returnSellEscrowFrom(seams.exports, { offerId: s.lotKey, orderId: s.orderId, isCorp: false,
+      ownerId: s.ownerId, stationId: s.stationId, typeId: s.typeId });
+  }
+
+  function freeCorpMarketListEscrows(spec) {
+    const es = taggedEscrowSeam();
+    if (!es.ok) return seamDown(es.detail);
+    const s = spec || {};
+    const res = listTaggedEscrowsFrom(es.exports, { limit: s.limit, afterOrderId: s.afterOrderId,
+      tagField: ESCROW_FREE_CORP_LOT });
+    if (!res.ok) return res;
+    const escrows = res.escrows
+      .filter((e) => e.escrowType === "sell" && isFreeCorpLot(e[ESCROW_FREE_CORP_LOT]))
+      .map((e) => ({ orderId: e.orderId, lotKey: e[ESCROW_FREE_CORP_LOT], ownerId: e.ownerId,
+        pendingFill: e.pendingFill, stationId: e.stationId, typeId: e.typeId }));
+    const last = res.escrows.length > 0 ? res.escrows[res.escrows.length - 1].orderId : null;
+    return { ok: true, escrows, truncated: res.truncated, lastOrderId: last };
+  }
+
   function tradeMarketDurationAllowed(days) {
     const rules = marketSeam("services/market/marketRules");
     return rules.ok ? isBuyOrderDurationAllowedFrom(rules.exports, days) : false;
@@ -3565,6 +3639,7 @@ function createAdapter(deps = {}) {
     }
   }
 
+  const readCustomTypesClientData = (globalObject) => readClientDataFrom(globalObject || deps.globalObj || globalThis);
   const shipWingHpMarks = () => readShipWingHpMarks({ loadModConfig, env: process.env });
   const shipWingLoaded = () => {
     const r = listLoadedModDirs();
@@ -4115,6 +4190,12 @@ function createAdapter(deps = {}) {
     tradeMarketFindSell,
     tradeMarketPlaceSell,
     tradeMarketReturnSellEscrow,
+    freeCorpsMarketSeams,
+    freeCorpMarketPlaceSell,
+    freeCorpMarketFindSell,
+    freeCorpMarketDetach,
+    freeCorpMarketReturnEscrow,
+    freeCorpMarketListEscrows,
     setTradeNudge,
     installTradeHooks,
     uninstallTradeHooks,
@@ -4135,6 +4216,7 @@ function createAdapter(deps = {}) {
     listChatCommands,
     listLoadedModDirs,
     loadModConfig,
+    readCustomTypesClientData,
     shipWingHpMarks,
     shipWingLoaded,
     shipWingUi,
