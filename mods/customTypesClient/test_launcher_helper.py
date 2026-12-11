@@ -5,13 +5,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -288,17 +291,446 @@ class LauncherHelper(unittest.TestCase):
         self.assertIn(f"client build {BUILD}", message)
 
 
-@unittest.skipUnless(os.name == "nt" and shutil.which("powershell.exe"), "Windows PowerShell only")
+SYSTEM32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+POWERSHELL = SYSTEM32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+
+
+def quoted(value: object) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def touch(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"")
+
+
+@unittest.skipUnless(os.name == "nt" and POWERSHELL.is_file(), "Windows PowerShell only")
 class PowerShellHelper(unittest.TestCase):
-    def run_helper(self, setup: Setup, action: str) -> tuple[int, dict]:
+    def run_helper(self, setup: Setup, action: str, env: dict | None = None) -> tuple[int, dict]:
         request = setup.root / "request.json"
         result = setup.root / "result.json"
         request.write_text(json.dumps(setup.request(action)), "utf-8")
-        process = subprocess.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+        process = subprocess.run([str(POWERSHELL), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
                                   "Bypass", "-File", str(HERE / "helper.ps1"), "-RequestPath", str(request),
-                                  "-ResultPath", str(result)], capture_output=True, text=True, check=False)
+                                  "-ResultPath", str(result)], capture_output=True, text=True, check=False, env=env)
         self.assertLess(len(process.stdout) + len(process.stderr), 4096)
         return process.returncode, json.loads(result.read_text("utf-8"))
+
+    def tools_script(self, body: str, env: dict | None = None) -> dict:
+        script = f"$ErrorActionPreference = 'Stop'; . {quoted(HERE / 'python_tools.ps1')}\n{body}"
+        process = subprocess.run([str(POWERSHELL), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                                  "Bypass", "-Command", script], capture_output=True, text=True, check=False, env=env)
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        return json.loads(process.stdout)
+
+    def resolve(self, root: Path, probe: bool = False) -> dict:
+        switch = " -Probe" if probe else ""
+        return self.tools_script(f"Resolve-PythonTools -EvejsRoot {quoted(root)}{switch} | ConvertTo-Json -Compress")
+
+    def no_python_env(self, directory: Path) -> dict:
+        empty = directory / "LocalAppData"
+        empty.mkdir()
+        return dict(os.environ, PATH=os.pathsep.join([str(SYSTEM32), str(POWERSHELL.parent)]), LOCALAPPDATA=str(empty))
+
+    def own_venv(self, root: Path, base: Path) -> Path:
+        own = root / "_local" / "customTypes-client" / "python"
+        touch(own / "venv" / "Scripts" / "python.exe")
+        (own / "venv" / "pyvenv.cfg").write_text(f"home = {base}\ninclude-system-site-packages = false\n", "utf-8")
+        self.tools_script(f"$layout = Get-PythonToolsLayout {quoted(root)}; "
+                          "[System.IO.File]::WriteAllText($layout.ownStamp, (Get-PythonToolsStamp $layout), "
+                          "(New-Object System.Text.UTF8Encoding($false))); '{}'")
+        return own
+
+    def own_python27(self, root: Path) -> None:
+        own = root / "_local" / "customTypes-client" / "python"
+        touch(own / "python27" / "python.exe")
+        touch(own / "python27" / "python27.dll")
+
+    def suite_runtime(self, root: Path) -> Path:
+        suite = root / "tools" / ".elysian-suite"
+        touch(suite / "venv" / "Scripts" / "python.exe")
+        touch(root / "suite-base" / "python.exe")
+        (suite / "venv" / "pyvenv.cfg").write_text(f"home = {root / 'suite-base'}\n", "utf-8")
+        (suite / "venv" / "Lib" / "site-packages" / "PIL").mkdir(parents=True)
+        touch(suite / "runtime" / "python27" / "python.exe")
+        touch(suite / "runtime" / "python27" / "python27.dll")
+        return suite
+
+    def real_venv(self, path: Path) -> None:
+        subprocess.run([sys.executable, "-I", "-m", "venv", "--without-pip", str(path)], check=True,
+                       capture_output=True)
+
+    def test_suite_runtime_is_used_when_it_is_complete(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.suite_runtime(root)
+            tools = self.resolve(root)
+            self.assertEqual((tools["pythonSource"], tools["python27Source"]), ("suite", "suite"))
+            self.assertEqual(tools["python"], str(root / "tools" / ".elysian-suite" / "venv" / "Scripts" / "python.exe"))
+            self.assertEqual(tools["python27"],
+                             str(root / "tools" / ".elysian-suite" / "runtime" / "python27" / "python.exe"))
+
+    def test_own_runtime_wins_over_the_suite(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.suite_runtime(root)
+            own = root / "_local" / "customTypes-client" / "python"
+            base = root / "base"
+            touch(base / "python.exe")
+            touch(own / "venv" / "Scripts" / "python.exe")
+            (own / "venv" / "pyvenv.cfg").write_text(f"home = {base}\n", "utf-8")
+            touch(own / "python27" / "python.exe")
+            touch(own / "python27" / "python27.dll")
+            tools = self.resolve(root)
+            self.assertEqual((tools["pythonSource"], tools["python27Source"]), ("suite", "own"), "no stamp")
+            self.own_venv(root, base)
+            tools = self.resolve(root)
+            self.assertEqual((tools["pythonSource"], tools["python27Source"]), ("own", "own"))
+            self.assertEqual(tools["python"], str(own / "venv" / "Scripts" / "python.exe"))
+            self.assertEqual(tools["python27"], str(own / "python27" / "python.exe"))
+            (own / "venv" / ".customtypes-client-stamp").write_text("other", "utf-8")
+            self.assertEqual(self.resolve(root)["pythonSource"], "suite", "stamp of another venv")
+
+    def test_install_without_python3_downloads_the_pinned_nuget_python(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            root = directory / "EveJS"
+            log = directory / "tools.log"
+            result = self.tools_script(
+                "$urls = New-Object System.Collections.Generic.List[string]\n"
+                "function Save-PythonToolsDownload([string]$Url, [string]$OutFile) {\n"
+                "    $urls.Add($Url); [System.IO.File]::WriteAllText($OutFile, 'part'); throw 'offline' }\n"
+                f"$message = $null; try {{ Install-PythonTools {quoted(root)} {quoted(log)} | Out-Null }} "
+                "catch { $message = $_.Exception.Message }\n"
+                "@{ message = $message; urls = @($urls) } | ConvertTo-Json -Compress", self.no_python_env(directory))
+            self.assertEqual(len(result["urls"]), 1, result)
+            self.assertRegex(result["urls"][0],
+                             r"^https://api\.nuget\.org/v3-flatcontainer/python/3\.12\.\d+/python\.3\.12\.\d+\.nupkg$")
+            self.assertIn("Python 3.12", result["message"])
+            self.assertIn("python.org", result["message"])
+            self.assertIn("offline", result["message"])
+            own = root / "_local" / "customTypes-client" / "python"
+            self.assertFalse((own / "python3").exists())
+            self.assertFalse((own / "python3.partial").exists())
+            self.assertEqual(list((own / "downloads").iterdir()), [])
+
+    def test_downloaded_python_is_checked_unpacked_and_moved_in_place(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            root = directory / "EveJS"
+            own = root / "_local" / "customTypes-client" / "python"
+            package = directory / "fake.nupkg"
+            with zipfile.ZipFile(package, "w") as archive:
+                archive.writestr("[Content_Types].xml", "<Types/>")
+                archive.writestr("python.nuspec", "<package/>")
+                archive.writestr("tools/python.exe", "exe")
+                archive.writestr("tools/Lib/venv/__init__.py", "")
+            digest = hashlib.sha256(package.read_bytes()).hexdigest()
+            touch(own / "python3.partial" / "stale.txt")
+            touch(own / "downloads" / "stale.nupkg.partial")
+            result = self.tools_script(
+                f"$Python3PackageSha256 = '{digest}'; $Python3PackageSize = {package.stat().st_size}\n"
+                "$global:mode = 'damaged'; $calls = New-Object System.Collections.Generic.List[string]\n"
+                "function Test-Python3Version([string]$Executable) { Test-Path -LiteralPath $Executable -PathType Leaf }\n"
+                "function Save-PythonToolsDownload([string]$Url, [string]$OutFile) {\n"
+                "    $calls.Add($global:mode)\n"
+                "    if ($global:mode -eq 'damaged') { [System.IO.File]::WriteAllText($OutFile, 'garbage'); return }\n"
+                "    if ($global:mode -eq 'offline') { throw 'offline' }\n"
+                f"    Copy-Item -LiteralPath {quoted(package)} -Destination $OutFile }}\n"
+                f"$layout = Get-PythonToolsLayout {quoted(root)}; $log = {quoted(directory / 'tools.log')}\n"
+                "$damaged = $null; try { Install-Python3Portable $layout $log | Out-Null } "
+                "catch { $damaged = $_.Exception.Message }\n"
+                "$global:mode = 'good'; $first = Install-Python3Portable $layout $log\n"
+                "$global:mode = 'offline'; $second = Install-Python3Portable $layout $log\n"
+                "@{ damaged = $damaged; first = $first; second = $second; calls = @($calls) } | ConvertTo-Json -Compress")
+            self.assertIn("damaged", result["damaged"])
+            self.assertIn("python.org", result["damaged"])
+            self.assertEqual(result["calls"], ["damaged", "good"], "the verified package is reused")
+            self.assertEqual(result["first"], str(own / "python3" / "python.exe"))
+            self.assertEqual(result["second"], result["first"])
+            self.assertTrue((own / "python3" / "Lib" / "venv" / "__init__.py").is_file())
+            self.assertFalse((own / "python3" / "[Content_Types].xml").exists())
+            self.assertFalse((own / "python3.partial").exists())
+            self.assertEqual(sorted(p.name for p in (own / "downloads").iterdir()), ["python.3.12.10.nupkg"])
+
+    def test_dead_own_venv_is_not_used_and_is_rebuilt(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            root = directory / "EveJS"
+            base = directory / "base"
+            touch(base / "python.exe")
+            self.own_python27(root)
+            own = self.own_venv(root, directory / "removed-python")
+            self.assertIsNone(self.resolve(root)["pythonSource"], "home of the venv is gone")
+            (own / "venv" / "pyvenv.cfg").write_text(f"home = {base}\n", "utf-8")
+            self.assertEqual(self.resolve(root)["pythonSource"], "own")
+            self.assertIsNone(self.resolve(root, probe=True)["pythonSource"], "the venv does not start")
+            (own / "venv" / "pyvenv.cfg").write_text(f"home = {directory / 'removed-python'}\n", "utf-8")
+            result = self.tools_script(
+                "$built = New-Object System.Collections.Generic.List[string]\n"
+                "function Test-Python3Version([string]$Executable) { Test-Path -LiteralPath $Executable -PathType Leaf }\n"
+                f"function Find-Python3 {{ {quoted(base / 'python.exe')} }}\n"
+                "function Install-ToolsVenv($Layout, [string]$Python3, [string]$Log) {\n"
+                "    $built.Add($Python3)\n"
+                "    $config = 'home = ' + (Split-Path -Parent $Python3)\n"
+                "    [System.IO.File]::WriteAllText((Join-Path $Layout.ownVenv 'pyvenv.cfg'), $config) }\n"
+                f"$tools = Install-PythonTools {quoted(root)} {quoted(directory / 'tools.log')}\n"
+                "@{ built = @($built); source = $tools.pythonSource } | ConvertTo-Json -Compress",
+                self.no_python_env(directory))
+            self.assertEqual(result["built"], [str(base / "python.exe")])
+            self.assertEqual(result["source"], "own")
+
+    def test_python3_order_is_own_portable_then_suite_then_system_then_download(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            root = directory / "EveJS"
+            own = root / "_local" / "customTypes-client" / "python"
+            system = directory / "system" / "python.exe"
+            touch(system)
+            touch(own / "python3" / "python.exe")
+            self.own_python27(root)
+            result = self.tools_script(
+                "$searches = 0\n"
+                "function Test-Python3Version([string]$Executable) { Test-Path -LiteralPath $Executable -PathType Leaf }\n"
+                f"function Find-Python3 {{ $global:searches++; {quoted(system)} }}\n"
+                f"$layout = Get-PythonToolsLayout {quoted(root)}\n"
+                "$portable = Select-Python3Base $layout\n"
+                "Remove-Item -LiteralPath $layout.ownPython3Root -Recurse -Force\n"
+                "$found = Select-Python3Base $layout\n"
+                "function Find-Python3 { $global:searches++; $null }\n"
+                "$none = Select-Python3Base $layout\n"
+                "$before = $searches\n"
+                f"$suite = Join-Path {quoted(root)} 'tools\\.elysian-suite'\n"
+                "foreach ($file in @('venv\\Scripts\\python.exe', 'runtime\\python27\\python.exe', "
+                "'runtime\\python27\\python27.dll')) {\n"
+                "    $path = Join-Path $suite $file; [System.IO.Directory]::CreateDirectory((Split-Path -Parent $path)) "
+                "| Out-Null; [System.IO.File]::WriteAllText($path, '') }\n"
+                "[System.IO.Directory]::CreateDirectory((Join-Path $suite 'venv\\Lib\\site-packages\\PIL')) | Out-Null\n"
+                f"[System.IO.File]::WriteAllText((Join-Path $suite 'venv\\pyvenv.cfg'), {quoted('home = ' + str(system.parent))})\n"
+                "function Test-PythonCode([string]$Executable, [string]$Code) { Test-Path -LiteralPath $Executable -PathType Leaf }\n"
+                f"$tools = Install-PythonTools {quoted(root)} {quoted(directory / 'tools.log')}\n"
+                "@{ portable = $portable; found = $found; none = $none; source = $tools.pythonSource; "
+                "searched = $searches - $before } | ConvertTo-Json -Compress")
+            self.assertEqual(result["portable"], str(own / "python3" / "python.exe"))
+            self.assertEqual(result["found"], str(system))
+            self.assertIsNone(result["none"])
+            self.assertEqual((result["source"], result["searched"]), ("suite", 0))
+
+    def test_dead_suite_venv_is_not_used(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            suite = self.suite_runtime(root)
+            self.assertEqual(self.resolve(root)["pythonSource"], "suite")
+            (suite / "venv" / "pyvenv.cfg").write_text(f"home = {root / 'removed-python'}\n", "utf-8")
+            tools = self.resolve(root)
+            self.assertEqual((tools["pythonSource"], tools["python27Source"]), (None, "suite"),
+                             "home of the suite venv is gone")
+            (suite / "venv" / "pyvenv.cfg").write_text(f"home = {root / 'suite-base'}\n", "utf-8")
+            self.assertIsNone(self.resolve(root, probe=True)["pythonSource"], "the suite venv does not start")
+
+    def test_system_python_outside_the_pillow_range_falls_back_to_the_download(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            root = directory / "EveJS"
+            base = Path(getattr(sys, "_base_executable", sys.executable)).resolve()
+            env = self.no_python_env(directory)
+            env["PATH"] = os.pathsep.join([str(base.parent), env["PATH"]])
+            below = f"{sys.version_info[0]}.{sys.version_info[1] - 1}"
+            result = self.tools_script(
+                "$urls = New-Object System.Collections.Generic.List[string]\n"
+                "function Save-PythonToolsDownload([string]$Url, [string]$OutFile) { $urls.Add($Url); throw 'offline' }\n"
+                f"$layout = Get-PythonToolsLayout {quoted(root)}\n"
+                "$inside = Select-Python3Base $layout\n"
+                f"$Python3MaxVersion = '{below}'\n"
+                "$outside = Select-Python3Base $layout\n"
+                f"$message = $null; try {{ Install-PythonTools {quoted(root)} {quoted(directory / 'tools.log')} | Out-Null }} "
+                "catch { $message = $_.Exception.Message }\n"
+                "@{ inside = $inside; outside = $outside; message = $message; urls = @($urls) } | ConvertTo-Json -Compress",
+                env)
+            self.assertEqual(Path(result["inside"]).resolve(), base)
+            self.assertIsNone(result["outside"])
+            self.assertEqual(len(result["urls"]), 1, result)
+            self.assertIn("api.nuget.org", result["urls"][0])
+            self.assertIn("offline", result["message"])
+
+    def test_pip_failure_on_the_system_python_switches_to_the_downloaded_python(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            root = directory / "EveJS"
+            own = root / "_local" / "customTypes-client" / "python"
+            system = directory / "system" / "python.exe"
+            touch(system)
+            self.own_python27(root)
+            self.own_venv(root, directory / "removed-python")
+            result = self.tools_script(
+                "$built = New-Object System.Collections.Generic.List[string]\n"
+                "function Test-Python3Version([string]$Executable) { Test-Path -LiteralPath $Executable -PathType Leaf }\n"
+                f"function Find-Python3 {{ {quoted(system)} }}\n"
+                "function Install-Python3Portable($Layout, [string]$Log) {\n"
+                "    [System.IO.Directory]::CreateDirectory($Layout.ownPython3Root) | Out-Null\n"
+                "    [System.IO.File]::WriteAllText($Layout.ownPython3, ''); $Layout.ownPython3 }\n"
+                "function Install-ToolsVenv($Layout, [string]$Python3, [string]$Log) {\n"
+                "    $built.Add($Python3)\n"
+                "    if ($Python3 -ne $Layout.ownPython3) { throw 'Downloading Pillow failed (no matching distribution)' }\n"
+                "    $config = 'home = ' + (Split-Path -Parent $Python3)\n"
+                "    [System.IO.File]::WriteAllText((Join-Path $Layout.ownVenv 'pyvenv.cfg'), $config) }\n"
+                f"$tools = Install-PythonTools {quoted(root)} {quoted(directory / 'tools.log')}\n"
+                "$first = @($built); $built.Clear()\n"
+                "function Install-ToolsVenv($Layout, [string]$Python3, [string]$Log) { $built.Add($Python3); throw 'pip broken' }\n"
+                f"$message = $null; try {{ Install-PythonTools {quoted(root)} {quoted(directory / 'tools.log')} | Out-Null }} "
+                "catch { $message = $_.Exception.Message }\n"
+                "@{ first = $first; source = $tools.pythonSource; second = @($built); message = $message } "
+                "| ConvertTo-Json -Compress")
+            portable = str(own / "python3" / "python.exe")
+            self.assertEqual(result["first"], [str(system), portable])
+            self.assertEqual(result["source"], "own")
+            self.assertEqual((result["second"], result["message"]), ([portable], "pip broken"))
+
+    def test_venv_with_a_hidden_store_base_is_not_dead(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            venv = Path(temporary) / "venv"
+            touch(venv / "Scripts" / "python.exe")
+            (venv / "pyvenv.cfg").write_text(f"home = {Path(temporary) / 'hidden-base'}\n", "utf-8")
+            script = ("$asked = New-Object System.Collections.Generic.List[string]\n"
+                      "function Test-PythonCode([string]$Executable, [string]$Code) { $asked.Add($Executable); $global:starts }\n"
+                      f"$alive = Test-VenvBase {quoted(venv)}\n"
+                      "@{ alive = $alive; asked = @($asked) } | ConvertTo-Json -Compress")
+            result = self.tools_script("$global:starts = $true\n" + script)
+            self.assertEqual((result["alive"], result["asked"]), (True, [str(venv / "Scripts" / "python.exe")]))
+            self.assertFalse(self.tools_script("$global:starts = $false\n" + script)["alive"])
+            aliases = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WindowsApps"
+            if os.path.lexists(aliases / "python.exe"):
+                (venv / "pyvenv.cfg").write_text(f"home = {aliases}\n", "utf-8")
+                result = self.tools_script("$global:starts = $false\n" + script)
+                self.assertEqual((result["alive"], result["asked"]), (True, []), "the alias is seen as a file")
+
+    def test_locked_leftovers_give_a_readable_reply(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            root = directory / "EveJS"
+            touch(root / "_local" / "customTypes-client" / "python" / "python3.partial" / "locked.txt")
+            result = self.tools_script(
+                "function Remove-PythonToolsPath([string]$Path) {\n"
+                "    if (Test-Path -LiteralPath $Path) {\n"
+                "        throw (New-Object System.UnauthorizedAccessException(\"Access to the path '$Path' is denied.\")) } }\n"
+                f"$message = $null; try {{ Install-PythonTools {quoted(root)} {quoted(directory / 'tools.log')} | Out-Null }} "
+                "catch { $message = $_.Exception.Message }\n"
+                "@{ message = $message } | ConvertTo-Json -Compress", self.no_python_env(directory))
+            self.assertIn("is denied", result["message"])
+            self.assertIn("enable 'Custom Types client data' again", result["message"])
+
+    def test_locked_venv_gives_a_readable_reply_without_the_download(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            root = directory / "EveJS"
+            log = directory / "tools.log"
+            system = directory / "system" / "python.exe"
+            touch(system)
+            self.own_python27(root)
+            own = self.own_venv(root, directory / "removed-python")
+            locked = own / "venv" / "Lib" / "locked.pyd"
+            touch(locked)
+            result = self.tools_script(
+                "$portable = New-Object System.Collections.Generic.List[string]\n"
+                "function Test-Python3Version([string]$Executable) { Test-Path -LiteralPath $Executable -PathType Leaf }\n"
+                f"function Find-Python3 {{ {quoted(system)} }}\n"
+                "function Install-Python3Portable($Layout, [string]$Log) {\n"
+                "    $portable.Add('download')\n"
+                "    [System.IO.Directory]::CreateDirectory($Layout.ownPython3Root) | Out-Null\n"
+                "    [System.IO.File]::WriteAllText($Layout.ownPython3, ''); $Layout.ownPython3 }\n"
+                f"$lock = [System.IO.File]::Open({quoted(locked)}, 'Open', 'ReadWrite', 'None')\n"
+                f"$message = $null; try {{ Install-PythonTools {quoted(root)} {quoted(log)} | Out-Null }} "
+                "catch { $message = $_.Exception.Message }\n"
+                "$lock.Dispose()\n"
+                "@{ message = $message -replace '[^\\x20-\\x7E]', '?'; portable = @($portable) } "
+                "| ConvertTo-Json -Compress",
+                self.no_python_env(directory))
+            self.assertEqual(result["portable"], [], result["message"])
+            self.assertIn("locked.pyd", result["message"])
+            self.assertIn("Close the programs that use", result["message"])
+            self.assertIn("enable 'Custom Types client data' again", result["message"])
+            self.assertIn(str(log), result["message"])
+
+    def test_read_only_files_of_an_old_venv_are_removed_without_following_links(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            root = directory / "EveJS"
+            own = self.own_venv(root, directory / "removed-python")
+            venv = own / "venv"
+            touch(venv / "Lib" / "read-only.pyd")
+            outside = directory / "outside"
+            touch(outside / "kept.txt")
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(venv / "Lib" / "linked"), str(outside)], check=True,
+                           capture_output=True)
+            loose = own / "downloads" / "read-only.partial"
+            touch(loose)
+            for path in (venv / "Lib" / "read-only.pyd", venv / "Lib", outside / "kept.txt", loose):
+                os.chmod(path, stat.S_IREAD)
+            result = self.tools_script(
+                f"$layout = Get-PythonToolsLayout {quoted(root)}\n"
+                f"$message = $null; try {{ Clear-PythonToolsLeftovers $layout {quoted(directory / 'tools.log')} "
+                "@($layout.ownVenv) } catch { $message = $_.Exception.Message -replace '[^\\x20-\\x7E]', '?' }\n"
+                "@{ message = $message } | ConvertTo-Json -Compress")
+            self.assertIsNone(result["message"])
+            self.assertFalse(venv.exists())
+            self.assertFalse(loose.exists())
+            self.assertTrue((outside / "kept.txt").is_file())
+            self.assertFalse(os.access(outside / "kept.txt", os.W_OK), "the linked folder is not touched")
+            os.chmod(outside / "kept.txt", stat.S_IWRITE | stat.S_IREAD)
+
+    def test_pythonhome_of_the_player_is_cleared_before_python_is_searched(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            setup = Setup(directory)
+            package = directory / "package"
+            package.mkdir()
+            shutil.copy2(HERE / "helper.ps1", package / "helper.ps1")
+            (package / "python_tools.ps1").write_text(
+                "function Resolve-PythonTools([string]$EvejsRoot, [switch]$Probe) {\n"
+                "    throw \"seen home=[$env:PYTHONHOME] path=[$env:PYTHONPATH]\" }\n", "utf-8")
+            request = setup.root / "request.json"
+            result = setup.root / "result.json"
+            request.write_text(json.dumps(setup.request("install")), "utf-8")
+            env = dict(os.environ, PYTHONHOME=str(directory / "missing-home"),
+                       PYTHONPATH=str(directory / "missing-path"))
+            subprocess.run([str(POWERSHELL), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                            "Bypass", "-File", str(package / "helper.ps1"), "-RequestPath", str(request),
+                            "-ResultPath", str(result)], capture_output=True, text=True, check=False, env=env)
+            reply = json.loads(result.read_text("utf-8"))
+            self.assertEqual(reply["message"], "seen home=[] path=[]")
+
+    def test_helper_ignores_pythonhome_and_pythonpath_of_the_player(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            setup = Setup(directory)
+            suite = setup.root / "tools" / ".elysian-suite"
+            self.real_venv(suite / "venv")
+            (suite / "venv" / "Lib" / "site-packages" / "PIL").mkdir(parents=True)
+            touch(suite / "runtime" / "python27" / "python.exe")
+            touch(suite / "runtime" / "python27" / "python27.dll")
+            env = dict(os.environ, PYTHONHOME=str(directory / "missing-home"),
+                       PYTHONPATH=str(directory / "missing-path"))
+            code, reply = self.run_helper(setup, "verify", env)
+            self.assertEqual(reply["requestId"], "id-verify")
+            self.assertNotIn("stopped without a reply", reply["message"])
+
+    def test_missing_python_tools_file_gives_a_readable_reply(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            setup = Setup(directory)
+            package = directory / "package"
+            package.mkdir()
+            shutil.copy2(HERE / "helper.ps1", package / "helper.ps1")
+            request = setup.root / "request.json"
+            result = setup.root / "result.json"
+            request.write_text(json.dumps(setup.request("verify")), "utf-8")
+            process = subprocess.run([str(POWERSHELL), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                                      "Bypass", "-File", str(package / "helper.ps1"), "-RequestPath", str(request),
+                                      "-ResultPath", str(result)], capture_output=True, text=True, check=False)
+            reply = json.loads(result.read_text("utf-8"))
+            self.assertEqual((process.returncode, reply["state"], reply["requestId"]), (1, "failed", "id-verify"))
+            self.assertIn("python_tools.ps1", reply["message"])
+            self.assertIn("Reinstall", reply["message"])
 
     def test_ps1_without_python_verify_fails_and_disable_restores(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

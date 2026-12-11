@@ -5,6 +5,7 @@
 - **What you see:** the custom items of Custom Types get their names, icons and blueprints in your client, and with SMB Rigs (Ship Maintenance Bay) your ships show their Ship Maintenance Bay.
 - **Where:** in your EVE client, after the next game start.
 - **What to turn on:** close the EVE client, turn on **Custom Types**, then **Custom Types client data** in the launcher. The first time takes several minutes. Needs EVE Launcher 1.0.61 or newer.
+- **What you need first:** Windows and the internet the first time you turn it on. Without Python 3.11 or newer on the PC the package downloads its own portable Python 3.12 (nothing is installed in Windows).
 - **If the launcher says your client build is not supported yet:** turn **Custom Types client data** off to play without custom items.
 
 ## Overview
@@ -20,9 +21,25 @@ Without this data the server knows the items, but your client shows them as unkn
 
 1. Close the EVE client.
 2. In the launcher, turn on **Custom Types**, then **Custom Types client data**.
-3. Wait. The first time takes several minutes: the package may install the Python tools it needs
-   (Python 3.12 and a small Python 2.7 runtime, from the internet) and then builds the client data.
+3. Wait. The first time takes several minutes: the package installs the Python tools it needs from the
+   internet (a Python 2.7 runtime, about 20 MB, Pillow and, when needed, a portable Python 3.12, about
+   14 MB) and then builds the client data.
 4. Start the game.
+
+The Python tools go to `_local\customTypes-client\python\` in the EveJS folder (`venv\` with Pillow,
+`python27\`, `python3\`, `downloads\`), outside the mod folder, so a mod update keeps them. Python 3 is
+taken in this order: the package's own environment, the Elysian Tools (`tools\.elysian-suite\` with its
+venv and Python 2.7 runtime; then nothing is downloaded), the package's portable Python 3.12, Python 3.11
+or newer installed on the PC, and only then a download of the portable Python 3.12 (the official
+CPython package `python` 3.12.10 from nuget.org, checked against a fixed SHA256). The portable Python is
+only unpacked into `python3\`: no installer runs, and Windows settings (PATH, registry, installed
+programs, the `py` launcher) stay as they are. If the Python that the environment was built with is
+removed, turning the package on again rebuilds the environment.
+
+If the installation fails, the launcher message says what is missing, and `helper-*-python-tools.log`
+in `_local\customTypes-client\` of the client folder has the details. If the download keeps failing,
+install 64-bit Python 3.12 from [python.org](https://www.python.org/downloads/) (tick "Add python.exe
+to PATH") and turn the package on again.
 
 This is a separate package in the mod list: a launcher update of Custom Types, SMB Rigs (Ship Maintenance Bay), Ship Wing or
 Planetary Drill does not add it, add it yourself once. After that the launcher updates it like any other mod.
@@ -80,5 +97,20 @@ AGPL-3.0-only (`LICENSE`). `helper.ps1` also adopts parts of the GPL-3.0-only Ev
 
 ```text
 node mods/customTypesClient/test/run.js
-tools\.elysian-suite\venv\Scripts\python.exe -B mods\customTypesClient\test_launcher_helper.py
+_local\customTypes-client\python\venv\Scripts\python.exe -B mods\customTypesClient\test_launcher_helper.py
 ```
+
+Without the package's own runtime, use `tools\.elysian-suite\venv\Scripts\python.exe` instead.
+
+## Changelog
+
+- **1.1.0:** the package installs its own Python tools (`python_tools.ps1`: a Python 2.7 runtime and
+  Pillow in `_local\customTypes-client\python\` of EveJS) and no longer needs the separate Elysian Tools
+  package. An existing Elysian Tools installation is still used. Without Python 3.11 or newer it
+  downloads a portable Python 3.12 (CPython 3.12.10 from nuget.org, fixed SHA256) into `python3\`
+  without installing anything in Windows; if that fails, the launcher message points to python.org.
+  An environment whose base Python was removed is rebuilt when the package is turned on again.
+  `PYTHONHOME` and `PYTHONPATH` of the player are ignored from the start, so they cannot hide an
+  installed Python. When files of the environment are locked by another program (for example an
+  antivirus), the launcher asks to close it and enable the package again instead of downloading
+  Python 3.12.

@@ -10,6 +10,7 @@ $receiptRelative = '_local/mod-receipts/customTypesClient.json'
 $stateRelative = '_local\customTypes-client'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $request = $null
+$toolsScript = Join-Path $PSScriptRoot 'python_tools.ps1'
 
 function New-Reply {
     param([string]$State, [string]$Message, $Receipt)
@@ -53,26 +54,6 @@ function Get-StateDirectory {
     return $directory
 }
 
-function Install-PythonTools([string]$Root, [string]$Python, [string]$Python27) {
-    $ErrorActionPreference = 'Continue'
-    $bootstrap = Join-Path $Root 'tools\ElysianToolSuite\Bootstrap.ps1'
-    if (-not (Test-Path -LiteralPath $bootstrap -PathType Leaf)) {
-        throw "The Python tools for the client data are missing and their installer was not found ($bootstrap)."
-    }
-    $log = Join-Path (Get-StateDirectory) ('helper-' + (Get-Date -Format 'yyyyMMdd-HHmmss-ffffff') + '-bootstrap.log')
-    $shell = (Get-Process -Id $PID).Path
-    $output = & $shell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $bootstrap -Tool ItemForge -NoLaunch 2>&1 | Out-String
-    $code = $LASTEXITCODE
-    [System.IO.File]::AppendAllText($log, $output, $utf8)
-    $ready = (Test-Path -LiteralPath $Python -PathType Leaf) -and (Test-Path -LiteralPath $Python27 -PathType Leaf)
-    if ($code -ne 0 -and -not $ready) {
-        $last = Get-LastLine $output
-        $hint = 'Run tools\Launch-Elysian-Tools.bat once, then enable the package again.'
-        if ($output -match 'winget') { $hint = "Install Python 3.12 from python.org, then enable '$displayName' again." }
-        throw "Installing the Python tools for the client data failed: $last $hint Details: $log"
-    }
-}
-
 function Complete-WithoutTools {
     $client = [string]$request.runtime.clientRoot
     if (-not $client -or -not (Test-Path -LiteralPath $client -PathType Container)) {
@@ -98,7 +79,7 @@ function Complete-WithoutTools {
 function Invoke-Helper([string]$Python) {
     $ErrorActionPreference = 'Continue'
     $script = Join-Path $PSScriptRoot 'launcher_helper.py'
-    $output = & $Python -B $script --request $RequestPath --result $ResultPath 2>&1 | Out-String
+    $output = & $Python -B $script --request $RequestPath --result $ResultPath 2>&1 | ForEach-Object { "$_" } | Out-String
     $reply = $null
     if ([System.IO.File]::Exists($ResultPath)) {
         try { $reply = [System.IO.File]::ReadAllText($ResultPath) | ConvertFrom-Json } catch { $reply = $null }
@@ -113,22 +94,32 @@ try {
     $request = [System.IO.File]::ReadAllText($RequestPath) | ConvertFrom-Json
     if ($request.protocol -ne $protocol) { throw 'Unsupported request protocol.' }
     $action = [string]$request.action
+    if (-not (Test-Path -LiteralPath $toolsScript -PathType Leaf)) {
+        throw "The package file python_tools.ps1 is missing. Reinstall '$displayName' in the launcher."
+    }
+    try {
+        . $toolsScript
+    } catch {
+        throw "The package file python_tools.ps1 could not be loaded ($($_.Exception.Message)). Reinstall '$displayName' in the launcher."
+    }
+    foreach ($name in @('PYTHONHOME', 'PYTHONPATH')) { [System.Environment]::SetEnvironmentVariable($name, $null, 'Process') }
     $root = Get-EveJSRoot
-    $suite = Join-Path $root 'tools\.elysian-suite'
-    $python = Join-Path $suite 'venv\Scripts\python.exe'
-    $python27 = Join-Path $suite 'runtime\python27\python.exe'
-    $hasPython = Test-Path -LiteralPath $python -PathType Leaf
-    $hasTools = $hasPython -and (Test-Path -LiteralPath $python27 -PathType Leaf)
-    if ($action -eq 'install' -or $action -eq 'recover') {
-        if (-not $hasTools) { Install-PythonTools $root $python $python27 }
-    } elseif (-not $hasPython) {
+    $repair = $action -eq 'install' -or $action -eq 'recover'
+    $tools = Resolve-PythonTools $root -Probe:$repair
+    if ($repair) {
+        if (-not ($tools.python -and $tools.python27)) {
+            $log = Join-Path (Get-StateDirectory) ('helper-' + (Get-Date -Format 'yyyyMMdd-HHmmss-ffffff') + '-python-tools.log')
+            $tools = Install-PythonTools $root $log
+        }
+    } elseif (-not $tools.python) {
         if ($action -eq 'prepare_disable' -or $action -eq 'prepare_remove') {
             Save-Reply (Complete-WithoutTools)
             exit 0
         }
         throw "The Python tools for the client data are not installed. Enable '$displayName' again to install them, or disable it to play without custom items."
     }
-    if (-not (Invoke-Helper $python)) { exit 1 }
+    if ($tools.python27) { $env:EVEJS_CLIENT_PYTHON27 = $tools.python27 }
+    if (-not (Invoke-Helper $tools.python)) { exit 1 }
     exit 0
 } catch {
     Save-Reply (New-Reply 'failed' $_.Exception.Message $null)
