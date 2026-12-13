@@ -7,6 +7,7 @@ const path = require("node:path");
 const { createGrudgeScene, checkGrudgeSceneFrom, SEAM_METHODS, GRUDGE_ORDER_MARKER }
   = require("../../lib/adapter/grudgeScene");
 const { GAME_MODULES } = require("../../lib/adapter/gameModules");
+const { markConvoyShips, resetConvoyVictimsForTests } = require("../../lib/adapter/convoyVictims");
 
 const SERVER_SRC = path.resolve(__dirname, "..", "..", "..", "..", "server", "src");
 const SYSTEM = 30001984;
@@ -136,6 +137,29 @@ module.exports = ({ test }) => {
       missing: ["space/npc/npcRegistry.listControllersBySystem"] });
   });
 
+  test("CPM28 grudgeScene: mining role, unarmed fit and convoy mark make an NPC noncombat; an armed NPC stays "
+    + "combat; weapons are read once per entity", () => {
+    const g = fakeGame();
+    resetConvoyVictimsForTests();
+    const weaponReads = [];
+    g.modules["space/npc/npcEquipment"] = { getNpcWeaponModules(entity) {
+      weaponReads.push(entity.itemID);
+      return entity.itemID === 3 ? [] : [{ itemID: 1 }];
+    } };
+    g.byId.get(1).definitionSnapshot = { profile: { miningRole: "miner" } };
+    assert.ok(markConvoyShips([4], { ownerFactionId: 500001, fleetId: "f1", cap: 8 }).ok);
+    try {
+      const r = g.seam.readOwnedNpcs(SYSTEM, new Set([CORP_A, CORP_B]), { maxScan: 10 });
+      assert.ok(r.ok, JSON.stringify(r));
+      const flags = Object.fromEntries(r.npcs.map((n) => [n.entityId, n.noncombat === true]));
+      assert.deepStrictEqual(flags, { 1: true, 2: false, 3: true, 4: true, 5: false });
+      g.seam.readOwnedNpcs(SYSTEM, new Set([CORP_A, CORP_B]), { maxScan: 10 });
+      assert.deepStrictEqual(weaponReads.sort((a, b) => a - b), [2, 3, 5]);
+    } finally {
+      resetConvoyVictimsForTests();
+    }
+  });
+
   test("CPM25 vendor facts: listControllersBySystem cache, issueManualOrder target fields, normalizeManualOrder "
     + "keeps extra fields, passive NPC fires at preferredTargetID, vendor drops an attack order of a gone target", () => {
     const registry = readSource("space/npc/npcRegistry.js");
@@ -155,7 +179,8 @@ module.exports = ({ test }) => {
     assert.ok(service.includes("  issueManualOrder,") && service.includes("  wakeNpcController,"));
     for (const [p, name] of [["space/runtime", "scenes"], ["space/runtime", "isSolarSystemSceneLoaded"],
       ["space/npc/npcService", "issueManualOrder"], ["space/npc/npcService", "wakeNpcController"],
-      ["space/npc/npcService", "getControllerByEntityID"], ["space/npc/npcRegistry", "listControllersBySystem"]]) {
+      ["space/npc/npcService", "getControllerByEntityID"], ["space/npc/npcRegistry", "listControllersBySystem"],
+      ["space/npc/npcEquipment", "getNpcWeaponModules"]]) {
       const sym = GAME_MODULES.find((e) => e.path === p).symbols.find((s) => s.name === name);
       assert.ok(sym.consumers.includes("corpGrudgeAggro") && !sym.wrap, `${p}.${name}`);
     }

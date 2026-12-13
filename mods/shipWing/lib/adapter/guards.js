@@ -166,6 +166,20 @@ function createGuardFactory(options) {
     if (options.contextIds) {
       for (const id of options.contextIds(service, session)) if (options.wing.isBlocked(id)) blocked.add(id);
     }
+    if (typeof options.itemLocation === "function") {
+      for (const id of ids) {
+        let current = id;
+        for (let depth = 0; depth < options.locationDepth; depth += 1) {
+          const location = toId(options.itemLocation(current));
+          if (location === null || location <= 0 || location === current) break;
+          if (options.wing.isBlocked(location)) {
+            blocked.add(location);
+            break;
+          }
+          current = location;
+        }
+      }
+    }
     if (blocked.size === 0) return null;
     if (typeof options.cargoExempt === "function" && CARGO_HANDLERS.has(name)
       && options.cargoExempt({ service, name, args, kwargs, session, blockedIds: [...blocked] }) === true) {
@@ -280,6 +294,8 @@ function installGuards(input) {
     wing: src.wing,
     refuse: (notify) => src.throwWrappedUserError("CustomNotify", { notify }),
     maxScannedIds: config.guardMaxScannedIds,
+    locationDepth: Number.isInteger(config.guardLocationDepth) && config.guardLocationDepth > 0
+      ? config.guardLocationDepth : 1,
     notifyText: `Ship is deployed as a wing copy. Use ${trigger} return first.`,
     overflowText: `Too many items in one move while a wing copy is deployed (limit ${config.guardMaxScannedIds}). `
       + "Move fewer items at once.",
@@ -296,13 +312,15 @@ function installGuards(input) {
   }
   const ship = guardPrototype(src.ShipService.prototype, READ_ONLY.ShipService, createGuardFactory(base));
   const cargoExempt = typeof src.cargoExempt === "function" ? src.cargoExempt : undefined;
+  const itemLocation = typeof src.itemLocation === "function" ? src.itemLocation : undefined;
   const invBroker = guardPrototype(src.InvBrokerService.prototype, READ_ONLY.InvBrokerService,
-    createGuardFactory({ ...base, contextIds: invBrokerContextIds, cargoExempt }));
+    createGuardFactory({ ...base, contextIds: invBrokerContextIds, cargoExempt, itemLocation }));
   const ok = ship.ok && invBroker.ok;
   const cargo = cargoExempt
     ? { on: true, reason: null }
     : { on: false, reason: typeof src.cargoOffReason === "string" ? src.cargoOffReason : "off" };
-  return { ok, reason: ok ? null : "wrap_failed", ship, invBroker, cargo, counters };
+  return { ok, reason: ok ? null : "wrap_failed", ship, invBroker, cargo, itemLocations: Boolean(itemLocation),
+    counters };
 }
 
 function installGuardsFromGame(adapter, wing, config, options = {}) {
@@ -326,9 +344,15 @@ function installGuardsFromGame(adapter, wing, config, options = {}) {
       cargo = { ok: false, reason: `error:${String((err && err.message) || err).slice(0, 80)}` };
     }
   }
+  const items = adapter.requireGame("services/inventory/itemStore");
+  const findItemById = items && items.ok && isObj(items.exports) ? items.exports.findItemById : undefined;
   return installGuards({
     ShipService: loaded.ship, InvBrokerService: loaded.inv,
     throwWrappedUserError: loaded.macho && loaded.macho.throwWrappedUserError, wing, config: cfg,
+    itemLocation: typeof findItemById === "function" ? (id) => {
+      const item = findItemById(id);
+      return isObj(item) ? item.locationID : null;
+    } : undefined,
     onError: createGuardErrorReporter({ log: options.log, intervalMs: cfg.guardErrorLogIntervalMs, now: options.now }),
     counters,
     cargoExempt: cargo.ok ? cargo.exempt : undefined,

@@ -13,7 +13,7 @@ const loader = require("../../loader");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..", "..");
 const SERVER_SRC = path.join(REPO_ROOT, "server", "src");
-const DEFAULT_META = "1:1000,2:1000,3:250,4:250,5:0,6:0";
+const DEFAULT_META = "1:1000,2:1000,3:1000,4:1000,5:0,6:0";
 
 const readText = (file) => fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 
@@ -105,7 +105,7 @@ module.exports = ({ test }) => {
     const loot = ok.config.realFits.loot;
     assert.strictEqual(loot.metaPermille, DEFAULT_META);
     assert.deepStrictEqual([loot.enabled, loot.modulePermille, loot.cargoPermille, loot.maxItemsPerWreck,
-      loot.maxUnitsPerStack, loot.summaryEvery], [true, 500, 500, 8, 100, 50]);
+      loot.maxUnitsPerStack, loot.summaryEvery], [true, 500, 500, 24, 100, 50]);
     assert.ok(ok.warnings.some((w) => w.includes("(W365)")), ok.warnings.join("\n"));
   });
 

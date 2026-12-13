@@ -3,7 +3,8 @@
 const { twinModule, twinCharge } = require("./twinDogma");
 const { isAllowedTarget, TARGET_REFUSAL } = require("../core/targetPolicy");
 const { cycleFail } = require("../core/cycleSchedule");
-const { AMMO_RECEIPT_PREFIX, AMMO_RECEIPT_OPERATION } = require("../core/combatTask");
+const { AMMO_RECEIPT_PREFIX, AMMO_RECEIPT_OPERATION, RELOAD_RECEIPT_PREFIX, RETURN_RECEIPT_PREFIX }
+  = require("../core/combatTask");
 const { createWeaponRegistry } = require("./weapons/registry");
 const { createTurretHandler } = require("./weapons/turret");
 const { createMissileHandler, MISSILE_COUNTER_NAMES } = require("./weapons/missile");
@@ -49,8 +50,13 @@ const BOMB_MODULES = Object.freeze({
   bombRuntime: "space/modules/bombRuntime",
   moduleRuntimeCallbacks: "space/runtime/moduleRuntimeCallbacks",
 });
+const PASSIVE_MODULES = Object.freeze({
+  npcRegistry: "space/npc/npcRegistry",
+});
 const CONSUMER_MODULES = Object.freeze({ combatVorton: VORTON_MODULES, combatArea: AREA_MODULES,
-  combatBreacher: BREACHER_MODULES, combatBomb: BOMB_MODULES });
+  combatBreacher: BREACHER_MODULES, combatBomb: BOMB_MODULES, combatPassive: PASSIVE_MODULES });
+const PASSIVE_BEHAVIOR_PROFILE_ID = "npc_passive_idle";
+const PASSIVE_MINING_ROLES = new Set(["miner", "hauler"]);
 
 const SKIP_REASONS = Object.freeze(["NO_AMMO", "NO_SNAPSHOT", "UNSUPPORTED_FAMILY", "TARGET_GONE", "OUT_OF_RANGE",
   "HIGHSEC", "BYSTANDER", "NO_TARGETS", "VENDOR_REFUSED", "BREACHER_TARGET_INVALID"]);
@@ -145,7 +151,8 @@ function createCombatAccess(input) {
       const weapon = { moduleId: toInt(module.itemID, 0), flagId: toInt(module.flagID, 0), family: String(family),
         kind: handler.id, steers: handler.steers === true, needsLock: handler.needsLock === true,
         needsAmmo: handler.needsAmmo(module, charge) === true,
-        chargeItemId: toInt(charge && charge.itemID, 0), chargeQuantity: chargeQuantity(charge) };
+        chargeItemId: toInt(charge && charge.itemID, 0), chargeQuantity: chargeQuantity(charge),
+        chargeTypeId: toInt(charge && charge.typeID, 0) };
       if (handler.keepsMoving === true) weapon.keepsMoving = true;
       if (typeof handler.createState === "function") weapon.state = handler.createState(module, charge, family);
       out.push(weapon);
@@ -269,6 +276,31 @@ function createCombatAccess(input) {
     }
   }
 
+  function controllerOf(entity) {
+    const read = deps.getNpcController;
+    if (typeof read !== "function") return null;
+    const controller = read(toInt(entity.itemID, 0));
+    return isObj(controller) ? controller : null;
+  }
+
+  function passiveByController(controller) {
+    if (!controller) return false;
+    const behavior = isObj(controller.behaviorProfile) ? controller.behaviorProfile : {};
+    const behaviorId = String(controller.behaviorProfileID || behavior.behaviorProfileID || "").trim();
+    if (behaviorId === PASSIVE_BEHAVIOR_PROFILE_ID) return true;
+    const snapshot = isObj(controller.definitionSnapshot) ? controller.definitionSnapshot : {};
+    const profile = isObj(snapshot.profile) ? snapshot.profile : {};
+    return PASSIVE_MINING_ROLES.has(String(profile.miningRole || "").trim().toLowerCase());
+  }
+
+  function isPassiveNpc(entity) {
+    try {
+      return passiveByController(controllerOf(entity));
+    } catch (_err) {
+      return false;
+    }
+  }
+
   function autoCandidates(scene, twin, host, opts) {
     if (!autoAvailable()) return { ok: false, reason: "UNAVAILABLE" };
     if (!isObj(host)) return { ok: false, reason: "NO_HOST" };
@@ -295,7 +327,8 @@ function createCombatAccess(input) {
         const hostDistanceM = Number(twinScene.surfaceDistance(scene, host, entity));
         if (!Number.isFinite(hostDistanceM) || !(hostDistanceM <= rangeM)) continue;
         if (evaluateTarget(scene, twin, host, entity).ok !== true) continue;
-        candidates.push({ id, hostDistanceM });
+        const passive = config.combatAutoSkipPassiveNpcs === true && isPassiveNpc(entity);
+        candidates.push(passive ? { id, hostDistanceM, passive: true } : { id, hostDistanceM });
       }
       if (truncated) count("combat.auto.scan.truncated");
       return { ok: true, candidates, scanned, truncated };
@@ -328,6 +361,15 @@ function createCombatAccess(input) {
     }
   }
 
+  function ownReceipt(receipt) {
+    if (!isObj(receipt) || typeof receipt.receiptKey !== "string") return false;
+    const key = receipt.receiptKey;
+    if (receipt.operation === AMMO_RECEIPT_OPERATION) {
+      return key.startsWith(AMMO_RECEIPT_PREFIX) || key.startsWith(RELOAD_RECEIPT_PREFIX);
+    }
+    return receipt.operation === undefined && key.startsWith(RETURN_RECEIPT_PREFIX);
+  }
+
   function pruneAmmoReceipts(isDead, maxRemove) {
     const cap = Math.max(0, toInt(maxRemove, 0));
     if (typeof isDead !== "function" || cap <= 0) return { ok: false, reason: "INVALID_PRUNE_INPUT" };
@@ -335,9 +377,7 @@ function createCombatAccess(input) {
     let left = false;
     try {
       const out = deps.pruneIdempotentGrantReceipts((receipt) => {
-        if (left || !isObj(receipt) || receipt.operation !== AMMO_RECEIPT_OPERATION) return false;
-        if (typeof receipt.receiptKey !== "string" || !receipt.receiptKey.startsWith(AMMO_RECEIPT_PREFIX)) return false;
-        if (isDead(receipt) !== true) return false;
+        if (left || !ownReceipt(receipt) || isDead(receipt) !== true) return false;
         if (taken >= cap) {
           left = true;
           return false;
@@ -381,6 +421,9 @@ function depsFromGame(g) {
     },
     get isBreacherPodTarget() {
       return optional("breacherPods", "isBreacherPodTarget");
+    },
+    get getNpcController() {
+      return optional("npcRegistry", "getControllerByEntityID");
     },
     buildWeaponSnapshotForEntity: late("weaponSnapshot", "buildWeaponSnapshotForEntity"),
     resolveTurretShot: late("laserTurrets", "resolveTurretShot"),

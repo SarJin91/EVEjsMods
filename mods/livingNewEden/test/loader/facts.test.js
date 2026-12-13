@@ -55,6 +55,8 @@ const INLINE_EXPORTS = Object.freeze({
   "services/starbase/starbaseInventoryRuntime": Object.freeze(["validateBatteryAmmoInventoryAccess",
     "getBatteryAmmoCapacity"]),
   "services/sovereignty/skyhookRaidRules": Object.freeze(["isWindowOpen"]),
+  "services/starbase/starbaseReinforcementRuntime": Object.freeze(["STRONTIUM_BAY_FLAG", "getReinforcementState",
+    "getReinforcementProfile"]),
   "services/incursion/incursionLifecycleContract": Object.freeze(["organicSchedulingEnabled"]),
 });
 
@@ -430,7 +432,7 @@ module.exports = ({ test, skip, bench }) => {
     for (const dead of ["getLastRuntimeTickSummary", "_lastTickSummary", "_recentTickSummaries"]) {
       assert.ok(!all.includes(dead), `${dead} is dead on the export`);
     }
-    assert.strictEqual(new Set(GAME_MODULES.map((e) => e.path)).size, 167, "167 paths");
+    assert.strictEqual(new Set(GAME_MODULES.map((e) => e.path)).size, 174, "174 paths");
   });
 
   const P2_FAST_SCAN_DIRS = ["space", path.join("services", "character"), path.join("services", "contracts"),
@@ -474,6 +476,7 @@ module.exports = ({ test, skip, bench }) => {
         "services/dungeon/dungeonTrackingRuntime.notifyDungeonCompletedForScene",
         "services/dungeon/dungeonTrackingRuntime.recordAbyssalRunCompletion",
         "services/mail/mailNotifications.sendMailSentNotification",
+        "services/structure/structureDestructionLootState.handleStructureDestroyedLoot",
         "space/npc/pirateFactionPolicy.resolvePirateFactionKeyForSystem",
         "space/npc/capitals/capitalNpcCatalog.getCapitalNpcGeneratedRows",
         "services/fighter/npc/npcSupercarrierDirector.syncNpcSupercarrierSystems",

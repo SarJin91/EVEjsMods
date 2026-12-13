@@ -456,6 +456,116 @@ Flag `sovStateWriteNoCopy` (`HOTPATH_SOV_STATE_WRITE_NO_COPY`), **off by default
 - Fingerprints (sha1) of `hydrateTable`, `ensureLoaded`, `persist`, `commitSovereigntyCommandNodeCapture`, `markSovereigntyCampaignDestroyedNotificationDelivered`, `commitSovereigntyStructureDestruction` and `wipeAllSovereigntyState` in `sovState.js` and the count of `writeSovereigntyTable(` calls (8) are pinned. Another text gives `WARN sovStateWriteNoCopy disabled: drift (...)` and `sovState` gets the copying write. Probe: `sovStore` patched but `sovState` never hooked gives `WARN sovStateWriteNoCopy disabled: drift (not hooked: sovState)`.
 - Stats line: `stats sovStateWriteNoCopy state=on|waiting|disabled writes=...`. Loaded line: `sovStateWriteNoCopy=off|waiting|on|disabled:<reason>`.
 
+## Fit graph cache
+
+Flag `fitGraphCache` (`HOTPATH_FIT_GRAPH_CACHE`), **off by default**. `fitGraph.buildFitGraphFromContext` builds the whole Dogma graph of a fit on every call: weapon cycles (twice per cycle), module attributes, drones and fighters. The cache keeps built graphs keyed by the fit content and shares them between calls, so a repeated fit costs a key and a lookup instead of a build. Idea after the EveJS community patch `fit-graph-cache-261130.2` by Critta (see `CREDITS.md`); the code here is written from scratch.
+
+- First-load export replacement of `buildFitGraphFromContext` in `services/dogma/evaluator/fitGraph.js` (`liveModuleAttributes` destructures it at load time). `fitGraph.js` or `liveModuleAttributes.js` already loaded when the hook is installed gives `disabled:late_wrap` and the export stays the vendor one.
+- Key: ship, hull type, structure flag, base attribute overrides, security status, every fitted and hidden modifier item (`itemID:typeID:flagID:categoryID:online:customInfo`), owned drones and fighters, the module states and the other builder options, and the skill levels. Calls with `options.character`, with live implants (`charID > 0`), with an option the cache does not know, or with a value it cannot key go to the vendor unchanged and are counted in `bypass`.
+- The shared graph is read-only. `setItemState` on the returned graph records the state change and the next value read switches to the cached graph for those states; `addItem`, `addLiteralModifier`, `startEffects` or any other graph function make a private copy first (`detach`).
+- Census before arming (file text, no require): the `options.<name>` and `context.<field>` reads of `buildFitGraphFromContext` must equal the keyed lists, and `createDogmaGraph` must still return the read functions, `setItemState` and `items`. A difference gives `disabled:drift` with the names and the export stays the vendor one.
+- `HOTPATH_FIT_GRAPH_CACHE_DRY_RUN=1` counts keys and hits but always returns a fresh build. `HOTPATH_FIT_GRAPH_CACHE_VERIFY=1` rebuilds every N-th hit (`HOTPATH_FIT_GRAPH_CACHE_VERIFY_SAMPLE`) and compares `getAttributes` of every item; one mismatch gives `disabled:stale` and from then on every call goes to the vendor.
+- Memory: about 0.3-0.5 MB per entry, so 256 entries is roughly 80-125 MB. Nothing is stored on disk; a restart starts empty.
+- Loaded line: `fitGraphCache=off|waiting|armed|dry-run|verify|disabled:<reason>`. Stats line every `statsLogMinutes`: `fitGraphCache: state=... hits=... builds=... hitRate=...% entries=... evictions=... resolves=... detach=... bypass=character:n,implants:n,option:n(<names>),keyError:n keyMicrosAvg=... verify=ok:n/mismatch:n`.
+
+| Key | Env | Default |
+|---|---|---|
+| `fitGraphCache` | `HOTPATH_FIT_GRAPH_CACHE` | `false` |
+| `fitGraphCacheDryRun` | `HOTPATH_FIT_GRAPH_CACHE_DRY_RUN` | `false` |
+| `fitGraphCacheVerify` | `HOTPATH_FIT_GRAPH_CACHE_VERIFY` | `false` |
+| `fitGraphCacheVerifySample` | `HOTPATH_FIT_GRAPH_CACHE_VERIFY_SAMPLE` | `1` (1..1000) |
+| `fitGraphCacheMaxEntries` | `HOTPATH_FIT_GRAPH_CACHE_MAX` | `256` (16..4096) |
+| `fitGraphCachePerHost` | `HOTPATH_FIT_GRAPH_CACHE_PER_HOST` | `48` (4..512) |
+
+## Bounty list cache
+
+Flag `bountyListCache` (`HOTPATH_BOUNTY_LIST_CACHE`), **on by default**. The client calls `bountyProxy.GetBountiesAndKillRights` (and `GetBounties`) with an empty target list after kills. For an empty list the vendor reads the whole `characters` table, collects every character, corporation and alliance ID, and builds one bounty entry per owner, cloning each character record twice. On a world with many characters that took 0.4-1.4 s per call. The cache keeps the bounty list of that answer and returns a copy until the data behind it changes.
+
+- Only calls whose target list is empty (missing, `null`, `[]`, an empty set, also in the form the game client sends it, or an empty marshal list) are cached: the list is walked the same way as in the vendor and no owner ID is found. Any non-empty target list goes to the vendor unchanged and is counted in `passthrough`.
+- Key: the session character, corporation and alliance (the vendor adds them to the list). An entry is valid while the root object and the gameStore write generation (`getTableWriteGeneration`) of `characters`, `playerBounties`, `corporations` and `alliances` are the same as when it was built; any write, removal or reload of `playerBounties`, `corporations` or `alliances` makes the next call a miss. No timer.
+- When only `characters` changed, one pass without copying records compares what the answer takes from that table: the character IDs, their order, `corporationID` and `allianceID`. If they are equal, the entry stays and takes the new version (`kept`), so a balance, standing or skill point write costs about 1 ms instead of a full scan. Any difference, or a write that lands during the pass, is a miss. One compact copy of these columns is shared by all entries built from the same data.
+- Kill rights are never cached: on a hit `GetBountiesAndKillRights` still runs the vendor handler with a one-element target list `[0]` (no owner scan) and the real kill-right arguments, then puts a copy of the cached bounty list in place of the first element. The answer has the same structure and values as the vendor answer; every hit returns a fresh copy.
+- First load of `services/bounty/bountyProxyService.js` wraps both handlers on the service prototype (an already loaded service is wrapped at once). Before arming, fingerprints (sha1) of the empty-list path in `bountyProxyService.js` (`collectRequestedIds`, `extractIdList`, `buildBountyPayload`, `buildBountyPayloadFromPool`, `buildBountyEntries`, `buildKnownBountyOwnerIds`, `resolveRequestedBountyIds` and the two handlers), in `playerBountyState.js` (`readState`, `readCorporationRecord`, `readAllianceRecord`, `inferOwnerKind`, `resolveOwnerAffiliation`, `normalizePool`, `getPool`, `getPools`, `toInteger`, `TABLE_NAME`) and in `characterState.js` (`readCharacters`, `getCharacterRecord`, `readSharedCharacterRecord`, `normalizeCharacterRecord`, `reconcileCharacterLocationFromActiveShip`, `CHARACTERS_TABLE`) are checked. Another text gives `WARN bountyListCache disabled: drift (...)` and the handlers stay the vendor ones. Probe: flag on, game modules seen and the service never wrapped gives `WARN bountyListCache disabled: drift (not hooked: bountyProxyService)`.
+- `HOTPATH_BOUNTY_LIST_CACHE_PARITY=1` also runs the vendor handler on every hit and compares the JSON; one difference gives `disabled:parity` and the vendor answer (measurement runs only).
+- An error while answering from the cache returns the vendor answer and gives `disabled:error`.
+- Memory: one bounty list per session key (about the size of the answer, 135 KB on the measured world). Nothing is stored on disk.
+- Loaded line: `bountyListCache=off|waiting|on|disabled:<reason>`. Stats line every `statsLogMinutes`: `stats bountyListCache state=... hits=... misses=... stale=... staleBy=characters:...,playerBounties:...,corporations:...,alliances:... kept=... passthrough=... entries=... evictions=... missMaxMs=... parityChecks=...` (`stale` counts misses where an entry existed but its data had changed, `staleBy` which tables had changed; `kept` counts hits that survived a `characters` write).
+
+| Key | Env | Default |
+|---|---|---|
+| `bountyListCache` | `HOTPATH_BOUNTY_LIST_CACHE` | `true` |
+| `bountyListCacheMaxEntries` | `HOTPATH_BOUNTY_LIST_CACHE_MAX` | `32` (1..1024) |
+| `bountyListCacheParityCheck` | `HOTPATH_BOUNTY_LIST_CACHE_PARITY` | `false` |
+
+## Drone attribute reuse
+
+Flag `droneAttributeReuse` (`HOTPATH_DRONE_ATTRIBUTE_REUSE`), **on by default**. On every tick of a player drone that attacks or mines, `droneRuntime.applyDroneOperationalEntityAttributes` writes the same ten numbers to the drone and copies its whole attribute map again, even when nothing changed. With 90 attacking drones that was about a fifth of the tick's main thread CPU and half of the minor garbage collections. The call now returns at once when writing would change nothing.
+
+- The vendor resolves the attribute map first, as before. The write is skipped only when that map is the same object as at the last write (the vendor builds a new one after a change of skills, fit, implants, boosters or active modules, and for every call with weather or projected effects), and mass, inertia, speed, align time, acceleration time, agility, shield, shield recharge, armor and structure still hold the values written then. The mass a drone takes from its type data (its map has none) is read again on every call and must be the same too. The drone's attribute copy must also be the object written then, with the cloak stabilization strength (the one attribute EveJS writes into such a copy on a ship) unchanged. A field changed by anyone else is therefore written again in the same tick as in the vendor.
+- `droneDogma.resolveHomefrontForDroneWeather` joins the path of `homefrontHooks.js` once instead of on every call. The checks of the loaded module stay.
+- Both files get their change at first load, in memory, on the same lines. The hook sits on module compilation, so it works on the vendor text and on the text already changed by `soloProgressionBalance`, whichever mod is loaded first.
+- Before the first change, fingerprints (sha1) are checked: `isDroneEntity`, `applyDroneOperationalEntityAttributes` (`droneRuntime.js`), `buildDroneOperationalAttributes`, `resolveHomefrontForDroneWeather`, `resolveDroneOperationalAttributes` (`droneDogma.js`), `createDroneOperationalMotionCommand` (`space/destiny/commands/drone.js`). Another text gives `WARN droneAttributeReuse disabled: drift (...)` and the files load unchanged. If one of them was loaded before this mod: `disabled: late_load`.
+- With `soloProgressionBalance` installed, mining drones gain nothing: that mod scales their attributes into a new map on every call, so the write is never skipped. Their result is the vendor's. Attacking drones are skipped as usual.
+- Loaded line: `droneAttributeReuse=off|waiting|on|disabled:<reason>`. Stats line every `statsLogMinutes`: `stats droneAttributeReuse state=... skipped=... applied=...`. `skipped` near 0 after a fight with attacking drones means that the reuse does not work.
+
+## Receipt-only item writes
+
+Flag `receiptOnlyWrite` (`HOTPATH_RECEIPT_ONLY_WRITE`), **on by default**. The item table also holds the receipts of grants and losses. A write that changes only receipts (the sweep of old wreck receipts at the first NPC loot after a server start, a grant that finds the item already there, a settled hazard death) told the rest of `itemStore.js` nothing about what changed. EveJS then dropped the index of all items, copied every item in the game into the scene's inventory copy, and rebuilt the index on the next read. With such a write both stay as they are, because no item row changed.
+
+- A write counts as receipt-only when the caller names its changed paths and every path lies inside the receipt ledger. These are also the paths EveJS saves, so a write with any other path, or with none, goes the vendor way. Saving, receipts, the mutation version, character data and the notice to the customs inspection are the vendor's.
+- `services/inventory/itemStore.js` gets the change at first load, in memory, on the same lines. Before that, fingerprints (sha1) are checked: `buildKnownChangedItemPaths`, `writeItems`, `publishSimulationInventoryMutation`, `createItemRowMutationPlan`, `completeSiteHazardDeathIdempotent`, `ensureItemIndexes`, `deleteIdempotentGrantReceipts`, `grantItemToOwnerLocationIdempotent` (`itemStore.js`), `replaceProjection`, `publishItemMutation`, `ensureInitialized` (`simulationInventoryProjection.js`). Another text gives `WARN receiptOnlyWrite disabled: drift (...)` and the file loads unchanged. If it was loaded before this mod: `disabled: late_load`.
+- Loaded line: `receiptOnlyWrite=off|waiting|on|disabled:<reason>`. Stats line every `statsLogMinutes`, only when there were such writes: `stats receiptOnlyWrite state=... writes=... indexKept=...`.
+
+## Slow scene tick report
+
+Flag `slowTickLog` (`HOTPATH_SLOW_TICK_LOG`), **on by default**. Measurement only: `SpaceRuntime.tick` is called with the same `this`, arguments, result and exception. Every tick that takes at least `slowTickMs` gives one line with the numbers that tell the causes apart:
+
+`slowTick verdict=MIXED reason=marking_threads wallMs=644 mainCpuMs=469 mainSysMs=12 waitMs=175 processCpuMs=2640 cores=4.1 gcMs=83 gcCount=1 gcMaxMs=83 markingMs=560 majorFaults=0 involuntarySwitches=41 scene=30000142 sceneMs=610 top=npc:320`
+
+- `wallMs`: tick duration. `mainCpuMs`: CPU time of the main thread (`process.threadCpuUsage`), `mainSysMs`: its part spent in the kernel. `waitMs`: the difference, i.e. time when the main thread did not run. `runQueueMs`: the part of it when the thread was ready to run but got no core (`/proc/thread-self/schedstat`). Without that file (Windows, other systems) the field is absent. `processCpuMs` and `cores`: CPU time of all threads of the process, and that time divided by `wallMs`.
+- `gcMs`, `gcCount`, `gcMaxMs`: garbage collection pauses inside the tick. `markingMs`: part of the tick during which V8 was marking the heap (from the start of incremental marking to the end of the major collection). V8 does part of the marking on the main thread between pauses and reports no pause for it, so a tick can be slow from marking with a small `gcMs`.
+- `majorFaults`, `involuntarySwitches`: page reads from disk and preemptions of the whole process during the tick, Linux only. `scene`, `sceneMs`, `top`: the slowest scene and its longest section from the vendor tick summary. A value that this Node or system does not give is `n/a`.
+
+A firm verdict is given only when the numbers prove it. Everything else is `MIXED`, and `reason` says what blocks a clear answer.
+
+| Verdict | Condition | Meaning |
+|---|---|---|
+| `CPU_WAIT` | the main thread did not run for >= 50% of the tick, not counting time that could lie inside garbage collection pauses | the thread got no core, or it was blocked; see the reasons below |
+| `GC` | pauses with the main thread running take >= 50% of the tick | garbage collection pauses |
+| `JS` | the main thread ran in its own code, other threads used < 0.75 core, and pauses, waiting, marking and kernel time are < 25% each | game code; look at `scene` and `top` |
+| `MIXED` | anything else | see the reasons below |
+
+| `CPU_WAIT` reason | What it says |
+|---|---|
+| `no_core` | `runQueueMs` is >= 75% of `waitMs`: the thread was ready, but other threads or programs inside the same Linux system held the cores |
+| `blocked` | `runQueueMs` is <= 25% of `waitMs`: the thread was not ready. It waited in a blocking call (disk, lock, child process) or for a memory page from disk (look at `majorFaults`) |
+| `no_core_and_blocked` | in between: both took a visible part of the wait |
+| `thread_waited` | the system does not give `runQueueMs`, so the wait cannot be split |
+| `process_idle` | there is no CPU counter of the thread, but the whole process was idle |
+
+Under WSL2 a core taken away by Windows is in none of these, because Linux does not see it (see `js_or_host_wait`).
+
+| `MIXED` reason | What it says |
+|---|---|
+| `marking_threads`, `marking_active` | V8 was marking the heap during the tick. Marking runs mostly on other threads, so the tick can still be slow because of game code. To settle it, set `EVEJS_NODE_TRACE_GC` for the Docker server and recreate the container: `1` (default) prints every collection, `2` prints the time of every phase instead; without Docker add `--trace-gc` to the arguments of the server's `node` command (`NODE_OPTIONS` does not accept it). Each `Mark-Compact` line gives `+ X ms in N steps`, the marking time taken from the main thread |
+| `gc_pause_waited` | a pause fills the tick, but the main thread mostly waited in it: too few free cores for the garbage collector |
+| `js_or_host_wait`, `gc_or_host_wait` | the same numbers as `JS` or `GC`, but the server runs under WSL2 (Docker Desktop on Windows). When Windows takes the core away from the virtual machine, Linux bills that time as CPU of the thread, so waiting for the CPU cannot be told from work. To settle it, watch the CPU load on the Windows side during the fight. The loaded line then says `hostWait=hidden` |
+| `part_wait`, `part_gc`, `kernel_time` | waiting, pauses or kernel time take a visible part of the tick |
+| `other_threads_busy` | other threads of the process were busy without marking |
+| `no_thread_cpu`, `no_process_cpu`, `no_gc_data`, `no_wall_time`, `cpu_clock_too_coarse` | a number is missing, or the tick is shorter than 8 steps of the Windows CPU clock (125 ms) |
+
+- Garbage collection entries arrive after the tick, so the line is written about 100 ms later, outside the tick. Its position in the log can be after lines of the next tick.
+- A tick below the threshold writes nothing. It costs two CPU counters, one read of the run queue file (Linux) and two clock reads: about 50 µs per tick at 10 ticks per second in the Docker image, i.e. 0.05% of one core. About half of it is the run queue file.
+- At most `slowTickMaxLinesPerMinute` lines per minute; the next line then carries `suppressed=<n>`. Verdicts are counted for every slow tick.
+- Stats line every `statsLogMinutes`: `stats slowTick ticks=... slow=... CPU_WAIT=... GC=... JS=... MIXED=... reasons=<reason>:<count>,... maxMs=... thresholdMs=... suppressed=... errors=...`.
+- An error while measuring logs one `WARN slowTick measurement error`, the tick runs as usual and the failed counter shows `n/a`. Loaded line: `slowTickLog=on ms=... maxLinesPerMinute=...`. Probe symbol: `SpaceRuntime.tick#slowTick`; missing = `DRIFT` and `; slowTickLog disabled: drift`.
+
+| Key | Env | Default |
+|---|---|---|
+| `slowTickLog` | `HOTPATH_SLOW_TICK_LOG` | `true` |
+| `slowTickMs` | `HOTPATH_SLOW_TICK_MS` | `250` (20..60000) |
+| `slowTickMaxLinesPerMinute` | `HOTPATH_SLOW_TICK_LINES_PER_MINUTE` | `20` (0..600, 0 = stats line only) |
+
 ## Dungeon authority boot cache
 
 Flag `authorityCache` (`HOTPATH_AUTHORITY_CACHE`), **on by default**. At start `dungeonAuthority.buildCache` reads and clones the `dungeonClientContent` and `dungeonAuthority` tables (`readCoreDungeonAuthorityPayload`) and resolves every installed content pack (`applyDungeonContentPacks`, which also reads `npcProfiles` for Anomic missions). The result depends only on those data files, the vendor code and the installed packs, so the mod keeps it in a v8 file and restores it at the next start.
@@ -474,6 +584,15 @@ Flag `authorityCache` (`HOTPATH_AUTHORITY_CACHE`), **on by default**. At start `
 | `authorityCacheKeepFiles` | `HOTPATH_AUTHORITY_CACHE_KEEP` | `1` (1..4) |
 | `authorityCacheMaxMb` | `HOTPATH_AUTHORITY_CACHE_MAX_MB` | `2048` (64..8192) |
 | `authorityCacheTmpMaxAgeMin` | `HOTPATH_AUTHORITY_CACHE_TMP_MAX_AGE_MIN` | `60` (1..10080) |
+| `packFactsDrop` | `HOTPATH_PACK_FACTS_DROP` | `true` |
+
+### Pack facts drop
+
+Flag `packFactsDrop` (`HOTPATH_PACK_FACTS_DROP`), **on by default**. The `dungeonClientContent` table carries eleven `generatedPack*` fields (client facts for the content packs). Only `contentPacks/generated*Binding.js` reads them, while `applyDungeonContentPacks` merges the packs; the server then keeps them in memory for nothing.
+
+- Export wrapper on `contentPackManager.applyDungeonContentPacks`, under the authority cache and the `moonOreAnomalies` overlay: the vendor merge runs on the full payload, the result is returned without the eleven fields. The input is not changed, and all templates and indexes are the same. A later build reads the fields from the data files again.
+- With the authority cache on, the list of dropped fields is part of the cache key. The first start after the update rebuilds the cache file once; later starts hit the new, smaller file. Switching the flag also gives one rebuild.
+- Before wrapping, the mod compares fingerprints of `dungeonAuthority.js`, `dungeonAuthorityPayload.js` and the merge functions. Any difference logs `WARN packFactsDrop disabled: drift (changed: ...)` and the vendor payload stays complete. Loaded line: `packFactsDrop=on|off|disabled:<reason>`; `packFactsDrop: armed` when the manager is wrapped.
 
 ## Dungeon runtime read cache and preload skip
 
@@ -483,7 +602,7 @@ Flags `dungeonReadCache` (`HOTPATH_DUNGEON_READ_CACHE`) and `preloadSkip` (`HOTP
 - In one read snapshot of a read-only connection: the schema key (`user_version`, `application_id`, the `sqlite_master` text of the view and every table and view it reads, `server/package.json` version) must equal the cache key; the row list comes from the root tables named in the view, in view order (`row_id` per root). A row is served from the cache when the SHA-1 of its whole root row (with `subtree_digests`) equals the cached one. A root without digests, or with `subtree_digests` NULL, is always read from the view. Misses are point reads from the view. `dungeonReadCacheVerifySample` random hits are read again and compared as text; any difference deletes the cache file and the vendor read runs.
 - Cache file: `EVEJS_DATA_ROOT/mods/hotPathPerf/dungeon-read-cache.sqlite` (WAL, tables `meta` and `rows(key, fp, json)`).
 - Refresh: after `owners_ready` plus `dungeonReadCacheStartDelayMs`, a worker thread (only in the process whose preload used the wrapper) reads the rows whose fingerprint changed or is missing, in batches of `dungeonReadCacheBatch` with `dungeonReadCachePauseMs` between them. Each batch reads fingerprints and view text in one world snapshot, then writes the cache in one transaction, so each key is consistent. The schema key is written only after the last batch. It also re-reads `dungeonReadCacheVerifySample` unchanged rows; a difference logs `ERROR dungeonReadCache refreshMismatch=<n>`, deletes the file and turns the feature off until restart.
-- `preloadAll` wrapper: during the synchronous call, `fs.readdirSync` of the gameStore data directory leaves out the tables in `preloadSkipTables`. The tables load on their first read (`ensureCached`). The authority build reads them from the data files, not from the gameStore cache.
+- `preloadAll` wrapper: during the synchronous call, `fs.readdirSync` of the gameStore data directory leaves out the tables in `preloadSkipTables`. The tables load on their first read (`ensureCached`). The authority build reads them from the data files, not from the gameStore cache. The other eight tables of the default list are read by game modules before the preload; the vendor preload parses them again and both copies stay in memory. Left out of the preload, the first copy is the only one, and it is the one the game already uses.
 - Lines: `dungeonReadCache rows=<n> hits=<h> misses=<m> noDigest=<z> verify=<k>/<ok> ms=<t>` (or `dungeonReadCache: vendor read (<reason>)`), `dungeonReadCache refresh written=... removed=... verified=...`, `preloadSkip tables=<list>`. Loaded line: `dungeonReadCache=on|off|disabled:<reason>, preloadSkip=on|off|disabled:<reason>`.
 
 | Key | Env | Default |
@@ -497,7 +616,7 @@ Flags `dungeonReadCache` (`HOTPATH_DUNGEON_READ_CACHE`) and `preloadSkip` (`HOTP
 | `dungeonReadCacheWorkerHeapMb` | `HOTPATH_DUNGEON_READ_CACHE_WORKER_HEAP_MB` | `512` (64..4096, old-space limit of the refresh worker) |
 | `dungeonReadCachePackSize` | `HOTPATH_DUNGEON_READ_CACHE_PACK_SIZE` | `500` (50..5000 keys per point-read statement) |
 | `preloadSkip` | `HOTPATH_PRELOAD_SKIP` | `true` |
-| `preloadSkipTables` | `HOTPATH_PRELOAD_SKIP_TABLES` | `dungeonClientContent,dungeonAuthority` |
+| `preloadSkipTables` | `HOTPATH_PRELOAD_SKIP_TABLES` | `dungeonClientContent,dungeonAuthority,explorationAuthority,itemTypes,npcHostileUtilities,shipDogmaAttributes,skillTypes,solarSystems,stargates,stations` (your own list replaces it) |
 
 ## Boot timeline
 
@@ -650,6 +769,26 @@ Upstream fixed some of the clones the mod patched. With the flag on, the mod rec
 Process kill switch: `HOTPATH_NO_INSTALL=1`.
 
 ## Changes
+
+### 0.35.0
+
+- Bounty list cache: the empty target list of the game client (an empty Python set) is recognized. The server found no owner ID in it and answered for every owner, but the cache counted it as a list with targets, so in a real game it never stored anything. The stats line says which table made a stored list old (`staleBy`).
+- Receipt-only item writes, **on by default** (`HOTPATH_RECEIPT_ONLY_WRITE`): deleting or adding inventory receipts no longer throws away the index and the scene copy of every item in the game. The first loot from NPC wrecks after a server start does this. See "Receipt-only item writes".
+
+### 0.34.0
+
+- The `require` hook remembers every request it has checked, so a `require` inside a scene tick no longer scans the whole list of patched symbols. A patched server module that is loaded again with new exports is patched again.
+- Slow scene tick report, **on by default** (`HOTPATH_SLOW_TICK_LOG`): one line per scene tick of 250 ms or more that tells whether the time went to waiting for the CPU, garbage collection or game code, or why the numbers cannot prove it. On Linux waiting is split into "no free core" and "blocked". See "Slow scene tick report".
+- Drone attribute reuse, **on by default** (`HOTPATH_DRONE_ATTRIBUTE_REUSE`): an attacking or mining player drone no longer gets the same attributes written and copied on every tick (mining drones only without `soloProgressionBalance`). See "Drone attribute reuse".
+- Less memory, so shorter garbage collection pauses: client facts for the content packs are dropped once the packs are merged (`HOTPATH_PACK_FACTS_DROP`, **on by default**, about 280 MB with a cache hit; the cache file is rebuilt once after the update), and eight static tables are no longer kept twice (`HOTPATH_PRELOAD_SKIP_TABLES`, about 40-50 MB). See "Pack facts drop" and "Dungeon runtime read cache and preload skip".
+
+### 0.33.2
+
+- Bounty list cache, **on by default** (`HOTPATH_BOUNTY_LIST_CACHE`): a bounty request with an empty target list no longer scans every character on each kill; the answer is kept until the bounty, corporation or alliance table, the set of characters, or a character's corporation or alliance changes. See "Bounty list cache".
+
+### 0.33.1
+
+- Tests: an unknown `HOTPATH_PRESET` without `settings.json` is checked to fall back to `recommended` with one warning.
 
 ### 0.33.0
 

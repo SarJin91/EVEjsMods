@@ -64,7 +64,7 @@ module.exports = ({ test }) => {
     assert.strictEqual(data.HEADER.baseMethodVersion, "strength-v2");
   });
 
-  test("RFS2 fit strength determinism and refusals: same text twice, CLI write/check/stale, repo stubs empty", () => {
+  test("RFS2 fit strength determinism and refusals: same text twice, CLI write/check/stale, committed overlay up to date", () => {
     const first = serializeFitStrength(built(fx.build()).data);
     assert.strictEqual(serializeFitStrength(built(fx.build()).data), first);
     const reversed = built(fx.build({ reverse: true })).data;
@@ -99,7 +99,7 @@ module.exports = ({ test }) => {
       const stubOut = path.join(dir, "stub.js");
       const stub = run(["--out", stubOut]);
       assert.strictEqual(stub.code, 0, stub.out);
-      assert.deepStrictEqual(require(stubOut).TYPES, {});
+      assert.ok(Object.keys(require(stubOut).TYPES).length > 0);
       const check = run(["--check"]);
       assert.strictEqual(check.code, 0, check.out);
       assert.strictEqual(fs.readFileSync(stubOut, "utf8").replace(/\r\n/g, "\n"),

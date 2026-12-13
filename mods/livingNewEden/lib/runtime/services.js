@@ -1398,6 +1398,8 @@ function buildDefaultServiceDefs(starters = {}) {
           getTreasury: () => ctx.treasury || null,
           getPrices: () => ctx.prices || null,
           getSentries: () => ctx.sentries || null,
+          getFactionPos: () => ctx.factionPos || null,
+          getGuardPosts: () => ctx.guardPosts || null,
           getHunt: () => ctx.hunt || null,
           getBlockade: () => ctx.blockade || null,
           getCivilStructures: () => ctx.civilStructures || null,
@@ -1741,6 +1743,51 @@ function buildDefaultServiceDefs(starters = {}) {
       onUnavailable(ctx, reason) {
         ctx.sentries = unavailableSentries(starters,
           reason === "disabled_by_config" ? "SENTRIES_DISABLED" : "SENTRIES_UNAVAILABLE", reason);
+      },
+    },
+    {
+      name: "factionPos",
+      module: "strategy",
+      requires: ["persistence", "scheduler", "strategy"],
+      start(ctx, deps) {
+        const startFactionPos = starters.startFactionPos || require("../factionPos").startFactionPos;
+        const started = startFactionPos({ config: ctx.config, persistence: ctx.persistence, clock: ctx.clock,
+          scheduler: ctx.scheduler || null, adapter: ctx.adapter || null, telemetry: ctx.telemetry || null,
+          logger: deps.logger, getTreasury: () => ctx.treasury || null,
+          getGuardPosts: () => ctx.guardPosts || null, setTimer: deps.setTimer });
+        if (!started || !started.ok) return refusalOf(started);
+        ctx.factionPos = started.factionPos;
+        return { ok: true };
+      },
+      stop(ctx, reason) {
+        const factionPos = ctx.factionPos;
+        ctx.factionPos = null;
+        if (factionPos && typeof factionPos.stop === "function") factionPos.stop(reason);
+      },
+      onUnavailable(ctx) {
+        ctx.factionPos = null;
+      },
+    },
+    {
+      name: "guardPosts",
+      module: "strategy",
+      requires: ["persistence", "fleets", "strategy"],
+      start(ctx, deps) {
+        const startGuardPosts = starters.startGuardPosts || require("../guardPosts").startGuardPosts;
+        const started = startGuardPosts({ config: ctx.config, persistence: ctx.persistence, clock: ctx.clock,
+          logger: deps.logger, getFleets: () => ctx.fleets || null, getFactionPos: () => ctx.factionPos || null,
+          setTimer: deps.setTimer });
+        if (!started || !started.ok) return refusalOf(started);
+        ctx.guardPosts = started.guardPosts;
+        return { ok: true };
+      },
+      stop(ctx, reason) {
+        const guardPosts = ctx.guardPosts;
+        ctx.guardPosts = null;
+        if (guardPosts && typeof guardPosts.stop === "function") guardPosts.stop(reason);
+      },
+      onUnavailable(ctx) {
+        ctx.guardPosts = null;
       },
     },
     {
@@ -2616,6 +2663,10 @@ function buildDefaultServiceDefs(starters = {}) {
             const id = reg && typeof reg.corporationFor === "function" ? reg.corporationFor(factionId, "fleet") : null;
             return Number.isSafeInteger(id) && id > 0 ? id : null;
           },
+          corporationFor: (factionId, role) => {
+            const reg = ctx.strategy && ctx.strategy.registry;
+            return reg && typeof reg.corporationFor === "function" ? reg.corporationFor(factionId, role) : null;
+          },
           getPlayerHunt: () => ctx.playerHunt || null,
           getFleetExposure: () => ctx.fleetExposure || null,
           getLogistics: () => ctx.logistics || null,
@@ -2634,6 +2685,8 @@ function buildDefaultServiceDefs(starters = {}) {
           getCrews: () => ctx.crews || null,
           getSentries: () => ctx.sentries || null,
           getWorld: () => ctx.world || null,
+          getGuardPosts: () => ctx.guardPosts || null,
+          getFactionPos: () => ctx.factionPos || null,
           isFactionEnemy: (factionId, otherId) => isFactionEnemyOf(ctx, factionId, otherId),
           getOfficerSpawns: () => ctx.officerSpawns || null,
           getNpcHostility: () => ctx.npcHostility || null,

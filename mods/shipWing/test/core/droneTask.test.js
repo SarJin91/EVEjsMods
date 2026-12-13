@@ -144,6 +144,34 @@ module.exports = ({ test }) => {
     assert.strictEqual(new Set(names).size, names.length, "one telemetry map: no name twice");
   });
 
+  test("DT1b a refused orbit order is given again at the next step, an accepted one only when the drone lost its "
+    + "orbit", () => {
+    const w = fakeWorld();
+    const accept = w.access.orbit;
+    let lost = false;
+    w.access.lostOrbit = () => lost;
+    w.access.orbit = (...args) => {
+      accept(...args);
+      return false;
+    };
+    const a = deploy(w, 501);
+    const orbits = (nowMs) => {
+      w.calls.length = 0;
+      step(w, a, nowMs);
+      return of(w.calls, "orbit").length;
+    };
+    assert.strictEqual(orbits(1000), 2);
+    assert.strictEqual(orbits(1500), 2);
+    w.access.orbit = accept;
+    assert.strictEqual(orbits(2000), 2);
+    assert.strictEqual(orbits(2500), 0);
+    a.rt.combat.targetId = null;
+    assert.strictEqual(orbits(3000), 2);
+    assert.strictEqual(orbits(3500), 0);
+    lost = true;
+    assert.strictEqual(orbits(4000), 2);
+  });
+
   test("DT2 no target for droneIdleRecallMs -> RETURNING (orbit of the twin at 0, fast) -> recall only of the "
     + "drones within the scoop distance; mode off = the same at once, no launch while off", () => {
     const w = fakeWorld({ droneIdleRecallMs: 30000 });
@@ -688,5 +716,47 @@ module.exports = ({ test }) => {
     const reads = w.bayReads;
     step(w, a, 2000);
     assert.deepStrictEqual([w.bayReads, of(w.calls, "launch").slice(-2).map((c) => c[2])], [reads + 1, [705, 705]]);
+  });
+
+  test("DT-WT1 a combat drone already sent to its target and waiting for its next cycle builds no weapon state; "
+    + "it fires on time as before", () => {
+    const w = fakeWorld();
+    let snapshots = 0;
+    const base = w.access.combatSnapshot;
+    w.access.combatSnapshot = (...args) => {
+      snapshots += 1;
+      return base(...args);
+    };
+    const a = deploy(w, 501);
+    step(w, a, 1000);
+    assert.deepStrictEqual([snapshots, of(w.calls, "fire").length], [2, 2]);
+    w.calls.length = 0;
+    w.sim = 11000;
+    step(w, a, 2000);
+    assert.deepStrictEqual([snapshots, of(w.calls, "fire"), of(w.calls, "orbit")], [2, [], []]);
+    w.sim = 12000;
+    step(w, a, 3000);
+    assert.deepStrictEqual([snapshots, of(w.calls, "fire").map((c) => c[3]), of(w.calls, "orbit")],
+      [4, [12000, 12000], []]);
+  });
+
+  test("DT-WT2 a refused bay re-read waits for the next step when the step budget is spent; the drones in space "
+    + "stay out and the read happens then", () => {
+    const { createStepBudget } = require("../../lib/core/stepBudget");
+    const w = fakeWorld();
+    const a = deploy(w, 501);
+    step(w, a, 1000);
+    const reads = w.bayReads;
+    const sidecar = w.sidecar;
+    a.rec.launchedAtMs += 1;
+    let t = 0;
+    const spent = createStepBudget({ hrNow: () => t, stepMs: 10 });
+    spent.take();
+    t = 20;
+    sidecar.step(a.rt, { twin: a.twin, host: w.host, nowMs: 2000, scene: w.scene, record: a.rec, budget: spent });
+    assert.deepStrictEqual([w.bayReads, sidecar.view(a.rt).drones.out], [reads, 2]);
+    sidecar.step(a.rt, { twin: a.twin, host: w.host, nowMs: 2500, scene: w.scene, record: a.rec,
+      budget: createStepBudget({ hrNow: () => t, stepMs: 10 }) });
+    assert.strictEqual(w.bayReads, reads + 1);
   });
 };

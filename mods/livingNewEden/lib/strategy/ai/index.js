@@ -17,6 +17,7 @@ const { planCapitalReplenish } = require("./capitalReplenish");
 const { planReplenishReturns, relabelNoStock } = require("./replenishReturn");
 const { planConstruction } = require("./construction");
 const { planSentries } = require("./sentries");
+const { planTowers } = require("./factionPos");
 const { planTrade } = require("./trade");
 const { deferSells } = require("./tradeSell");
 const { planHunts } = require("./hunt");
@@ -31,6 +32,7 @@ const { planCapsuleerPursuit } = require("./capsuleerPursuit");
 const { markClaimHolders, defensePseudo, freedHolders, HOLDING } = require("./claimHold");
 const { markFootholdHolders } = require("./footholdHold");
 const { markHqHolders, planHqReturn } = require("./hqGarrison");
+const { markPostHolders, planGuardPosts } = require("./guardPosts");
 const { planHiveBrood } = require("./hive");
 const { planHiveSwarm } = require("./hiveSwarm");
 const { markHomePool, planInvaderHomePool, homeYieldOf, invaderRaidNotes, invaderEmpoweredNotes } =
@@ -234,9 +236,10 @@ function decideReview(snapshot, params) {
     const ledger = createHullLedger(open, params);
     const replenish = withCapitalReplenish(open, upkept, params, ledger, planReplenish(open, upkept, params, ledger));
     const pseudo = new Map(replenish.fleetIds.map((id) => [id, REPLENISHING]));
+    const postNotes = markPostHolders(open, params, pseudo);
     markSiegeFleets(open, params, pseudo);
     markDefenseFleets(open, params, pseudo);
-    const holdNotes = markClaimHolders(open, params, pseudo);
+    const holdNotes = [...postNotes, ...markClaimHolders(open, params, pseudo)];
     holdNotes.push(...markFootholdHolders(open, params, pseudo));
     holdNotes.push(...markHqHolders(open, params, pseudo));
     holdNotes.push(...markHomePool(open, params.invaderEconomy || null, pseudo));
@@ -417,6 +420,8 @@ function decideReview(snapshot, params) {
     const construction = planConstruction(rest, upkept, params);
     const sentries = planSentries(snapshot, params,
       { stationBuilds: construction.intents.filter((i) => i.type === "BUILD_PLAN").length });
+    const towers = planTowers(snapshot, params, { ledger, otherBuilds: construction.intents
+      .filter((i) => i.type === "BUILD_PLAN").length + sentries.intents.length });
     const huntBudget = withIsk({ resourceUnits: afterGarrison.resourceUnits - brood.cost.resourceUnits
       - pool.cost.resourceUnits - swarm.cost.resourceUnits, reserveUnits: afterGarrison.reserveUnits
       - brood.cost.reserveUnits - pool.cost.reserveUnits - swarm.cost.reserveUnits },
@@ -465,7 +470,16 @@ function decideReview(snapshot, params) {
       ...posts.intents, ...escorts.intents, ...reactive]
       .filter((i) => i.type === "LAUNCH" && i.target).map((i) => i.target.systemId)),
     dispatched };
-    const hqRoom = Math.max(0, (params.maxReturnsPerReview || 0) - returns.intents.length);
+    const returnRoom = Math.max(0, (params.maxReturnsPerReview || 0) - returns.intents.length);
+    const mobsOf = (list) => list.reduce((n, i) => n + (i.type === "MOBILIZE" ? 1
+      : i.type === "LAUNCH" && Array.isArray(i.mobilize) ? i.mobilize.length : 0), 0);
+    const guardPosts = planGuardPosts(open, params, { ledger, used, launches: returnRoom,
+      mobilizations: Math.max(0, params.maxMobilizationsPerReview - mobsOf([...next.intents, ...garrison.intents,
+        ...counter.intents, ...assault.intents, ...pursuit.intents, ...raids.intents, ...brood.intents,
+        ...pool.intents, ...swarm.intents, ...hunts.intents])),
+      budget: { resourceUnits: huntBudget.resourceUnits - hunts.cost.resourceUnits,
+        reserveUnits: huntBudget.reserveUnits - hunts.cost.reserveUnits } });
+    const hqRoom = Math.max(0, returnRoom - guardPosts.intents.filter((i) => i.type === "LAUNCH").length);
     const hqReturn = planHqReturn(rest, params, used, hqRoom);
     const patrols = planPatrols(rest, upkept, params, used,
       Math.max(0, hqRoom - hqReturn.intents.length), patrolOpts);
@@ -499,7 +513,7 @@ function decideReview(snapshot, params) {
       ...(Number.isSafeInteger(raids.reordered) ? { minerRaidReordered: raids.reordered } : {}),
       notes: [...trim.notes, ...beltRelease.notes, ...upkeep.notes, ...relabelNoStock(replenish.notes, params), ...holdNotes, ...relief.notes, ...defense.notes, ...upgrades.notes, ...mining.notes,
         ...ladderNotes, ...production.notes, ...industry.notes, ...swaps.notes, ...priority.notes, ...logistics.notes, ...wts.notes, ...nextNotes, ...rhythmNotes, ...garrison.notes,
-        ...counter.notes, ...assault.notes, ...pursuit.notes, ...raids.notes, ...brood.notes, ...pool.notes, ...swarm.notes, ...construction.notes, ...sentries.notes, ...hunts.notes, ...posts.notes, ...escorts.notes,
+        ...counter.notes, ...assault.notes, ...pursuit.notes, ...raids.notes, ...brood.notes, ...pool.notes, ...swarm.notes, ...construction.notes, ...sentries.notes, ...towers.notes, ...hunts.notes, ...guardPosts.notes, ...posts.notes, ...escorts.notes,
         ...returns.notes,
         ...retire.notes,
         ...replenishReturns.notes,
@@ -514,7 +528,7 @@ function decideReview(snapshot, params) {
         ...(war.spentWindow !== undefined ? { spentWindow: war.spentWindow } : {}) } } : {}),
       intents: [...hk.intents, ...upkeep.intents, ...replenish.intents, ...relief.intents, ...defense.intents, ...upgrades.intents,
         ...mining.intents, ...produced.intents, ...swaps.intents, ...logistics.intents,
-        ...wts.intents, ...next.intents, ...garrison.intents, ...counter.intents, ...assault.intents, ...pursuit.intents, ...raids.intents, ...brood.intents, ...pool.intents, ...swarm.intents, ...construction.intents, ...sentries.intents, ...hunts.intents, ...posts.intents,
+        ...wts.intents, ...next.intents, ...garrison.intents, ...counter.intents, ...assault.intents, ...pursuit.intents, ...raids.intents, ...brood.intents, ...pool.intents, ...swarm.intents, ...construction.intents, ...sentries.intents, ...towers.intents, ...hunts.intents, ...guardPosts.intents, ...posts.intents,
         ...escorts.intents, ...wts.sells, ...returns.intents,
         ...retire.intents, ...replenishReturns.intents, ...release.intents, ...hqReturn.intents, ...patrols.intents,
         ...merges.intents, ...stranded.intents, ...demobilize.intents, ...rebalance.intents,
@@ -531,6 +545,7 @@ function decideReactive(snapshot, params) {
   const base = { v: DECISION_VERSION, factionId: snapshot && snapshot.factionId, round: snapshot && snapshot.round };
   try {
     const pseudo = new Map();
+    markPostHolders(snapshot, params, pseudo);
     markSiegeFleets(snapshot, params, pseudo);
     markDefenseFleets(snapshot, params, pseudo);
     markClaimHolders(snapshot, params, pseudo);

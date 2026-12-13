@@ -1,6 +1,7 @@
 "use strict";
 
 const { createEntry, isDue, pause, applyCycleResult, createTickBudget } = require("./cycleSchedule");
+const { takeStep } = require("./stepBudget");
 
 const COMBAT_MODE = Object.freeze(["ASSIST", "ATTACK", "IDLE"]);
 const ASSIST_SOURCE = Object.freeze(["host", "mirror", "defend", "auto", "none", "noWeapons"]);
@@ -19,7 +20,12 @@ const ENGINE_COUNTER_NAMES = Object.freeze([
   "combat.ammo.empty",
   "combat.assist.droneOnly",
   "combat.auto.armed", "combat.auto.scan", "combat.auto.scan.deferred",
+  "combat.reload.started", "combat.reload.done", "combat.reload.noSource", "combat.reload.deferred",
+  "combat.reload.takeFailed", "combat.reload.takeAmbiguous", "combat.reload.pendingStuck",
+  "combat.reload.notReloadable",
+  "combat.ammo.return.ok", "combat.ammo.return.failed",
 ]);
+const IN_PROGRESS = Object.freeze(["RELOADING", "PENDING_TAKE"]);
 const TARGET_INVALID_REASONS = Object.freeze(["BREACHER_TARGET_INVALID"]);
 const STEERING_MODES = Object.freeze(["FOLLOW", "ORBIT"]);
 const FREE = Object.freeze({ controlsMovement: false });
@@ -32,9 +38,19 @@ function toInt(value, fallback = 0) {
 
 const AMMO_RECEIPT_PREFIX = "wing-ammo:";
 const AMMO_RECEIPT_OPERATION = "consume-inventory-item-quantity";
+const RELOAD_RECEIPT_PREFIX = "wing-reload:";
+const RETURN_RECEIPT_PREFIX = "wing-ammo-back:";
 
 function ammoReceiptKey(shipItemId, launchedAtMs, realChargeItemId) {
   return `${AMMO_RECEIPT_PREFIX}${shipItemId}:${launchedAtMs}:${realChargeItemId}`;
+}
+
+function reloadReceiptKey(shipItemId, launchedAtMs, flagId, seq, stackItemId) {
+  return `${RELOAD_RECEIPT_PREFIX}${shipItemId}:${launchedAtMs}:${flagId}:${seq}:${stackItemId}`;
+}
+
+function returnReceiptKey(shipItemId, launchedAtMs, realChargeItemId) {
+  return `${RETURN_RECEIPT_PREFIX}${shipItemId}:${launchedAtMs}:${realChargeItemId}`;
 }
 
 function chargesUsedOf(data) {
@@ -57,9 +73,260 @@ function createAttackEngine(deps) {
   const budget = createTickBudget(config.combatMaxVolleysPerTick);
   const scanBudget = createTickBudget(config.combatAutoScansPerTick);
   const scans = new WeakMap();
+  const reload = deps.reload || null;
+  const reloadBudget = createTickBudget(config.combatReloadMaxPerTick);
+  const logSink = deps.log && typeof deps.log.log === "function" ? deps.log : null;
 
   function bump(name) {
     if (Object.prototype.hasOwnProperty.call(counters, name)) counters[name] += 1;
+  }
+
+  function reloadOn() {
+    return reload !== null && config.combatReloadEnabled === true && config.combatAmmoWriteBack === true;
+  }
+
+  function addTo(map, id, n) {
+    map.set(id, (map.get(id) || 0) + n);
+  }
+
+  function slotOf(c, weapon) {
+    return c.reload instanceof Map ? c.reload.get(weapon.moduleId) || null : null;
+  }
+
+  function reloading(c, weapon) {
+    const slot = slotOf(c, weapon);
+    return Boolean(slot && IN_PROGRESS.includes(slot.state));
+  }
+
+  function reloadingLive(c, weapon) {
+    const slot = slotOf(c, weapon);
+    return Boolean(slot && IN_PROGRESS.includes(slot.state) && !(slot.state === "PENDING_TAKE" && slot.stuck === true));
+  }
+
+  function reloadable(c, weapon, rt) {
+    const chargeId = toInt(weapon.chargeItemId, 0);
+    const map = rt && rt.launch && rt.launch.syntheticToReal instanceof Map ? rt.launch.syntheticToReal : null;
+    return chargeId > 0 && toInt(weapon.chargeTypeId, 0) > 0 && map !== null && toInt(map.get(chargeId), 0) > 0
+      && !c.empty.has(weapon.moduleId);
+  }
+
+  function sourcesOf(ctx) {
+    const { scene, twin, host } = ctx;
+    const record = ctx.record || {};
+    const locations = [];
+    if (config.combatReloadFromCopyCargo !== false && toInt(record.shipItemId, 0) > 0) {
+      locations.push({ kind: "copy", locationId: record.shipItemId });
+    }
+    const hostId = toInt(host && host.itemID, 0);
+    if (hostId > 0) {
+      const rangeM = Number(config.combatReloadHostRangeMeters) || 0;
+      if (!(rangeM > 0) || ts.surfaceDistance(scene, twin, host) <= rangeM) {
+        locations.push({ kind: "host", locationId: hostId });
+      }
+    }
+    return locations;
+  }
+
+  function noteNoSource(c, slot, typeId, record) {
+    if (slot.noted === true) return;
+    slot.noted = true;
+    if (c.noted.has(typeId)) return;
+    c.noted.add(typeId);
+    if (logSink) logSink.log(`wing ${toInt(record && record.shipItemId, 0)}: no charges of type ${typeId} in cargo to reload`);
+  }
+
+  function startReloading(c, slot, entry, weapon, ctx, simMs) {
+    slot.state = "RELOADING";
+    slot.untilSimMs = simMs + reload.reloadTimeMs(ctx.twin, weapon);
+    pause(entry, slot.untilSimMs - simMs, simMs, "RELOADING");
+    bump("combat.reload.started");
+  }
+
+  function settleSlot(c, slot, entry, weapon, ctx, simMs, nowMs) {
+    if (slot.pending.length > 0) {
+      slot.state = "PENDING_TAKE";
+      return;
+    }
+    if (slot.qty > 0) {
+      startReloading(c, slot, entry, weapon, ctx, simMs);
+      return;
+    }
+    slot.state = "NO_SOURCE";
+    slot.retryAtMs = nowMs + (Number(config.combatReloadRetryMs) || 0);
+    bump("combat.reload.noSource");
+    noteNoSource(c, slot, toInt(weapon.chargeTypeId, 0), ctx.record);
+  }
+
+  function replayPending(c, slot, weapon) {
+    const chargeId = toInt(weapon.chargeItemId, 0);
+    const left = [];
+    for (const call of slot.pending) {
+      const out = reload.takeCharges(call.stackItemId, call.quantity, { receiptKey: call.receiptKey,
+        fingerprint: call.fingerprint });
+      if (out && out.ok === true) {
+        slot.qty += call.quantity;
+        addTo(c.taken, chargeId, call.quantity);
+      } else if (out && out.ambiguous === true) {
+        left.push(call);
+      } else {
+        bump("combat.reload.takeFailed");
+      }
+    }
+    slot.pending = left;
+    if (left.length > 0 && slot.stuck !== true) {
+      slot.stuck = true;
+      bump("combat.reload.pendingStuck");
+      if (logSink) {
+        logSink.log(`wing ${left[0].fingerprint.shipItemId}: reload of charge type ${left[0].fingerprint.typeId} `
+          + "waits on an unresolved inventory write");
+      }
+    }
+  }
+
+  function tryReload(rt, c, ctx, entry, weapon, simMs, nowMs) {
+    const chargeId = toInt(weapon.chargeItemId, 0);
+    const typeId = toInt(weapon.chargeTypeId, 0);
+    let slot = slotOf(c, weapon);
+    if (!slot) {
+      slot = { state: "NO_SOURCE", seq: 0, untilSimMs: 0, qty: 0, retryAtMs: 0, pending: [], noted: false };
+      c.reload.set(weapon.moduleId, slot);
+    }
+    let full = toInt(reload.magazineSize(ctx.twin, weapon), 0);
+    if (full <= 0) full = c.initial.get(chargeId) || 0;
+    if (full <= 0) {
+      slot.state = "DEAD";
+      bump("combat.reload.notReloadable");
+      return;
+    }
+    c.reloadSeq += 1;
+    slot.seq = c.reloadSeq;
+    slot.qty = 0;
+    slot.pending = [];
+    slot.stuck = false;
+    const record = ctx.record || {};
+    const shipItemId = toInt(record.shipItemId, 0);
+    const locations = sourcesOf(ctx);
+    const found = locations.length > 0 ? reload.findCharges({ ownerCharacterId: toInt(record.ownerCharacterId, 0),
+      typeId, locations }) : null;
+    const stacks = found && found.ok === true && Array.isArray(found.stacks) ? found.stacks : [];
+    let need = full;
+    for (const stack of stacks) {
+      if (need <= 0) break;
+      const stackItemId = toInt(stack && stack.itemId, 0);
+      const quantity = Math.min(need, toInt(stack && stack.quantity, 0));
+      if (stackItemId <= 0 || quantity <= 0) continue;
+      const call = { receiptKey: reloadReceiptKey(shipItemId, record.launchedAtMs, weapon.flagId, slot.seq, stackItemId),
+        stackItemId, quantity, fingerprint: { shipItemId, stackItemId, typeId, quantity } };
+      const out = reload.takeCharges(stackItemId, quantity, { receiptKey: call.receiptKey,
+        fingerprint: call.fingerprint });
+      if (out && out.ok === true) {
+        slot.qty += quantity;
+        addTo(c.taken, chargeId, quantity);
+        need -= quantity;
+      } else if (out && out.ambiguous === true) {
+        bump("combat.reload.takeAmbiguous");
+        slot.pending.push(call);
+        need -= quantity;
+      } else {
+        bump("combat.reload.takeFailed");
+      }
+    }
+    settleSlot(c, slot, entry, weapon, ctx, simMs, nowMs);
+  }
+
+  function returnItem(item, record) {
+    const shipItemId = record.shipItemId;
+    if (reload === null) {
+      item.done = true;
+      bump("combat.ammo.return.failed");
+      return;
+    }
+    const where = { ownerCharacterId: record.ownerCharacterId, shipItemId, fallbackTypeId: item.fallbackTypeId };
+    // The cargo fallback reuses the receipt key, so a first grant that did land cannot be made twice.
+    const grant = { ownerCharacterId: record.ownerCharacterId,
+      receiptKey: returnReceiptKey(shipItemId, record.launchedAtMs, item.realChargeItemId) };
+    item.done = true;
+    for (const options of [where, { ...where, cargoOnly: true }]) {
+      const target = reload.returnTarget(item.realChargeItemId, options);
+      if (!target || target.ok !== true) continue;
+      const out = reload.returnCharges(target, item.quantity, grant);
+      if (!out || out.ok !== true) continue;
+      bump("combat.ammo.return.ok");
+      if (Array.isArray(out.changes) && out.changes.length > 0) emit(record.ownerCharacterId, out.changes);
+      return;
+    }
+    bump("combat.ammo.return.failed");
+    if (logSink) {
+      logSink.log(`wing ${toInt(shipItemId, 0)}: ${item.quantity} charges of item ${item.realChargeItemId} `
+        + "not returned");
+    }
+  }
+
+  function ammoWait(rt, c) {
+    const weapons = Array.isArray(c.weapons) ? c.weapons : [];
+    if (weapons.length === 0) return null;
+    if (weapons.some(({ weapon }) => reloading(c, weapon)) || c.reloadDeferred === true) return "RELOADING";
+    if (!weapons.every(({ weapon }) => ammoLeft(c, weapon) <= 0)) return null;
+    if (!reloadOn()) return "NO_AMMO";
+    const states = weapons.map(({ weapon }) => slotOf(c, weapon)).filter((slot) => slot && slot.state !== "DEAD");
+    return states.length > 0 && states.every((slot) => slot.state === "NO_SOURCE") ? "NO_AMMO_SOURCE" : "NO_AMMO";
+  }
+
+  function refillOf(rt, weapons, ctx) {
+    const c = rt.combat;
+    if (!reloadOn()) return "NO_AMMO";
+    if (weapons.some(({ weapon }) => reloading(c, weapon))) return null;
+    const types = [...new Set(weapons.filter(({ weapon }) => reloadable(c, weapon, rt)
+      && !(slotOf(c, weapon) && slotOf(c, weapon).state === "DEAD")).map(({ weapon }) => toInt(weapon.chargeTypeId, 0)))];
+    if (types.length === 0) return "NO_AMMO";
+    const host = ts.entity(ctx.scene, ctx.record.hostShipId);
+    const locations = sourcesOf({ ...ctx, host });
+    if (locations.length === 0) return "NO_AMMO_SOURCE";
+    for (const typeId of types) {
+      const found = reload.findCharges({ ownerCharacterId: toInt(ctx.record.ownerCharacterId, 0), typeId, locations });
+      if (found && found.ok === true && Array.isArray(found.stacks) && found.stacks.length > 0) return null;
+    }
+    return "NO_AMMO_SOURCE";
+  }
+
+  function reloadPass(rt, c, ctx, weapons, simMs, nowMs) {
+    c.reloadDeferred = false;
+    if (!reloadOn()) return;
+    for (const { entry, weapon } of weapons) {
+      const slot = slotOf(c, weapon);
+      if (slot && slot.state === "DEAD") continue;
+      if (slot && slot.state === "RELOADING") {
+        if (simMs < slot.untilSimMs) continue;
+        addTo(c.credited, toInt(weapon.chargeItemId, 0), slot.qty);
+        c.reload.delete(weapon.moduleId);
+        c.empty.delete(weapon.moduleId);
+        c.dry = false;
+        bump("combat.reload.done");
+        continue;
+      }
+      if (slot && slot.state === "PENDING_TAKE") {
+        replayPending(c, slot, weapon);
+        settleSlot(c, slot, entry, weapon, ctx, simMs, nowMs);
+        continue;
+      }
+      if (slot && slot.state === "NO_SOURCE" && nowMs < slot.retryAtMs) continue;
+      if (ammoLeft(c, weapon) > 0) {
+        if (slot) c.reload.delete(weapon.moduleId);
+        continue;
+      }
+      if (!reloadable(c, weapon, rt)) {
+        c.reload.set(weapon.moduleId, { state: "DEAD", seq: 0, untilSimMs: 0, qty: 0, retryAtMs: 0, pending: [],
+          noted: false });
+        bump("combat.reload.notReloadable");
+        continue;
+      }
+      if (!reloadBudget.take(nowMs)) {
+        bump("combat.reload.deferred");
+        c.reloadDeferred = true;
+        continue;
+      }
+      tryReload(rt, c, ctx, entry, weapon, simMs, nowMs);
+    }
   }
 
   function autoOn() {
@@ -102,7 +369,9 @@ function createAttackEngine(deps) {
     const locked = new Set(ts.targetsOf(scene, host));
     const threats = new Set([...access.threatsOf(scene, host), ...access.threatsOf(scene, twin)]);
     const tier = (id) => (locked.has(id) ? 0 : (threats.has(id) ? 1 : 2));
-    const ordered = list.filter((e) => e && toInt(e.id, 0) > 0)
+    const skipPassive = config.combatAutoSkipPassiveNpcs === true;
+    const ordered = list.filter((e) => e && toInt(e.id, 0) > 0 && !(skipPassive && e.passive === true
+      && !threats.has(e.id) && !locked.has(e.id)))
       .sort((a, b) => tier(a.id) - tier(b.id) || a.hostDistanceM - b.hostDistanceM || a.id - b.id);
     for (const { id } of ordered) {
       if (id === c.autoSkipId && nowMs < c.autoSkipUntilMs) continue;
@@ -117,7 +386,8 @@ function createAttackEngine(deps) {
         lockRetryAtSimMs: 0, lastMirrorTargetId: null, nextReacquireAtMs: 0, approach: null, range: null,
         rangeKey: null, rangeRetryAtSimMs: null, ammoPlan: null, active: false,
         empty: new Set(), invalidFor: new Map(),
-        auto: false, wait: null, autoSkipId: null, autoSkipUntilMs: 0 };
+        auto: false, wait: null, autoSkipId: null, autoSkipUntilMs: 0,
+        taken: new Map(), credited: new Map(), reload: new Map(), reloadSeq: 0, noted: new Set() };
     }
     return rt.combat;
   }
@@ -302,7 +572,7 @@ function createAttackEngine(deps) {
     const { scene, twin } = ctx;
     if (c.lockedTargetId === c.targetId && ts.targetsOf(scene, twin).includes(c.targetId)) return true;
     c.lockedTargetId = null;
-    if (simMs < c.lockRetryAtSimMs) return false;
+    if (simMs < c.lockRetryAtSimMs || !takeStep(ctx)) return false;
     const locked = ts.lock(scene, twin, target, { keepIds: [] });
     if (locked && locked.ok === true) {
       c.lockedTargetId = c.targetId;
@@ -321,11 +591,12 @@ function createAttackEngine(deps) {
     if (c.empty instanceof Set && c.empty.has(weapon.moduleId)) return 0;
     const id = toInt(weapon.chargeItemId, 0);
     if (id <= 0) return weapon.needsAmmo === true ? 0 : Infinity;
-    return (c.initial.get(id) || 0) - (c.used.get(id) || 0);
+    const credited = c.credited instanceof Map ? c.credited.get(id) || 0 : 0;
+    return (c.initial.get(id) || 0) + credited - (c.used.get(id) || 0);
   }
 
   function canHit(c, weapon, targetId) {
-    if (ammoLeft(c, weapon) <= 0) return false;
+    if (ammoLeft(c, weapon) <= 0 && !reloadingLive(c, weapon) && c.reloadDeferred !== true) return false;
     return !(c.invalidFor instanceof Map && targetId !== null && c.invalidFor.get(weapon.moduleId) === targetId);
   }
 
@@ -363,7 +634,7 @@ function createAttackEngine(deps) {
         lose(rt, c, nowMs);
         return outcome(rt, c);
       }
-      if (!budget.take(nowMs)) {
+      if (!takeStep(ctx) || !budget.take(nowMs)) {
         bump("combat.volley.deferred");
         continue;
       }
@@ -410,14 +681,17 @@ function createAttackEngine(deps) {
         bump("combat.assist.droneOnly");
       }
       const known = rt && rt.combat && Array.isArray(rt.combat.weapons) ? rt.combat.weapons : [];
-      if (known.length > 0 && known.every(({ weapon }) => ammoLeft(rt.combat, weapon) <= 0)) {
-        return { ok: false, reason: "NO_AMMO" };
-      }
-      if (ctx.mode === "ASSIST") return { ok: true };
       const scene = ctx.scene || null;
       const record = ctx.record || {};
+      let refill = false;
+      if (known.length > 0 && known.every(({ weapon }) => ammoLeft(rt.combat, weapon) <= 0)) {
+        const reason = refillOf(rt, known, { scene, twin, record });
+        if (reason !== null) return { ok: false, reason };
+        refill = true;
+      }
+      if (ctx.mode === "ASSIST") return { ok: true };
       const host = ts.entity(scene, record.hostShipId);
-      const hittable = (id) => known.length === 0 || fightable(rt.combat, id);
+      const hittable = (id) => known.length === 0 || refill || fightable(rt.combat, id);
       if (ctx.targetId) {
         const checked = access.checkTarget(scene, twin, host, ts.entity(scene, ctx.targetId));
         if (!checked || checked.ok !== true) return { ok: false, reason: (checked && checked.reason) || "NO_TARGET" };
@@ -443,6 +717,9 @@ function createAttackEngine(deps) {
       const explicit = EXPLICIT_SOURCES.includes(opts.source);
       c.auto = autoOn() && (explicit || opts.auto === true);
       c.wait = null;
+      for (const slot of c.reload.values()) {
+        if (slot.state === "NO_SOURCE") slot.retryAtMs = 0;
+      }
       if (c.auto) {
         if (explicit) bump("combat.auto.armed");
         c.nextReacquireAtMs = 0;
@@ -480,7 +757,9 @@ function createAttackEngine(deps) {
       const simMs = ts.simNow(scene);
       const weapons = weaponsOf(c, twin);
       if (weapons.length === 0) return droneOnlyStep(rt, c, ctx, nowMs);
-      if (weapons.every(({ weapon }) => ammoLeft(c, weapon) <= 0)) return dry(rt, c);
+      reloadPass(rt, c, ctx, weapons, simMs, nowMs);
+      if (weapons.every(({ weapon }) => ammoLeft(c, weapon) <= 0)
+        && !weapons.some(({ weapon }) => reloadingLive(c, weapon)) && c.reloadDeferred !== true) return dry(rt, c);
       if (rt.mode === "ASSIST") acquire(c, ctx, nowMs, rt.mirrorEngage !== false);
       if (rt.mode === "IDLE" || c.targetId === null) return FREE;
       const target = fightable(c, c.targetId) ? allowed(scene, twin, host, c.targetId) : null;
@@ -517,24 +796,45 @@ function createAttackEngine(deps) {
       if (config.combatAmmoWriteBack !== true || !c) return;
       const record = ctx && ctx.record ? ctx.record : null;
       if (c.ammoPlan === null) {
+        if (reload !== null) {
+          for (const { weapon } of c.weapons || []) {
+            const slot = slotOf(c, weapon);
+            if (slot && slot.state === "PENDING_TAKE") replayPending(c, slot, weapon);
+          }
+        }
         const byReal = new Map();
+        const typeOf = new Map();
         const map = rt.launch && rt.launch.syntheticToReal instanceof Map ? rt.launch.syntheticToReal : null;
-        for (const [syntheticId, n] of [...c.used.entries()].sort((a, b) => a[0] - b[0])) {
-          if (!(n > 0)) continue;
+        const ids = [...new Set([...c.used.keys(), ...c.taken.keys()])].sort((a, b) => a - b);
+        for (const syntheticId of ids) {
+          const used = c.used.get(syntheticId) || 0;
+          const taken = c.taken.get(syntheticId) || 0;
+          if (!(used > 0) && !(taken > 0)) continue;
           const realId = map ? toInt(map.get(syntheticId), 0) : 0;
           if (realId <= 0) {
             bump("combat.ammo.writeBack.noMap");
             continue;
           }
-          byReal.set(realId, (byReal.get(realId) || 0) + n);
+          byReal.set(realId, (byReal.get(realId) || 0) + taken - used);
+          const armed = (c.weapons || []).find(({ weapon }) => toInt(weapon.chargeItemId, 0) === syntheticId);
+          if (armed && !typeOf.has(realId)) typeOf.set(realId, toInt(armed.weapon.chargeTypeId, 0));
         }
-        c.ammoPlan = [...byReal.entries()].map(([realChargeItemId, quantity]) => ({ realChargeItemId, quantity,
-          done: false }));
+        c.ammoPlan = [];
+        for (const [realChargeItemId, net] of byReal.entries()) {
+          if (net < 0) c.ammoPlan.push({ realChargeItemId, quantity: -net, dir: "consume", done: false });
+          if (net > 0) {
+            c.ammoPlan.push({ realChargeItemId, quantity: net, dir: "return", fallbackTypeId: typeOf.get(realChargeItemId) || 0, done: false });
+          }
+        }
       }
       for (const item of c.ammoPlan) {
         if (item.done) continue;
         if (!record || !Number.isSafeInteger(record.shipItemId)) {
-          bump("combat.ammo.writeBack.failed");
+          bump(item.dir === "return" ? "combat.ammo.return.failed" : "combat.ammo.writeBack.failed");
+          continue;
+        }
+        if (item.dir === "return") {
+          returnItem(item, record);
           continue;
         }
         const shipItemId = record.shipItemId;
@@ -563,8 +863,9 @@ function createAttackEngine(deps) {
       const running = Boolean(c && c.active === true && rt.task === "ATTACK");
       const out = {
         targetId: running ? c.targetId : rt.targetId,
-        wait: running && c.auto === true && typeof c.wait === "string" ? c.wait : null,
+        wait: running ? ammoWait(rt, c) : null,
       };
+      if (running && out.wait === null && c.auto === true && typeof c.wait === "string") out.wait = c.wait;
       if (running && Array.isArray(c.weapons) && c.weapons.length === 0) out.weaponless = true;
       return out;
     },
@@ -581,5 +882,5 @@ function createAttackEngine(deps) {
 
 module.exports = {
   COMBAT_MODE, ASSIST_SOURCE, EXPLICIT_SOURCES, LOCK_REFUSAL, ENGINE_COUNTER_NAMES, AMMO_RECEIPT_PREFIX, AMMO_RECEIPT_OPERATION,
-  ammoReceiptKey, createAttackEngine,
+  RELOAD_RECEIPT_PREFIX, RETURN_RECEIPT_PREFIX, ammoReceiptKey, reloadReceiptKey, returnReceiptKey, createAttackEngine,
 };

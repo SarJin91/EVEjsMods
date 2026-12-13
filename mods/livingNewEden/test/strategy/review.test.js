@@ -109,6 +109,8 @@ async function bootAll(opened, shared, env, extra = {}) {
       getCivilStructures: extra.getCivilStructures,
       getPlayerSovSiege: extra.getPlayerSovSiege,
       getTransit: extra.getTransit,
+      getFactionPos: extra.getFactionPos,
+      getGuardPosts: extra.getGuardPosts,
       beachheadsOf: extra.beachheadsOf,
       getDevIndices: extra.getDevIndices });
     assert.ok(st.ok, JSON.stringify(st));
@@ -795,7 +797,7 @@ module.exports = ({ test, skip }) => {
   const L_KITS = Object.freeze({ astrahus: Object.freeze({ kind: "upwell", structureFamily: "astrahus", typeId: 35832,
     items: Object.freeze({ "mineral/type:34": 3000 }) }) });
   const lEnv = (o) => ({ EVEJS_LNE_STRATEGY_MAX_REVIEWS_PER_PASS: "8", EVEJS_LNE_PRODUCTION_TARGET_STOCK_FLEETS: "0",
-    EVEJS_LNE_CONSTRUCTION_ANCHORING_MS: String(2 * I), ...o });
+    EVEJS_LNE_CONSTRUCTION_ANCHORING_MS: String(2 * I), EVEJS_LNE_CONSTRUCTION_FILL_ENABLED: "0", ...o });
   async function lBoot(reopen, shared, env, holder) {
     const hooks = { beforeEffect: (d, snapshot) => {
       if (d.factionId !== SANSHA || d.outcome !== "REVIEWED") return d;
@@ -2065,6 +2067,7 @@ module.exports = ({ test, skip }) => {
     assert.ok(holder.seen.some((x) => x.f === CONCORD), JSON.stringify(holder.seen.map((x) => x.f)));
     assert.deepStrictEqual([observedOf(holder, "strategy.tributeReadMs"), observedOf(holder, "strategy.reviewReadMs")],
       [first.length, holder.seen.length], "only the payer review observes the tribute read");
+    assert.strictEqual(observedOf(holder, "strategy.tributeStationReadMs"), 1, "the unpaid period reads the stations");
     const T = first[0].snapshot.tribute;
     assert.deepStrictEqual([T.mode, T.paid, T.bucket, T.recipientFactionId, T.recipientStations.map((s) => s.stationId)],
       ["ready", false, Math.floor(first[0].snapshot.at / 86400000), CONCORD, [rcv.id]]);
@@ -2085,6 +2088,8 @@ module.exports = ({ test, skip }) => {
     assert.ok(second.length === 1 && second[0].snapshot.tribute.paid === true, JSON.stringify(second.map((x) => x.notes)));
     assert.deepStrictEqual([second[0].snapshot.tribute.recipientStations, second[0].snapshot.tribute.recipientMineralUnits],
       [[], 0], "a paid period skips the recipient station read");
+    assert.deepStrictEqual([observedOf(holder, "strategy.tributeReadMs"),
+      observedOf(holder, "strategy.tributeStationReadMs")], [2, 1], "a paid period observes only the marker read");
     assert.deepStrictEqual([tributeNotes(second), tributeIntents(second).length, tributeConvoys(env).length,
       tributeMarkers(env).length], [[], 0, 1, 1]);
 
@@ -2174,6 +2179,28 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual([tributeConvoys(env).length, tributeMarkers(env).length, lgStatus().lastRefusal,
       lgStatus().counters.tributeDispatched, lgStatus().counters.tributeForfeited],
     [1, 1, "dispatch:TRIBUTE_ALREADY_PAID", 1, 0]);
+    stopAll(env);
+  }));
+
+  needsDriver("TB2c a recipient with no ONLINE station is listed but not counted as a station read",
+  () => H.withStore(driver, async (reopen) => {
+    const clock = createManualClock(START_MS);
+    const shared = { clock, ids: createIdGenerator({ clock, rng: createRng(47) }), graph: graphOf(),
+      controllers: new Map(THEATRE.map((id) => [id, SANSHA])) };
+    const holder = { seen: [], mutate: null, views: createViewRegistry(), observed: [] };
+    const { e: env, rcv } = await tributeBoot(reopen(), shared, { EVEJS_LNE_TRIBUTE_ENABLED: "1" }, holder);
+    assert.ok(rcv);
+    env.tx((db) => {
+      db.prepare("UPDATE world_stations SET state = 'DESTROYED' WHERE owner_faction_id = ?").run(CONCORD);
+      return { ok: true };
+    });
+    await passesAt(env, shared, START_MS + I);
+    const first = holder.seen.filter((x) => x.f === AMARR);
+    assert.strictEqual(first.length, 1);
+    const T = first[0].snapshot.tribute;
+    assert.deepStrictEqual([T.mode, T.paid, T.recipientFactionId, T.recipientStations], ["ready", false, CONCORD, []]);
+    assert.deepStrictEqual([observedOf(holder, "strategy.tributeReadMs"),
+      observedOf(holder, "strategy.tributeStationReadMs")], [1, 0]);
     stopAll(env);
   }));
 

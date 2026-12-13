@@ -235,4 +235,17 @@ module.exports = ({ test, skip }) => {
     assert.strictEqual(has({ ...q, ...on, EVEJS_LNE_FREE_CORPS_BAND_WEIGHTS: "highsec:100" }, W43), 1, "W43");
     assert.strictEqual(has({ ...q, ...on }, W43), 0);
   });
+
+  test("SQ6 freeCorps.structures.maxTotal defaults to the 32 ceiling and accepts 32 without clamp", () => {
+    const resolve = (env) => config.resolveConfig({ modDir: MOD_DIR,
+      env: { EVEJS_LNE_FREE_CORPS_ENABLED: "1", ...env } });
+    const d = resolve({});
+    assert.strictEqual(d.config.freeCorps.structures.maxTotal, 32);
+    const at = resolve({ EVEJS_LNE_FREE_CORPS_STRUCTURES_MAX_TOTAL: "32" });
+    assert.strictEqual(at.config.freeCorps.structures.maxTotal, 32);
+    assert.deepStrictEqual(at.warnings.filter((w) => w.includes("FREE_CORPS_STRUCTURES_MAX_TOTAL")
+      || w.includes("freeCorps.structures.maxTotal")), []);
+    const above = resolve({ EVEJS_LNE_FREE_CORPS_STRUCTURES_MAX_TOTAL: "33" });
+    assert.strictEqual(above.config.freeCorps.structures.maxTotal, 32);
+  });
 };

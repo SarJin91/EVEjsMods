@@ -10,7 +10,7 @@ const { presetLine } = require("../../lib/settingsPreset");
 
 const MOD_ROOT = path.resolve(__dirname, "..", "..");
 const KEYS = Object.keys(PRESETS.recommended);
-const PRESET_COUNT = 31;
+const PRESET_COUNT = 32;
 const FORM_KEYS = Object.freeze(["combatEnabled", "activeModulesEnabled", "activePropEnabled", "logiEnabled",
   "dronesEnabled", "miningEnabled", "commandMirrorEnabled", "cargoPanelEnabled", "cargoCollectAllEnabled"]);
 const OFF_AT_INSTALL = Object.freeze(["guardCargoMovesEnabled", "perfStatsEnabled", "clientProbeIntrospectEnabled",

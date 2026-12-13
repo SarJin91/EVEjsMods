@@ -23,7 +23,8 @@ function wrapGeneratedRows(original, build, onOutcome, { symbol, label }) {
         result = built;
         let rowsInjected = 0;
         for (const table of Object.keys(built.rows)) rowsInjected += built.rows[table].length;
-        note("built", { rowsInjected, skipped: Array.isArray(built.skipped) ? built.skipped.length : 0 });
+        note("built", { rowsInjected, skipped: Array.isArray(built.skipped) ? built.skipped.length : 0,
+          fallbacks: Array.isArray(built.fallbacks) ? built.fallbacks : [] });
       } else {
         note("failed", { reason: (built && built.reason) || "BUILD_REFUSED" });
       }

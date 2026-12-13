@@ -55,6 +55,57 @@ module.exports = ({ test }) => {
     }
   });
 
+  test("WS-WB1 write behind: puts and removes of live copies wait for flush, LOST is written at once with the "
+    + "waiting changes; a failed flush keeps them; writeBehind off writes on every put", () => {
+    const { dir, file } = tempFile();
+    try {
+      let writes = 0;
+      let failRename = false;
+      const countingFs = { ...fs,
+        writeFileSync: (...a) => {
+          writes += 1;
+          return fs.writeFileSync(...a);
+        },
+        renameSync: (...a) => {
+          if (failRename) throw new Error("disk full");
+          return fs.renameSync(...a);
+        } };
+      const store = createWingStore({ filePath: file, fs: countingFs, writeBehind: true });
+      store.load();
+      assert.deepStrictEqual(store.put(rec(501, "ACTIVE")), { ok: true, deferred: true });
+      assert.deepStrictEqual(store.put(rec(502, "ACTIVE")), { ok: true, deferred: true });
+      assert.deepStrictEqual(store.remove(502), { ok: true, removed: true });
+      assert.strictEqual(writes, 0);
+      assert.deepStrictEqual(store.flush(), { ok: true, wrote: true });
+      assert.strictEqual(writes, 1);
+      assert.deepStrictEqual(store.flush(), { ok: true, wrote: false });
+      store.put(rec(503, "ACTIVE"));
+      assert.deepStrictEqual(store.put(rec(501, "LOST")), { ok: true });
+      assert.strictEqual(writes, 2);
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, "utf8")).records.map((r) => [r.shipItemId, r.state]),
+        [[501, "LOST"], [503, "ACTIVE"]]);
+      assert.deepStrictEqual(store.flush(), { ok: true, wrote: false });
+      store.put(rec(504, "ACTIVE"));
+      failRename = true;
+      const failed = store.flush();
+      assert.deepStrictEqual([failed.ok, failed.reason, failed.wrote], [false, "STORE_WRITE_FAILED", false]);
+      failRename = false;
+      assert.deepStrictEqual(store.flush(), { ok: true, wrote: true });
+      assert.deepStrictEqual(Object.fromEntries(["store.write.deferred", "store.flush.ok", "store.write.failed"]
+        .map((k) => [k, store.stats().counters[k]])),
+      { "store.write.deferred": 5, "store.flush.ok": 2, "store.write.failed": 1 });
+
+      const direct = createWingStore({ filePath: file, fs: countingFs });
+      direct.load();
+      const before = writes;
+      direct.put(rec(505, "ACTIVE"));
+      direct.put(rec(506, "ACTIVE"));
+      assert.strictEqual(writes - before, 2);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
   test("WS2 bootSweep: LAUNCHING/ACTIVE/RETURNING cleared (RESTART), LOST kept; second sweep cleared 0", () => {
     const { dir, file } = tempFile();
     try {

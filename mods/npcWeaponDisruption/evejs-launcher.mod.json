@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 3,
+  "id": "npcWeaponDisruption",
+  "displayName": "NPC Weapon Disruption Fix",
+  "version": "1.0.1",
+  "description": "Guidance disruptors now slow down and spread the hull missiles of ordinary NPCs (rats without fitted launchers), with the same stacking penalties as for players. NPC weapons also check their range with active tracking and guidance disruption, so a disrupted NPC stops firing from outside its shortened range.",
+  "kind": "loader",
+  "supportedBackends": [
+    "native",
+    "docker"
+  ],
+  "activation": {
+    "strategy": "loader_rename"
+  },
+  "restart": "game_server",
+  "compatibility": {
+    "evejsVersions": [
+      "261130.2"
+    ]
+  },
+  "settings": {
+    "schemaVersion": 1,
+    "files": [
+      {
+        "id": "settings",
+        "base": "mod",
+        "path": "settings.json",
+        "format": "json"
+      }
+    ],
+    "fields": [
+      {
+        "id": "enabled",
+        "label": {
+          "en": "NPC weapon disruption fix",
+          "pl": "Zakłócanie broni NPC"
+        },
+        "description": {
+          "en": "Whole mod on/off. Off = EveJS behaviour: hull missiles of NPCs ignore guidance disruptors. Env: EVEJS_NPCWD_ENABLED. Default: on.",
+          "pl": "Cały mod włączony/wyłączony. Wyłączony = zachowanie EveJS: rakiety kadłubowe NPC ignorują guidance disruptory. Env: EVEJS_NPCWD_ENABLED. Domyślnie: włączony."
+        },
+        "group": {
+          "en": "General",
+          "pl": "Ogólne"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "enabled"
+        ]
+      },
+      {
+        "id": "entityMissiles",
+        "label": {
+          "en": "Disrupt NPC hull missiles",
+          "pl": "Zakłócaj rakiety kadłubowe NPC"
+        },
+        "description": {
+          "en": "Guidance disruptors change missile velocity, flight time, explosion velocity and explosion radius of NPC hull missiles. Env: EVEJS_NPCWD_ENTITY_MISSILES. Default: on.",
+          "pl": "Guidance disruptory zmieniają prędkość, czas lotu, prędkość i promień eksplozji rakiet kadłubowych NPC. Env: EVEJS_NPCWD_ENTITY_MISSILES. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "General",
+          "pl": "Ogólne"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "entityMissiles"
+        ]
+      },
+      {
+        "id": "rangeGate",
+        "label": {
+          "en": "Disrupted NPC weapon range",
+          "pl": "Zasięg zakłóconej broni NPC"
+        },
+        "description": {
+          "en": "NPC fitted weapons check their range with active tracking and guidance disruption, so a disrupted NPC does not fire from outside its shortened range. Env: EVEJS_NPCWD_RANGE_GATE. Default: on.",
+          "pl": "Sfitowana broń NPC sprawdza zasięg z aktywnym tracking i guidance disruption, więc zakłócony NPC nie strzela spoza skróconego zasięgu. Env: EVEJS_NPCWD_RANGE_GATE. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "General",
+          "pl": "Ogólne"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "rangeGate"
+        ]
+      },
+      {
+        "id": "statsLogMinutes",
+        "label": {
+          "en": "Statistics log interval (minutes)",
+          "pl": "Co ile minut log statystyk"
+        },
+        "description": {
+          "en": "How often the server log shows the counters of adjusted missiles and ranges, only when they changed (0 = never). Env: EVEJS_NPCWD_STATS_MINUTES. Default: 10.",
+          "pl": "Jak często log serwera pokazuje liczniki poprawionych rakiet i zasięgów, tylko gdy się zmieniły (0 = nigdy). Env: EVEJS_NPCWD_STATS_MINUTES. Domyślnie: 10."
+        },
+        "group": {
+          "en": "General",
+          "pl": "Ogólne"
+        },
+        "type": "integer",
+        "default": 10,
+        "minimum": 0,
+        "maximum": 1440,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "statsLogMinutes"
+        ],
+        "advanced": true
+      }
+    ]
+  },
+  "updates": {
+    "provider": "github",
+    "repository": "SarJin91/EVEjsMods",
+    "asset": "npcWeaponDisruption-{version}.zip",
+    "channel": "stable",
+    "tagPrefix": "npcWeaponDisruption-v",
+    "preserveFiles": [
+      ".env"
+    ]
+  }
+}

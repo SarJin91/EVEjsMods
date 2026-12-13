@@ -23,6 +23,7 @@ const PROBE = 9202;
 const DISINTEGRATOR = 9203;
 const PLASMA = 9204;
 const RETIRED_AMMO = 9205;
+const SKILL_INJECTOR = 9206;
 
 function row(typeId, fields) {
   return {
@@ -61,6 +62,7 @@ function typeRows() {
       attrs: { 604: 1987, 605: 1989, 128: 1 } }),
     row(PLASMA, { groupId: 1987, groupName: "Exotic Plasma Charge", categoryId: 8, volume: 0.006,
       attrs: { 128: 1 } }),
+    row(SKILL_INJECTOR, { groupId: 1739, groupName: "Skill Injectors", categoryId: 20 }),
     row(RETIRED_AMMO, { groupId: 85, groupName: "Hybrid Charge", categoryId: 8, published: false, volume: 0.0025,
       attrs: { 128: 1 } }),
   ];
@@ -107,6 +109,6 @@ function rawLibrary(list = Object.values(records())) {
 
 module.exports = {
   SDE_BUILD, RELEASE, RIFTER, ARCHON, BLASTER, LAUNCHER, MWD, AB, DC_T1, DC_T2, DC_OFFICER, ANTIMATTER_S,
-  SCOURGE_LIGHT, IRON_S, PASTE, PROBE_LAUNCHER, PROBE, DISINTEGRATOR, PLASMA, RETIRED_AMMO, DEFAULT_IDS, hullGroups,
-  typeRows, sde, records, weaponRecords, rawRecord, rawLibrary,
+  SCOURGE_LIGHT, IRON_S, PASTE, PROBE_LAUNCHER, PROBE, DISINTEGRATOR, PLASMA, RETIRED_AMMO, SKILL_INJECTOR, DEFAULT_IDS,
+  hullGroups, typeRows, sde, records, weaponRecords, rawRecord, rawLibrary,
 };

@@ -213,6 +213,33 @@ module.exports = ({ test }) => {
     }
   });
 
+  test("KO-IND1: a registered industry ship skips liberation, standings still get the kill", () => {
+    const industryVictims = require("../../lib/adapter/industryVictims");
+    const seen = { liberation: [], standings: [] };
+    const spy = (name) => () => ({ onNpcKill(k) { seen[name].push(k); return { ok: true }; } });
+    industryVictims.resetIndustryVictimsForTests();
+    try {
+      const wrap = wrapNpcKillStandingLoss(() => ({ applied: true }), { resolveVictimFactionID: (e) => e.factionID,
+        getLiberation: spy("liberation"), getStandings: spy("standings"), getPlayerActivity: () => null,
+        getFrontJobs: () => null, isNavyVictim: () => false });
+      const options = { nowMs: 9, systemID: 30000144 };
+      const before = killObservationCounters().industryVictimSeen;
+      assert.deepStrictEqual(industryVictims.markIndustryShips([8001], { cap: 64 }),
+        { ok: true, marked: 1, evicted: 0 });
+      wrap.wrapped({ itemID: 8001, factionID: 500001, systemID: 30000144 }, 7, options);
+      const kill = { characterId: 7, victimFactionId: 500001, systemId: 30000144, atMs: 9, victimId: 8001,
+        rewardable: true };
+      assert.deepStrictEqual(seen.standings, [kill]);
+      assert.deepStrictEqual(seen.liberation, [], "liberation skips an industry kill");
+      assert.strictEqual(killObservationCounters().industryVictimSeen, before + 1);
+
+      wrap.wrapped({ itemID: 8002, factionID: 500001, systemID: 30000144 }, 7, options);
+      assert.deepStrictEqual(seen.liberation, [{ ...kill, victimId: 8002 }], "an unmarked ship still liberates");
+    } finally {
+      industryVictims.resetIndustryVictimsForTests();
+    }
+  });
+
   test("L8 vendor facts (v0.12.9): the seam exports and the NPC-only guard at the call site", () => {
     const runtime = fs.readFileSync(path.join(SERVER_SRC, "services", "character",
       "factionKillStandingRuntime.js"), "utf8");

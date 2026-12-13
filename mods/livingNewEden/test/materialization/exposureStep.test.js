@@ -11,6 +11,7 @@ const R = require("../../lib/fleetExposure/rules");
 const { createExposureStep, createYieldingBudget, COUNTER_NAMES } = require("../../lib/materialization/exposureStep");
 const { createPhysicalBudget } = require("../../lib/materialization/physicalBudget");
 const { createLossTracker } = require("../../lib/materialization/lossTracker");
+const { createIndustryIdentity } = require("../../lib/materialization/industryIdentity");
 const { buildLeg } = require("../../lib/fleets/travel");
 const { decideConvoyStep, ACTION: CONVOY_ACTION } = require("../../lib/economy/logistics/convoyMachine");
 const { decideStep, ACTION: TRIP_ACTION } = require("../../lib/economy/mining/tripMachine");
@@ -36,7 +37,7 @@ function defaults() {
 
 function fakeWorld() {
   const w = { loaded: new Set([S.N0, S.N6]), npc: new Map(), players: [], aggressors: new Map(), stamps: new Map(),
-    calls: [], nextId: 7001, tracker: null };
+    calls: [], specs: [], nextId: 7001, tracker: null };
   w.objects = new Map([
     [S.N6, [{ kind: "stargate", itemId: GATE_IN, position: pos(-1e10), toSystemId: S.N5 },
       { kind: "stargate", itemId: GATE_OUT, position: pos(1e10), toSystemId: S.N7 }]],
@@ -68,10 +69,14 @@ function fakeWorld() {
       for (const id of ids) if (w.npc.has(id)) w.npc.get(id).position = { ...point };
       return { ok: true, warped: ids.length, failed: [] };
     },
-    readAggressors(sys, ids) {
+    readAggressors(sys, ids, opts) {
       w.calls.push(["readAggressors", sys]);
-      return { ok: true, aggressors: ids.filter((id) => w.aggressors.has(id)).map((id) => ({ entityId: id,
-        ...w.aggressors.get(id), aggressorFactionId: null, aggressorPosition: pos(0), aggressorInWarp: false })) };
+      const withAge = !!opts && opts.age === true;
+      return { ok: true, aggressors: ids.filter((id) => w.aggressors.has(id)).map((id) => {
+        const { aggressedAgoMs, ...rest } = w.aggressors.get(id);
+        return { entityId: id, ...rest, ...(withAge && aggressedAgoMs !== undefined ? { aggressedAgoMs } : {}),
+          aggressorFactionId: null, aggressorPosition: pos(0), aggressorInWarp: false };
+      }) };
     },
   };
   w.group = {
@@ -91,6 +96,7 @@ function fakeWorld() {
     spawnShip(sys, spec) {
       w.calls.push(["spawnShip", sys, { ...spec.anchorDescriptor }, spec.behavior, spec.profileId,
         spec.spawnDistanceMeters]);
+      w.specs.push(spec);
       const o = objectsOf(sys).find((x) => x.itemId === spec.anchorDescriptor.itemID);
       const id = w.nextId;
       w.nextId += 1;
@@ -164,6 +170,7 @@ function setup(reopenOrBase, opts = {}) {
     getFrontJobs: opts.getFrontJobs, escortEnabled: opts.escortEnabled === true,
     secClassOf: opts.secClassOf, pirateFactionOf: opts.pirateFactionOf,
     cargoCarrierGroups: opts.cargoCarrierGroups,
+    industryIdentity: opts.industryIdentity,
     spawnBackoff: opts.spawnBackoff });
   const presence = {
     observedSystems: () => [...new Set(w.players.map((p) => p.systemId))].sort((a, b) => a - b),
@@ -461,6 +468,28 @@ module.exports = ({ test, skip }) => {
       assert.ok(!quiet.some((x) => x.startsWith("playerHunt.roles") || x.startsWith("fleetExposure.")));
       assert.deepStrictEqual(COUNTER_NAMES.length, new Set(COUNTER_NAMES).size);
     }));
+
+  needsDriver("EX-IND1 miner exposure with the industry identity on -> every spawn carries the mining corporation of "
+    + "the fleet faction; off -> the plain spawn spec", () => H.withStore(driver, async (reopen) => {
+    const base = bootBase(reopen);
+    const identity = (enabled) => createIndustryIdentity({ enabled, trackCap: 64,
+      corporationFor: (factionId, role) => (factionId === FACTION_A && role === "mining" ? 1000005 : null),
+      industryRoleOf: (profileId) => (profileId === "p_mining_barge" ? "mining" : null) });
+    const specsWith = (industryIdentity) => {
+      const t = setup(base, { industryIdentity });
+      t.w.player(S.N0);
+      t.pass();
+      return t.w.specs;
+    };
+    stagedMiner(setup(base), "ind1");
+    const plain = specsWith(undefined);
+    assert.strictEqual(plain.length, 2);
+    assert.deepStrictEqual(Object.keys(plain[0]).sort(),
+      ["anchorDescriptor", "behavior", "profileId", "spawnDistanceMeters"]);
+    assert.deepStrictEqual(specsWith(identity(false)), plain);
+    assert.deepStrictEqual(specsWith(identity(true)),
+      plain.map((spec) => ({ ...spec, industryIdentity: { corporationId: 1000005, trackCap: 64 } })));
+  }));
 
   needsDriver("XS7 a fleet above maxShipsPerExposure -> partial exposure in hull-list order "
     + "(exposureTrimmed), the claim lists only the shown members; a budget with room for fewer ships -> trimmed to the room",

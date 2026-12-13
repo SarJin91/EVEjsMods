@@ -97,6 +97,8 @@ const CLASSES = Object.freeze([
     pattern: /^hraid:settle:hr:[a-z]+:\d+:\d+$/, family: "S" }),
   Object.freeze({ id: "sentry-deploy", table: "events", eventType: "SENTRY_DEPLOY", prefix: "sentry:deploy:",
     pattern: /^sentry:deploy:sf-[0-9a-f]{40}$/, family: "S" }),
+  Object.freeze({ id: "fpos-deploy", table: "events", eventType: "FPOS_DEPLOY", prefix: "fpos:deploy:",
+    pattern: /^fpos:deploy:\d+$/, family: "S" }),
   Object.freeze({ id: "build-due", table: "events", eventType: "STATION_BUILD_STEP", prefix: "build:due:",
     pattern: /^build:due:[^:]+:\d+:\d+$/, family: "S" }),
   Object.freeze({ id: "lowsec-step", table: "events", eventType: "LOWSEC_CAMP_STEP", prefix: "lowsec:step:",

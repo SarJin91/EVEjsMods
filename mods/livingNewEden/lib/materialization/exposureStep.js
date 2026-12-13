@@ -10,6 +10,7 @@ const F = require("../fleetExposure/factionEscortRules");
 const { createConvoyEscort } = require("./convoyEscort");
 const { createSpawnBackoff, failureReasonOf } = require("./spawnBackoff");
 const { isSceneRefusal } = require("./sceneBudget");
+const { NO_INDUSTRY_IDENTITY } = require("./industryIdentity");
 const { planBeams, applyBeams, followMetersOf } = require("../util/miningBeamPlan");
 
 const COUNTER_NAMES = Object.freeze(["scans", "scanRefused", "startedConvoy", "startedMiner", "refusedGovernor",
@@ -101,6 +102,8 @@ function createExposureStep(deps) {
   const admits = typeof deps.admits === "function" ? deps.admits : () => true;
   const lossImportOn = deps.lossImportOn === true;
   const industry = deps.industryProfiles === true;
+  const industryIdentity = deps.industryIdentity && typeof deps.industryIdentity.withIndustryIdentity === "function"
+    ? deps.industryIdentity : NO_INDUSTRY_IDENTITY;
   const worldSeed = deps.worldSeed;
   const spawnBackoff = deps.spawnBackoff && typeof deps.spawnBackoff.blocked === "function" ? deps.spawnBackoff
     : createSpawnBackoff(null);
@@ -445,7 +448,7 @@ function createExposureStep(deps) {
     }
     let aggressors = [];
     if (alive.length > 0) {
-      const ag = seam.readAggressors(e.systemId, alive.map((s) => s.entityId));
+      const ag = seam.readAggressors(e.systemId, alive.map((s) => s.entityId), { age: true });
       if (ag && ag.ok === true) aggressors = ag.aggressors;
     }
     const playerChar = new Map(players.ships.map((p) => [p.entityId, p.characterId]));
@@ -675,6 +678,12 @@ function createExposureStep(deps) {
     }
   }
 
+  function recentlyAggressed(a) {
+    if (!a || a.aggressorKind === "gone") return false;
+    const ago = a.aggressedAgoMs;
+    return !(Number.isFinite(ago) && ago >= S.minerBeamAggressionHoldMs);
+  }
+
   function stepMinerBeams(e, facts, seam, now) {
     if (S.minerBeamsEnabled !== true || e.kind !== MINER || e.despawned || facts.sceneLoaded !== true
       || typeof seam.presentMiningBeams !== "function") return;
@@ -688,7 +697,7 @@ function createExposureStep(deps) {
       const players = (Array.isArray(facts.players) ? facts.players : []).map((p) => ({
         characterId: p && p.characterId, position: (p && p.position) || null, inWarp: Boolean(p && p.inWarp === true) }));
       const plan = planBeams({ now, miners, players, state: e.beams,
-        suppress: e.phase !== PHASE.VISIBLE || facts.aggressors.length > 0,
+        suppress: e.phase !== PHASE.VISIBLE || facts.aggressors.some((a) => recentlyAggressed(a)),
         viewMeters: S.minerBeamViewMeters, refreshMs: S.minerBeamRefreshMs,
         ...(approachOn ? { retryMs: S.minerBeamRetryMs } : {}) });
       if (plan.start.length === 0 && plan.stop.length === 0 && plan.release.length === 0) {
@@ -696,7 +705,7 @@ function createExposureStep(deps) {
         return;
       }
       const req = { start: plan.start, stop: plan.stop, rockRangeMeters: S.minerBeamRockMeters,
-        maxFx: Math.max(0, minerFxLeft) };
+        maxFx: Math.max(0, minerFxLeft), aggressionHoldMs: S.minerBeamAggressionHoldMs };
       if (approachOn) {
         req.release = plan.release;
         req.approach = { startMeters: S.minerBeamStartMeters,
@@ -939,8 +948,8 @@ function createExposureStep(deps) {
       const anchor = { kind: where.anchor.kind, itemID: where.anchor.itemId };
       const spawnDistanceMeters = spawnDistanceOf(where.anchor);
       for (let i = 0; i < members.length; i += 1) {
-        const r = npcSpawn.spawnShip(c.systemId, { profileId: profiles[i], anchorDescriptor: anchor,
-          spawnDistanceMeters, behavior: "search" });
+        const spec = { profileId: profiles[i], anchorDescriptor: anchor, spawnDistanceMeters, behavior: "search" };
+        const r = npcSpawn.spawnShip(c.systemId, industryIdentity.withIndustryIdentity(spec, fleet.factionId));
         if (!r || r.ok !== true) throw new StepError((r && r.reason) || "SPAWN_FAILED", r && r.detail);
         e.members.push({ ...members[i], entityId: r.entityId, profileId: profiles[i], destroyed: false });
       }

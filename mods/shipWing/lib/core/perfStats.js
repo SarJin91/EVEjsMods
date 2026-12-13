@@ -6,6 +6,8 @@ const PERF_NAMES = Object.freeze([
   "notify.OnShipWingState", "notify.OnShipWingOpen",
   "tick.total", "tick.twins", "tick.relaunch", "tick.lossSweep", "tick.pending", "tick.flush", "tick.onTick",
   "launch",
+  "tick.launch", "tick.step.mine", "tick.step.attack", "tick.step.salvage", "tick.side.active", "tick.side.ewar",
+  "tick.side.burst", "tick.side.drones", "hook.mining.activate", "hook.mining.cycle", "store.write",
 ]);
 
 const MS_PER_MIN = 60000;

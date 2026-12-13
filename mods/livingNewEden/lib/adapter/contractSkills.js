@@ -38,6 +38,7 @@ const detailOf = (err) => String((err && err.message) || err || "unknown").slice
 
 function createContractSkills({ requireGame, enabled = true, disabledReason = () => null } = {}) {
   const cache = new Map();
+  const isEnabled = typeof enabled === "function" ? enabled : () => enabled;
 
   function seam() {
     const drift = disabledReason(CONSUMER);
@@ -74,7 +75,7 @@ function createContractSkills({ requireGame, enabled = true, disabledReason = ()
   };
 
   function ensureContractSkills(characterId) {
-    if (!enabled) return { ok: false, reason: "DISABLED" };
+    if (!isEnabled()) return { ok: false, reason: "DISABLED" };
     if (!isId(characterId)) return { ok: false, reason: "INVALID_ID" };
     const hit = cache.get(characterId);
     if (hit) return { ok: true, changed: 0, corpLimit: hit.corpLimit, personalLimit: hit.personalLimit, cached: true };

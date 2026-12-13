@@ -4,9 +4,12 @@ const { decidePatrolStep, PHASES } = require("../garrisonPatrol/phases");
 const { pickPatrolFleets, chooseMode, pickCampGate, patrolRoute, standoffPoint, campPoint, rotateToNearest }
   = require("../garrisonPatrol/policy");
 const { parsePatrolObjectKinds, parseCampPermille, parseKindList, parseLneTargetSources, TRIGGER_ARRIVAL,
-  TRIGGER_EXIT, TRIGGER_LNE, TRIGGER_REINFORCE } = require("../garrisonPatrol/schema");
+  TRIGGER_EXIT, TRIGGER_LNE, TRIGGER_REINFORCE, END_ANCHOR_GONE } = require("../garrisonPatrol/schema");
 const { ownerOf, arrivalGateOf, exitGateOf, pickDefenseFleets, neighboursOf, gateTowards, pickReinforcements }
   = require("../garrisonPatrol/defense");
+const { MODE_GUARD, GUARD_PHASES, orbitMetersOf, guardPoint, withinLeash, beyondLeash, anchorAttacks,
+  decideGuardStep } = require("../garrisonPatrol/guard");
+const { applyRoleProfiles } = require("./roleProfiles");
 const { parseOperationTypeList } = require("../fleets/schema");
 const { relationOf, huntThresholds, currentObjectOf } = require("../playerHunt/policy");
 const { membersOf, pickDetachment } = require("../playerHunt/huntRepository");
@@ -35,7 +38,9 @@ const COUNTER_NAMES = Object.freeze(["started", "startedPatrol", "startedCamp", 
   "defenseLneNoFleet", "defenseLneExpired",
   "defenseReinforceSent", "defenseReinforceNoCandidate", "defenseReinforceLimited", "defenseReinforceRefused",
   "defenseReinforceStarted", "defenseReinforceStayed", "defenseReinforceLost",
-  "refusedBackoff", "lneArmBackoff"]);
+  "refusedBackoff", "refusedRelaunch", "lneArmBackoff",
+  "startedGuard", "guardReturned", "guardNoAnchor", "guardDangerFleets", "guardDangerSkipped", "guardDangerRefused",
+  "guardAnchorGone", "guardAnchorAttacked"]);
 const GARRISON_STEP_METHODS = Object.freeze(["stepPending", "step", "getStatus", "stop", "addLiveLosses",
   "relationGroups"]);
 
@@ -59,6 +64,12 @@ const MAX_DETAIL = 120;
 const MINUTE_MS = 60000;
 const LOG_LINES_PER_MIN = 10;
 const MS_DECIMALS = 1000;
+const ANCHOR_TOWER = "tower";
+const FLEET_IDLE = "IDLE";
+const DANGER_DPS = "dps";
+const DANGER_LOGISTICS = "logistics";
+const DANGER_HOLD_MINOR = 1;
+const DANGER_TOOL_METHODS = Object.freeze(["rolesOf", "profileIndex", "registerFleet", "updateFleet", "releaseFleet"]);
 
 class StepError extends Error {
   constructor(reason, detail) {
@@ -127,9 +138,11 @@ function createGarrisonStep(deps) {
   const neutralPolicy = PH.parseNeutralPolicy(HS.neutralPolicy) || {};
   const thresholds = huntThresholds(HS);
   const maxStandingReads = Number.isSafeInteger(HS.maxStandingReadsPerPass) ? HS.maxStandingReadsPerPass : 0;
+  const GS = deps.guardSettings && typeof deps.guardSettings === "object" ? deps.guardSettings : null;
   const params = Object.freeze({ objectDwellMs: G.objectDwellMs, warpTimeoutMs: G.warpTimeoutMs,
     warpStartGraceMs: G.warpStartGraceMs, reacquireGraceMs: G.reacquireGraceMs, exitGraceMs: G.exitGraceMs,
-    maxLiveMs: G.maxLiveMs });
+    maxLiveMs: G.maxLiveMs, anchorGoneMaxMs: GS === null ? 0 : GS.anchorGoneMaxMs });
+  const anchorAggressionMs = GS !== null && Number.isSafeInteger(GS.anchorAggressionMs) ? GS.anchorAggressionMs : 0;
   const defenseRoles = PH.parseRoleList(G.defenseRoles) || [];
   const defenseUnstageTypes = parseOperationTypeList(G.defenseUnstageOperationTypes) || [];
   const defenseKinds = parseKindList(G.defenseKinds) || [];
@@ -141,6 +154,10 @@ function createGarrisonStep(deps) {
   const reinforceRoles = PH.parseRoleList(G.defenseReinforceRoles) || [];
   const attackLockOn = deps.attackLockOn === true;
   const campCloakOn = G.campCloakOrderEnabled === true;
+  const getGuardPosts = typeof deps.getGuardPosts === "function" ? deps.getGuardPosts : () => null;
+  const getFactionPos = typeof deps.getFactionPos === "function" ? deps.getFactionPos : () => null;
+  const dangerDeps = deps.dangerNpc && typeof deps.dangerNpc.tools === "function" ? deps.dangerNpc : null;
+  const guardOn = () => GS !== null && GS.enabled === true;
 
   const counters = Object.fromEntries(COUNTER_NAMES.map((n) => [n, 0]));
   const entries = new Map();
@@ -151,7 +168,10 @@ function createGarrisonStep(deps) {
   const lneMemo = new Map();
   const reinforcements = new Map();
   const reinforceCooldown = new Map();
+  const relaunchAt = new Map();
   const reinforceSent = new Map();
+  const guardRefused = new Map();
+  const guardScanAt = new Map();
   let seeded = false;
   let cursor = 0;
   let lastRefusal = null;
@@ -326,8 +346,92 @@ function createGarrisonStep(deps) {
     bump("lossFailed", r.failed);
   }
 
+  function dangerCall(fn) {
+    try {
+      const r = fn();
+      return r && typeof r === "object" ? r : { ok: false, reason: "INTERNAL" };
+    } catch (_err) {
+      return { ok: false, reason: "INTERNAL" };
+    }
+  }
+
+  function dangerTools() {
+    if (dangerDeps === null) return null;
+    const r = safeCall(dangerDeps.tools);
+    const tools = r && r.ok === true ? r.tools : null;
+    if (!tools || !DANGER_TOOL_METHODS.every((name) => typeof tools[name] === "function")) {
+      return { tools: null, skip: (r && r.reason) || "READ_FAILED" };
+    }
+    if (!(tools.minorVersion >= DANGER_HOLD_MINOR)) {
+      logOnce("dangerHold", "garrisonPatrol: guard posts fly without dangerNPC roles - its API has no member hold"
+        + " (dangerNPC 0.2.1 or newer needed)");
+      return { tools: null, skip: "HOLD_UNSUPPORTED" };
+    }
+    return { tools, skip: null };
+  }
+
+  function withGuardRoles(members, profiles, factionId, danger) {
+    const none = { profiles, roleOf: new Map() };
+    if (!danger || !danger.tools) return none;
+    const at = members.map((_m, i) => i).filter((i) => !capital.isCapital(members[i].hullGroup));
+    if (at.length === 0) return none;
+    const subs = at.map((i) => ({ memberKey: members[i].memberKey, factionId, hullGroup: members[i].hullGroup }));
+    const read = dangerCall(() => danger.tools.rolesOf(subs.map((m) => ({ memberKey: m.memberKey,
+      hullGroup: m.hullGroup }))));
+    const index = dangerCall(() => danger.tools.profileIndex());
+    const applied = applyRoleProfiles({ members: subs, profiles: at.map((i) => profiles[i]),
+      roles: read.ok === true && Array.isArray(read.roles) ? read.roles : [],
+      index: index.ok === true ? index.index : null, dpsFits: dangerDeps.dpsFits === true });
+    const out = [...profiles];
+    at.forEach((i, k) => {
+      out[i] = applied.profiles[k];
+    });
+    return { profiles: out, roleOf: applied.roleOf };
+  }
+
+  function releaseGuardDanger(e) {
+    if (!e.danger || e.dangerOn !== true) return;
+    dangerCall(() => e.danger.releaseFleet(e.dangerKey));
+    e.dangerOn = false;
+  }
+
+  function syncGuardDanger(e, aliveIds, enemyIds) {
+    if (!e.danger || e.despawned) return;
+    const alive = new Set(aliveIds);
+    const members = e.spawned.filter((s) => alive.has(s.entityId) && !e.capitalIds.has(s.entityId)).map((s) => {
+      const r = e.dangerRoleOf.get(s.memberKey) || { role: DANGER_DPS, fitId: null };
+      return { entityId: s.entityId, role: r.role, hold: true, ...(r.fitId === null ? {} : { fitId: r.fitId }) };
+    });
+    const sig = `${members.map((m) => m.entityId).join(",")}|${enemyIds.join(",")}`;
+    if (sig === e.dangerSig) return;
+    e.dangerSig = sig;
+    if (members.length === 0) {
+      releaseGuardDanger(e);
+      return;
+    }
+    if (e.dangerOn === true) {
+      const u = dangerCall(() => e.danger.updateFleet(e.dangerKey, { members, enemyIds: [...enemyIds] }));
+      if (u.ok === true) return;
+      e.dangerOn = false;
+      if (u.reason !== "NOT_FOUND") {
+        dangerCall(() => e.danger.releaseFleet(e.dangerKey));
+        bump("guardDangerRefused");
+        return;
+      }
+    }
+    const r = dangerCall(() => e.danger.registerFleet({ key: e.dangerKey, client: e.danger.client,
+      systemId: e.systemId, members, enemyIds: [...enemyIds] }));
+    if (r.ok !== true) {
+      bump("guardDangerRefused");
+      return;
+    }
+    e.dangerOn = true;
+    if (r.alreadyRegistered !== true) bump("guardDangerFleets");
+  }
+
   function despawnAndRelease(e) {
     if (e.despawned) return;
+    releaseGuardDanger(e);
     despawnAll(e.systemId, idsOf(e));
     budget.release(e.reservationId);
     e.despawned = true;
@@ -361,6 +465,9 @@ function createGarrisonStep(deps) {
       entries.delete(e.huntId);
       lossTracker.untrack(e.huntId);
       if (e.endReason !== SPAWN_FAILED) bump("ended");
+      if (e.endReason !== SPAWN_FAILED && e.mode !== MODE_GUARD && G.relaunchCooldownMs > 0) {
+        relaunchAt.set(`${e.fleetId}:${e.systemId}`, now + G.relaunchCooldownMs);
+      }
       if (crew.fallback) bump("crewFallback");
       logLimited(now, `garrisonPatrol: ${e.huntId} ended ${e.endReason} outcome=${r.outcome}`
         + ` losses=${(r.losses || []).reduce((n, g) => n + g.count, 0)}${r.duplicate ? " (duplicate)" : ""}`);
@@ -412,7 +519,49 @@ function createGarrisonStep(deps) {
     return campCloakOn && e.mode === MODE_CAMP && p.jumpCloaked === true;
   }
 
+  function guardHostilesOf(e, players) {
+    const out = [];
+    for (const p of players) {
+      if (p.inWarp || p.capsule || p.cloaked) continue;
+      if (!withinLeash(p.position, e.anchor.position, e.leashMeters)) continue;
+      if (e.anchorGoneSince !== null) {
+        if (e.foughtIds.has(p.entityId)) out.push(p.entityId);
+        continue;
+      }
+      if (e.aggressors.has(p.entityId) || e.anchorAttackerIds.has(p.entityId)
+        || hostileByStanding(p.characterId, e.factionId)) out.push(p.entityId);
+    }
+    return out.sort((a, b) => a - b);
+  }
+
+  function readAnchor(e, seam, method) {
+    if (typeof seam[method] !== "function") return null;
+    const r = safeCall(() => seam[method](e.systemId, e.anchor.itemId));
+    return r && r.ok === true ? r : null;
+  }
+
+  /** The anchor counts as gone only when a loaded scene answers without it; a failed read changes nothing. */
+  function noteAnchor(e, seam, now, players) {
+    const at = readAnchor(e, seam, "readAnchorPresence");
+    if (at !== null && at.present === true) e.anchorGoneSince = null;
+    if (at !== null && at.present === false && e.anchorGoneSince === null) {
+      e.anchorGoneSince = now;
+      e.returning.clear();
+      bump("guardAnchorGone");
+      logLimited(now, `garrisonPatrol: ${e.huntId} tower ${e.anchor.itemId} is gone, `
+        + `hostiles left=${e.foughtIds.size}`);
+    }
+    if (e.anchorGoneSince !== null) return;
+    e.anchorAttacks = anchorAttacks(e.anchorAttacks, readAnchor(e, seam, "readAnchorAttackers"), now,
+      anchorAggressionMs);
+    const before = e.anchorAttackerIds;
+    e.anchorAttackerIds = new Set(players.filter((p) => e.anchorAttacks.hitAt.has(p.characterId))
+      .map((p) => p.entityId));
+    bump("guardAnchorAttacked", [...e.anchorAttackerIds].filter((id) => !before.has(id)).length);
+  }
+
   function hostilesOf(e, own, players, lne) {
+    if (e.mode === MODE_GUARD) return guardHostilesOf(e, players);
     const gridSq = G.gridRadiusMeters * G.gridRadiusMeters;
     const lead = own[0];
     const out = [];
@@ -578,7 +727,7 @@ function createGarrisonStep(deps) {
     const ownAlive = own.ships;
     dropLostOrders(e, ownAlive, now, players.ships);
     e.aggressorOf.clear();
-    const lne = lneOn && ownAlive.length > 0 ? { ships: [], aggressors: new Map() } : null;
+    const lne = lneOn && ownAlive.length > 0 && e.mode !== MODE_GUARD ? { ships: [], aggressors: new Map() } : null;
     if (lne) lneOfPass();
     if (ownAlive.length > 0) {
       const ag = seam.readAggressors(e.systemId, ownAlive.map((s) => s.entityId));
@@ -597,6 +746,7 @@ function createGarrisonStep(deps) {
         }
       }
     }
+    if (e.mode === MODE_GUARD) noteAnchor(e, seam, now, players.ships);
     if (lne) lne.ships = lneShipsFor(e, ownAlive, seam);
     let hostilesOnGrid = ownAlive.length > 0 ? hostilesOf(e, ownAlive, players.ships, lne) : [];
     if (lne) {
@@ -706,6 +856,81 @@ function createGarrisonStep(deps) {
     return used;
   }
 
+  function orbitShips(e, ids, seam, now) {
+    if (ids.length === 0) return;
+    const r = typeof seam.orbitAnchor === "function"
+      ? seam.orbitAnchor(e.systemId, ids, e.anchor.itemId, e.orbitMeters) : { ok: false, reason: "SEAM_UNAVAILABLE" };
+    noteOrder(r, now, "orbit", e);
+    for (const id of ids) e.targetOf.delete(id);
+  }
+
+  /** Logistics keep the tower orbit for the whole fight; dangerNPC runs their repairs. */
+  function guardSupportOf(e) {
+    return new Set(e.spawned.filter((s) => (e.dangerRoleOf.get(s.memberKey) || {}).role === DANGER_LOGISTICS)
+      .map((s) => s.entityId));
+  }
+
+  function applyGuardDecision(e, d, facts, seam, now, retargetsLeft) {
+    const beyond = new Set(facts.beyondLeash);
+    for (const id of [...e.returning]) if (!beyond.has(id)) e.returning.delete(id);
+    const alive = facts.ownAlive.map((s) => s.entityId);
+    const support = guardSupportOf(e);
+    const free = () => alive.filter((id) => !beyond.has(id) && !e.returning.has(id) && !support.has(id));
+    let attacked = false;
+    for (const a of d.actions) {
+      if (a.type === "orbit") {
+        const ids = a.ids === null ? alive : a.ids.filter((id) => !e.returning.has(id));
+        if (a.leash === true) {
+          for (const id of ids) e.returning.add(id);
+          bump("guardReturned", ids.length);
+        }
+        orbitShips(e, ids, seam, now);
+      } else if (a.type === "attack") {
+        attacked = true;
+        bump("engaged");
+        const ships = free();
+        orderTargets(e, ships, a.targets, seam, now, ships.length);
+        logLimited(now, `garrisonPatrol: ${e.huntId} guard attack ships=${ships.length}`
+          + ` targets=[${a.targets.join(",")}]`);
+      }
+    }
+    syncGuardDanger(e, alive, facts.hostilesOnGrid);
+    if (d.phase !== GUARD_PHASES.ENGAGED || attacked || facts.hostilesOnGrid.length === 0) return 0;
+    const used = orderTargets(e, free(), facts.hostilesOnGrid, seam, now, retargetsLeft);
+    bump("retargeted", used);
+    return used;
+  }
+
+  function stepGuardEntry(e, now, seam, presence, out, retargetsLeft) {
+    let facts;
+    let d;
+    try {
+      facts = factsOf(e, now, seam, presence);
+      if (facts === null) return 0;
+      if (facts.ownAlive.length > 0) e.spawnConfirmed = true;
+      facts.anchorGoneSince = e.anchorGoneSince;
+      facts.beyondLeash = e.anchorGoneSince === null
+        ? beyondLeash(facts.ownAlive, e.anchor.position, e.leashMeters) : [];
+      if (facts.sceneLoaded) e.foughtIds = new Set(facts.hostilesOnGrid);
+      d = decideGuardStep(e, facts, params);
+    } catch (err) {
+      bump("readFailed");
+      logLimited(now, `garrisonPatrol: step ${e.huntId} threw - ${messageOf(err)}`);
+      return 0;
+    }
+    e.alive = facts.ownAlive.length;
+    e.phase = d.phase;
+    e.phaseSince = d.phaseSince;
+    e.absentSince = d.absentSince;
+    e.noTargetSince = d.noTargetSince;
+    if (d.end) {
+      if (d.end.reason === END_ANCHOR_GONE) guardRefused.set(e.postId, e.systemId);
+      endPatrol(e, d.end.reason, now, out);
+      return 0;
+    }
+    return applyGuardDecision(e, d, facts, seam, now, retargetsLeft);
+  }
+
   function stepPatrols(now, presence, out, retargetsLeftArg) {
     if (entries.size === 0) return 0;
     beginPass(now);
@@ -715,12 +940,18 @@ function createGarrisonStep(deps) {
     const live = [...entries.values()].filter((e) => e.state === "LIVE")
       .sort((a, b) => (a.huntId < b.huntId ? -1 : a.huntId > b.huntId ? 1 : 0));
     for (const e of live) {
-      if (G.enabled !== true) {
+      if (e.mode === MODE_GUARD ? !guardOn() : G.enabled !== true) {
         endPatrol(e, "DISABLED", now, out);
         continue;
       }
       if (!seam) {
         endPatrol(e, "SCENE_GONE", now, out);
+        continue;
+      }
+      if (e.mode === MODE_GUARD) {
+        const n = stepGuardEntry(e, now, seam, presence, out, retargetsLeft);
+        used += n;
+        retargetsLeft -= n;
         continue;
       }
       let facts;
@@ -1483,7 +1714,8 @@ function createGarrisonStep(deps) {
     e.state = "LIVE";
     if (Number.isSafeInteger(live.version)) e.version = live.version;
     e.liveSince = now;
-    e.phase = e.mode === MODE_CAMP ? PHASES.CAMP_HOLD : PHASES.PATROL_DWELL;
+    e.phase = e.mode === MODE_CAMP ? PHASES.CAMP_HOLD
+      : e.mode === MODE_GUARD ? GUARD_PHASES.GUARD_ORBIT : PHASES.PATROL_DWELL;
     e.phaseSince = now;
     e.warpSeen = false;
     e.alive = e.spawned.length;
@@ -1624,9 +1856,212 @@ function createGarrisonStep(deps) {
     return false;
   }
 
+  function anchorOf(post) {
+    if (post.anchorKind !== ANCHOR_TOWER) return { ok: false, reason: "ANCHOR_KIND_UNSUPPORTED" };
+    const fp = safeCall(getFactionPos);
+    if (!fp || typeof fp.readGuardAnchor !== "function") return { ok: false, reason: "FPOS_UNAVAILABLE" };
+    let r;
+    try {
+      r = fp.readGuardAnchor(post.anchorRef);
+    } catch (err) {
+      r = { ok: false, reason: "ANCHOR_READ_THREW", detail: messageOf(err) };
+    }
+    if (!r || r.ok !== true) return { ok: false, reason: (r && r.reason) || "NO_ANCHOR" };
+    if (!Number.isSafeInteger(r.itemId) || !r.position || r.systemId !== post.systemId) {
+      return { ok: false, reason: "ANCHOR_INVALID" };
+    }
+    return r;
+  }
+
+  function holdPost(post, systemId, reason, line) {
+    guardRefused.set(post.postId, systemId);
+    logOnce(`guard:${reason}:${post.postId}`, `garrisonPatrol: guard post ${post.postId} in ${systemId} `
+      + `not started - ${line}`);
+  }
+
+  function startGuard(ph, seam, g, anchor, characterId, now, out) {
+    const { post, fleet } = g;
+    const systemId = post.systemId;
+    if (spawnBackoff.blocked(fleet.fleetId, now) !== null) {
+      refuse(out, "SPAWN_BACKOFF", "refusedBackoff", fleet.fleetId);
+      return false;
+    }
+    const huntId = PH.huntIdOf(fleet.fleetId, fleet.version);
+    const all = membersOf(fleet.fleetId, fleet.composition);
+    const trimmed = all.length > G.maxShipsPerFleet;
+    const members = trimmed ? pickDetachment(all, G.maxShipsPerFleet) : all;
+    const point = guardPoint(anchor, post.spec.orbitMarginMeters);
+    const base = npcSpawn.resolveProfiles(members.map((m) => ({ memberKey: m.memberKey,
+      factionId: fleet.factionId, hullGroup: m.hullGroup, typeId: m.typeId })),
+    { seedPrefix: huntId, ...fitPilots.optionsFor(systemId) });
+    if (!base || base.ok !== true) {
+      capital.noteRefused(base, `guard ${fleet.fleetId}`);
+      refuse(out, (base && base.reason) || "NO_PROFILE", "refusedProfile", fleet.fleetId);
+      return false;
+    }
+    const scene = sceneRefusalOf(npcSpawn, systemId, members.length, SCENE_SOURCE);
+    if (scene !== null) {
+      refuse(out, scene, "refusedBudget", fleet.fleetId);
+      holdPost(post, systemId, "budget", scene);
+      return false;
+    }
+    const reservationId = `mat:gguard:${huntId}`;
+    const reserved = budget.reserve({ reservationId, ownerKind: "fleet", ownerId: fleet.fleetId, systemId,
+      shipCount: capital.slotsOf(members), metadata: { systemId } });
+    if (!reserved || reserved.ok !== true) {
+      const reason = (reserved && reserved.reason) || "BUDGET";
+      refuse(out, reason, "refusedBudget", fleet.fleetId);
+      holdPost(post, systemId, "budget", reason);
+      return false;
+    }
+    const standing = standingOf(characterId, fleet.factionId);
+    const claimed = tx("guardClaim", (db) => ph.claimInTx(db, { fleetId: fleet.fleetId,
+      expectedVersion: fleet.version, characterId, systemId, mode: MODE_GUARD,
+      standing: standing === null ? 0 : standing, at: clock.now(),
+      ...(trimmed ? { maxMembers: members.length } : {}) }));
+    if (!claimed || claimed.ok !== true || claimed.duplicate === true) {
+      budget.release(reservationId);
+      refuse(out, (claimed && claimed.duplicate ? "DUPLICATE" : claimed && claimed.reason) || "CLAIM_FAILED",
+        "refusedClaim", fleet.fleetId);
+      return false;
+    }
+    const e = { huntId: claimed.huntId, fleetId: fleet.fleetId, factionId: fleet.factionId, characterId, systemId,
+      mode: MODE_GUARD, state: "SPAWNING", version: claimed.version, reservationId, spawned: [], objects: [],
+      objectIndex: 0, phase: GUARD_PHASES.GUARD_ORBIT, phaseSince: now, liveSince: null, absentSince: null,
+      noTargetSince: null, warpSeen: false, spawnConfirmed: false, alive: 0, targetOf: new Map(),
+      aggressors: new Set(), aggressorOf: new Map(), campGate: null, despawned: false, endReason: null,
+      lostKeys: new Set(), seatOf: new Map(), heldBack: all.length - members.length, capitalIds: new Set(),
+      defense: null, relocations: 0, relocateTo: null, relocateFrom: null, ownSystem: false, lneSeen: new Set(),
+      postId: post.postId, anchor: { itemId: anchor.itemId, position: { ...anchor.position } },
+      orbitMeters: orbitMetersOf(anchor, post.spec.orbitMarginMeters), leashMeters: post.spec.leashMeters,
+      anchorGoneSince: null, foughtIds: new Set(), anchorAttacks: { totals: null, hitAt: new Map() },
+      anchorAttackerIds: new Set(), returning: new Set(), danger: null, dangerRoleOf: new Map(),
+      dangerKey: `lne:guard:${claimed.huntId}`, dangerOn: false, dangerSig: null };
+    entries.set(e.huntId, e);
+    if (typeof hooks.afterPatrolClaim === "function" && hooks.afterPatrolClaim(e.huntId) === false) return true;
+    const danger = dangerTools();
+    try {
+      if (point === null) throw new StepError("NO_ANCHOR");
+      if (trimmed && !sameMembers(claimed.members, members)) throw new StepError("MEMBERS_MISMATCH");
+      const roles = withGuardRoles(members, base.profiles, fleet.factionId, danger);
+      const seats = seatsOf(e, members);
+      for (const [memberKey, s] of seats) if (Number.isSafeInteger(s.characterId)) e.seatOf.set(memberKey, s.characterId);
+      spawnAndGoLive(e, members, roles.profiles, ph, now, point, seats);
+      e.dangerRoleOf = roles.roleOf;
+    } catch (err) {
+      const reason = err instanceof StepError ? err.reason : "SPAWN_THREW";
+      const detail = err instanceof StepError ? err.detail : messageOf(err);
+      const held = isSceneRefusal(reason) ? { first: true, failures: 0, retryAt: now }
+        : spawnBackoff.note(fleet.fleetId, failureReasonOf(reason, detail), now);
+      if (held.first) {
+        logLimited(now, `garrisonPatrol: ${e.huntId} rolled back - ${reason}${detail ? ` ${detail}` : ""}`
+          + `${held.failures > 0 ? ` backoff=${held.retryAt - now}ms failures=${held.failures}` : ""}`);
+      }
+      if (isSceneRefusal(reason)) holdPost(post, systemId, "budget", reason);
+      refuse(out, reason, "spawnFailed", detail);
+      endPatrol(e, SPAWN_FAILED, now, out);
+      return false;
+    }
+    orbitShips(e, idsOf(e), seam, now);
+    if (danger !== null && danger.tools !== null) {
+      e.danger = danger.tools;
+      syncGuardDanger(e, idsOf(e), []);
+    } else if (danger !== null) bump("guardDangerSkipped");
+    spawnBackoff.clear(fleet.fleetId);
+    bump("started");
+    bump("startedGuard");
+    capital.noteSpawned(capital.countOf(members));
+    logLimited(now, `garrisonPatrol: ${e.huntId} guard live in ${systemId} post=${post.postId}`
+      + ` tower=${anchor.itemId} trigger=${characterId} ships=${e.spawned.length}`
+      + `${trimmed ? `/${all.length}` : ""} orbit=${Math.round(e.orbitMeters)}m`);
+    return false;
+  }
+
+  function guardPostsOf() {
+    const gp = safeCall(getGuardPosts);
+    return gp && typeof gp.listGuardedInTx === "function" ? gp : null;
+  }
+
+  function readGuards(gp, repo, systemId, skip) {
+    return tx("guardRead", (db) => {
+      const listed = gp.listGuardedInTx(db, systemId);
+      if (!listed || listed.ok !== true) return listed || { ok: false, reason: "GPOST_READ_FAILED" };
+      const due = [];
+      for (const post of listed.posts) {
+        if (skip(post.postId)) continue;
+        const got = repo.getFleet(db, post.fleetId);
+        const fleet = got && got.ok === true ? got.fleet : null;
+        if (!fleet || fleet.state !== FLEET_IDLE || fleet.currentSystemId !== systemId) continue;
+        due.push({ post, fleet });
+      }
+      return { ok: true, due };
+    });
+  }
+
+  function lowestInSpace(presence) {
+    let best = null;
+    for (const c of Array.isArray(presence.characters) ? presence.characters : []) {
+      if (!c || c.state !== "space" || !Number.isSafeInteger(c.characterId)) continue;
+      if (best === null || c.characterId < best) best = c.characterId;
+    }
+    return best;
+  }
+
+  function stepGuards(now, ph, seam, systems, out) {
+    const here = new Set(systems.map((s) => s.systemId));
+    for (const [postId, systemId] of [...guardRefused]) if (!here.has(systemId)) guardRefused.delete(postId);
+    for (const systemId of [...guardScanAt.keys()]) if (!here.has(systemId)) guardScanAt.delete(systemId);
+    const gp = guardPostsOf();
+    const none = { aborted: false, started: 0 };
+    if (!gp) {
+      logOnce("guardPosts", "garrisonPatrol: no tower guards - guardPosts not running");
+      return none;
+    }
+    const fleets = safeCall(getFleets);
+    const repo = fleets && fleets.repository;
+    if (!repo || typeof repo.getFleet !== "function") {
+      refuse(out, "FLEETS_UNAVAILABLE", "readFailed");
+      return none;
+    }
+    const guarded = new Set();
+    for (const e of entries.values()) if (e.mode === MODE_GUARD) guarded.add(e.postId);
+    const skip = (postId) => guarded.has(postId) || guardRefused.has(postId);
+    let started = 0;
+    const full = () => started >= G.maxNewPerPass || entries.size >= G.maxActive;
+    for (const s of systems) {
+      if (full()) break;
+      if (guardScanAt.has(s.systemId) && guardScanAt.get(s.systemId) > now) continue;
+      const characterId = lowestInSpace(s.presence);
+      if (characterId === null) continue;
+      guardScanAt.set(s.systemId, now + G.scanIntervalMs);
+      const read = readGuards(gp, repo, s.systemId, skip);
+      if (!read || read.ok !== true) {
+        refuse(out, (read && read.reason) || "READ_FAILED", "readFailed");
+        continue;
+      }
+      let tried = 0;
+      for (const g of read.due) {
+        if (full()) break;
+        tried += 1;
+        const anchor = anchorOf(g.post);
+        if (!anchor.ok) {
+          bump("guardNoAnchor");
+          holdPost(g.post, s.systemId, "anchor", anchor.reason);
+          continue;
+        }
+        started += 1;
+        if (startGuard(ph, seam, g, anchor, characterId, now, out)) return { aborted: true, started };
+      }
+      if (tried < read.due.length) guardScanAt.delete(s.systemId);
+    }
+    return { aborted: false, started };
+  }
+
   function stepNew(now, presence, out) {
-    if (G.enabled !== true) return false;
-    const defenseOn = G.defenseEnabled === true;
+    const patrolOn = G.enabled === true;
+    const guardsOn = guardOn();
+    if (!patrolOn && !guardsOn) return false;
+    const defenseOn = patrolOn && G.defenseEnabled === true;
     let systems = defenseOn ? observeArrivals(now, presence) : null;
     if (!lossImportOn) {
       logOnce("lossImport", "garrisonPatrol: no new patrols - battle.liveLossImport off");
@@ -1658,7 +2093,14 @@ function createGarrisonStep(deps) {
     beginPass(now);
     if (systems === null) systems = observeArrivals(now, presence);
     let started = 0;
+    if (guardsOn) {
+      const guards = stepGuards(now, ph, seam, systems, out);
+      if (guards.aborted) return true;
+      started = guards.started;
+    }
+    if (!patrolOn) return false;
     let scanned = 0;
+    for (const [k, until] of relaunchAt) if (until <= now) relaunchAt.delete(k);
     for (const s of systems) {
       if (started >= G.maxNewPerPass || entries.size >= G.maxActive || scanned >= G.maxSystemsPerPass) break;
       if (countIn(s.systemId) >= G.maxPerSystem) continue;
@@ -1683,6 +2125,10 @@ function createGarrisonStep(deps) {
       const owned = ownFleetsOf(s.systemId, read.fleets, out);
       if (owned === null || owned.length === 0) continue;
       const own = owned.filter((f) => {
+        if (relaunchAt.has(`${f.fleetId}:${s.systemId}`)) {
+          refuse(out, "RELAUNCH_COOLDOWN", "refusedRelaunch", f.fleetId);
+          return false;
+        }
         if (spawnBackoff.blocked(f.fleetId, now) === null) return true;
         refuse(out, "SPAWN_BACKOFF", "refusedBackoff", f.fleetId);
         return false;
@@ -1733,7 +2179,7 @@ function createGarrisonStep(deps) {
       ships: e.spawned.length, alive: e.despawned ? 0 : e.alive, liveSince: e.liveSince,
       aggressors: e.aggressors.size, despawned: e.despawned, endReason: e.endReason, defense: e.defense || null,
       relocations: e.relocations || 0, relocateTo: e.relocateTo ? e.relocateTo.itemId : null,
-      object: currentObjectOf(e) }));
+      object: currentObjectOf(e), ...(e.mode === MODE_GUARD ? { postId: e.postId, tower: e.anchor.itemId } : {}) }));
     return {
       state: stopped ? "stopped" : "running",
       enabled: G.enabled === true,
@@ -1770,7 +2216,8 @@ function createGarrisonStep(deps) {
     for (const e of entries.values()) {
       if (e.state !== "LIVE" || e.despawned) continue;
       out.push({ systemId: e.systemId, factionId: e.factionId, entityIds: idsOf(e), ...hullGroupsOf(e),
-        aggressors: e.aggressors, primaryCharacterId: null, groupId: e.huntId });
+        aggressors: e.mode === MODE_GUARD ? new Set([...e.aggressors, ...e.anchorAttackerIds]) : e.aggressors,
+        primaryCharacterId: null, groupId: e.huntId });
     }
     return out;
   }

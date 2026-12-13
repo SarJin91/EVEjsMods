@@ -1,9 +1,12 @@
 "use strict";
 
 const { attackLockFields } = require("./attackLock");
+const { convoyOwnerOf } = require("./convoyVictims");
 
 const MAX_DETAIL = 120;
 const GRUDGE_ORDER_MARKER = "lneGrudge";
+const EQUIPMENT_PATH = "space/npc/npcEquipment";
+const NONCOMBAT_ROLES = Object.freeze(["miner", "hauler"]);
 
 const MODULE_PATHS = Object.freeze({
   runtime: "space/runtime",
@@ -87,7 +90,33 @@ function orderOf(controller) {
   return order && typeof order === "object" ? order : null;
 }
 
-function npcOf(controller, entity, entityId, ownerId) {
+function miningRoleOf(controller) {
+  const snapshot = controller.definitionSnapshot;
+  const profile = snapshot && typeof snapshot === "object" && snapshot.profile && typeof snapshot.profile === "object"
+    ? snapshot.profile : {};
+  return String(profile.miningRole || profile.role || "").trim().toLowerCase();
+}
+
+function unarmedOf(equipment, armedCache, entity) {
+  if (!equipment || typeof equipment.getNpcWeaponModules !== "function") return false;
+  if (armedCache.has(entity)) return armedCache.get(entity) === false;
+  let armed = true;
+  try {
+    const weapons = equipment.getNpcWeaponModules(entity);
+    armed = !Array.isArray(weapons) || weapons.length > 0;
+  } catch (_err) {
+    armed = true;
+  }
+  armedCache.set(entity, armed);
+  return armed === false;
+}
+
+function isNoncombat(controller, entity, equipment, armedCache) {
+  return convoyOwnerOf(entity) !== null || NONCOMBAT_ROLES.includes(miningRoleOf(controller))
+    || unarmedOf(equipment, armedCache, entity);
+}
+
+function npcOf(controller, entity, entityId, ownerId, noncombat) {
   const position = pointOf(entity.position);
   if (position === null) return null;
   const order = orderOf(controller);
@@ -103,6 +132,7 @@ function npcOf(controller, entity, entityId, ownerId) {
     currentTargetId: toPositiveInt(controller.currentTargetID),
     grudgeTargetId: ours && String(order.type || "").toLowerCase() === "attack" ? toPositiveInt(order.targetID) : 0,
     foreignOrder: order !== null && !ours,
+    ...(noncombat ? { noncombat: true } : {}),
   };
 }
 
@@ -110,7 +140,17 @@ function pairsValid(list) {
   return Array.isArray(list) && list.every((p) => p && isPositiveInt(p.entityId) && isPositiveInt(p.targetShipId));
 }
 
+function equipmentOf(requireGame) {
+  try {
+    const loaded = requireGame(EQUIPMENT_PATH);
+    return loaded && loaded.ok === true && loaded.exports ? loaded.exports : null;
+  } catch (_err) {
+    return null;
+  }
+}
+
 function createGrudgeScene({ requireGame, attackLock }) {
+  const armedCache = new WeakMap();
   const readOwnedNpcs = (systemId, ownerIds, opts) => {
     const maxScan = opts && opts.maxScan;
     const offset = opts && opts.offset !== undefined ? opts.offset : 0;
@@ -130,6 +170,7 @@ function createGrudgeScene({ requireGame, attackLock }) {
       const start = offset % length;
       const count = Math.min(maxScan, length);
       const npcs = [];
+      let equipment;
       for (let k = 0; k < count; k += 1) {
         const controller = controllers[(start + k) % length];
         const entityId = controller && typeof controller === "object" ? toPositiveInt(controller.entityID) : 0;
@@ -137,7 +178,9 @@ function createGrudgeScene({ requireGame, attackLock }) {
         if (!entity || typeof entity !== "object") continue;
         const ownerId = toPositiveInt(entity.ownerID) || toPositiveInt(entity.corporationID);
         if (!ownerIds.has(ownerId)) continue;
-        const npc = npcOf(controller, entity, entityId, ownerId);
+        if (equipment === undefined) equipment = equipmentOf(requireGame);
+        const npc = npcOf(controller, entity, entityId, ownerId,
+          isNoncombat(controller, entity, equipment, armedCache));
         if (npc) npcs.push(npc);
       }
       return { ok: true, npcs, truncated: count < length, nextOffset: (start + count) % length };

@@ -524,6 +524,81 @@ module.exports = ({ test }) => {
     }
   });
 
+  test("L-DH1 droneHomeOnTargetLoss: on by default -> the scene removal is wrapped, its counters reach the telemetry "
+    + "line, stop unwraps it; 0 -> untouched and no line about it", async () => {
+    const adapterIndex = require("../../lib/adapter/index");
+    const droneHome = require("../../lib/adapter/droneHomeHook");
+    const originalCreate = adapterIndex.createAdapter;
+    try {
+      for (const value of [undefined, "0"]) {
+        class SolarSystemScene {
+          constructor() {
+            this.drone = { itemID: 3, kind: "drone", controllerID: 1, mode: "ORBIT", targetEntityID: 2, targetID: 2 };
+            this.dynamicEntities = new Map([[1, { itemID: 1 }], [2, { itemID: 2 }], [3, this.drone]]);
+            this.droneEntityIDs = new Set([3]);
+          }
+
+          getEntityByID(id) { return this.dynamicEntities.get(id) || null; }
+
+          hasQueuedMovementChange() { return false; }
+
+          getGridBubbleIDForEntity() { return 1; }
+
+          orbitShipEntity(drone, targetId) {
+            drone.targetEntityID = targetId;
+            return true;
+          }
+
+          unregisterDynamicEntity(entity) {
+            this.dynamicEntities.delete(entity.itemID);
+            return entity;
+          }
+        }
+        const base = SolarSystemScene.prototype.unregisterDynamicEntity;
+        const game = { "space/runtime/solarSystemScene": { SolarSystemScene },
+          "services/drone/droneRuntime": { resolveDroneMovementProfile: () => ({ cruiseFraction: 0.2 }),
+            resolveDroneOrbitDistance: () => 1000 } };
+        adapterIndex.createAdapter = (deps) => {
+          const adapter = originalCreate(deps);
+          const available = adapter.isConsumerAvailable;
+          const load = adapter.requireGame;
+          adapter.isConsumerAvailable = (name) => name === droneHome.CONSUMER || available(name);
+          adapter.requireGame = (rel) => (game[rel] ? { ok: true, exports: game[rel] } : load(rel));
+          return adapter;
+        };
+        const dir = emptyModDir();
+        try {
+          const env = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED: "0",
+            EVEJS_GAMESTORE_OWNER_ROLE: "world", EVEJS_DATA_ROOT: dir };
+          if (value !== undefined) env.EVEJS_SHIPWING_DRONE_HOME_ON_TARGET_LOSS = value;
+          const moduleApi = fakeModuleApi({ [BOOTSTRAP]: bootstrapFixture([]).exports });
+          const logger = fakeLogger();
+          const result = loader.install({ env, moduleApi, globalObj: {}, isMainThread: true, logger,
+            timers: { setInterval: () => ({ unref() {} }), clearInterval() {} },
+            loadConfig: () => loadConfig({ env, modDir: dir }) });
+          await moduleApi._load(BOOTSTRAP, INDEX).bootWorld({});
+          await new Promise((resolve) => setImmediate(resolve));
+          const on = value === undefined;
+          const scene = new SolarSystemScene();
+          scene.unregisterDynamicEntity(scene.getEntityByID(2));
+          assert.strictEqual(scene.drone.targetEntityID, on ? 1 : 2);
+          assert.strictEqual(SolarSystemScene.prototype.unregisterDynamicEntity !== base, on);
+          assert.deepStrictEqual(logger.lines.filter((l) => l.includes("drone home hook")),
+            on ? ["drone home hook installed (SolarSystemScene.prototype.unregisterDynamicEntity)"] : []);
+          assert.strictEqual(result.ctx.stop("test"), true);
+          assert.strictEqual(SolarSystemScene.prototype.unregisterDynamicEntity, base);
+          const last = logger.lines.find((l) => l.startsWith("telemetry ") && l.endsWith("(shutdown)")) || "";
+          assert.strictEqual(last.includes(" droneHome.ordered=1"), on, last);
+          assert.ok(last !== "" && !last.includes("droneHome.errors"), "a zero counter is not shown");
+        } finally {
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    } finally {
+      adapterIndex.createAdapter = originalCreate;
+    }
+  });
+
   test("L9 (command burst, review) a stop step that throws (chat) -> one ERR line and "
     + "burst.clearAll still runs (own try); a throwing clearAll -> its own ERR line", async () => {
     const vendor = require("../../lib/adapter/vendor");
@@ -937,6 +1012,46 @@ module.exports = ({ test }) => {
     assert.ok(drift.lines.includes("EWAR NOT available - probe_ewar_unavailable; twins use no EWAR"),
       drift.lines.join("\n"));
     assert.deepStrictEqual([drift.sidecars, "ewarFamilyOf" in drift.activeInput], [["active"], false]);
+  });
+
+  test("LD-R1 startReloadAccess: off / needs_write_back / probe unavailable (one log line) / ok; the attack engine "
+    + "gets reload and log", () => {
+    const reloadAccess = require("../../lib/adapter/reloadAccess");
+    const combatTask = require("../../lib/core/combatTask");
+    const saved = [reloadAccess.createReloadAccessFromGame, combatTask.createAttackEngine];
+    const probes = new Set(["tasks", "twinControl", "combat"]);
+    const makeCtx = (config) => ({ config: { combatEnabled: true, combatAmmoWriteBack: true, ...config },
+      logger: fakeLogger(), combatAccess: {}, reloadAccess: null, state: { startErrors: {} },
+      adapter: { isConsumerAvailable: (name) => probes.has(name), requireGame: () => ({ ok: false, reason: "x" }) } });
+    try {
+      const off = makeCtx({ combatReloadEnabled: false });
+      assert.deepStrictEqual([loader.startReloadAccess(off), off.reloadAccess, off.logger.lines], ["off", null, []]);
+      const noWb = makeCtx({ combatReloadEnabled: true, combatAmmoWriteBack: false });
+      assert.deepStrictEqual([loader.startReloadAccess(noWb), noWb.reloadAccess, noWb.logger.lines],
+        ["needs_write_back", null, ["reload NOT available - needs combatAmmoWriteBack; copies do not reload"]]);
+      const noProbe = makeCtx({ combatReloadEnabled: true });
+      assert.deepStrictEqual([loader.startReloadAccess(noProbe), noProbe.reloadAccess, noProbe.logger.lines],
+        ["probe_combatReload_unavailable", null,
+          ["reload NOT available - probe_combatReload_unavailable; copies do not reload"]]);
+      const access = { stats: () => ({ counters: {} }) };
+      reloadAccess.createReloadAccessFromGame = () => ({ ok: true, access });
+      let deps = null;
+      combatTask.createAttackEngine = (d) => { deps = d; return { name: "attack" }; };
+      const on = makeCtx({ combatReloadEnabled: true });
+      on.config = loadConfig({ env: { EVEJS_SHIPWING_PRESET: "recommended" }, modDir: path.join(path.sep, "srv", "mods", "shipWing"),
+        readFile: () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); } }).config;
+      const made = loader.createAttackTaskEngine(on, { ok: false });
+      assert.deepStrictEqual([made.combat, made.reload, on.reloadAccess, on.logger.lines], ["ok", "ok", access, []]);
+      assert.strictEqual(deps.reload, access);
+      assert.strictEqual(deps.log, on.logger);
+      assert.strictEqual(deps.config, on.config);
+      assert.ok(deps.config.combatReloadMaxPerTick >= 1, "a reload budget of 0 would never reload");
+      const offEngine = makeCtx({ combatReloadEnabled: false });
+      const madeOff = loader.createAttackTaskEngine(offEngine, { ok: false });
+      assert.deepStrictEqual([madeOff.reload, deps.reload], ["off", null]);
+    } finally {
+      [reloadAccess.createReloadAccessFromGame, combatTask.createAttackEngine] = saved;
+    }
   });
 
   test("ET5-REAL ewarEnabled with the real combat access (not a fake) -> ` ewar=ok` and the `ewar` sidecar, no "

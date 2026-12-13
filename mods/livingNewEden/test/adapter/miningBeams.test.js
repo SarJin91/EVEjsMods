@@ -192,6 +192,41 @@ module.exports = ({ test }) => {
     assert.strictEqual(mb.motionOf({ getControllerByEntityID: () => null }), null);
   });
 
+  test("MB5 approach with an aggression hold: a hit older than the hold on the scene clock approaches, a fresh hit "
+    + "stays busy; vendor stamps aggression with the scene time", () => {
+    const statics = [rock(601, 40000, 40001)];
+    const ships = new Map([[8101, { itemID: 8101, position: pos(0), radius: 500, mode: "STOP" }],
+      [8102, { itemID: 8102, position: pos(0), radius: 500, mode: "STOP" }]]);
+    const { scene } = makeScene(statics, ships);
+    scene.getCurrentSimTimeMs = () => 100000;
+    scene.followShipEntity = (entity, targetId) => {
+      Object.assign(entity, { mode: "FOLLOW", targetEntityID: targetId });
+      return true;
+    };
+    const controllers = new Map([[8101, { manualOrder: null, lastAggressedAtMs: 69000 }],
+      [8102, { manualOrder: null, lastAggressedAtMs: 71000 }]]);
+    const npc = {
+      getControllerByEntityID: (id) => controllers.get(id) || null,
+      issueManualOrder: (id, order) => {
+        controllers.get(id).manualOrder = order;
+        return { success: true };
+      },
+      wakeNpcController: () => ({ success: true }),
+    };
+    const req = { ...REQ, start: [{ entityId: 8101, beltId: 40001 }, { entityId: 8102, beltId: 40001 }], stop: [],
+      approach: { startMeters: 10000, followMeters: 7500 }, aggressionHoldMs: 30000 };
+    const r = mb.presentBeams(scene, req, mb.motionOf(npc));
+    assert.deepStrictEqual([r.approaching.map((a) => a.entityId), r.busy], [[8101], [8102]]);
+    assert.strictEqual(mb.presentBeams(scene, { ...req, aggressionHoldMs: 0 }, mb.motionOf(npc)).reason,
+      "INVALID_INPUT");
+
+    const weapon = readSource("space/runtime/weaponCycle.js");
+    assert.ok(weapon.includes("npcService.noteNpcIncomingAggression(") && weapon.includes("cycleBoundaryMs,"));
+    const loop = readSource("space/npc/npcBehaviorLoop.js");
+    assert.ok(loop.includes("controller.lastAggressedAtMs = toFiniteNumber(now, Date.now());"));
+    assert.ok(loop.includes("scene.getCurrentSimTimeMs ? scene.getCurrentSimTimeMs() : Date.now()"));
+  });
+
   test("MB4 vendor facts: followShipEntity signature, scripted order skipped by the brain before the target, "
     + "manual order keeps extra fields and resume clears it, follow refused in warp, statics in getEntityByID, "
     + "follow range from the surfaces", () => {

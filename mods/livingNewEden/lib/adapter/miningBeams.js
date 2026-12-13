@@ -156,8 +156,22 @@ function validRequest(req) {
     && req.start.every(validStart) && req.stop.every(validStop)
     && (req.release === undefined || (Array.isArray(req.release) && req.release.every(isPositiveInt)))
     && validApproach(req.approach)
+    && (req.aggressionHoldMs === undefined || (Number.isFinite(req.aggressionHoldMs) && req.aggressionHoldMs > 0))
     && Number.isFinite(req.rockRangeMeters) && req.rockRangeMeters > 0
     && Number.isSafeInteger(req.maxFx) && req.maxFx >= 0;
+}
+
+function aggressionOver(opts, at) {
+  if (!opts || !Number.isFinite(opts.aggressionHoldMs) || !Number.isFinite(opts.nowMs)) return false;
+  return opts.nowMs - at >= opts.aggressionHoldMs;
+}
+
+function simNowOf(scene) {
+  try {
+    return typeof scene.getCurrentSimTimeMs === "function" ? Number(scene.getCurrentSimTimeMs()) : NaN;
+  } catch (_err) {
+    return NaN;
+  }
 }
 
 function motionOf(npc, marker = APPROACH_MARKER) {
@@ -184,7 +198,8 @@ function motionOf(npc, marker = APPROACH_MARKER) {
     if (isOurs(controller)) return SCRIPT_OK;
     if (controller.manualOrder) return SCRIPT_REFUSAL.BUSY;
     const aggressedOk = Boolean(opts) && opts.allowAggressed === true;
-    if (!aggressedOk && Number(controller.lastAggressedAtMs) > 0) return SCRIPT_REFUSAL.AGGRESSED;
+    const at = Number(controller.lastAggressedAtMs);
+    if (!aggressedOk && at > 0 && !aggressionOver(opts, at)) return SCRIPT_REFUSAL.AGGRESSED;
     try {
       const r = npc.issueManualOrder(id, { ...scriptOrder });
       return r && r.success === true ? SCRIPT_OK : SCRIPT_REFUSAL.FAILED;
@@ -254,6 +269,8 @@ function presentBeams(scene, req, motion) {
     && typeof motion.ours === "function" ? motion : null;
   const approach = req.approach && mover && typeof scene.followShipEntity === "function" ? req.approach : null;
   const rangeSq = req.rockRangeMeters * req.rockRangeMeters;
+  const scriptOpts = req.aggressionHoldMs === undefined ? undefined
+    : { aggressionHoldMs: req.aggressionHoldMs, nowMs: simNowOf(scene) };
   const started = [];
   const approaching = [];
   const released = [];
@@ -321,7 +338,7 @@ function presentBeams(scene, req, motion) {
         approaching.push({ entityId: s.entityId, rockId: rock.itemId });
         continue;
       }
-      if (mover.script(s.entityId).ok !== true) {
+      if (mover.script(s.entityId, scriptOpts).ok !== true) {
         busy.push(s.entityId);
         continue;
       }

@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 3,
+  "id": "dangerNPC",
+  "displayName": "Dangerous NPC",
+  "version": "0.2.1",
+  "description": "PvP fleet roles for NPC fleets spawned by other mods: a shared primary target, tackle that holds a fleeing target, energy neutralizers on targets with capacitor and logistics that repairs only its own fleet. Only fleets registered by another mod through the API are driven.",
+  "kind": "loader",
+  "supportedBackends": [
+    "native",
+    "docker"
+  ],
+  "activation": {
+    "strategy": "loader_rename"
+  },
+  "restart": "game_server",
+  "compatibility": {
+    "evejsVersions": [
+      "261130.2"
+    ]
+  },
+  "settings": {
+    "schemaVersion": 1,
+    "files": [
+      {
+        "id": "settings",
+        "base": "mod",
+        "path": "settings.json",
+        "format": "json"
+      }
+    ],
+    "fields": [
+      {
+        "id": "enabled",
+        "label": {
+          "en": "Dangerous NPC",
+          "pl": "Groźne NPC"
+        },
+        "description": {
+          "en": "Turns the PvP fleet roles on for NPC fleets that other mods register. Env: EVEJS_DANGERNPC_ENABLED. Default: on.",
+          "pl": "Włącza role PvP dla flot NPC rejestrowanych przez inne mody. Env: EVEJS_DANGERNPC_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Dangerous NPC",
+          "pl": "Groźne NPC"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "enabled"
+        ]
+      },
+      {
+        "id": "rolesFocusFire",
+        "label": {
+          "en": "Focus fire",
+          "pl": "Wspólny cel"
+        },
+        "description": {
+          "en": "Damage ships of a fleet shoot one shared primary target and switch when it dies or leaves range. Env: EVEJS_DANGERNPC_ROLES_FOCUS_FIRE. Default: on.",
+          "pl": "Statki bojowe floty strzelają do jednego wspólnego celu i zmieniają go, gdy zginie albo wyjdzie z zasięgu. Env: EVEJS_DANGERNPC_ROLES_FOCUS_FIRE. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Fleet roles",
+          "pl": "Role floty"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "roles",
+          "focusFire"
+        ]
+      },
+      {
+        "id": "rolesTackle",
+        "label": {
+          "en": "Tackle",
+          "pl": "Tackle"
+        },
+        "description": {
+          "en": "Tackle ships keep their warp scrambler and webifier on a fleeing target while it stays within the leash. Env: EVEJS_DANGERNPC_ROLES_TACKLE. Default: on.",
+          "pl": "Statki tackle trzymają warp scrambler i webifier na uciekającym celu, dopóki jest w zasięgu smyczy. Env: EVEJS_DANGERNPC_ROLES_TACKLE. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Fleet roles",
+          "pl": "Role floty"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "roles",
+          "tackle"
+        ]
+      },
+      {
+        "id": "rolesNeut",
+        "label": {
+          "en": "Energy neutralizers",
+          "pl": "Neutralizatory energii"
+        },
+        "description": {
+          "en": "Neut ships drain the primary target, or the enemy with the most capacitor left when the primary is dry. Env: EVEJS_DANGERNPC_ROLES_NEUT. Default: on.",
+          "pl": "Statki z neutami wysysają kondensator głównego celu albo wroga z największym zapasem, gdy cel główny jest pusty. Env: EVEJS_DANGERNPC_ROLES_NEUT. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Fleet roles",
+          "pl": "Role floty"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "roles",
+          "neut"
+        ]
+      },
+      {
+        "id": "rolesLogistics",
+        "label": {
+          "en": "Logistics",
+          "pl": "Logistyka"
+        },
+        "description": {
+          "en": "Logistics ships repair the most damaged ship of their own fleet, never an enemy and never themselves. Env: EVEJS_DANGERNPC_ROLES_LOGISTICS. Default: on.",
+          "pl": "Statki logistyczne naprawiają najbardziej uszkodzony statek własnej floty, nigdy wroga i nigdy siebie. Env: EVEJS_DANGERNPC_ROLES_LOGISTICS. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Fleet roles",
+          "pl": "Role floty"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "roles",
+          "logistics"
+        ]
+      },
+      {
+        "id": "fitsDpsEnabled",
+        "label": {
+          "en": "Player weapon fits for damage ships",
+          "pl": "Fity z bronią gracza dla statków bojowych"
+        },
+        "description": {
+          "en": "Damage ships fly the catalog fits with player weapons instead of their native NPC hardware. Off until player weapons on NPC ships are confirmed to fire. Env: EVEJS_DANGERNPC_FITS_DPS_ENABLED. Default: off.",
+          "pl": "Statki bojowe latają z fitami katalogu z bronią gracza zamiast natywnego sprzętu NPC. Wyłączone, dopóki nie potwierdzimy, że broń gracza na NPC strzela. Env: EVEJS_DANGERNPC_FITS_DPS_ENABLED. Domyślnie: wyłączone."
+        },
+        "group": {
+          "en": "Fits",
+          "pl": "Fity"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fits",
+          "dpsEnabled"
+        ],
+        "advanced": true
+      }
+    ]
+  },
+  "updates": {
+    "provider": "github",
+    "repository": "SarJin91/EVEjsMods",
+    "asset": "dangerNPC-{version}.zip",
+    "channel": "stable",
+    "tagPrefix": "dangerNPC-v",
+    "preserveFiles": [
+      ".env"
+    ]
+  }
+}

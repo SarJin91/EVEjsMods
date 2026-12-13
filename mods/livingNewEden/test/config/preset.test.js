@@ -47,14 +47,14 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(changed, ["fleetExposure.enabled"]);
   });
 
-  test("preset recommended from settings.json turns on the 17 table keys with source preset", () => {
+  test("preset recommended from settings.json turns on the 20 table keys with source preset", () => {
     const r = resolve({ settings: { preset: "recommended" } });
-    assert.strictEqual(RECOMMENDED.length, 17);
+    assert.strictEqual(RECOMMENDED.length, 20);
     for (const key of RECOMMENDED) {
       assert.strictEqual(valueAt(r.config, key), true, key);
       assert.strictEqual(r.sources[key], "preset", key);
     }
-    assert.strictEqual(r.preset.applied.length, 17);
+    assert.strictEqual(r.preset.applied.length, 20);
     assert.strictEqual(r.preset.layer, "settings.json");
     assert.strictEqual(r.config.preset, "recommended");
     assert.strictEqual(r.sources.preset, "settings.json");
@@ -71,7 +71,7 @@ module.exports = ({ test }) => {
       { key: "news.enabled", source: ".env" },
       { key: "notices.enabled", source: "override" },
     ]);
-    assert.strictEqual(r.preset.applied.length, 13);
+    assert.strictEqual(r.preset.applied.length, 16);
   });
 
   test("preset recommended adds no dependency warning to the defaults", () => {
@@ -183,6 +183,6 @@ module.exports = ({ test }) => {
     assert.strictEqual(row("fleetExposure.enabled").source, "settings.json");
     assert.strictEqual(row("modules.events.enabled").source, "preset");
     assert.strictEqual(view.summary.preset.name, "recommended");
-    assert.strictEqual(view.summary.bySource.preset, 13);
+    assert.strictEqual(view.summary.bySource.preset, 16);
   });
 };

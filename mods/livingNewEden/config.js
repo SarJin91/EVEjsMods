@@ -453,6 +453,20 @@ function sentriesRow(name, envSuffix, type, def, min, max, origin) {
   return row;
 }
 
+function factionPosRow(name, envSuffix, type, def, min, max, origin) {
+  const row = { key: `factionPos.${name}`, type, default: def, env: `${ENV_PREFIX}FACTION_POS_${envSuffix}`,
+    origin };
+  if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
+  return row;
+}
+
+function guardPostsRow(name, envSuffix, type, def, min, max, origin) {
+  const row = { key: `guardPosts.${name}`, type, default: def, env: `${ENV_PREFIX}GUARD_POSTS_${envSuffix}`,
+    origin };
+  if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
+  return row;
+}
+
 function listeningPostRow(name, envSuffix, type, def, min, max, origin, check, sub = 1) {
   const row = { key: `listeningPost.${name}`, type, default: def, env: `${ENV_PREFIX}LISTENING_POST_${envSuffix}`,
     origin };
@@ -4386,8 +4400,9 @@ const SCHEMA = deepFreeze([
     "alliance factions: time bucket of one mineral purchase"),
   allianceFactionsRow("sweepsPerFlush", "SWEEPS_PER_FLUSH", "integer", 2, 0, 16,
     "alliance factions: alliance treasury sweeps per flush"),
-  allianceFactionsRow("maxStations", "MAX_STATIONS", "integer", 3, 1, 20,
-    "alliance factions: most stations an alliance faction holds, live and under construction"),
+  allianceFactionsRow("maxStations", "MAX_STATIONS", "integer", 64, 1, 64,
+    "alliance factions: most stations an alliance faction holds, live and under construction; the default does "
+      + "not limit below stations.maxPerFaction"),
   {
     key: "strategy.ownSpacePatrol.enabled", type: "boolean", default: false,
     env: `${ENV_PREFIX}STRATEGY_OWN_SPACE_PATROL_ENABLED`,
@@ -5206,14 +5221,15 @@ const SCHEMA = deepFreeze([
     origin: "Live stations of one faction per system; above maxPerSystem = maxPerSystem",
   },
   {
-    key: "stations.maxPerFaction", type: "integer", default: 64, min: 1, max: 1024, outOfRange: "clamp",
+    key: "stations.maxPerFaction", type: "integer", default: 1024, min: 1, max: 1024, outOfRange: "clamp",
     env: `${ENV_PREFIX}STATIONS_MAX_PER_FACTION`,
-    origin: "live stations of one faction",
+    origin: "live stations of one faction; the default does not limit",
   },
   {
     key: "stations.maxStations", type: "integer", default: 2000, min: 1, max: 100000, outOfRange: "clamp",
     env: `${ENV_PREFIX}STATIONS_MAX_STATIONS`,
-    origin: "live stations in the world (layer, panel, BFS read)",
+    origin: "live stations in the world (layer, panel, BFS read); also the ceiling of faction builds, whatever "
+      + "construction.maxLiveStationsTotal says",
   },
   {
     key: "stations.maxStockItemsPerStation", type: "integer", default: 256, min: 1, max: 4096, outOfRange: "clamp",
@@ -5717,6 +5733,12 @@ const SCHEMA = deepFreeze([
       + "<= persistence.maxRowsPerTransaction (else the service refuses to start)"),
   standingsRow("maxGrantsPerPass", "MAX_GRANTS_PER_PASS", "integer", 8, 1, 256,
     "maxPerPass of the STANDING_GRANT handler"),
+  standingsRow("maxGrantsPerBatch", "MAX_GRANTS_PER_BATCH", "integer", 16, 1, 64,
+    "pending grants of one character written in one EveJS standing call (one character record write); 1 = one "
+      + "call per grant"),
+  standingsRow("batchScanRows", "BATCH_SCAN_ROWS", "integer", 64, 1, 500,
+    "oldest pending grants of the character listed to fill a batch (the one being handled included); a value below "
+      + "standings.maxGrantsPerBatch makes batches smaller"),
   standingsRow("grantMaxAgeMs", "GRANT_MAX_AGE_MS", "integer", 86400000, 60000, 604800000,
     "a grant decided longer ago is EXPIRED without the vendor call (e.g. the flag back on after a long pause)"),
   {
@@ -6337,7 +6359,7 @@ const SCHEMA = deepFreeze([
     origin: "switch of the construction service (with modules.strategy and stations.enabled); off = open "
       + "builds frozen, no CONSTRUCTION convoy, reconcile after switching on",
   },
-  constructionRow("maxOpenBuildsPerFaction", "MAX_OPEN_BUILDS_PER_FACTION", "integer", 2, 0, 8,
+  constructionRow("maxOpenBuildsPerFaction", "MAX_OPEN_BUILDS_PER_FACTION", "integer", 4, 0, 8,
     "open builds (SUPPLYING / ANCHORING) of one faction (brake): 1→2"),
   constructionRow("supplyTimeoutMs", "SUPPLY_TIMEOUT_MS", "integer", 259200000, 3600000, 2592000000,
     "time to bring the whole kit to the site (72 h), then CANCELLED TIMEOUT"),
@@ -6368,16 +6390,17 @@ const SCHEMA = deepFreeze([
     origin: "BUILD_PLAN intents of one strategy review; 0 = the AI plans no station: stays 1 "
       + "(2 = review bound 1001 > persistence.maxRowsPerTransaction and two builds at once break minGapMs)",
   },
-  constructionRow("targetsGateMax", "TARGETS_GATE_MAX", "integer", 3, 0, 64,
+  constructionRow("targetsGateMax", "TARGETS_GATE_MAX", "integer", 16, 0, 64,
     "A faction with at most this many capture targets in reach may build (0 + overdueMs 0 =: no target)"),
-  constructionRow("overdueMs", "OVERDUE_MS", "integer", 172800000, 0, 2592000000,
+  constructionRow("overdueMs", "OVERDUE_MS", "integer", 43200000, 0, 2592000000,
     "A faction whose last build is this old (or that never built) may build despite its targets; 0 = off"),
-  constructionRow("minGapMs", "MIN_GAP_MS", "integer", 21600000, 0, 604800000,
+  constructionRow("minGapMs", "MIN_GAP_MS", "integer", 7200000, 0, 604800000,
     "Least time between two builds of one faction (created_at of the last, any state)"),
-  constructionRow("maxOpenBuildsTotal", "MAX_OPEN_BUILDS_TOTAL", "integer", 8, 1, 64,
+  constructionRow("maxOpenBuildsTotal", "MAX_OPEN_BUILDS_TOTAL", "integer", 32, 1, 64,
     "Open builds of every faction (also bounds the CONSTRUCTION convoys); planInTx BUILD_LIMIT_TOTAL"),
-  constructionRow("maxLiveStationsTotal", "MAX_LIVE_STATIONS_TOTAL", "integer", 100, 1, 100000,
-    "Live stations of every kind + SUPPLYING builds; planInTx GLOBAL_STATION_LIMIT"),
+  constructionRow("maxLiveStationsTotal", "MAX_LIVE_STATIONS_TOTAL", "integer", 100000, 1, 100000,
+    "Live stations of every kind (seeded NPC + Upwell) + SUPPLYING builds; planInTx GLOBAL_STATION_LIMIT; "
+      + "the lower of this and stations.maxStations binds, so the default leaves the limit to stations.maxStations"),
   {
     key: "construction.outpostsEnabled", type: "boolean", default: true,
     env: `${ENV_PREFIX}CONSTRUCTION_OUTPOSTS_ENABLED`,
@@ -6389,12 +6412,22 @@ const SCHEMA = deepFreeze([
     env: `${ENV_PREFIX}CONSTRUCTION_OUTPOST_KINDS`,
     origin: "faction kinds that build outposts (CONCORD police never: it controls no system)",
   },
-  constructionRow("outpostEveryMs", "OUTPOST_EVERY_MS", "integer", 345600000, 3600000, 2592000000,
+  constructionRow("outpostEveryMs", "OUTPOST_EVERY_MS", "integer", 86400000, 3600000, 2592000000,
     "Least time since the last build of the faction before an outpost (created_at, any state)"),
-  constructionRow("outpostMaxOpen", "OUTPOST_MAX_OPEN", "integer", 1, 0, 4,
+  constructionRow("outpostMaxOpen", "OUTPOST_MAX_OPEN", "integer", 2, 0, 4,
     "Open builds of an outpost faction (OUTPOST: CONSTRUCTION_BUSY)"),
-  constructionRow("outpostMaxStations", "OUTPOST_MAX_STATIONS", "integer", 4, 0, 64,
-    "Own ONLINE upwell stations + open builds at which an outpost faction stops (OUTPOST_CAP)"),
+  constructionRow("outpostMaxStations", "OUTPOST_MAX_STATIONS", "integer", 64, 0, 64,
+    "Own ONLINE upwell stations + open builds at which an outpost faction stops (OUTPOST_CAP); the default does "
+      + "not limit below stations.maxPerFaction"),
+  {
+    key: "construction.fillEnabled", type: "boolean", default: true,
+    env: `${ENV_PREFIX}CONSTRUCTION_FILL_ENABLED`,
+    origin: "when the base or outpost planner finds no site, build in an own STABLE system without a station "
+      + "(farthest from the capture anchors first); off = the planner as before",
+  },
+  constructionRow("fillMaxOwnUpwell", "FILL_MAX_OWN_UPWELL", "integer", 64, 0, 64,
+    "Own ONLINE upwell stations + open builds at which the fill branch stops (FILL_CAP); the default does "
+      + "not limit below stations.maxPerFaction"),
   constructionRow("outpostMaxCandidates", "OUTPOST_MAX_CANDIDATES", "integer", 16, 1, 256,
     "Border systems of one review whose station counts are read (one query)"),
   constructionRow("outpostMinBorderNeighbours", "OUTPOST_MIN_BORDER_NEIGHBOURS", "integer", 1, 1, 16,
@@ -6414,19 +6447,23 @@ const SCHEMA = deepFreeze([
     env: `${ENV_PREFIX}CONSTRUCTION_REQUIRE_KIT_IN_STOCK`,
     origin: "plan a site only when the own ONLINE stations hold the whole kit",
   },
+  constructionRow("kitStockPermille", "KIT_STOCK_PERMILLE", "integer", 500, 1, 1000,
+    "Share of every kit mineral the own ONLINE stations must hold before a site is planned (with "
+      + "requireKitInStock); the rest arrives by convoy until supplyTimeoutMs"),
   civilRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Civil Upwell structures of the empires in their own highsec / lowsec (with modules.strategy and "
       + "stations.enabled); off = no table reads, upkeep as before"),
   civilRow("planMs", "PLAN_MS", "integer", 3600000, 60000, 86400000, "Period of the civil planning pass"),
-  civilRow("maxBuildsPerPass", "MAX_BUILDS_PER_PASS", "integer", 4, 0, 32,
+  civilRow("maxBuildsPerPass", "MAX_BUILDS_PER_PASS", "integer", 8, 0, 32,
     "New anchoring structures of one pass (all factions, at most one per faction)"),
-  civilRow("maxAnchoringPerFaction", "MAX_ANCHORING_PER_FACTION", "integer", 4, 0, 32,
+  civilRow("maxAnchoringPerFaction", "MAX_ANCHORING_PER_FACTION", "integer", 8, 0, 32,
     "Anchoring structures of one faction at a time"),
   civilRow("maxTransitionsPerPass", "MAX_TRANSITIONS_PER_PASS", "integer", 32, 1, 256,
     "ANCHORING -> ONLINE transitions of one pass"),
   civilRow("anchoringMs", "ANCHORING_MS", "integer", 43200000, 0, 604800000, "Anchoring time of a civil structure"),
   civilRow("maxPerSystem", "MAX_PER_SYSTEM", "integer", 1, 1, 4, "Live civil structures of one system (all owners)"),
-  civilRow("maxTotal", "MAX_TOTAL", "integer", 600, 0, 5000, "Live civil structures of the world"),
+  civilRow("maxTotal", "MAX_TOTAL", "integer", 5000, 0, 5000,
+    "Live civil structures of the world; the default does not limit below the faction targets"),
   civilRow("rebuildCooldownMs", "REBUILD_COOLDOWN_MS", "integer", 604800000, 0, 7776000000,
     "A system with a destroyed civil structure is skipped this long"),
   civilRow("minResourceUnits", "MIN_RESOURCE_UNITS", "integer", 50, 0, 1000000,
@@ -6441,14 +6478,14 @@ const SCHEMA = deepFreeze([
     undefined, undefined, "Systems never used for civil structures (trade hubs)", "civilSystemIdList"),
   civilRow("empire.bands", "EMPIRE_BANDS", "string", "highsec,lowsec", undefined, undefined,
     "Security bands of the empire civil structures", "civilBandList"),
-  civilRow("empire.highsecPerFaction", "EMPIRE_HIGHSEC_PER_FACTION", "integer", 60, 0, 300,
+  civilRow("empire.highsecPerFaction", "EMPIRE_HIGHSEC_PER_FACTION", "integer", 300, 0, 300,
     "Target of live civil structures of one empire in highsec"),
-  civilRow("empire.lowsecPerFaction", "EMPIRE_LOWSEC_PER_FACTION", "integer", 24, 0, 200,
+  civilRow("empire.lowsecPerFaction", "EMPIRE_LOWSEC_PER_FACTION", "integer", 200, 0, 200,
     "Target of live civil structures of one empire in lowsec"),
   civilRow("pirate.enabled", "PIRATE_ENABLED", "boolean", false, undefined, undefined,
     "Civil structures of the pirate factions in their stable nullsec home systems (needs civilStructures.enabled "
       + "and modules.world); a lost home system destroys them"),
-  civilRow("pirate.perFaction", "PIRATE_PER_FACTION", "integer", 30, 0, 200,
+  civilRow("pirate.perFaction", "PIRATE_PER_FACTION", "integer", 200, 0, 200,
     "Target of live civil structures of one pirate faction"),
   civilRow("pirate.maxHomeSystems", "PIRATE_MAX_HOME_SYSTEMS", "integer", 400, 10, 2000,
     "World rows read per pirate faction and pass (keep <= world.maxBatchReadIds)"),
@@ -6476,8 +6513,8 @@ const SCHEMA = deepFreeze([
     "Docking profile of a projected empire civil structure", "civilDockingPolicy"),
   civilRow("projection.dockingPirate", "PROJECTION_DOCKING_PIRATE", "string", "none", undefined, undefined,
     "Docking profile of a projected pirate civil structure", "civilDockingPolicy"),
-  civilRow("projection.quantumCore", "PROJECTION_QUANTUM_CORE", "boolean", false, undefined, undefined,
-    "Projected civil structures carry a quantum core"),
+  civilRow("projection.quantumCore", "PROJECTION_QUANTUM_CORE", "boolean", true, undefined, undefined,
+    "Projected civil structures carry a quantum core (the vendor offers fitting and repair only with a core)"),
   civilRow("rigs.enabled", "RIGS_ENABLED", "boolean", false, undefined, undefined,
     "Fit role rigs into the rig slots of ONLINE projected civil structures (needs civilStructures.projection.enabled)"),
   civilRow("rigs.maxFitsPerPass", "RIGS_MAX_FITS_PER_PASS", "integer", 2, 1, 16,
@@ -7473,9 +7510,16 @@ const SCHEMA = deepFreeze([
     "Triglavian 500026 / Drifter 500024 live profiles (vendor parity_trig_* / parity_drifter_*)"),
   materializationRow("industryProfilesEnabled", "INDUSTRY_PROFILES_ENABLED", "boolean", false, undefined, undefined,
     "Battles with industry hulls go live (vendor ore_mining_* / parity_*_hauler profiles)"),
+  materializationRow("industryFactionIdentityEnabled", "INDUSTRY_FACTION_IDENTITY_ENABLED", "boolean", false, undefined,
+    undefined, "Live miners and haulers carry the corporation of their fleet faction instead of ORE"),
+  materializationRow("industryIdentityTrackCap", "INDUSTRY_IDENTITY_TRACK_CAP", "integer", 4096, 64, 65536,
+    "live industry ships remembered for kill handling (oldest dropped first)"),
   materializationRow("factionProfilesEnabled", "FACTION_PROFILES_ENABLED", "boolean", false, undefined, undefined,
     "LNE NPC profiles of factions without vendor combat entities "
     + "(SoE 500016) in the vendor NPC tables; LIVE spawn + belt patrols"),
+  materializationRow("factionHullLookEnabled", "FACTION_HULL_LOOK_ENABLED", "boolean", true, undefined, undefined,
+    "LIVE ships of a faction with own hulls (Deathless Circle Tholos / Cenotaph) show the model of the hull; "
+    + "off = the look of the vendor NPC entity"),
   materializationRow("capitalLiveEnabled", "CAPITAL_LIVE_ENABLED", "boolean", false, undefined, undefined,
     "Own NPC profiles lne_capital_<factionId>_<class> with the real capital hull in the EveJS NPC tables"),
   materializationRow("capitalClassesLive", "CAPITAL_CLASSES_LIVE", "string",
@@ -7552,6 +7596,10 @@ const SCHEMA = deepFreeze([
     "Wait after a deterministic vendor refusal (NPC_NATIVE_NO_FREE_SLOT, module / capability type missing)"),
   materializationRow("spawnBackoff.maxEntries", "SPAWN_BACKOFF_MAX_ENTRIES", "integer", 4096, 64, 65536,
     "Fleets / ids held per step (overflow drops the smallest retryAt)"),
+  materializationRow("dangerNpc.enabled", "DANGER_NPC_ENABLED", "boolean", false, undefined, undefined,
+    "LIVE battle sides are fleets of the dangerNPC mod (role fits, focus fire); off or mod missing = as before"),
+  materializationRow("dangerNpc.dpsFits", "DANGER_NPC_DPS_FITS", "boolean", false, undefined, undefined,
+    "Damage ships also take dangerNPC fits (needs fits.dpsEnabled in dangerNPC); off = faction profiles"),
   playerHuntRow("enabled", "ENABLED", "boolean", true, undefined, undefined,
     "New player hunts (off = none; the recovery of the previous boot runs anyway)"),
   playerHuntRow("hostileStandingMax", "HOSTILE_STANDING_MAX", "number", -5, -10, 10,
@@ -7770,6 +7818,9 @@ const SCHEMA = deepFreeze([
     "Systems checked for a new patrol per pump pass"),
   garrisonPatrolRow("scanIntervalMs", "SCAN_INTERVAL_MS", "integer", 15000, 1000, 600000,
     "A system is read for fleets at most this often"),
+  garrisonPatrolRow("relaunchCooldownMs", "RELAUNCH_COOLDOWN_MS", "integer", 300000, 0, 86400000,
+    "A fleet whose patrol ended does not start a new one in the same system for this long (RAM only, a restart "
+    + "clears it; 0 = no wait)"),
   garrisonPatrolRow("fleetScanMax", "FLEET_SCAN_MAX", "integer", 32, 1, 256,
     "Limit of listFleetsInSystem per system read"),
   garrisonPatrolRow("startDelayMs", "START_DELAY_MS", "integer", 3000, 0, 600000,
@@ -8003,6 +8054,8 @@ const SCHEMA = deepFreeze([
     "Follow range of the approach (kept below minerBeamStartMeters)"),
   fleetExposureRow("minerBeamRetryMs", "MINER_BEAM_RETRY_MS", "integer", 5000, 1000, 60000,
     "Gap between two approach checks of a miner without a beam"),
+  fleetExposureRow("minerBeamAggressionHoldMs", "MINER_BEAM_AGGRESSION_HOLD_MS", "integer", 30000, 1000, 600000,
+    "A miner hit this recently keeps its beams off and does not approach an asteroid"),
   { ...fleetExposureRow("presence.enabled", "PRESENCE_ENABLED", "boolean", false, undefined, undefined,
     "every fleet IDLE / PLANNED / STAGED / REFITTING / RETREATING of the system of a "
     + "player gets passive ships (needs battle.liveLossImport.enabled)"),
@@ -8096,7 +8149,7 @@ const SCHEMA = deepFreeze([
     "periodic full reconcile (list of every tagged structure; lifts the placement blocks)"),
   structuresRow("maxWritesPerPass", "MAX_WRITES_PER_PASS", "integer", 4, 1, 64,
     "EveJS structure writes per pass (each rewrites the structures table)"),
-  structuresRow("maxProjected", "MAX_PROJECTED", "integer", 64, 1, 1000,
+  structuresRow("maxProjected", "MAX_PROJECTED", "integer", 96, 1, 1000,
     "live tagged structures in EveJS (each costs the vendor structure tick)"),
   structuresRow("placementAttempts", "PLACEMENT_ATTEMPTS", "integer", 8, 1, 64,
     "seeded position candidates per station"),
@@ -8106,8 +8159,8 @@ const SCHEMA = deepFreeze([
     "distance of a candidate from its celestial (the vendor wants >= 1000 km)"),
   structuresRow("dockingAccess", "DOCKING_ACCESS", "string", "public", undefined, undefined,
     "docking profile of a projected structure", "dockingAccess"),
-  structuresRow("quantumCore", "QUANTUM_CORE", "boolean", false, undefined, undefined,
-    "projected structures carry a quantum core"),
+  structuresRow("quantumCore", "QUANTUM_CORE", "boolean", true, undefined, undefined,
+    "projected structures carry a quantum core (the vendor offers fitting and repair only with a core)"),
   {
     key: "battle.strengthGroupConfidence", type: "number", default: 0.9, min: 0.01, max: 1, outOfRange: "clamp",
     env: `${ENV_PREFIX}BATTLE_STRENGTH_GROUP_CONFIDENCE`,
@@ -8145,14 +8198,14 @@ const SCHEMA = deepFreeze([
     origin: "pirate factions that get real fit profiles",
   },
   {
-    key: "realFits.profiles.maxFitsPerGroup", type: "integer", default: 12, min: 1, max: 64, outOfRange: "clamp",
+    key: "realFits.profiles.maxFitsPerGroup", type: "integer", default: 48, min: 1, max: 64, outOfRange: "clamp",
     env: `${ENV_PREFIX}REAL_FITS_PROFILES_MAX_FITS_PER_GROUP`,
-    origin: "fits per (faction, hull group), the first by fitKey",
+    origin: "fits per (faction, hull group); every hull gives one fit before any hull gives a second",
   },
   {
-    key: "realFits.profiles.maxRows", type: "integer", default: 1500, min: 1, max: 5000, outOfRange: "clamp",
+    key: "realFits.profiles.maxRows", type: "integer", default: 4000, min: 1, max: 5000, outOfRange: "clamp",
     env: `${ENV_PREFIX}REAL_FITS_PROFILES_MAX_ROWS`,
-    origin: "profile and loadout rows added to the NPC tables",
+    origin: "profile and loadout rows added to the NPC tables, shared evenly between the factions",
   },
   {
     key: "realFits.profiles.maxChargesPerModule", type: "integer", default: 40, min: 1, max: 1000,
@@ -8202,12 +8255,12 @@ const SCHEMA = deepFreeze([
     origin: "drop chance of each fit cargo unit, times the meta group share",
   },
   {
-    key: "realFits.loot.metaPermille", type: "string", default: "1:1000,2:1000,3:250,4:250,5:0,6:0",
+    key: "realFits.loot.metaPermille", type: "string", default: "1:1000,2:1000,3:1000,4:1000,5:0,6:0",
     env: `${ENV_PREFIX}REAL_FITS_LOOT_META_PERMILLE`, check: "realFitMetaPermille",
     origin: "share of the drop chance per meta group; a group not listed never drops",
   },
   {
-    key: "realFits.loot.maxItemsPerWreck", type: "integer", default: 8, min: 0, max: 64, outOfRange: "clamp",
+    key: "realFits.loot.maxItemsPerWreck", type: "integer", default: 24, min: 0, max: 64, outOfRange: "clamp",
     env: `${ENV_PREFIX}REAL_FITS_LOOT_MAX_ITEMS_PER_WRECK`,
     origin: "real fit stacks added to one wreck, modules first",
   },
@@ -8265,13 +8318,13 @@ const SCHEMA = deepFreeze([
   ...realFitBandRows("highsec", { hullGroups: "frigate,tackle,ewar,destroyer,cruiser,logistics", maxTier: 2,
     factionHullPermille: 0, maxDpsBySize: "150,350,700" }),
   ...realFitBandRows("lowsec", { hullGroups: "frigate,tackle,ewar,destroyer,cruiser,logistics,battlecruiser",
-    maxTier: 3, factionHullPermille: 30, maxDpsBySize: "0,0,0" }),
+    maxTier: 3, factionHullPermille: 30, maxDpsBySize: "250,600,1000" }),
   ...realFitBandRows("nullsec", {
     hullGroups: "frigate,tackle,ewar,destroyer,cruiser,logistics,battlecruiser,battleship",
-    maxTier: 3, factionHullPermille: 80, maxDpsBySize: "0,0,0" }),
+    maxTier: 3, factionHullPermille: 80, maxDpsBySize: "400,900,1400" }),
   ...realFitBandRows("wormhole", {
     hullGroups: "frigate,tackle,ewar,destroyer,cruiser,logistics,battlecruiser,battleship",
-    maxTier: 3, factionHullPermille: 80, maxDpsBySize: "0,0,0" }),
+    maxTier: 3, factionHullPermille: 80, maxDpsBySize: "400,900,1400" }),
   resolverRow("MaxRounds", "MAX_ROUNDS", "integer", 16, 1, 50,
     "rounds of one battle, DRAW after the limit; calibrated: 12 -> 16"),
   resolverRow("RoundSec", "ROUND_SEC", "number", 30, 1, 600, "seconds of a round (damage, reps, duration)"),
@@ -13729,9 +13782,9 @@ const SCHEMA = deepFreeze([
     "aftermath after a developed anomaly is cleared / mined (capped at its duration)"),
   devIndicesRow("stationsEnabled", "STATIONS_ENABLED", "boolean", false, undefined, undefined,
     "a faction plans a station in its own developed STABLE system without one (needs construction, W195)"),
-  devIndicesRow("stationMinLevelSum", "STATION_MIN_LEVEL_SUM", "integer", 6, 2, 10,
+  devIndicesRow("stationMinLevelSum", "STATION_MIN_LEVEL_SUM", "integer", 4, 2, 10,
     "least industry + trade level of a system for a DEV_STATION build"),
-  devIndicesRow("stationMaxOpenPerFaction", "STATION_MAX_OPEN_PER_FACTION", "integer", 1, 1, 5,
+  devIndicesRow("stationMaxOpenPerFaction", "STATION_MAX_OPEN_PER_FACTION", "integer", 2, 1, 5,
     "open builds in qualifying systems per faction at most"),
   devIndicesRow("clientIndicesEnabled", "CLIENT_INDICES_ENABLED", "boolean", false, undefined, undefined,
     "the client dev indices window shows the LNE indices of systems without alliance sov"),
@@ -14458,6 +14511,83 @@ const SCHEMA = deepFreeze([
     env: `${ENV_PREFIX}TRIGBRIDGE_LIST_MAX`,
     origin: "Ceiling of the listStructures scan at install and repair",
   },
+  factionPosRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "Internal: faction control towers (deploy handler and reconcile); off = no handler, rows stay as they are"),
+  factionPosRow("maxWorld", "MAX_WORLD", "integer", 40, 0, 1000,
+    "Internal: live faction towers in the whole world (pending and standing)"),
+  factionPosRow("maxPerFaction", "MAX_PER_FACTION", "integer", 6, 0, 100,
+    "Internal: live towers of one faction"),
+  factionPosRow("maxPerSystem", "MAX_PER_SYSTEM", "integer", 1, 0, 10,
+    "Internal: live faction towers in one system"),
+  factionPosRow("buildCostIsk", "BUILD_COST_ISK", "integer", 150000000, 0, 10000000000000,
+    "Internal: ISK of one tower from the faction treasury (war spend; a cancelled deploy refunds it)"),
+  factionPosRow("fuelDays", "FUEL_DAYS", "integer", 7, 1, 60,
+    "Internal: days of fuel blocks granted with a new tower"),
+  factionPosRow("reinforceHours", "REINFORCE_HOURS", "integer", 6, 0, 48,
+    "Internal: hours of strontium granted with a new tower (0 = no strontium, no reinforce timer)"),
+  factionPosRow("fireStanding", "FIRE_STANDING", "number", 0.1, -10, 10,
+    "Internal: sentry standing threshold of the tower; batteries fire at pilots below it outside highsec"),
+  factionPosRow("reviewBatch", "REVIEW_BATCH", "integer", 20, 1, 500,
+    "Internal: towers read per reconcile pass"),
+  factionPosRow("pendingGraceMs", "PENDING_GRACE_MS", "integer", 3600000, 60000, 604800000,
+    "Internal: a pending tower older than this whose deploy event is quarantined or gone is removed and "
+    + "cancelled with a refund by reconcile"),
+  factionPosRow("maxDeploysPerPass", "MAX_DEPLOYS_PER_PASS", "integer", 1, 1, 20,
+    "Internal: tower deploys per scheduler pass (each loads the scene of its system)"),
+  factionPosRow("batteryRingFraction", "BATTERY_RING_FRACTION", "number", 0.5, 0.05, 0.95,
+    "Internal: batteries stand on a ring of this fraction of the force field radius"),
+  factionPosRow("reconcileIntervalMs", "RECONCILE_INTERVAL_MS", "integer", 600000, 60000, 86400000,
+    "Internal: time between reconcile passes of faction towers after boot"),
+  factionPosRow("allowedBands", "ALLOWED_BANDS", "string", "lowsec,nullsec", undefined, undefined,
+    "Internal: security classes where factions plan towers (comma list of highsec|lowsec|nullsec)"),
+  factionPosRow("anchorKinds", "ANCHOR_KINDS", "string", "moon,gate,station", undefined, undefined,
+    "Internal: anchors a tower is planned at, in this order of preference (comma list of moon|gate|station)"),
+  factionPosRow("towerSize", "TOWER_SIZE", "string", "M", undefined, undefined,
+    "Internal: size of a planned tower (M|L)"),
+  factionPosRow("elitePct", "ELITE_PCT", "integer", 15, 0, 100,
+    "Internal: chance in percent that a tower planned in nullsec is the elite variant"),
+  factionPosRow("maxBuildsPerReview", "MAX_BUILDS_PER_REVIEW", "integer", 1, 0, 1,
+    "Internal: TOWER_BUILD intents of one strategy review (a review with a station or sentry build plans none)"),
+  factionPosRow("maxCandidateSystems", "MAX_CANDIDATE_SYSTEMS", "integer", 8, 1, 64,
+    "Internal: own systems read as tower sites by one review"),
+  factionPosRow("maxAnchorsRead", "MAX_ANCHORS_READ", "integer", 64, 8, 1024,
+    "Internal: moons, gates and stations read per candidate system"),
+  factionPosRow("reserveIsk", "RESERVE_ISK", "integer", 300000000, 0, 10000000000000,
+    "Internal: treasury balance kept on top of buildCostIsk; below it the faction plans no tower"),
+  factionPosRow("anchorGapMeters", "ANCHOR_GAP_METERS", "integer", 10000, 0, 1000000,
+    "Internal: gap between the anchor surface and the force field edge of a planned tower"),
+  factionPosRow("escortTemplate", "ESCORT_TEMPLATE", "string",
+    "battleship:3,battlecruiser:2,cruiser:2,logistics:2,tackle:1", undefined, undefined,
+    "Internal: subcap hulls (group:count) one faction station must hold before a tower is planned"),
+  factionPosRow("escortEliteBattleships", "ESCORT_ELITE_BATTLESHIPS", "integer", 2, 0, 20,
+    "Internal: extra battleships the escort of an elite tower needs"),
+  factionPosRow("escortNullCapitals", "ESCORT_NULL_CAPITALS", "string", "carrier,dreadnought", undefined, undefined,
+    "Internal: capital groups a nullsec tower escort needs in stock or paid from the treasury (none = no capitals)"),
+  factionPosRow("escortCapitalCostIsk", "ESCORT_CAPITAL_COST_ISK", "integer", 1500000000, 0, 10000000000000,
+    "Internal: treasury ISK counted per missing escort capital when a nullsec tower is planned"),
+  guardPostsRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "Internal: guard fleets of faction towers (post planner and reconcile); off = no planner, rows stay as they "
+    + "are and posted fleets return to the normal pool"),
+  guardPostsRow("orbitMarginMeters", "ORBIT_MARGIN_METERS", "integer", 5000, 0, 1000000,
+    "Internal: margin outside the force field where a guard fleet orbits its tower"),
+  guardPostsRow("leashMeters", "LEASH_METERS", "integer", 150000, 1000, 10000000,
+    "Internal: distance from the tower a guard fleet may chase before it returns"),
+  guardPostsRow("refillHours", "REFILL_HOURS", "integer", 24, 0, 720,
+    "Internal: hours after heavy losses or the loss of the fleet before a post mobilizes a new guard fleet"),
+  guardPostsRow("refillLossPct", "REFILL_LOSS_PCT", "integer", 40, 1, 100,
+    "Internal: lost share of the guard fleet in percent above which the post is understrength"),
+  guardPostsRow("reviewBatch", "REVIEW_BATCH", "integer", 20, 1, 500,
+    "Internal: posts read per reconcile pass and per strategy review"),
+  guardPostsRow("reconcileIntervalMs", "RECONCILE_INTERVAL_MS", "integer", 600000, 60000, 86400000,
+    "Internal: time between reconcile passes of guard posts after boot"),
+  guardPostsRow("maxMobilizationsPerReview", "MAX_MOBILIZATIONS_PER_REVIEW", "integer", 1, 0, 3,
+    "Internal: guard fleets one strategy review may mobilize (they share the combat mobilization slots)"),
+  guardPostsRow("moveWindowMs", "MOVE_WINDOW_MS", "integer", 7200000, 600000, 86400000,
+    "Internal: time a guard fleet has to fly from its station to the post system"),
+  guardPostsRow("anchorGoneMaxMs", "ANCHOR_GONE_MAX_MS", "integer", 300000, 0, 3600000,
+    "Internal: longest fight of a guard on the grid after its tower is gone; it takes no new targets in that time"),
+  guardPostsRow("anchorAggressionMs", "ANCHOR_AGGRESSION_MS", "integer", 60000, 1000, 3600000,
+    "Internal: time after a hit on the tower in which the guard treats the shooter as hostile"),
   {
     key: "i18n.language", type: "string", default: "auto", env: `${ENV_PREFIX}LANGUAGE`, check: "i18nLanguage",
     origin: "Language of chat replies; auto = the client language, else one of the catalog languages",
@@ -17144,6 +17274,11 @@ function resolveConfig(input) {
   if (fx && fx.escortMaxTracked < fx.escortMaxCharactersPerCrossing) {
     warnings.push(`fleetExposure.escortMaxTracked=${fx.escortMaxTracked} below escortMaxCharactersPerCrossing=`
       + `${fx.escortMaxCharactersPerCrossing} - fewer characters can be credited than configured`);
+  }
+  const mti = config.materialization;
+  if (mti && mti.industryFactionIdentityEnabled === true && mti.industryProfilesEnabled !== true) {
+    warnings.push("materialization.industryFactionIdentityEnabled without materialization.industryProfilesEnabled "
+      + "- no effect");
   }
   if (fx && fx.enabled === true) {
     const lli = config.battle && config.battle.liveLossImport;

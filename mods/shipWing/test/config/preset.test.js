@@ -18,7 +18,7 @@ function resolve(input) {
 }
 
 module.exports = ({ test, skip }) => {
-  test("SPRW1 no preset keeps every default; recommended turns on 31 keys with source preset, enabled is not a preset key", () => {
+  test("SPRW1 no preset keeps every default; recommended turns on 32 keys with source preset, enabled is not a preset key", () => {
     const none = resolve({});
     for (const r of SCHEMA) {
       if (r.key !== "preset") assert.strictEqual(none.config[r.key], r.def, r.key);
@@ -29,7 +29,7 @@ module.exports = ({ test, skip }) => {
     assert.strictEqual(presetLine(none.preset), null);
 
     const rec = resolve({ settings: { preset: "recommended" } });
-    assert.strictEqual(KEYS.length, 31);
+    assert.strictEqual(KEYS.length, 32);
     for (const key of KEYS) {
       assert.strictEqual(rec.config[key], true, key);
       assert.strictEqual(rec.sources[key], "preset", key);
@@ -38,8 +38,8 @@ module.exports = ({ test, skip }) => {
     assert.strictEqual(rec.sources.enabled, "default");
     assert.strictEqual(rec.config.preset, "recommended");
     assert.strictEqual(rec.sources.preset, "settings.json");
-    assert.deepStrictEqual([rec.preset.name, rec.preset.layer, rec.preset.applied.length], ["recommended", "settings.json", 31]);
-    assert.strictEqual(presetLine(rec.preset), "preset recommended (settings.json): 31 of 31 settings applied");
+    assert.deepStrictEqual([rec.preset.name, rec.preset.layer, rec.preset.applied.length], ["recommended", "settings.json", 32]);
+    assert.strictEqual(presetLine(rec.preset), "preset recommended (settings.json): 32 of 32 settings applied");
   });
 
   test("SPRW2 explicit false in settings.json and .env wins; overridden lists both; override cannot set preset", () => {

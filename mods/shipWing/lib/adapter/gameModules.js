@@ -90,6 +90,7 @@ const GAME_MODULES = Object.freeze([
     sym("_normalizeItemIdList", "classPrototypeMethod", "guardCargo"),
   ]),
   mod("services/inventory/itemStore", [
+    sym("findItemById", "export", "guards"),
     sym("findItemById", "export", "guardCargo"),
     sym("ITEM_FLAGS", "export", "guardCargo", { valueType: "object" }),
   ]),
@@ -269,6 +270,9 @@ const GAME_MODULES = Object.freeze([
     sym("dynamicEntities", "exportClassInstanceField", "combatVorton", { exportName: "SolarSystemScene" }),
     sym("dynamicEntities", "exportClassInstanceField", "combatAuto", { exportName: "SolarSystemScene" }),
   ]),
+  mod("space/npc/npcRegistry", [
+    sym("getControllerByEntityID", "export", "combatPassive", { optional: true }),
+  ]),
   mod("space/modules/smartbombRuntime", [
     ...["isSmartbombEffect", "resolveSmartbombActivation", "executeSmartbombCycle"]
       .map((name) => sym(name, "export", "combatArea")),
@@ -304,6 +308,19 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("space/runtime/moduleRuntimeCallbacks", [
     sym("buildBombRuntimeCallbacks", "export", "combatBomb"),
+  ]),
+  mod("space/runtime/moduleAttributes", [
+    sym("resolveEffectiveModuleReloadTimeMs", "export", "combatReload", { optional: true }),
+  ]),
+  mod("services/fitting/liveFittingState", [
+    sym("getModuleChargeCapacity", "export", "combatReload"),
+  ]),
+  mod("services/inventory/itemStore", [
+    sym("listContainerItems", "export", "combatReload"),
+    sym("findItemById", "export", "combatReload"),
+    sym("ITEM_FLAGS", "export", "combatReload", { valueType: "object" }),
+    sym("consumeInventoryItemQuantityIdempotent", "export", "combatReload"),
+    sym("grantItemsToOwnerLocationIdempotent", "export", "combatReload"),
   ]),
   mod("services/drone/entityService", [
     ...["Handle_CmdEngage", "Handle_CmdMineRepeatedly", "Handle_CmdReturnBay", "Handle_CmdReturnHome"]
@@ -431,6 +448,16 @@ const GAME_MODULES = Object.freeze([
     ...["isDroneEntity", "getDroneBandwidthLoad", "resolveDroneOrbitDistance", "resolveDroneMovementProfile"]
       .map((name) => sym(name, "export", "drones")),
     sym("_testing", "export", "drones", { valueType: "object" }),
+  ]),
+  mod("services/drone/droneRuntime", ["resolveDroneOrbitDistance", "resolveDroneMovementProfile"]
+    .map((name) => sym(name, "export", "droneHome"))),
+  mod("space/runtime/solarSystemScene", [
+    sym("unregisterDynamicEntity", "exportClassPrototypeMethod", "droneHome", { exportName: "SolarSystemScene",
+      wrap: true }),
+    ...["getEntityByID", "hasQueuedMovementChange", "getGridBubbleIDForEntity", "orbitShipEntity"]
+      .map((name) => sym(name, "exportClassPrototypeMethod", "droneHome", { exportName: "SolarSystemScene" })),
+    ...["dynamicEntities", "droneEntityIDs"]
+      .map((name) => sym(name, "exportClassInstanceField", "droneHome", { exportName: "SolarSystemScene" })),
   ]),
   mod("services/drone/droneDogma", [
     sym("resolveDroneCombatSnapshot", "export", "drones"),

@@ -2,6 +2,7 @@
 
 const { deriveSeed, deterministicUnit } = require("../util/rng");
 const { sweepOrder } = require("../playerHunt/policy");
+const { isPosted } = require("../guardPosts/posted");
 
 const PERMILLE = 1000;
 const SUN_KIND = "sun";
@@ -30,7 +31,8 @@ function pickPatrolFleets(fleets, o) {
   };
   return fleets.filter((f) => f && f.state === "IDLE" && (f.operationId === null || f.operationId === undefined)
     && f.refitPending !== true && roles.includes(f.fleetRole) && Number.isSafeInteger(f.shipCount)
-    && f.shipCount >= 1 && !excluded.includes(f.factionId) && hasKind(f.factionId)).sort(byFleetId);
+    && f.shipCount >= 1 && !excluded.includes(f.factionId) && hasKind(f.factionId)
+    && !isPosted(f.fleetId)).sort(byFleetId);
 }
 
 function chooseMode({ fleetSeed, kind, gates, campsInSystem } = {}, { campPermille, maxCampsPerSystem } = {}) {

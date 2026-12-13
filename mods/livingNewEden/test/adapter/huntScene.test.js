@@ -450,6 +450,11 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(v.seam.readAggressors(SYSTEM, [7001, 7002, 7003]),
       { ok: true, aggressors: [{ entityId: 7001, aggressorId: 1001, aggressorKind: "other", aggressorFactionId: null,
         aggressorPosition: null, aggressorInWarp: false }] });
+    v.controllers.set(7002, { lastAggressorID: 9999, lastAggressedAtMs: 4000 });
+    v.byPath[hs.MODULE_PATHS.runtime].scenes.get(SYSTEM).getCurrentSimTimeMs = () => 10000;
+    assert.deepStrictEqual(v.seam.readAggressors(SYSTEM, [7001, 7002], { age: true }).aggressors
+      .map((a) => [a.entityId, a.aggressorKind, a.aggressedAgoMs]), [[7001, "other", null], [7002, "gone", 6000]]);
+    assert.strictEqual(v.seam.readAggressors(SYSTEM, [7002], null).reason, "INVALID_INPUT");
     const cold = makeVendor({ sceneLoaded: false });
     assert.deepStrictEqual(cold.seam.readAggressors(SYSTEM, [7001]), { ok: false, reason: "SCENE_NOT_LOADED" });
     assert.deepStrictEqual(cold.vendorCalls(), []);
@@ -764,5 +769,81 @@ module.exports = ({ test }) => {
     const eject = readSource("services/ship/ejectRuntime.js");
     assert.ok(eject.includes("context.sourceIsShipBay ? ITEM_FLAGS.SHIP_HANGAR : 0"), "stored ship flag");
     assert.ok(eject.includes("locationID: context.sourceID"), "stored ship under the carrying ship");
+  });
+
+  test("HS-ANC1 readAnchorPresence: false only when a loaded scene has no such entity or it is destroyed; no scene, "
+    + "a throwing scene and bad input are refusals", () => {
+    const v = makeVendor();
+    v.entities.set(9001, { itemID: 9001, kind: "structure" });
+    v.entities.set(9003, { itemID: 9003, destroyed: true });
+    const read = (id) => v.seam.readAnchorPresence(SYSTEM, id);
+    assert.deepStrictEqual([read(9001), read(9002), read(9003)],
+      [{ ok: true, present: true }, { ok: true, present: false }, { ok: true, present: false }]);
+    assert.deepStrictEqual(makeVendor({ sceneLoaded: false }).seam.readAnchorPresence(SYSTEM, 9001),
+      { ok: false, reason: "SCENE_NOT_LOADED" });
+    assert.strictEqual(read(0).reason, "INVALID_INPUT");
+    v.byPath[hs.MODULE_PATHS.runtime].scenes.get(SYSTEM).getEntityByID = () => {
+      throw new Error("boom");
+    };
+    assert.deepStrictEqual(read(9001), { ok: false, reason: "READ_FAILED", detail: "boom" });
+  });
+
+  test("HS-ANC2 readAnchorAttackers: damage per character and the age of the last hit, rows without a character or "
+    + "damage skipped, no ledger created for an untouched tower; missing pieces refused; vendor facts", () => {
+    const v = makeVendor();
+    const tower = { itemID: 9001, kind: "structure" };
+    v.entities.set(9001, tower);
+    const scene = v.byPath[hs.MODULE_PATHS.runtime].scenes.get(SYSTEM);
+    const read = () => v.seam.readAnchorAttackers(SYSTEM, 9001);
+    assert.strictEqual(read().reason, "SEAM_UNAVAILABLE");
+    const calls = [];
+    let top = null;
+    let ledger = null;
+    v.byPath[hs.KILLMAIL_TRACKER_PATH] = {
+      resolveHighestDamageAttacker: (target, o) => {
+        calls.push(["top", target, o]);
+        return top;
+      },
+      snapshotDamageLedger: (target, attacker, damage, o) => {
+        calls.push(["snapshot", target, attacker, damage, o]);
+        return ledger;
+      },
+    };
+    assert.strictEqual(read().reason, "NO_SCENE_CLOCK");
+    scene.getCurrentSimTimeMs = () => 100000;
+    assert.deepStrictEqual(read(), { ok: true, lastHitAgoMs: null, attackers: [] });
+    assert.deepStrictEqual(calls, [["top", tower, { whenMs: 100000 }]]);
+    top = { characterID: 101 };
+    assert.strictEqual(read().reason, "LEDGER_INVALID");
+    ledger = { lastUpdatedAtMs: 96000, attackers: { a: { characterID: 101, damageDone: 40 },
+      b: { characterID: 101, damageDone: 2 }, c: { characterID: 102, damageDone: 0 },
+      d: { characterID: null, damageDone: 9 } } };
+    assert.deepStrictEqual(read(), { ok: true, lastHitAgoMs: 4000, attackers: [{ characterId: 101, damage: 42 }] });
+    assert.deepStrictEqual(calls[calls.length - 1], ["snapshot", tower, null, 0, { whenMs: 100000 }]);
+    assert.strictEqual(v.seam.readAnchorAttackers(SYSTEM, 9002).reason, "ANCHOR_NOT_IN_SCENE");
+
+    const tracker = readSource("space/combat/killmailTracker.js");
+    const add = functionBody(tracker, "addDamageToLedger");
+    assert.ok(add.includes("damageDone, 0) + damageAmount;") && add.includes("ledger.lastUpdatedAtMs = whenMs;"));
+    assert.ok(functionBody(tracker, "snapshotDamageLedger").includes("cloneValue(getOrCreateLedger("));
+    assert.ok(!functionBody(tracker, "resolveHighestDamageAttacker").includes("getOrCreateLedger("));
+    for (const name of ["snapshotDamageLedger", "resolveHighestDamageAttacker"]) {
+      assert.ok(exportBlock(tracker).includes(`  ${name},`), name);
+    }
+
+    const commit = functionBody(readSource("services/starbase/starbaseCombatRuntime.js"), "commitStarbaseDamage");
+    assert.match(commit, /if \(intercepted\.protected\) \{[^}]*\};[^}]*immune: !intercepted\.entered, reinforced: true \}/,
+      "only the hit that starts the reinforcement is not immune");
+    assert.match(readSource("space/runtime/targetDamageApplication.js"),
+      /\.commitStarbaseDamage\([^;]*;\s+if \(!committed\.success \|\| committed\.immune\) \{\s+return \{ damageResult: committed\.immune \? null : committed, destroyResult: null \};/,
+      "an immune hit has no damage result");
+    const applied = functionBody(readSource("space/runtime/combatDamageMessages.js"), "getAppliedDamageAmount");
+    assert.match(applied, /^\s+if \(!damageResult [^{]*\{\s+return 0;/m, "no damage result means no applied damage");
+    for (const [file, recorder] of [["weaponCycle.js", "cycle"], ["missileEntity.js", "missile"],
+      ["moduleRuntimeCallbacks.js", "bomb and callback"]]) {
+      assert.match(readSource(`space/runtime/${file}`),
+        /if \(appliedDamageAmount > 0\) \{\s+noteKillmailDamage\(attackerEntity, targetEntity, appliedDamageAmount,/,
+        `${recorder} damage is recorded only when it was applied`);
+    }
   });
 };

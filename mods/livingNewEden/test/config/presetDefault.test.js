@@ -54,12 +54,12 @@ module.exports = ({ test, skip }) => {
     assert.strictEqual(r.ok, true, r.errors.join("; "));
     assert.strictEqual(r.config.preset, "recommended");
     assert.strictEqual(r.sources.preset, "default");
-    assert.strictEqual(RECOMMENDED.length, 17);
+    assert.strictEqual(RECOMMENDED.length, 20);
     for (const key of RECOMMENDED) {
       assert.strictEqual(valueAt(r.config, key), true, key);
       assert.strictEqual(r.sources[key], "preset", key);
     }
-    assert.ok(presetLine(r.preset).startsWith("preset recommended (default): 17 of 17"), presetLine(r.preset));
+    assert.ok(presetLine(r.preset).startsWith("preset recommended (default): 20 of 20"), presetLine(r.preset));
     const presetWarnings = r.warnings.filter((w) => w.includes("preset") || RECOMMENDED.some((key) => w.includes(key)));
     assert.deepStrictEqual(presetWarnings, []);
   });

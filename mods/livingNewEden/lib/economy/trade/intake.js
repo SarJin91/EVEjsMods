@@ -51,7 +51,7 @@ function orePlanOf(plan) {
 }
 
 async function stepAccepted(deps, offer, station) {
-  const { store, journal, offers, adapter, config, clock, telemetry, logger } = deps;
+  const { adapter, config, clock, telemetry, logger } = deps;
   const tradeCfg = config.trade || {};
   const graceMs = Math.max(0, Math.trunc(tradeCfg.intakeGraceMs || 600000));
 
@@ -139,33 +139,8 @@ async function stepAccepted(deps, offer, station) {
     };
   }
 
-  const txRes = store.transaction("trade.accepted_intake", (db) => {
-    const transRes = offers.transitionOfferInTx(db, {
-      offerId: offer.offerId,
-      expectedVersion: offer.version,
-      from: S.ACCEPTED,
-      to: S.INTAKE,
-      reason: "",
-      at: now,
-    }, S.transitionKey(offer.offerId, offer.stateSeq + 1, S.INTAKE));
-    if (!transRes.ok) return transRes;
-
-    const outboxRes = journal.enqueueOutbox(db, {
-      key: intakeKey,
-      aggregate: { type: S.OFFER_AGGREGATE, id: offer.offerId },
-      eventType: S.EVENT_OUTBOX_INTAKE,
-      payload,
-    });
-    if (!outboxRes.ok) return outboxRes;
-
-    return { ok: true, offer: transRes.offer };
-  });
-
-  if (!txRes.ok || !txRes.value?.ok) {
-    log(logger, `[tradeExecutor] ACCEPTED→INTAKE failed: ${txRes.value?.reason || txRes.reason}`);
-    metric(telemetry, "trade.seamError", 1);
-    return { action: "ERROR", reason: txRes.value?.reason || txRes.reason };
-  }
+  const started = startIntake(deps, offer, now, intakeKey, payload);
+  if (started) return started;
 
   if (plan.short > 0) {
     metric(telemetry, "trade.intakeShort", 1);
@@ -175,7 +150,7 @@ async function stepAccepted(deps, offer, station) {
 }
 
 function acceptVendorVoid(deps, offer, station, iss, filled) {
-  const { store, journal, offers, clock, telemetry, logger } = deps;
+  const { clock } = deps;
   const now = clock.now();
   const payload = {
     offerId: offer.offerId,
@@ -188,6 +163,13 @@ function acceptVendorVoid(deps, offer, station, iss, filled) {
     flag: 4,
     vendorVoid: { quantity: filled },
   };
+  const started = startIntake(deps, offer, now, S.intakeOutboxKey(offer.offerId), payload);
+  if (started) return started;
+  return { action: "PLAN", plan: { action: "PLAN", stacks: [], short: 0 }, short: 0, vendorVoid: true };
+}
+
+function startIntake(deps, offer, now, intakeKey, payload) {
+  const { store, journal, offers, telemetry, logger } = deps;
   const txRes = store.transaction("trade.accepted_intake", (db) => {
     const transRes = offers.transitionOfferInTx(db, {
       offerId: offer.offerId,
@@ -197,22 +179,22 @@ function acceptVendorVoid(deps, offer, station, iss, filled) {
       reason: "",
       at: now,
     }, S.transitionKey(offer.offerId, offer.stateSeq + 1, S.INTAKE));
-    if (!transRes.ok) return transRes;
+    if (!transRes.ok) throw new IntakeRollback(transRes);
     const outboxRes = journal.enqueueOutbox(db, {
-      key: S.intakeOutboxKey(offer.offerId),
+      key: intakeKey,
       aggregate: { type: S.OFFER_AGGREGATE, id: offer.offerId },
       eventType: S.EVENT_OUTBOX_INTAKE,
       payload,
     });
-    if (!outboxRes.ok) return outboxRes;
+    if (!outboxRes.ok) throw new IntakeRollback(outboxRes);
     return { ok: true, offer: transRes.offer };
   });
-  if (!txRes.ok || !txRes.value?.ok) {
-    log(logger, `[tradeExecutor] ACCEPTED→INTAKE failed: ${txRes.value?.reason || txRes.reason}`);
-    metric(telemetry, "trade.seamError", 1);
-    return { action: "ERROR", reason: txRes.value?.reason || txRes.reason };
-  }
-  return { action: "PLAN", plan: { action: "PLAN", stacks: [], short: 0 }, short: 0, vendorVoid: true };
+  if (txRes.ok) return null;
+  const refusal = txRes.error instanceof IntakeRollback ? txRes.error.refusal : null;
+  const reason = (refusal && refusal.reason) || txRes.reason;
+  log(logger, `[tradeExecutor] ACCEPTED→INTAKE failed: ${reason}`);
+  metric(telemetry, "trade.seamError", 1);
+  return { action: "ERROR", reason };
 }
 
 async function stepIntake(deps, offer) {

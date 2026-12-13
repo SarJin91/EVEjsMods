@@ -14,6 +14,11 @@ const WRAPPED_EXPORTS = Object.freeze({
   prepareMiningCycleBoundary: 0,
   executeMiningCycle: 1,
 });
+const PERF_OF_EXPORT = Object.freeze({
+  resolveMiningActivation: "hook.mining.activate",
+  prepareMiningCycleBoundary: "hook.mining.cycle",
+  executeMiningCycle: "hook.mining.cycle",
+});
 
 const SNAPSHOT_KEYS = Object.freeze([
   "characterID", "shipItem", "moduleItem", "effectRecord", "chargeItem", "fittedItems", "skillMap",
@@ -77,6 +82,8 @@ function createMiningHook(input) {
   const deps = (input && input.deps) || {};
   const wing = input && input.wing;
   const config = (input && input.config) || {};
+  const perf = input && input.perf && typeof input.perf.start === "function"
+    && typeof input.perf.record === "function" ? input.perf : null;
   const counters = Object.fromEntries(COUNTER_NAMES.map((name) => [name, 0]));
   const originals = new Map();
   const wrappers = new Map();
@@ -462,11 +469,18 @@ function createMiningHook(input) {
   function makeWrapper(name, base) {
     const entityAt = WRAPPED_EXPORTS[name];
     const twinPath = TWIN_PATH[name];
+    const perfName = PERF_OF_EXPORT[name] || null;
     const wrapper = function shipWingMining() {
       if (!active) return base.apply(this, arguments);
       const owner = twinFor(arguments[entityAt]);
       if (!owner) return base.apply(this, arguments);
-      return twinPath(owner, arguments);
+      if (!perf || perfName === null) return twinPath(owner, arguments);
+      const startedAt = perf.start();
+      try {
+        return twinPath(owner, arguments);
+      } finally {
+        perf.record(perfName, startedAt);
+      }
     };
     for (const symbol of Object.getOwnPropertySymbols(base)) {
       if (symbol !== WRAPPED) wrapper[symbol] = base[symbol];
@@ -593,7 +607,7 @@ function installMiningHookFromGame(gameAdapter, input) {
   const flags = game.itemStore.ITEM_FLAGS;
   if (!isObj(flags) || !Number.isInteger(flags.CARGO_HOLD)) return { ok: false, reason: "no_cargo_hold_flag" };
   return installMiningHook({ miningRuntime: game.miningRuntime, deps: depsFromGame(game),
-    wing: input && input.wing, config: input && input.config });
+    wing: input && input.wing, config: input && input.config, perf: input && input.perf });
 }
 
 module.exports = {

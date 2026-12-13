@@ -24,6 +24,8 @@ const { huntThresholds } = require("../playerHunt/policy");
 const { parseNeutralPolicy } = require("../playerHunt/schema");
 const { sceneRefusalOf } = require("./sceneBudget");
 const { NO_FIT_PILOTS } = require("./fitPilots");
+const { createIndustryIdentity } = require("./industryIdentity");
+const { applyRoleProfiles } = require("./roleProfiles");
 
 const SCENE_SOURCE = "materialization";
 
@@ -37,7 +39,19 @@ const COUNTER_NAMES = Object.freeze(["passes", "passErrors", "attempted", "mater
   "relationUnchanged",
   "gridAnchorUsed", "gridAnchorFallback",
   "wavesStarted", "waveShipsSpawned", "waveSpawnFailed", "waveDeferred", "waveTooLarge", "profileFallback",
-  "governorIdlePasses"]);
+  "governorIdlePasses",
+  "dangerNpc.fleetsRegistered", "dangerNpc.noFit", "dangerNpc.ownHull",
+  "dangerNpc.skipped.NOT_LOADED", "dangerNpc.skipped.API_MISMATCH", "dangerNpc.skipped.DISABLED",
+  "dangerNpc.skipped.READ_FAILED",
+  "dangerNpc.registerRefused.DISABLED", "dangerNpc.registerRefused.BAD_INPUT",
+  "dangerNpc.registerRefused.LIMIT_MEMBERS", "dangerNpc.registerRefused.LIMIT_FLEETS",
+  "dangerNpc.registerRefused.DRIVER_UNAVAILABLE", "dangerNpc.registerRefused.INTERNAL",
+  "dangerNpc.registerRefused.OTHER",
+  "dangerNpc.roleShips.dps", "dangerNpc.roleShips.logistics", "dangerNpc.roleShips.tackle",
+  "dangerNpc.roleShips.neut", "industryCorporationMissing"]);
+const DANGER_SKIP_REASONS = Object.freeze(["NOT_LOADED", "API_MISMATCH", "DISABLED", "READ_FAILED"]);
+const DANGER_TOOL_METHODS = Object.freeze(["rolesOf", "profileIndex", "registerFleet", "updateFleet", "releaseFleet"]);
+const DANGER_DPS = "dps";
 const GARRISON_ANCHOR = Object.freeze({ prefer: "station" });
 
 const LIVE_MODE = "LIVE_EVEJS";
@@ -137,6 +151,14 @@ function createMaterializationService(deps) {
     log: (line) => logger.log(line) });
   const fitPilots = deps.fitPilots && typeof deps.fitPilots.optionsFor === "function"
     && typeof deps.fitPilots.specFor === "function" ? deps.fitPilots : NO_FIT_PILOTS;
+  const industryIdentity = createIndustryIdentity({
+    enabled: S.industryFactionIdentityEnabled === true && S.industryProfilesEnabled === true,
+    trackCap: S.industryIdentityTrackCap,
+    corporationFor: typeof deps.corporationFor === "function" ? deps.corporationFor : null,
+    industryRoleOf: npcSpawn && typeof npcSpawn.industryRoleOf === "function"
+      ? (profileId) => npcSpawn.industryRoleOf(profileId) : null,
+    bump: (name) => bump(name) });
+  const dangerDeps = deps.dangerNpc && typeof deps.dangerNpc.tools === "function" ? deps.dangerNpc : null;
 
   const huntDeps = deps.hunt && typeof deps.hunt === "object" && deps.hunt.settings ? deps.hunt : null;
   const preemptBackoffMs = deps.exposure && deps.exposure.settings ? deps.exposure.settings.preemptBackoffMs : 0;
@@ -157,12 +179,13 @@ function createMaterializationService(deps) {
     budget: lowBudget, maxRetargetsPerPass: S.maxRetargetsPerPass, lossImportOn: deps.lossImportOn === true,
     despawnAll: (systemId, ids) => despawnAll(systemId, ids), admits: (wc) => admits(wc), telemetry, logger,
     hooks, nowMs, capital, getLneGroups: () => combatGroups(),
-    attackLockOn: S.attackLockEnabled === true, fitPilots,
+    attackLockOn: S.attackLockEnabled === true, fitPilots, dangerNpc: dangerDeps,
     spawnBackoff: createSpawnBackoff(S.spawnBackoff) });
   const exposureDeps = deps.exposure && typeof deps.exposure === "object" && deps.exposure.settings
     ? deps.exposure : null;
   const exposure = exposureDeps === null ? null : createExposureStep({ ...exposureDeps, store, clock, npcSpawn,
     budget: lowBudget, exitGraceMs: S.exitGraceMs, industryProfiles: S.industryProfilesEnabled === true,
+    industryIdentity,
     lossImportOn: deps.lossImportOn === true, despawnAll: (systemId, ids) => despawnAll(systemId, ids),
     admits: (wc) => admits(wc), telemetry, logger,
     spawnBackoff: createSpawnBackoff(S.spawnBackoff), ambushSpawnBackoff: createSpawnBackoff(S.spawnBackoff) });
@@ -217,7 +240,7 @@ function createMaterializationService(deps) {
     industryProfiles: S.industryProfilesEnabled === true, maxFleetReads: pd.maxFleetReads,
     readStanding: pd.readStanding, getFactionKind: pd.getFactionKind, huntSettings: pd.huntSettings,
     excludedFactionIds: pd.excludedFactionIds, getGraph: pd.getGraph, telemetry, logger, nowMs, fitPilots,
-    spawnBackoff: createSpawnBackoff(S.spawnBackoff) });
+    industryIdentity, spawnBackoff: createSpawnBackoff(S.spawnBackoff) });
 
   function bump(name, n = 1) {
     if (!(n > 0)) return;
@@ -432,14 +455,116 @@ function createMaterializationService(deps) {
 
   function despawnAndRelease(e) {
     if (e.despawned) return;
+    releaseDangerFleets(e);
     despawnAll(e.systemId, idsOf(e));
     budget.release(e.reservationId);
     e.despawned = true;
   }
 
   function forget(e) {
+    releaseDangerFleets(e);
     lossTracker.untrack(e.battleId);
     registry.remove(e.battleId);
+  }
+
+  function dangerOf() {
+    if (dangerDeps === null) return null;
+    const r = safeCall(dangerDeps.tools);
+    const tools = r && r.ok === true ? r.tools : null;
+    if (tools && DANGER_TOOL_METHODS.every((name) => typeof tools[name] === "function")) {
+      return { tools, skip: null };
+    }
+    const reason = r && r.ok !== true && DANGER_SKIP_REASONS.includes(r.reason) ? r.reason : "READ_FAILED";
+    return { tools: null, skip: reason };
+  }
+
+  function dangerCall(fn) {
+    try {
+      const r = fn();
+      return r && typeof r === "object" ? r : { ok: false, reason: "INTERNAL" };
+    } catch (_err) {
+      return { ok: false, reason: "INTERNAL" };
+    }
+  }
+
+  function bumpDanger(prefix, suffix, fallback) {
+    const name = `${prefix}${suffix}`;
+    bump(COUNTER_NAMES.includes(name) ? name : `${prefix}${fallback}`);
+  }
+
+  const dangerKeyOf = (e, side) => `lne:${e.battleId}:${side}`;
+
+  function withRoles(result, members, danger) {
+    if (!danger || !danger.tools) return result;
+    const read = dangerCall(() => danger.tools.rolesOf(members.map((m) => ({ memberKey: m.memberKey,
+      hullGroup: m.hullGroup }))));
+    const index = dangerCall(() => danger.tools.profileIndex());
+    const applied = applyRoleProfiles({ members, profiles: result.profiles,
+      roles: read.ok === true && Array.isArray(read.roles) ? read.roles : [],
+      index: index.ok === true ? index.index : null, dpsFits: dangerDeps.dpsFits === true });
+    return { ...result, profiles: applied.profiles, roleOf: applied.roleOf, noFit: applied.noFit,
+      ownHull: applied.ownHull };
+  }
+
+  function startDanger(e, danger, planned) {
+    if (danger.skip !== null) {
+      bumpDanger("dangerNpc.skipped.", danger.skip, "READ_FAILED");
+      return;
+    }
+    e.danger = danger.tools;
+    e.dangerRoleOf = planned.roleOf instanceof Map ? planned.roleOf : new Map();
+    e.dangerKeys = new Set();
+    if (planned.noFit > 0) bump("dangerNpc.noFit", planned.noFit);
+    if (planned.ownHull > 0) bump("dangerNpc.ownHull", planned.ownHull);
+    noteRoleShips(e, e.spawned);
+    syncDangerFleets(e, () => true);
+  }
+
+  function dangerRoleOf(e, memberKey) {
+    const r = e.dangerRoleOf instanceof Map ? e.dangerRoleOf.get(memberKey) : undefined;
+    return r || { role: DANGER_DPS, fitId: null };
+  }
+
+  function noteRoleShips(e, spawned) {
+    for (const s of spawned) bumpDanger("dangerNpc.roleShips.", dangerRoleOf(e, s.memberKey).role, DANGER_DPS);
+  }
+
+  function syncDangerFleets(e, isAlive) {
+    if (!e.danger || e.despawned) return;
+    const keyOfEntity = new Map(e.spawned.map((s) => [s.entityId, s.memberKey]));
+    const alive = { A: e.sideA.filter(isAlive), B: e.sideB.filter(isAlive) };
+    for (const side of ["A", "B"]) {
+      const ids = alive[side];
+      if (ids.length === 0) continue;
+      const key = dangerKeyOf(e, side);
+      const members = ids.map((entityId) => {
+        const r = dangerRoleOf(e, keyOfEntity.get(entityId));
+        return r.fitId === null ? { entityId, role: r.role } : { entityId, role: r.role, fitId: r.fitId };
+      });
+      const enemyIds = alive[side === "A" ? "B" : "A"];
+      if (e.dangerKeys.has(side)) {
+        const u = dangerCall(() => e.danger.updateFleet(key, { members, enemyIds }));
+        if (u.ok === true) continue;
+        e.dangerKeys.delete(side);
+        if (u.reason !== "NOT_FOUND") {
+          dangerCall(() => e.danger.releaseFleet(key));
+          bumpDanger("dangerNpc.registerRefused.", u.reason, "OTHER");
+          continue;
+        }
+      }
+      const r = dangerCall(() => e.danger.registerFleet({ key, client: e.danger.client, systemId: e.systemId,
+        members, enemyIds }));
+      if (r.ok === true) {
+        e.dangerKeys.add(side);
+        if (r.alreadyRegistered !== true) bump("dangerNpc.fleetsRegistered");
+      } else bumpDanger("dangerNpc.registerRefused.", r.reason, "OTHER");
+    }
+  }
+
+  function releaseDangerFleets(e) {
+    if (!e.danger || !(e.dangerKeys instanceof Set)) return;
+    for (const side of [...e.dangerKeys]) dangerCall(() => e.danger.releaseFleet(dangerKeyOf(e, side)));
+    e.dangerKeys.clear();
   }
 
   function stepLosses(now) {
@@ -611,6 +736,10 @@ function createMaterializationService(deps) {
       lossTracker.track(e.battleId, spawned);
       bump("waveShipsSpawned", spawned.length);
       capital.noteSpawned(capital.countOf([...added.A, ...added.B].map((x) => x.m)));
+      if (e.danger) {
+        noteRoleShips(e, spawned);
+        syncDangerFleets(e, (id) => alive.has(id) || newIds.includes(id));
+      }
       return true;
     } catch (err) {
       despawnAll(e.systemId, newIds);
@@ -688,7 +817,8 @@ function createMaterializationService(deps) {
       if (orders >= S.maxRetargetsPerPass) return orders;
       if (e.state !== "LIVE" || e.despawned) continue;
       const alive = new Set(npcSpawn.listAlive(e.systemId, idsOf(e)));
-      for (const [own, opposite] of [[e.sideA, e.sideB], [e.sideB, e.sideA]]) {
+      for (const [side, own, opposite] of [["A", e.sideA, e.sideB], ["B", e.sideB, e.sideA]]) {
+        if (e.dangerKeys instanceof Set && e.dangerKeys.has(side)) continue;
         const enemies = opposite.filter((id) => alive.has(id));
         if (enemies.length === 0) continue;
         for (let i = 0; i < own.length; i += 1) {
@@ -724,16 +854,18 @@ function createMaterializationService(deps) {
     logLimited(unsupportedLog, now, `materialization: unsupported ${b.battleId} ${reason} ${text}`);
   }
 
-  function profilesOf(b, members, systemId) {
+  function profilesOf(b, members, systemId, danger) {
     const options = { seedPrefix: b.battleId, invaders: S.invaderProfilesEnabled === true,
       industry: S.industryProfilesEnabled === true, ...fitPilots.optionsFor(systemId) };
     let profiles = npcSpawn.resolveProfiles(members.map((m) => ({ memberKey: m.memberKey,
       factionId: m.factionId, hullGroup: m.hullGroup, typeId: m.typeId })), options);
-    if (profiles && profiles.ok === true) return { ok: true, profiles: profiles.profiles, fallbacks: 0 };
+    if (profiles && profiles.ok === true) {
+      return withRoles({ ok: true, profiles: profiles.profiles, fallbacks: 0 }, members, danger);
+    }
     if (S.profileFallbackEnabled === true && profiles && profiles.reason === "NO_PROFILE"
       && profiles.detail !== CAPITAL_NO_PROFILE_DETAIL) {
       const fb = fallbackProfilesOf(members, options);
-      if (fb.ok === true) return fb;
+      if (fb.ok === true) return withRoles(fb, members, danger);
       profiles = fb.refusal;
     }
     capital.noteRefused(profiles, `battle ${b.battleId}`);
@@ -767,13 +899,13 @@ function createMaterializationService(deps) {
     return { ok: true, profiles, fallbacks };
   }
 
-  function planBattle(b, systemId) {
-    const fixed = planFixed(b, systemId);
+  function planBattle(b, systemId, danger) {
+    const fixed = planFixed(b, systemId, danger);
     if (fixed.ok === true || fixed.reason !== "LIVE_TOO_LARGE" || S.wavesEnabled !== true) return fixed;
-    return planWaves(b, systemId);
+    return planWaves(b, systemId, danger);
   }
 
-  function planWaves(b, systemId) {
+  function planWaves(b, systemId, danger) {
     const tooLarge = (detail) => {
       bump("waveTooLarge");
       return { ok: false, permanent: true, reason: "LIVE_TOO_LARGE", detail };
@@ -797,7 +929,7 @@ function createMaterializationService(deps) {
       garrison = gp;
     }
     const all = [...plan.members, ...garrison.members];
-    const profiles = profilesOf(b, all, systemId);
+    const profiles = profilesOf(b, all, systemId, danger);
     if (profiles.ok !== true) return profiles;
     const members = all.map((m, i) => ({ ...m, profileId: profiles.profiles[i] }));
     const wp = planWave(members, { maxShips: Math.min(S.waveMaxShips, S.maxShipsPerBattle),
@@ -812,10 +944,11 @@ function createMaterializationService(deps) {
     return { ok: true, members, wave: wp.wave, reserve: wp.reserve, quota: wp.quota, slots: wp.slots,
       ships: wp.wave.length, garrisonShips: waveGarrison, capitals: capital.countOf(wp.wave),
       fallbacks: profiles.fallbacks, anchor: anchor.anchorDescriptor, anchorRadiusMeters: anchor.radiusMeters,
-      anchorFallback: anchor.fallback, anchorFromGrid: anchor.fromGrid };
+      anchorFallback: anchor.fallback, anchorFromGrid: anchor.fromGrid, roleOf: profiles.roleOf || null,
+      noFit: profiles.noFit || 0, ownHull: profiles.ownHull || 0 };
   }
 
-  function planFixed(b, systemId) {
+  function planFixed(b, systemId, danger) {
     const hasGarrison = Boolean(b.input && b.input.garrison !== null && b.input.garrison !== undefined);
     if (hasGarrison && !(garrisonLive && garrisonLive.enabled === true)) {
       return { ok: false, permanent: true, reason: "GARRISON_UNSUPPORTED", detail: null };
@@ -847,7 +980,7 @@ function createMaterializationService(deps) {
       garrison = gp;
     }
     const all = [...plan.members, ...garrison.members];
-    const profiles = profilesOf(b, all, systemId);
+    const profiles = profilesOf(b, all, systemId, danger);
     if (profiles.ok !== true) return profiles;
     const anchor = anchorFor(b, systemId, garrison.ships > 0);
     if (!anchor || anchor.ok !== true) {
@@ -858,7 +991,8 @@ function createMaterializationService(deps) {
     return { ok: true, members, ships: plan.ships + garrison.ships, garrisonShips: garrison.ships,
       slots: slots + garrison.ships, capitals: capital.countOf(plan.members), fallbacks: profiles.fallbacks,
       anchor: anchor.anchorDescriptor,
-      anchorRadiusMeters: anchor.radiusMeters, anchorFallback: anchor.fallback, anchorFromGrid: anchor.fromGrid };
+      anchorRadiusMeters: anchor.radiusMeters, anchorFallback: anchor.fallback, anchorFromGrid: anchor.fromGrid,
+      roleOf: profiles.roleOf || null, noFit: profiles.noFit || 0, ownHull: profiles.ownHull || 0 };
   }
 
   function anchorFor(b, systemId, withGarrison) {
@@ -916,8 +1050,8 @@ function createMaterializationService(deps) {
       if (ownerId !== undefined) spec.ownerId = ownerId;
       else bump("ownerUnknown");
     }
-    return fitPilots.specFor(spec, { factionId: m.factionId, seedKey: `${battleId}:${m.memberKey}`,
-      corporationId: null });
+    return industryIdentity.withIndustryIdentity(fitPilots.specFor(spec, { factionId: m.factionId,
+      seedKey: `${battleId}:${m.memberKey}`, corporationId: null }), m.factionId);
   }
 
   function noteMember(entry, m, entityId) {
@@ -974,7 +1108,8 @@ function createMaterializationService(deps) {
   }
 
   function materialize(b, systemId, now, out, owners) {
-    const planned = planBattle(b, systemId);
+    const danger = dangerOf();
+    const planned = planBattle(b, systemId, danger);
     if (!planned.ok) {
       if (planned.permanent) unsupported(b, systemId, planned.reason, planned.detail, now);
       else {
@@ -1055,6 +1190,7 @@ function createMaterializationService(deps) {
       return false;
     }
     entry.liveSince = now;
+    if (danger !== null) startDanger(entry, danger, planned);
     bump("materialized");
     bump("shipsSpawned", entry.spawned.length);
     capital.noteSpawned(planned.capitals);
@@ -1287,6 +1423,7 @@ function createMaterializationService(deps) {
     if (stopped) return;
     stopped = true;
     stopReason = reason === undefined ? null : String(reason);
+    for (const e of registry.list()) releaseDangerFleets(e);
     if (exposure) exposure.stop();
     if (sentryHold) sentryHold.stop();
     if (presenceStep) presenceStep.stop();

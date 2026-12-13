@@ -3,6 +3,7 @@
 const RECOMMENDED_KEYS = Object.freeze([
   "modules.materialization.enabled",
   "materialization.industryProfilesEnabled",
+  "materialization.industryFactionIdentityEnabled",
   "fleetExposure.enabled",
   "fleetExposure.presence.enabled",
   "materialization.relationColorsEnabled",
@@ -18,6 +19,8 @@ const RECOMMENDED_KEYS = Object.freeze([
   "warContracts.enabled",
   "world.essCollapse.enabled",
   "invaderEconomy.deathlessEmpowered",
+  "civilStructures.enabled",
+  "civilStructures.pirate.enabled",
 ]);
 
 const PRESETS = Object.freeze({
@@ -39,6 +42,9 @@ const PRESET_NOTES = Object.freeze({
   "materialization.industryProfilesEnabled": note(
     "Haulers and miners near a player go live with industrial ship profiles (needed by fleet exposure).",
     ["modules.materialization.enabled"]),
+  "materialization.industryFactionIdentityEnabled": note(
+    "Live miners and haulers fly for the corporation of their own faction instead of ORE.",
+    ["materialization.industryProfilesEnabled"]),
   "fleetExposure.enabled": note(
     "Convoys and miners in your system as ships you can attack.",
     ["modules.materialization.enabled", "materialization.industryProfilesEnabled", "battle.liveLossImport.enabled"],
@@ -70,6 +76,10 @@ const PRESET_NOTES = Object.freeze({
     "The Deathless Circle raids and defends from its Zarzakh HQ once the invader economy is on.",
     ["invaderEconomy.enabled", "invaderEconomy.raidsEnabled", "invasions.homeBaseEnabled",
       "invasions.reviewFootholdsEnabled", "invasions.refitAtHomeEnabled"]),
+  "civilStructures.enabled": note(
+    "The empires keep civil Upwell structures in their own highsec and lowsec (mod data, upkeep included)."),
+  "civilStructures.pirate.enabled": note(
+    "The pirate factions keep civil structures in their stable nullsec home systems.", ["civilStructures.enabled"]),
 });
 
 const PERMANENT_WRITES = "writes identities, sovereignty or structures into the EveJS database for good";
@@ -111,6 +121,12 @@ const EXTRA_FEATURES = Object.freeze([
     ["highsecLife.civilians.enabled"], "Live ships near every player in space."),
   extra("frontJobs.enabled", "Daily front jobs (`!jobs`).", ECONOMY, ["occupation.enabled"]),
   extra("heavyEvents.enabled", "Heavy PvE events in lowsec and nullsec.", OPEN_TRIAL, ["modules.sites.enabled"]),
+  extra("civilStructures.projection.enabled", "Civil structures of the empires and pirates as Upwell structures "
+    + "in EveJS.", PERMANENT_WRITES, ["civilStructures.enabled"],
+  "Up to `civilStructures.projection.maxProjected` (default {{civilStructures.projection.maxProjected}}) structures "
+    + "in the vendor structure tick."),
+  extra("freeCorps.structures.enabled", "Free corporations anchor Upwell structures in EveJS.", PERMANENT_WRITES,
+    ["freeCorps.enabled", "modules.virtualCorps.enabled"]),
 ]);
 
 module.exports = { PRESETS, PRESET_NOTES, EXTRA_FEATURES };

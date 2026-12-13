@@ -123,8 +123,8 @@ module.exports = ({ test }) => {
     const t = fixtures.setup({ perf: empty });
     try {
       t.svc.tick(t.clock.now());
-      assert.deepStrictEqual(empty.seen, ["tick.twins", "tick.relaunch", "tick.lossSweep", "tick.flush",
-        "tick.total"]);
+      assert.deepStrictEqual(empty.seen, ["tick.twins", "tick.relaunch", "tick.launch", "tick.lossSweep",
+        "tick.flush", "tick.total"]);
     } finally {
       fixtures.cleanup(t.dir);
     }
@@ -138,8 +138,8 @@ module.exports = ({ test }) => {
     const u = fixtures.setup({ file, perf: busy });
     try {
       u.svc.tick(u.clock.now());
-      assert.deepStrictEqual(busy.seen, ["tick.twins", "tick.relaunch", "tick.lossSweep", "tick.pending",
-        "tick.flush", "tick.total"]);
+      assert.deepStrictEqual(busy.seen, ["tick.twins", "tick.relaunch", "tick.launch", "tick.lossSweep",
+        "tick.pending", "tick.flush", "tick.total"]);
     } finally {
       fixtures.cleanup(dir);
     }

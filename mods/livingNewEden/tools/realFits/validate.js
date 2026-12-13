@@ -8,6 +8,9 @@ const charges = require("./charges");
 const SHIP_CATEGORY_ID = 6;
 const MODULE_CATEGORY_ID = 7;
 const CARGO_FLAG = 5;
+const DRONE_CATEGORY_ID = 18;
+const CARGO_CATEGORY_IDS = Object.freeze([MODULE_CATEGORY_ID, DRONE_CATEGORY_ID]);
+const CARGO_GROUP_NAMES = Object.freeze(["Nanite Repair Paste", "Booster"]);
 const NON_COMBAT_HULL_GROUPS = Object.freeze(["industrial", "capital"]);
 const COMBAT_HULL_GROUPS = Object.freeze(HULL_GROUPS_V1.filter((g) => !NON_COMBAT_HULL_GROUPS.includes(g)));
 const EXCLUDED_SDE_GROUP_NAMES = Object.freeze(["Strategic Cruiser"]);
@@ -58,6 +61,9 @@ function slotRangeOf(flagId) {
   return SLOT_RANGES.find((r) => flagId >= r.from && flagId <= r.to) || null;
 }
 
+const isFleetSupply = (type) => CARGO_CATEGORY_IDS.includes(type.categoryId)
+  || CARGO_GROUP_NAMES.includes(type.groupName);
+
 const reject = (reason, detail) => ({ ok: false, reason, detail });
 
 function checkHull(record, sde, hullGroups) {
@@ -95,6 +101,8 @@ function sortEntries(state) {
     if (!type || !type.published) return reject("TYPE_UNKNOWN", `type ${typeId} flag ${flagId}`);
     if (isCharge) {
       chargeQty.set(typeId, (chargeQty.get(typeId) || 0) + qty);
+    } else if (flagId === CARGO_FLAG && !isFleetSupply(type)) {
+      state.dropped += 1;
     } else if (flagId === CARGO_FLAG) {
       cargoQty.set(typeId, (cargoQty.get(typeId) || 0) + qty);
     } else {

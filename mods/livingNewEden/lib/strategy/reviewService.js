@@ -25,6 +25,7 @@ const { carrierCapacitiesM3 } = require("../economy/logistics/cargo");
 const { createIndustryCatalog } = require("../economy/industry/catalog");
 const { expansionCandidates, rangeCandidates, isExpansionTarget, pickExpansion } = require("./ai/expansion");
 const { bfs } = require("./ai/bfs");
+const { stoppingBuildGate } = require("./ai/construction");
 const { ASSAULT_KIND } = require("./ai/structureAssault");
 const { HARVEST_RAID_KIND } = require("./ai/harvestRaid");
 const { COUNTER_KIND } = require("./ai/invaderCounter");
@@ -36,6 +37,11 @@ const { hoardCapOf } = require("./ai/upkeep");
 const { borderCandidates, isBorderTarget, borderLineOf } = require("./ai/border");
 const { borderPostScanPageOf, MAX_GROUPS_PER_TAKE } = require("./reviewRows");
 const { sentryFactionParamsOf } = require("./sentryParams");
+const { factionPosParamsOf, guardPostsParamsOf } = require("./factionPosParams");
+const GP = require("../guardPosts/policy");
+const GPS = require("../guardPosts/schema");
+const { guardTemplateOf, buyOf: guardBuyOf } = require("./ai/guardPosts");
+const { BUSY_STATES: FPOS_BUSY_STATES } = require("./ai/factionPos");
 const { CAPITAL_ATTACH_ROLES_ALLOWED, CAPITAL_LEVEL_TIER, parseCapitalClassList } = require("./ai/capitalAttach");
 const { hullDeltas } = require("../stations/stockKeys");
 const { REF_PRICE_MILLI, REF_PRICES_VERSION } = require("../economy/data/mineralRefPrices");
@@ -146,14 +152,17 @@ const COUNTER_NAMES = Object.freeze(["runs", "skipped", "deferred", "launches", 
   "ownSpacePatrolNoTarget"]);
 const RELIEF_KIND = "defense";
 const SENTRY_OWNER_ROLE = "station";
+const GUARD_NULLSEC = "nullsec";
+const GUARD_CREDIT_REASON = "GUARD_POST";
+const GUARD_ANCHOR_TOWER = GPS.TOWER;
 const BLOCKADE_OPERATION_TYPE = "blockade";
 const RETIRE_PURPOSE = "LOGISTICS_RETIRE";
 const HULLS_LOST_REASONS = Object.freeze(["STOCK_CAP", "STOCK_ITEMS_LIMIT"]);
 const CONSTRUCTION_PARAM_KEYS = Object.freeze(["maxBuildsPerReview", "maxSiteCandidates", "minSiteGain",
-  "requireKitInStock", "maxOpenBuildsPerFaction", "kitId",
+  "requireKitInStock", "kitStockPermille", "maxOpenBuildsPerFaction", "kitId",
   "targetsGateMax", "overdueMs", "minGapMs", "maxOpenBuildsTotal", "maxLiveStationsTotal",
   "outpostsEnabled", "outpostKinds", "outpostEveryMs", "outpostMaxOpen", "outpostMaxStations", "outpostMaxCandidates",
-  "outpostMinBorderNeighbours"]);
+  "outpostMinBorderNeighbours", "fillEnabled", "fillMaxOwnUpwell"]);
 const STATION_READY = "ready";
 const LOGISTICS_PARAM_KEYS = Object.freeze(["maxFleetsPerFaction", "maxOpenConvoysPerFaction",
   "maxDispatchesPerReview", "maxMobilizationsPerReview", "carrierCapacityM3", "maxCargoItems", "minLoadVolume",
@@ -467,6 +476,18 @@ function marketChannelsOf(config) {
   return Object.freeze({ buy: t.buyOrdersEnabled === true, hull: hullMarketFlag(config),
     commodity: t.commodityOffersEnabled === true && t.commodityBuyOrdersEnabled === true,
     sell: t.marketSellOrdersEnabled === true && t.wtsEnabled === true });
+}
+
+function constructionParamsOf(config) {
+  return config.construction && config.construction.enabled === true && config.stations
+    ? Object.freeze({ ...Object.fromEntries(CONSTRUCTION_PARAM_KEYS.map((k) => [k, config.construction[k]])),
+      maxLiveStationsTotal: Math.min(config.construction.maxLiveStationsTotal, config.stations.maxStations),
+      maxPerSystem: config.stations.maxPerSystem,
+      maxPerSystemPerFaction: Math.min(config.stations.maxPerSystemPerFaction, config.stations.maxPerSystem),
+      dev: config.devIndices && config.devIndices.enabled === true && config.devIndices.stationsEnabled === true
+        ? Object.freeze({ minLevelSum: config.devIndices.stationMinLevelSum,
+          maxOpen: config.devIndices.stationMaxOpenPerFaction }) : null })
+    : null;
 }
 
 function treasuryParamsOf(config) {
@@ -866,15 +887,10 @@ function createReviewService(deps) {
     maxUnpaidPeriods: MAX_UNPAID_PERIODS }) : null,
     treasury: treasuryParamsOf(config),
     claimFrontGraceMs: config.occupation ? config.occupation.claimFrontGraceMs : 0,
-    construction: config.construction && config.construction.enabled === true && config.stations
-      ? Object.freeze({ ...Object.fromEntries(CONSTRUCTION_PARAM_KEYS.map((k) => [k, config.construction[k]])),
-        maxPerSystem: config.stations.maxPerSystem,
-        maxPerSystemPerFaction: Math.min(config.stations.maxPerSystemPerFaction, config.stations.maxPerSystem),
-        dev: config.devIndices && config.devIndices.enabled === true && config.devIndices.stationsEnabled === true
-          ? Object.freeze({ minLevelSum: config.devIndices.stationMinLevelSum,
-            maxOpen: config.devIndices.stationMaxOpenPerFaction }) : null })
-      : null,
+    construction: constructionParamsOf(config),
     sentries: sentryFactionParamsOf(config),
+    factionPos: factionPosParamsOf(config),
+    guardPosts: guardPostsParamsOf(config),
     siege: config.siege && config.siege.enabled === true ? Object.freeze({
       reliefEnabled: config.siege.reliefEnabled === true, reliefLeadMs: config.siege.reliefLeadMs,
       reliefHoldMs: config.siege.reliefHoldMs, maxReliefPerReview: config.siege.maxReliefPerReview,
@@ -1415,6 +1431,65 @@ function createReviewService(deps) {
       rows: r.rows, ...(Array.isArray(r.anchors) ? { anchors: r.anchors } : {}), systems } };
   }
 
+  function factionPosService() {
+    const s = typeof deps.getFactionPos === "function" ? call(deps.getFactionPos, null) : null;
+    return s && typeof s.readForReview === "function" && typeof s.requestBuildInTx === "function" ? s : null;
+  }
+
+  function readFactionPos(db, f, graph, ctx) {
+    const P = params.factionPos;
+    if (!P) return { ok: true, factionPos: null };
+    const fp = factionPosService();
+    if (!fp) return { ok: true, factionPos: { mode: "off" } };
+    const seen = new Map(ctx.rows);
+    const controllerOf = (id) => {
+      const w = seen.get(id);
+      if (w) return isId(w.controllerFactionId) ? w.controllerFactionId : null;
+      const v = call(() => graph.getSystem(id), null);
+      return v && isId(v.factionId) ? v.factionId : null;
+    };
+    const secOf = (id) => {
+      const v = call(() => graph.getSystem(id), null);
+      return v ? v.secClass : null;
+    };
+    const ownStations = ctx.stations.filter((s) => typeof s.stationId === "string");
+    const withStation = new Set(ownStations.map((s) => s.systemId));
+    const neighboursOf = (id) => call(() => graph.getNeighbors(id), null) || [];
+    const ranked = [...new Set(ctx.systems.filter((x) => x.controllerFactionId === f
+      && !FPOS_BUSY_STATES.includes(x.occupationState)).map((x) => x.systemId))]
+      .filter((id) => P.allowedBands.includes(secOf(id)))
+      .map((id) => ({ id, rank: neighboursOf(id).some((n) => controllerOf(n) !== f) ? 0 : withStation.has(id) ? 1 : 2 }))
+      .sort((a, b2) => a.rank - b2.rank || a.id - b2.id);
+    const r = fp.readForReview(db, f, { systemIds: ranked.map((x) => x.id), at: ctx.at });
+    if (!r || r.ok !== true) return r || { ok: false, reason: "FPOS_READ_FAILED" };
+    if (r.mode !== "ready") return { ok: true, factionPos: { mode: r.mode } };
+    const rd = readWorld(db, [...new Set(r.systems.flatMap((x) => [x.systemId, ...neighboursOf(x.systemId)]))], seen);
+    if (!rd.ok) return rd;
+    const systems = r.systems.map((s) => {
+      const w = seen.get(s.systemId);
+      return { ...s, secClass: secOf(s.systemId), occupationState: w ? w.occupationState || null : null,
+        neighbours: neighboursOf(s.systemId).map((n) => ({ systemId: n, controllerFactionId: controllerOf(n) })) };
+    });
+    return { ok: true, factionPos: { mode: "ready", at: ctx.at, world: r.world, faction: r.faction,
+      tower: r.tower, eliteTower: r.eliteTower, ownStationIds: ownStations.map((s) => s.stationId), systems } };
+  }
+
+  function guardPostsService() {
+    const s = typeof deps.getGuardPosts === "function" ? call(deps.getGuardPosts, null) : null;
+    return s && typeof s.readForReview === "function" && typeof s.openPostInTx === "function"
+      && typeof s.attachFleetInTx === "function" ? s : null;
+  }
+
+  function readGuardPosts(db, f) {
+    if (!params.guardPosts) return { ok: true, guardPosts: null };
+    const gp = guardPostsService();
+    if (!gp) return { ok: true, guardPosts: { mode: "off", posts: [] } };
+    const r = gp.readForReview(db, f);
+    if (!r || r.ok !== true) return r || { ok: false, reason: "GPOST_READ_FAILED" };
+    return { ok: true, guardPosts: r.mode === "ready" ? { mode: "ready", posts: r.posts }
+      : { mode: r.mode, posts: [] } };
+  }
+
   function readSiege(db, f) {
     const sg = typeof deps.getSiege === "function" ? call(deps.getSiege, null) : null;
     if (!sg) return { ok: true, siege: null };
@@ -1834,7 +1909,7 @@ function createReviewService(deps) {
         : Math.max(0, limits.maxStockItemsPerStation - stock.items.length);
       stations.push({ stationId: s.stationId, systemId: s.systemId, minerals, freeRows });
     }
-    return { ok: true, tribute: { ...base, recipientFactionId: recipient, recipientStations: stations,
+    return { ok: true, stationsRead: stations.length > 0, tribute: { ...base, recipientFactionId: recipient, recipientStations: stations,
       recipientMineralUnits: units,
       maxStockQuantity: Number.isSafeInteger(limits.maxStockQuantity) ? limits.maxStockQuantity : null } };
   }
@@ -2283,6 +2358,10 @@ function createReviewService(deps) {
       if (!traded.ok) return traded;
       const sentried = readSentries(db, f, graph, { rows, systems, stations });
       if (!sentried.ok) return sentried;
+      const towered = readFactionPos(db, f, graph, { rows, systems, stations, at });
+      if (!towered.ok) return towered;
+      const posted = readGuardPosts(db, f);
+      if (!posted.ok) return posted;
       const trimmed = readTrim(db, f, doctrine, mode, st);
       const trimBorder = trimBorderOf(params, border, trimmed, deps.border && typeof deps.border.fullBeltOf === "function"
         ? () => deps.border.fullBeltOf(f) : null);
@@ -2294,7 +2373,9 @@ function createReviewService(deps) {
       const tributed = readTribute(db, f, at, st, mode);
       if (!tributed.ok) return tributed;
       if (tributed.tribute && tributed.tribute.mode === "ready") {
-        metric("observe", "strategy.tributeReadMs", Math.round((nowMs() - tributeT0) * MS_DECIMALS) / MS_DECIMALS);
+        const tributeMs = Math.round((nowMs() - tributeT0) * MS_DECIMALS) / MS_DECIMALS;
+        metric("observe", "strategy.tributeReadMs", tributeMs);
+        if (tributed.stationsRead === true) metric("observe", "strategy.tributeStationReadMs", tributeMs);
       }
       const ownSpaceSystems = ownSpaceSystemsOf(params, entry, deps.border, f);
 
@@ -2462,7 +2543,7 @@ function createReviewService(deps) {
         ...(consolidating === null ? {} : { consolidating }),
         ...(extraIntel === null ? {} : { extraIntel }),
         production: productionRead, upkeep: upkept.upkeep, logistics: shipped.logistics,
-        ...(ladderOn || params.capitalAttach ? { capitalClasses: capitalClassesOf(f) } : {}),
+        ...(ladderOn || params.capitalAttach || params.guardPosts ? { capitalClasses: capitalClassesOf(f) } : {}),
         construction: built.construction, siege: besieged.siege, trade: traded.trade, trim: trimmed,
         ...(trimBorder === null ? {} : { trimBorder }),
         ...(release === null ? {} : { release }),
@@ -2476,6 +2557,8 @@ function createReviewService(deps) {
         ...(tributed.tribute === null ? {} : { tribute: tributed.tribute }),
         ...(treasured.treasury === null ? {} : { treasury: treasured.treasury }),
         ...(sentried.sentries === null ? {} : { sentries: sentried.sentries }),
+        ...(towered.factionPos === null ? {} : { factionPos: towered.factionPos }),
+        ...(posted.guardPosts === null ? {} : { guardPosts: posted.guardPosts }),
         ...(reconCooldowns === null ? {} : { reconCooldowns }),
         ...(playerActivity === null ? {} : { playerActivity }),
         ...(attackLosses === null ? {} : { attackLosses }),
@@ -2997,6 +3080,74 @@ function createReviewService(deps) {
     return r.reason === "APPLY_REFUSED" ? r.refusal : r;
   }
 
+  function towerGuardOf(snapshot, intent, graph) {
+    const G = params.guardPosts;
+    const g = intent.guard;
+    const bad = (detail) => ({ ok: false, reason: "GPOST_INVALID", detail });
+    if (!g || typeof g !== "object" || !Number.isSafeInteger(g.prepaidIsk) || g.prepaidIsk < 0) return bad("guard");
+    const sys = call(() => graph.getSystem(intent.systemId), null);
+    const nullsec = Boolean(sys) && sys.secClass === GUARD_NULLSEC;
+    const spec = GP.normalizeSpec({ template: g.template, capitals: g.capitals, prepaid: g.prepaid,
+      orbitMarginMeters: 0, leashMeters: 0 });
+    const want = GP.normalizeSpec({ template: guardTemplateOf(G, intent.elite === true),
+      capitals: nullsec ? [...G.escortNullCapitals] : [], prepaid: [], orbitMarginMeters: 0, leashMeters: 0 });
+    if (spec === null || want === null || JSON.stringify(spec.template) !== JSON.stringify(want.template)
+      || spec.capitals.join() !== want.capitals.join()) return bad("composition");
+    const isk = GP.priceOfGroups(spec.prepaid, snapshot.treasury && snapshot.treasury.valueByGroup,
+      G.escortCapitalCostIsk);
+    if (isk !== g.prepaidIsk) return bad("prepaidIsk");
+    return { ok: true, isk, spec: { template: spec.template, capitals: spec.capitals, prepaid: spec.prepaid,
+      prepaidIsk: isk } };
+  }
+
+  function guardMobilizeInTx(db, snapshot, intent, ik, local, at) {
+    const f = snapshot.factionId;
+    const G = params.guardPosts;
+    const gp = G ? guardPostsService() : null;
+    if (!gp) return { ok: false, reason: "GPOST_OFF" };
+    const g = intent.guardPost;
+    const bad = (detail) => ({ ok: false, reason: "GPOST_INVALID", detail });
+    if (!g || !isId(g.postId) || !isId(g.expectedVersion) || !Array.isArray(g.credit)
+      || !Number.isSafeInteger(g.buyIsk) || g.buyIsk < 0) return bad("guardPost");
+    const posts = snapshot.guardPosts && Array.isArray(snapshot.guardPosts.posts) ? snapshot.guardPosts.posts : [];
+    const post = posts.find((p) => p.postId === g.postId && p.version === g.expectedVersion);
+    if (!post || !post.spec || !GP.needsFleet(post, at)) return { ok: false, reason: "GPOST_STALE" };
+    const composition = GP.compositionOf(post.spec, snapshot.capitalClasses);
+    if (composition === null || JSON.stringify(composition) !== JSON.stringify(intent.composition)) {
+      return bad("composition");
+    }
+    const credit = [...new Set(g.credit)].sort();
+    const first = post.state === GPS.FORMING;
+    if (credit.length !== g.credit.length || credit.some((x) => !post.spec.capitals.includes(x))
+      || (first && post.spec.prepaid.some((x) => !credit.includes(x)))) return bad("credit");
+    const isk = GP.priceOfGroups(guardBuyOf(post, credit), snapshot.treasury && snapshot.treasury.valueByGroup,
+      G.escortCapitalCostIsk);
+    if (isk !== g.buyIsk) return bad("buyIsk");
+    if (isk > 0) {
+      const t = typeof deps.getTreasury === "function" ? call(deps.getTreasury, null) : null;
+      if (!t || typeof t.chargeWarSpendInTx !== "function") return { ok: false, reason: "TREASURY_UNAVAILABLE" };
+      const paid = t.chargeWarSpendInTx(db, { factionId: f, isk, at }, GPS.buyKey(ik));
+      if (!paid || paid.ok !== true) return paid || { ok: false, reason: "TREASURY_UNAVAILABLE" };
+      if (paid.duplicate === true) return { ok: false, reason: "NESTED_KEY_REUSED", detail: GPS.buyKey(ik) };
+    }
+    if (credit.length > 0) {
+      const { st, mode } = stationsService();
+      if (mode !== "ready" || !st || !st.repository) return { ok: false, reason: "STATIONS_NOT_READY" };
+      const add = hullDeltas(credit.map((x) => ({ hullGroup: x, count: 1 })), 1);
+      if (!add.ok) return add;
+      const r = st.repository.applyStockChange(db, { stationId: intent.stationId, key: GPS.creditKey(ik),
+        reason: GUARD_CREDIT_REASON, at, deltas: add.deltas });
+      if (!r.ok) return r;
+      if (r.duplicate) return { ok: false, reason: "NESTED_KEY_REUSED", detail: GPS.creditKey(ik) };
+    }
+    const m = mobilizeInTx(db, snapshot, intent, `${ik}:mob:0`, local, at);
+    if (!m.ok) return m;
+    const a = gp.attachFleetInTx(db, { postId: post.postId, expectedVersion: post.version, fleetId: m.fleetId, at });
+    if (!a || a.ok !== true) return a || { ok: false, reason: "GPOST_ATTACH_FAILED" };
+    return { ...m, guardPost: { postId: post.postId, fleetId: m.fleetId, released: a.released, factionId: f,
+      buyIsk: isk } };
+  }
+
   function applyIntent(db, snapshot, intent, ik, local, at, graph) {
     const f = snapshot.factionId;
     const b = snapshot.round;
@@ -3014,6 +3165,7 @@ function createReviewService(deps) {
         return fleets.travel.requestRefitInTx(db, { fleetId: intent.fleetId, expectedVersion: intent.expectedVersion,
           at }, `strategy:refit:${intent.fleetId}:${intent.legSeq}`, { chained: true });
       case "MOBILIZE":
+        if (intent.guardPost !== undefined) return guardMobilizeInTx(db, snapshot, intent, ik, local, at);
         return mobilizeInTx(db, snapshot, intent, `${ik}:mob:0`, local, at);
       case "LAUNCH":
         return launchInTx(db, snapshot, intent, ik, local, at, graph);
@@ -3086,6 +3238,25 @@ function createReviewService(deps) {
           anchorKind: intent.anchorKind, anchorRef: intent.anchorRef, typeId: intent.typeId, at }, ik);
         return r && r.ok && r.duplicate ? { ok: false, reason: "NESTED_KEY_REUSED", detail: `${ik}:sentry` }
           : r || { ok: false, reason: "SENTRY_BUILD_FAILED" };
+      }
+      case "TOWER_BUILD": {
+        const fp = factionPosService();
+        if (!fp || !params.factionPos) return { ok: false, reason: "FPOS_OFF" };
+        const gp = params.guardPosts && intent.guard !== undefined ? guardPostsService() : null;
+        if (params.guardPosts && intent.guard !== undefined && !gp) return { ok: false, reason: "GPOST_OFF" };
+        const guard = gp ? towerGuardOf(snapshot, intent, graph) : null;
+        if (guard && !guard.ok) return guard;
+        const ownerCorpId = call(() => registry.corporationFor(f, SENTRY_OWNER_ROLE), null);
+        const r = fp.requestBuildInTx(db, { factionId: f, ownerCorpId, systemId: intent.systemId,
+          anchorKind: intent.anchorKind, anchorId: intent.anchorRef && intent.anchorRef.anchorId,
+          position: intent.position, size: intent.size, elite: intent.elite, at,
+          ...(guard && guard.isk > 0 ? { escortIsk: guard.isk } : {}) }, ik);
+        if (r && r.ok && r.duplicate) return { ok: false, reason: "NESTED_KEY_REUSED", detail: `${ik}:tower` };
+        if (!r || !r.ok || !guard) return r || { ok: false, reason: "FPOS_BUILD_FAILED" };
+        const post = gp.openPostInTx(db, { anchorKind: GUARD_ANCHOR_TOWER, anchorRef: r.towerId, factionId: f,
+          systemId: intent.systemId, spec: guard.spec, at });
+        if (!post || !post.ok) return post || { ok: false, reason: "GPOST_OPEN_FAILED" };
+        return { ...r, postId: post.postId, escortIsk: guard.isk };
       }
       case "TERRITORY_MARK": {
         const occ = occupationService();
@@ -3165,7 +3336,7 @@ function createReviewService(deps) {
     const out = { applied: {}, refused: [], launches: [], mobilized: 0, refitOutcomes: [], marks: 0,
       minersMobilized: 0, dispatches: [], released: 0, produced: [], hullsTaken: 0, legacyMobilized: 0, upkeep: null,
       convoys: [], logisticsMobilized: 0, replenished: 0, replenishHulls: 0, builds: [], disbands: [], merges: [],
-      sentryBuilds: [],
+      sentryBuilds: [], towerBuilds: [], guardAttached: [],
       upkeepDisbandRefused: 0,
       garrisonReleased: 0, retireRefused: 0, strandedRefused: 0, combatStrandedRefused: 0, upgrades: 0, upgradeHulls: 0, industryJobs: 0, trimPlanned: 0,
       trimDone: false,
@@ -3280,6 +3451,7 @@ function createReviewService(deps) {
             out.hiveBroodMobilized += 1;
           }
           if (intent.purpose === "HOME_POOL") out.homePoolMobilized += 1;
+          if (value.guardPost) out.guardAttached.push(value.guardPost);
         } else if (intent.type === "MINE_DISPATCH") out.dispatches.push({ local: value.local === true,
           pruned: value.pruned || 0 });
         else if (intent.type === "REQUEST_REFIT") out.refitOutcomes.push(value.outcome);
@@ -3309,6 +3481,8 @@ function createReviewService(deps) {
           ...(intent.purpose === HULLS_REBALANCE_PURPOSE ? { rebalance: true } : {}) });
         else if (intent.type === "BUILD_PLAN") out.builds.push({ ...value, systemId: intent.systemId });
         else if (intent.type === "SENTRY_BUILD") out.sentryBuilds.push({ ...value, anchorKind: intent.anchorKind });
+        else if (intent.type === "TOWER_BUILD") out.towerBuilds.push({ ...value, systemId: intent.systemId,
+          anchorKind: intent.anchorKind });
         else if (intent.type === "DISBAND") out.disbands.push({ fleetId: value.fleetId, reason: value.reason,
           hullsReturned: value.hullsReturned, hullsLost: value.hullsLost, ships: value.ships });
         else if (intent.type === "MERGE") out.merges.push({ keeperId: value.keeperId, absorbedId: value.absorbedId,
@@ -3456,6 +3630,8 @@ function createReviewService(deps) {
     }
     if (decision.notes.some((n) => WAR_CHEST_NOTES.includes(n))) bump("warChestShort");
     if (decision.notes.includes("ATTACK_LOSS_COOLDOWN")) metric("count", "strategy.attackLoss.blocked", 1);
+    const buildGate = stoppingBuildGate(decision.notes);
+    if (buildGate !== null) metric("count", `strategy.buildGate.${buildGate}`, 1);
     if (decision.notes.includes("ATTACK_LOSS_REQUIRED_RAISED")) {
       metric("count", "strategy.attackLoss.requiredRaised", 1);
     }
@@ -3734,6 +3910,23 @@ function createReviewService(deps) {
           log(`strategy: ${f} r${b} sentry ${v.sentryId} at ${v.anchorKind} in ${v.systemId} slot ${v.slot}`);
         }
       }
+      const fp = summary.towerBuilds.length > 0 ? factionPosService() : null;
+      if (fp) {
+        for (const v of summary.towerBuilds) {
+          call(() => fp.noteCommitted(v), null);
+          log(`strategy: ${f} r${b} control tower ${v.towerId} type ${v.towerTypeId} at ${v.anchorKind} `
+            + `in ${v.systemId}${v.postId ? ` guard post ${v.postId}` : ""}`);
+        }
+      }
+      const gp = Array.isArray(summary.guardAttached) && summary.guardAttached.length > 0
+        ? guardPostsService() : null;
+      if (gp) {
+        for (const v of summary.guardAttached) {
+          call(() => gp.noteAttached(v), null);
+          log(`strategy: ${f} r${b} guard post ${v.postId} fleet ${v.fleetId}`
+            + `${v.released ? ` (released ${v.released})` : ""}`);
+        }
+      }
       const logisticsDisbands = summary.disbands.filter((x) => x.reason !== STRANDED_REASON
         && x.reason !== RELIEF_REASON);
       const strandedDisbands = summary.disbands.filter((x) => x.reason === STRANDED_REASON);
@@ -3976,6 +4169,7 @@ function createReviewService(deps) {
 }
 
 module.exports = { createReviewService, EVENT_TYPE, LIVE_FLEET_STATES, logisticsParamsOf, treasuryParamsOf,
+  constructionParamsOf,
   TREASURY_PARAM_KEYS, LOWSEC_PARAM_KEYS, lowsecIdsOf, garrisonEstimateOf, intelKey, capitalAttachParamsOf,
   fleetCompositionOf, COUNTER_NAMES, NOTE_COUNTERS, isNoHullsNote, replenishReturnParamsOf, hullRebalanceParamsOf, readOutpostSites,
   ownInfluenceOf, readIntrudersOf, playerSovParamsOf, PLAYER_SOV_PARAM_KEYS, playerValueParamsOf,invaderEconomyParamsOf, INVADER_ECONOMY_PARAM_KEYS,

@@ -12,15 +12,25 @@ const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key
 const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const nonEmpty = (value) => typeof value === "string" && value !== "";
 
+const optionalBool = (value) => value === undefined || typeof value === "boolean";
+
+function validFallback(entry) {
+  if (entry.fallbackTypeId === undefined && entry.fallbackLabel === undefined) return true;
+  return Number.isSafeInteger(entry.fallbackTypeId) && entry.fallbackTypeId > 0
+    && entry.fallbackTypeId !== entry.typeId && nonEmpty(entry.fallbackLabel);
+}
+
 function validClassEntry(entry) {
   return isObject(entry) && Number.isSafeInteger(entry.typeId) && entry.typeId > 0
     && Number.isSafeInteger(entry.presentationTypeId) && entry.presentationTypeId > 0 && nonEmpty(entry.label)
-    && nonEmpty(entry.loadoutId) && nonEmpty(entry.behaviorProfileId);
+    && nonEmpty(entry.loadoutId) && nonEmpty(entry.behaviorProfileId) && optionalBool(entry.hullLook)
+    && validFallback(entry);
 }
 
 function validFaction(key, faction) {
   return /^[1-9][0-9]*$/.test(key) && isObject(faction) && Number.isSafeInteger(faction.corporationId)
     && nonEmpty(faction.hardwareFamily) && nonEmpty(faction.namePrefix) && isObject(faction.byClass)
+    && optionalBool(faction.ownHulls)
     && Object.keys(faction.byClass).every((cls) => validClassEntry(faction.byClass[cls]));
 }
 
@@ -158,6 +168,57 @@ function civilianRowsOf(civ, data) {
   return out;
 }
 
+const SHIP_CATEGORY_ID = 6;
+const checksHull = (entry) => entry.hullLook === true || entry.fallbackTypeId !== undefined;
+
+function readHullLooks(typeLooks, typeIds) {
+  if (typeof typeLooks !== "function" || typeIds.length === 0) return { ok: true, looks: null, missing: [] };
+  let r;
+  try {
+    r = typeLooks(typeIds);
+  } catch (err) {
+    return { ok: false, reason: (err && err.message) || "THREW" };
+  }
+  if (!r || r.ok !== true || !(r.looks instanceof Map)) {
+    return { ok: false, reason: (r && r.reason) || "NO_RESULT" };
+  }
+  return { ok: true, looks: r.looks, missing: Array.isArray(r.missing) ? r.missing : [] };
+}
+
+function hullChecksOf(data, factionKeys, typeLooks) {
+  const ids = new Set();
+  for (const factionKey of factionKeys) {
+    const byClass = data.FACTION_LIVE_PROFILES[factionKey].byClass;
+    for (const cls of Object.keys(byClass)) if (checksHull(byClass[cls])) ids.add(byClass[cls].typeId);
+  }
+  return readHullLooks(typeLooks, [...ids].sort((a, b) => a - b));
+}
+
+function resolveHull(check, factionKey, cls, entry, noted) {
+  const keep = { typeId: entry.typeId, label: entry.label, graphicID: 0, line: null };
+  if (!checksHull(entry) || !check.ok || check.looks === null) return keep;
+  const look = check.looks.get(entry.typeId);
+  const once = (line) => {
+    const key = `${factionKey}|${entry.typeId}`;
+    if (noted.has(key)) return null;
+    noted.add(key);
+    return line;
+  };
+  const where = `faction ${factionKey} ${cls}: hull ${entry.typeId} (${entry.label})`;
+  if (check.missing.includes(entry.typeId) || !look || look.categoryID !== SHIP_CATEGORY_ID) {
+    if (entry.fallbackTypeId === undefined) {
+      return { ...keep, line: once(`${where} not in the type registry - no fallback hull`) };
+    }
+    return { typeId: entry.fallbackTypeId, label: entry.fallbackLabel, graphicID: 0,
+      line: once(`${where} not in the type registry - fallback hull ${entry.fallbackTypeId} (${entry.fallbackLabel})`) };
+  }
+  if (entry.hullLook !== true) return keep;
+  if (!(Number.isSafeInteger(look.graphicID) && look.graphicID > 0)) {
+    return { ...keep, line: once(`${where} has no graphicID - entity look kept`) };
+  }
+  return { ...keep, graphicID: look.graphicID };
+}
+
 function buildFactionProfileRows(input) {
   if (!isObject(input) || !validData(input.data)) return { ok: false, reason: "INVALID_INPUT" };
   const { data } = input;
@@ -166,21 +227,29 @@ function buildFactionProfileRows(input) {
   if (!freighters) return { ok: false, reason: "INVALID_INPUT" };
   const civilians = input.civilianRows === true ? civilianRowsOf(input.civilianData, data) : [];
   if (!civilians) return { ok: false, reason: "INVALID_INPUT" };
+  const factionKeys = includeFactions ? Object.keys(data.FACTION_LIVE_PROFILES) : [];
+  const check = hullChecksOf(data, factionKeys, input.typeLooks);
+  const fallbacks = check.ok ? [] : [`faction hull check skipped - type registry unavailable (${check.reason})`];
+  const looks = {};
+  const noted = new Set();
   const profiles = [];
-  for (const factionKey of includeFactions ? Object.keys(data.FACTION_LIVE_PROFILES) : []) {
+  for (const factionKey of factionKeys) {
     const faction = data.FACTION_LIVE_PROFILES[factionKey];
     for (const cls of Object.keys(faction.byClass)) {
       const entry = faction.byClass[cls];
       const profileId = profileIdOf(data, factionKey, cls);
-      const name = `${faction.namePrefix} ${entry.label}`;
+      const hull = resolveHull(check, factionKey, cls, entry, noted);
+      if (hull.line !== null) fallbacks.push(hull.line);
+      if (hull.graphicID > 0 && input.hullLooks !== false) looks[profileId] = hull.graphicID;
+      const name = `${faction.namePrefix} ${hull.label}`;
       profiles.push(Object.freeze({
         profileID: profileId,
         name,
-        description: `Living New Eden ${cls} of faction ${factionKey} (player hull ${entry.typeId}, loadout `
+        description: `Living New Eden ${cls} of faction ${factionKey} (player hull ${hull.typeId}, loadout `
           + `${entry.loadoutId}, behaviour ${entry.behaviorProfileId}).`,
         aliases: Object.freeze([]),
         entityType: data.NPC_ENTITY_TYPE,
-        shipTypeID: entry.typeId,
+        shipTypeID: hull.typeId,
         presentationTypeID: entry.presentationTypeId,
         presentationName: name,
         corporationID: faction.corporationId,
@@ -200,7 +269,8 @@ function buildFactionProfileRows(input) {
   }
   profiles.push(...freighters, ...civilians);
   return { ok: true, rows: Object.freeze({ [PROFILES_TABLE]: Object.freeze(profiles) }),
-    index: includeFactions ? navyTableOf(data) : Object.freeze({}) };
+    index: includeFactions ? navyTableOf(data) : Object.freeze({}), looks: Object.freeze(looks),
+    fallbacks: Object.freeze(fallbacks) };
 }
 
 let current = null;
@@ -244,6 +314,17 @@ function installedNavyTable() {
   return built && isObject(built.index) ? built.index : Object.freeze({});
 }
 
+function installedLooks() {
+  if (current === null) return Object.freeze({});
+  let built = null;
+  try {
+    built = current.ensure();
+  } catch (_err) {
+    built = null;
+  }
+  return built && isObject(built.looks) ? built.looks : Object.freeze({});
+}
+
 function stats() {
   return { installed: current !== null, ...counters };
 }
@@ -255,5 +336,6 @@ function _resetForTest() {
 }
 
 module.exports = {
-  WRAPPED, METHOD, LABEL, CIVILIAN_ROLES, buildFactionProfileRows, navyTableOf, selectNavyTable, install, installedNavyTable, stats, _resetForTest,
+  WRAPPED, METHOD, LABEL, CIVILIAN_ROLES, buildFactionProfileRows, navyTableOf, selectNavyTable, install, installedNavyTable, installedLooks, stats,
+  _resetForTest,
 };

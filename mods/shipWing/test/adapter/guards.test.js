@@ -125,6 +125,9 @@ const SHIP_ITEM = 1000000603;
 const BAY_STACK = 1000000604;
 const DRONE_STACK = 1000000605;
 const OTHER_STACK = 1000000606;
+const CAN_IN_HULL = 1000000607;
+const INNER_CAN = 1000000608;
+const NESTED_STACK = 1000000609;
 const CARGO_HOLD = 5;
 const ORE_HOLD = 134;
 
@@ -137,6 +140,9 @@ function cargoRig(options = {}) {
     [DRONE_STACK, { itemID: DRONE_STACK, categoryID: 18, locationID: HOST, flagID: 87 }],
     [OTHER_STACK, { itemID: OTHER_STACK, categoryID: 4, locationID: BLOCKED2, flagID: CARGO_HOLD }],
     [BAY_STACK, { itemID: BAY_STACK, categoryID: 4, locationID: BLOCKED, flagID: CARGO_HOLD }],
+    [CAN_IN_HULL, { itemID: CAN_IN_HULL, categoryID: 2, locationID: BLOCKED, flagID: CARGO_HOLD }],
+    [INNER_CAN, { itemID: INNER_CAN, categoryID: 2, locationID: CAN_IN_HULL, flagID: 0 }],
+    [NESTED_STACK, { itemID: NESTED_STACK, categoryID: 4, locationID: INNER_CAN, flagID: 0 }],
   ]);
   const findItemById = options.findItemById || ((id) => items.get(id) || null);
   const counters = {};
@@ -155,7 +161,11 @@ function cargoRig(options = {}) {
   });
   const result = installGuards({
     ShipService: ShipServiceFixture, InvBrokerService, throwWrappedUserError, wing,
-    config: { guardMaxScannedIds: 256, chatTrigger: "!wing" }, counters, cargoExempt,
+    config: { guardMaxScannedIds: 256, chatTrigger: "!wing", guardLocationDepth: options.depth }, counters, cargoExempt,
+    itemLocation: options.locations ? (id) => {
+      const item = findItemById(id);
+      return item ? item.locationID : null;
+    } : undefined,
   });
   const inv = new InvBrokerService();
   inv._boundContexts.set("hull", { inventoryID: BLOCKED, locationID: HOST, flagID: CARGO_HOLD, kind: "shipInventory" });
@@ -460,7 +470,7 @@ module.exports = ({ test }) => {
     }
   });
 
-  test("G10 installGuardsFromGame: flag off -> cargo off without loading item modules; flag on with the "
+  test("G10 installGuardsFromGame: flag off -> cargo off, only itemStore loaded for item locations; flag on with the "
     + "guardCargo probe down -> guards still installed, cargo off with the probe reason", () => {
     function gameAdapter(available) {
       const required = [];
@@ -484,7 +494,8 @@ module.exports = ({ test }) => {
       const off = installGuardsFromGame(adapter, fakeWing([]), { guardMaxScannedIds: 256 });
       assert.strictEqual(off.ok, true);
       assert.deepStrictEqual(off.cargo, { on: false, reason: "off" });
-      assert.deepStrictEqual(adapter.required.filter((rel) => itemModules.includes(rel)), []);
+      assert.deepStrictEqual(adapter.required.filter((rel) => itemModules.includes(rel)),
+        ["services/inventory/itemStore"], "item locations for the guard; no cargo modules");
     } finally {
       unwrapShip(saved);
     }
@@ -502,7 +513,86 @@ module.exports = ({ test }) => {
       const on = installGuardsFromGame(adapter, fakeWing([]),
         { guardMaxScannedIds: 256, guardCargoMovesEnabled: true });
       assert.deepStrictEqual([on.ok, on.cargo], [true, { on: true, reason: null }]);
-      assert.deepStrictEqual(adapter.required.filter((rel) => itemModules.includes(rel)), itemModules);
+      assert.deepStrictEqual([...new Set(adapter.required.filter((rel) => itemModules.includes(rel)))], itemModules);
+    } finally {
+      unwrapShip(saved);
+    }
+  });
+
+  test("G11 source 0: Add or MultiAdd of an item that lies in a hull with a copy, bound to the host, is refused with "
+    + "and without the cargo exemption; MultiMerge and TrashItems of such an item too; items outside such hulls and a "
+    + "declared source still behave as before; installGuardsFromGame wires item locations", () => {
+    const saved = saveShip();
+    try {
+      const rig = cargoRig({ locations: true });
+      refused(() => rig.inv.Handle_Add([STACK_A, 0], rig.host, null));
+      refused(() => rig.inv.Handle_MultiAdd([[STACK_A, STACK_B], 0], rig.host, null));
+      assert.strictEqual(rig.counters["guard.cargo.refused.BLOCKED_OTHER"], 2);
+      refused(() => rig.inv.Handle_MultiMerge([[[STACK_A, FREE, 1]]], rig.host, null));
+      refused(() => rig.inv.Handle_TrashItems([[STACK_A]], rig.host, null));
+      assert.strictEqual(rig.inv.Handle_Add([FREE, 0], rig.host, null).from, "Add");
+      assert.strictEqual(rig.inv.Handle_MultiAdd([[STACK_A, STACK_B], BLOCKED], rig.host, null).from, "MultiAdd");
+      assert.strictEqual(rig.counters["guard.cargo.allowed"], 1);
+      assert.strictEqual(rig.inv.adds, 1);
+    } finally {
+      unwrapShip(saved);
+    }
+    try {
+      const off = cargoRig({ locations: true, noExempt: true });
+      refused(() => off.inv.Handle_Add([STACK_A, 0], off.host, null));
+      assert.strictEqual(off.inv.Handle_Add([FREE, 0], off.host, null).from, "Add");
+      assert.strictEqual(off.inv.adds, 1);
+    } finally {
+      unwrapShip(saved);
+    }
+    try {
+      const InvBrokerService = invBrokerFixture();
+      const items = new Map([[STACK_A, { itemID: STACK_A, locationID: BLOCKED }], [FREE, { itemID: FREE,
+        locationID: HOST }]]);
+      const exportsOf = {
+        "services/ship/shipService": ShipServiceFixture,
+        "services/inventory/invBrokerService": InvBrokerService,
+        "common/machoErrors": { throwWrappedUserError },
+        "services/inventory/itemStore": { findItemById: (id) => items.get(id) || null },
+      };
+      const adapter = { isConsumerAvailable: (name) => name === "guards",
+        requireGame: (rel) => ({ ok: true, exports: exportsOf[rel] }) };
+      const result = installGuardsFromGame(adapter, fakeWing([BLOCKED]), { guardMaxScannedIds: 256 });
+      assert.deepStrictEqual([result.ok, result.itemLocations], [true, true]);
+      const inv = new InvBrokerService();
+      refused(() => inv.Handle_Add([STACK_A, 0], {}, null));
+      assert.strictEqual(inv.Handle_Add([FREE, 0], {}, null).from, "Add");
+    } finally {
+      unwrapShip(saved);
+    }
+  });
+
+  test("G12 source 0 with nested containers: an item two containers deep in a hull with a copy is refused at "
+    + "guardLocationDepth 4 (also with the container named as source), passes at depth 2; depth 1 refuses only "
+    + "what lies directly in the hull", () => {
+    const saved = saveShip();
+    try {
+      const rig = cargoRig({ locations: true, depth: 4 });
+      refused(() => rig.inv.Handle_Add([NESTED_STACK, 0], rig.host, null));
+      refused(() => rig.inv.Handle_Add([NESTED_STACK, INNER_CAN], rig.host, null));
+      refused(() => rig.inv.Handle_Add([INNER_CAN, 0], rig.host, null));
+      assert.strictEqual(rig.inv.Handle_Add([FREE, 0], rig.host, null).from, "Add");
+      assert.strictEqual(rig.inv.adds, 1);
+    } finally {
+      unwrapShip(saved);
+    }
+    try {
+      const shallow = cargoRig({ locations: true, depth: 2 });
+      assert.strictEqual(shallow.inv.Handle_Add([NESTED_STACK, 0], shallow.host, null).from, "Add");
+      refused(() => shallow.inv.Handle_Add([INNER_CAN, 0], shallow.host, null));
+    } finally {
+      unwrapShip(saved);
+    }
+    try {
+      const one = cargoRig({ locations: true, depth: 1 });
+      refused(() => one.inv.Handle_Add([STACK_A, 0], one.host, null));
+      refused(() => one.inv.Handle_Add([CAN_IN_HULL, 0], one.host, null));
+      assert.strictEqual(one.inv.Handle_Add([INNER_CAN, 0], one.host, null).from, "Add");
     } finally {
       unwrapShip(saved);
     }

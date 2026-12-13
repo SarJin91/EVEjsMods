@@ -31,7 +31,7 @@ function test(name, fn) {
 }
 
 const config = loadConfig({ env: { HOTPATH_PRESET: "none", HOTPATH_SOV_CAPTURE_OWNED_ECHO_SKIP: "0", HOTPATH_CYNO_BROADCAST_SESSION_FILTER: "0",
-  HOTPATH_PREWARM_ANOMALY_LISTS: "0" },
+  HOTPATH_PREWARM_ANOMALY_LISTS: "0", HOTPATH_SLOW_TICK_LOG: "0" },
   settingsPath: path.join(__dirname, "missing.json") });
 
 function manualClock(msList) {
@@ -1293,9 +1293,23 @@ require("./hotpathSovStateWriteNoCopy").register({ test, src, listJs, capture, c
 
 require("./hotpathAuthorityCache").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
 
+require("./hotpathPackFactsDrop").register({ test, src, listJs, loader, SERVER_SRC });
+
 require("./hotpathDungeonReadCache").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
 
 require("./hotpathBootTimeline").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
+
+require("./hotpathFitGraphCache").register({ test });
+
+require("./hotpathFitGraphCacheSeam").register({ test, loader, SERVER_SRC });
+
+require("./hotpathBountyListCache").register({ test, loader, SERVER_SRC });
+
+require("./hotpathSlowTick").register({ test, src, loader, createRecorder });
+
+require("./hotpathDroneAttributeReuse").register({ test, src, loader, SERVER_SRC });
+
+require("./hotpathReceiptOnlyWrite").register({ test, src, loader, SERVER_SRC });
 
 require("./i18n.test.js")({ test });
 

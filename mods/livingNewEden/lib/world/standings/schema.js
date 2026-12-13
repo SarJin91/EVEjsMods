@@ -106,6 +106,27 @@ function characterOfKey(key) {
   return isId(id) && String(id) === key.slice(KEY_PREFIX.length, end) ? id : null;
 }
 
+const BATCH_MARK = "b:";
+const BATCH_SEPARATOR = "+";
+
+const charKeyPrefix = (characterId) => `${KEY_PREFIX}${characterId}:`;
+
+function batchKey(characterId, memberKeys) {
+  const prefix = charKeyPrefix(characterId);
+  if (!Array.isArray(memberKeys) || memberKeys.length === 0
+    || !memberKeys.every((k) => parseGrantKey(k) !== null && k.startsWith(prefix))) return null;
+  return `${prefix}${BATCH_MARK}${memberKeys.map((k) => k.slice(prefix.length)).join(BATCH_SEPARATOR)}`;
+}
+
+function batchMembersOf(key) {
+  const characterId = characterOfKey(key);
+  if (characterId === null) return null;
+  const head = `${charKeyPrefix(characterId)}${BATCH_MARK}`;
+  if (!key.startsWith(head) || key.length === head.length) return null;
+  const members = key.slice(head.length).split(BATCH_SEPARATOR).map((s) => `${charKeyPrefix(characterId)}${s}`);
+  return members.every((k) => parseGrantKey(k) !== null) ? members : null;
+}
+
 const PAYLOAD_KEYS = "characterId,factionId,journalId,rawChange,systemId";
 
 function parsePayload(p) {
@@ -124,4 +145,5 @@ module.exports = { EVENT_TYPE, DAY_MS, KEY_PREFIX, STANDINGS_ROWS, BASIS, SOURCE
   STALE_KILL_MS, PRUNE_EVENT_TYPE, PRUNE_KEY_PREFIX, PRUNE_KEY_RANGE_END, KEY_RANGE_END, PRUNE_CHAIN_PURGE,
   PRUNE_ROWS_FIXED, pruneKey, dayEndMs, charRange, parseGrantKey, characterOfKey,
   REASON_PIRATE_KILL, PIRATE_KILL_SLOT_MARK, pirateKillKey, isPirateKillSlot,
-  REASON_CORP_GRUDGE, CORP_GRUDGE_SLOT_MARK, corpGrudgeKey, isCorpGrudgeSlot, ownerDayPrefix };
+  REASON_CORP_GRUDGE, CORP_GRUDGE_SLOT_MARK, corpGrudgeKey, isCorpGrudgeSlot, ownerDayPrefix,
+  batchKey, batchMembersOf };

@@ -125,7 +125,7 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(sweeper.boot(), { ok: true, removed: 3, capped: false });
     assert.deepStrictEqual(v.keys(), [ammoReceiptKey(503, 30, 5031), "site-hazard:1", "wing-ammo:broken"].sort());
     assert.deepStrictEqual(parseAmmoReceiptKey(ammoReceiptKey(501, 10, 5011)),
-      { shipItemId: 501, launchedAtMs: 10, realChargeItemId: 5011 });
+      { prefix: "wing-ammo:", shipItemId: 501, launchedAtMs: 10 });
     for (const bad of ["wing-ammo:broken", "wing-ammo:1:2", "wing-ammo:1:2:x", "x:1:2:3", "wing-ammo:-1:2:3", null]) {
       assert.strictEqual(parseAmmoReceiptKey(bad), null, String(bad));
     }
@@ -172,6 +172,38 @@ module.exports = ({ test }) => {
     once.ledger.set("x", receipt(ammoReceiptKey(2, 2, 2)));
     assert.strictEqual(bootOnly.tick(100 * HOUR), null, "interval 0 = boot only");
     assert.strictEqual(once.calls, 1);
+  });
+
+  test("AR5 the three own prefixes: parser for `wing-ammo:`, `wing-reload:` (5 numbers) and `wing-ammo-back:`; a "
+    + "grant receipt `wing-ammo-back:` without operation ages from grantedAtMs and goes when its launch is gone; "
+    + "another prefix and another operation stay", () => {
+    assert.deepStrictEqual(parseAmmoReceiptKey("wing-reload:501:10:27:3:7001"),
+      { prefix: "wing-reload:", shipItemId: 501, launchedAtMs: 10 });
+    assert.deepStrictEqual(parseAmmoReceiptKey("wing-ammo-back:502:20:5021"),
+      { prefix: "wing-ammo-back:", shipItemId: 502, launchedAtMs: 20 });
+    for (const bad of ["wing-reload:1:2:3", "wing-reload:1:2:3:4:5:6", "wing-ammo-back:1:2", "wing-ammo-back:1:2:3:4",
+      "wing-reload:1:2:3:4:x"]) {
+      assert.strictEqual(parseAmmoReceiptKey(bad), null, bad);
+    }
+    const grant = (key, grantedAtMs) => ({ schemaVersion: 2, receiptKey: key, state: "completed", ownerID: 1,
+      locationID: 2, flagID: 5, manifest: [], grantedAtMs, metadata: null });
+    const v = fakeLedger([]);
+    const now = { t: 10 * HOUR };
+    const sweeper = createAmmoReceiptSweeper({ access: accessOver(v), listRecords: () => [],
+      config: sweeperConfig(), clock: { now: () => now.t } });
+    sweeper.boot();
+    for (const r of [
+      grant("wing-ammo-back:501:10:5011", 5 * HOUR),
+      grant("wing-ammo-back:502:20:5021", 100 * HOUR),
+      receipt("wing-reload:501:10:27:1:7001", { completedAtMs: 5 * HOUR }),
+      receipt("wing-ammo-back:503:30:5031", { operation: "grant-item", completedAtMs: 5 * HOUR }),
+      grant("wing-reload:504:40:27:1:7001", 5 * HOUR),
+      grant("native-wreck:1:2", 5 * HOUR),
+    ]) v.ledger.set(encodeURIComponent(r.receiptKey), r);
+    assert.deepStrictEqual(sweeper.tick(now.t + HOUR), { ok: true, removed: 2, capped: false });
+    assert.deepStrictEqual(v.keys(), ["native-wreck:1:2", "wing-ammo-back:502:20:5021", "wing-ammo-back:503:30:5031",
+      "wing-reload:504:40:27:1:7001"].sort(), "young grant, another operation, a grant on a consume prefix and "
+      + "another prefix stay");
   });
 
   test("AR4 loader startAmmoReceiptPrune: flag off or no combat access -> off, vendor not called; on -> one boot "

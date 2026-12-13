@@ -6,6 +6,7 @@ const MODES = Object.freeze(["PATROL", "GATE_CAMP"]);
 const PATROL_OBJECT_KINDS = Object.freeze(["sun", "stargate", "station", "asteroidBelt", "planet"]);
 const CAMP_GATE_POLICIES = Object.freeze(["border", "arrival", "random"]);
 const END_UNOBSERVED = "UNOBSERVED";
+const END_ANCHOR_GONE = "ANCHOR_GONE";
 const CAMP_PERMILLE_MIN = 0;
 const CAMP_PERMILLE_MAX = 1000;
 const DEFENSE_WORK_CLASSES = Object.freeze(["LIVE", "OPERATIONAL"]);
@@ -77,6 +78,7 @@ module.exports = {
   PATROL_OBJECT_KINDS,
   CAMP_GATE_POLICIES,
   END_UNOBSERVED,
+  END_ANCHOR_GONE,
   CAMP_PERMILLE_MIN,
   CAMP_PERMILLE_MAX,
   DEFENSE_WORK_CLASSES,

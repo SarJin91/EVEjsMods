@@ -136,7 +136,7 @@ try:
         'NO_MINING_MODULE': 'no mining module', 'NO_MINEABLE': 'no rock', 'TARGET_INVALID': 'bad target',
         'TASK_UNAVAILABLE': 'unavailable', 'DERIVED_GUARD_UNAVAILABLE': 'unavailable', 'NO_WEAPONS': 'no weapons',
         'NO_TARGET': 'no target', 'TARGET_NOT_NPC': 'NPC only', 'TARGET_OUT_OF_RANGE': 'target too far',
-        'NO_AMMO': 'no ammo', 'ENDING': 'going back', 'CAP_UNSTABLE': 'cap unstable', 'TICK_UNAVAILABLE': 'unavailable',
+        'NO_AMMO': 'no ammo', 'RELOADING': 'reloading', 'NO_AMMO_SOURCE': 'no ammo in cargo', 'ENDING': 'going back', 'CAP_UNSTABLE': 'cap unstable', 'TICK_UNAVAILABLE': 'unavailable',
         'DRONES_UNAVAILABLE': 'no drones', 'MODE_INVALID': 'bad mode', 'ENGAGE_UNAVAILABLE': 'F off',
         'FORMATION_UNAVAILABLE': 'formations off', 'FORMATION_INVALID': 'bad formation',
         'NO_SALVAGER': 'no salvager', 'NO_WRECK': 'no wreck', 'HOST_EMPTY': 'host empty',
@@ -184,6 +184,7 @@ try:
                   'hint': _SW_BUTTON_HINTS, 'formation': _SW_FORMATION_LABELS, 'hold': _SW_CARGO_KINDS,
                   'text': _SW_TEXT, 'setReason': _SW_SET_REASON_TEXT}
     _SW_MAX_REPORTED = 64
+    _SW_PERF_SEND_MS = 65000
     _SW_DEFAULT_SIZE = (460, 300)
     _SW_MIN_SIZE = (440, 200)
     _SW_LINE_HEIGHT = 20
@@ -227,8 +228,8 @@ try:
     _SW_ARC_STEP_DEG = 6
     _SW_ARC_COLORS = ((0.3, 0.65, 1.0, 1.0), (0.85, 0.85, 0.85, 1.0), (0.9, 0.7, 0.35, 1.0))
     _SW_ARC_WARN = (1.0, 0.6, 0.0, 1.0)
-    _SW_ARC_CRITICAL = (1.0, 0.2, 0.2, 1.0)
-    _SW_ARC_BG_ALPHA = 0.15
+    _SW_ARC_LOSS = (1.0, 0.1, 0.1, 0.9)
+    _SW_ARC_IDLE_ALPHA = 0.15
     _SW_HOLD_CELLS = 10
     _SW_HOLD_ON = (1.0, 1.0, 1.0, 0.9)
     _SW_HOLD_OFF = (1.0, 1.0, 1.0, 0.2)
@@ -344,6 +345,9 @@ try:
 
     def _sw_now():
         return int(_sw_time.time() * 1000)
+
+    def _sw_clock():
+        return getattr(_sw_time, 'perf_counter', getattr(_sw_time, 'clock', _sw_time.time))() * 1000.0
 
     def _sw_bay_ship(item, session):
         try:
@@ -602,6 +606,12 @@ try:
         else:
             control.color = rgba
 
+    def _sw_gauge_value(gauge, value):
+        try:
+            gauge.SetValue(value, False)
+        except TypeError:
+            gauge.SetValue(value)
+
     def _sw_rgba(value, fallback):
         try:
             parts = [float(part) for part in value][:4]
@@ -783,6 +793,8 @@ try:
             self.body = None
             self.const = None
             self.header_label = None
+            self.drawn_header = None
+            self.drawn_layout = None
             self.rows = {}
             self.selected = set()
             self.reasons = {}
@@ -1122,7 +1134,7 @@ try:
                     items.append(_sw_item('ui.win.parent.' + where, None))
                     self.const = _sw_uiconst()
                     self.body = self.make('cont', _SW_CONT_CLASSES)(parent=parent, align=self.const.TOALL)
-                    self.build(snapshot)
+                    self.draw(snapshot)
                 except Exception as error:
                     items.append(_sw_item('ui.win', '%s.%s' % (self.step, _sw_error_name(error))))
                     self.close('build')
@@ -1145,9 +1157,10 @@ try:
             cont = self.make('cont', _SW_CONT_CLASSES)
             button = self.make('button', _SW_BUTTON_CLASSES)
             label = self.make('label', _SW_LABEL_CLASSES)
-            clip = {'clipChildren': True}
-            header = self.place(cont, clip, parent=self.body, align=const.TOTOP, height=_SW_LINE_HEIGHT)
-            self.header_label = label(parent=header, text=self.header_text(snapshot), align=const.TOLEFT)
+            header = self.place(cont, {'clipChildren': True}, parent=self.body, align=const.TOTOP,
+                                height=_SW_LINE_HEIGHT)
+            self.drawn_header = self.header_text(snapshot)
+            self.header_label = label(parent=header, text=self.drawn_header, align=const.TOLEFT)
             gap = {'padRight': _SW_BUTTON_GAP}
             verbs = list(snapshot.get('verbs') or ()) if isinstance(snapshot, dict) else []
             main = [('All', 'all', self.all_handler())]
@@ -1180,59 +1193,103 @@ try:
             self.step = 'rows'
             holder = self.add_holder()
             ballpark = self.ballpark()
-            dim = {'color': _SW_DIM_COLOR, 'padRight': _SW_GAP}
-            left = {'padLeft': _SW_SELECT_WIDTH}
             for ship in ships:
-                ship_id = _sw_int(ship.get('shipItemID'))
                 row = self.place(cont, {'padBottom': _SW_GAP}, parent=holder, align=const.TOTOP,
                                  height=_SW_LINE_HEIGHT + _SW_BUTTON_HEIGHT)
-                top = cont(parent=row, align=const.TOTOP, height=_SW_LINE_HEIGHT)
-                select = self.add_select(top, ship_id)
-                engage = self.engage_of(ship)
-                drones = self.drones_of(ship)
-                if drones is not None:
-                    counter = self.place(cont, clip, parent=top, align=const.TORIGHT, width=_SW_DRONE_TEXT_WIDTH)
-                    self.place(label, {'padLeft': _SW_GAP}, parent=counter, text=self.drones_text(drones),
-                               align=const.TOLEFT)
-                label(parent=top, text=self.state_text(ship), align=const.TORIGHT)
-                reason = self.reason_of(ship)
-                why = self.place(label, dim, parent=top, text=reason, align=const.TORIGHT)
-                codes = self.active_of(ship, self.owner.state)
-                if codes is not None:
-                    chars = self.active_chars(self.owner.state)
-                    running = self.active_text(codes, chars)
-                    if running:
-                        width = min(len(running), chars) * _SW_ACTIVE_CHAR_PX + _SW_GAP
-                        box = self.place(cont, clip, parent=top, align=const.TORIGHT, width=width)
-                        self.place(label, {'padLeft': _SW_GAP}, parent=box, text=running, align=const.TOLEFT)
-                name_box = self.place(cont, clip, parent=top, align=const.TOALL)
-                self.place(label, {'padLeft': _SW_BUTTON_GAP}, parent=name_box, text=self.name_text(ship),
-                           align=const.TOLEFT)
-                low = cont(parent=row, align=const.TOTOP, height=_SW_LINE_HEIGHT)
-                hp_box = self.place(cont, clip, parent=low, align=const.TOLEFT, width=_SW_HP_WIDTH)
-                button_box = self.place(cont, clip, parent=low, align=const.TOALL)
-                specs = []
-                if engage is not None:
-                    specs.append((_SW_ENGAGE_LABELS[engage], 'engage.' + engage, self.mode_handler('engage', [ship_id])))
-                if drones is not None:
-                    specs.append((_SW_DRONE_LABELS[drones.get('mode')], 'drones.%s' % drones.get('mode'),
-                                  self.mode_handler('drones', [ship_id])))
-                for verb in reversed(self.row_verbs(ship)):
-                    specs.append((self.verb_label(verb, True), verb, self.handler(verb, [ship_id])))
-                buttons = [self.add_button(button, {'padLeft': _SW_BUTTON_GAP}, text, role, parent=button_box,
-                                           func=func, align=const.TORIGHT) for text, role, func in specs]
-                high = self.fit(low, buttons, _SW_LINE_HEIGHT)
-                line1 = self.fit(top, [select], _SW_LINE_HEIGHT)
-                row.height = line1 + high
-                text = self.row_text(ship, self.live_hp(ballpark, _sw_int(ship.get('entityID'))))
-                spot = dict(left)
-                spot['padTop'] = max(0, (high - _SW_LINE_HEIGHT) // 2)
-                try:
-                    hp = self.place(label, spot, parent=hp_box, text=text, align=const.TOLEFT)
-                except Exception as error:
-                    text = self.hp_plain(error, text)
-                    hp = self.place(label, spot, parent=hp_box, text=text, align=const.TOLEFT)
-                self.rows[ship_id] = [ship, hp, text, why, reason]
+                self.fill_row(row, ship, ballpark)
+
+        def draw(self, snapshot):
+            started = _sw_clock()
+            self.build(snapshot)
+            self.drawn_layout = self.layout(snapshot)
+            self.owner.perf('win.build' if self.window_id == WINDOW_ID else 'cargo.open', started)
+
+        def active_width(self, running):
+            return min(len(running), self.active_chars(self.owner.state)) * _SW_ACTIVE_CHAR_PX + _SW_GAP
+
+        def row_look(self, ship):
+            drones = self.drones_of(ship)
+            running = self.active_key(ship, self.owner.state) or ''
+            return ((self.engage_of(ship), drones and drones.get('mode'), self.row_verbs(ship), running != ''),
+                    [self.state_text(ship), self.name_text(ship), self.drones_text(drones) if drones else '', running])
+
+        def fill_row(self, row, ship, ballpark):
+            const = self.const
+            cont = self.make('cont', _SW_CONT_CLASSES)
+            button = self.make('button', _SW_BUTTON_CLASSES)
+            label = self.make('label', _SW_LABEL_CLASSES)
+            clip = {'clipChildren': True}
+            ship_id = _sw_row_id(ship)
+            shape, texts = self.row_look(ship)
+            engage = shape[0]
+            drones = self.drones_of(ship)
+            count = box = active = None
+            top = cont(parent=row, align=const.TOTOP, height=_SW_LINE_HEIGHT)
+            select = self.add_select(top, ship_id)
+            if drones is not None:
+                counter = self.place(cont, clip, parent=top, align=const.TORIGHT, width=_SW_DRONE_TEXT_WIDTH)
+                count = self.place(label, {'padLeft': _SW_GAP}, parent=counter, text=texts[2], align=const.TOLEFT)
+            state = label(parent=top, text=texts[0], align=const.TORIGHT)
+            reason = self.reason_of(ship)
+            why = self.place(label, {'color': _SW_DIM_COLOR, 'padRight': _SW_GAP}, parent=top, text=reason,
+                             align=const.TORIGHT)
+            if texts[3]:
+                box = self.place(cont, clip, parent=top, align=const.TORIGHT, width=self.active_width(texts[3]))
+                active = self.place(label, {'padLeft': _SW_GAP}, parent=box, text=texts[3], align=const.TOLEFT)
+            name_box = self.place(cont, clip, parent=top, align=const.TOALL)
+            name = self.place(label, {'padLeft': _SW_BUTTON_GAP}, parent=name_box, text=texts[1], align=const.TOLEFT)
+            low = cont(parent=row, align=const.TOTOP, height=_SW_LINE_HEIGHT)
+            hp_box = self.place(cont, clip, parent=low, align=const.TOLEFT, width=_SW_HP_WIDTH)
+            button_box = self.place(cont, clip, parent=low, align=const.TOALL)
+            specs = []
+            if engage is not None:
+                specs.append((_SW_ENGAGE_LABELS[engage], 'engage.' + engage, self.mode_handler('engage', [ship_id])))
+            if drones is not None:
+                specs.append((_SW_DRONE_LABELS[drones.get('mode')], 'drones.%s' % drones.get('mode'),
+                              self.mode_handler('drones', [ship_id])))
+            for verb in reversed(self.row_verbs(ship)):
+                specs.append((self.verb_label(verb, True), verb, self.handler(verb, [ship_id])))
+            buttons = [self.add_button(button, {'padLeft': _SW_BUTTON_GAP}, text, role, parent=button_box,
+                                       func=func, align=const.TORIGHT) for text, role, func in specs]
+            high = self.fit(low, buttons, _SW_LINE_HEIGHT)
+            line1 = self.fit(top, [select], _SW_LINE_HEIGHT)
+            row.height = line1 + high
+            text = self.row_text(ship, self.live_hp(ballpark, _sw_int(ship.get('entityID'))))
+            spot = {'padLeft': _SW_SELECT_WIDTH, 'padTop': max(0, (high - _SW_LINE_HEIGHT) // 2)}
+            try:
+                hp = self.place(label, spot, parent=hp_box, text=text, align=const.TOLEFT)
+            except Exception as error:
+                text = self.hp_plain(error, text)
+                hp = self.place(label, spot, parent=hp_box, text=text, align=const.TOLEFT)
+            self.rows[ship_id] = [ship, hp, text, why, reason, row, shape, texts, (state, name, count, active), box]
+
+        def update_rows(self, snapshot):
+            started = _sw_clock()
+            changed = False
+            if self.header_text(snapshot) != self.drawn_header:
+                self.set_note(self.note)
+                changed = True
+            for ship in self.ships(snapshot):
+                entry = self.rows[_sw_row_id(ship)]
+                entry[0] = ship
+                shape, texts = self.row_look(ship)
+                if shape != entry[6]:
+                    del self.rows[_sw_row_id(ship)]
+                    self.flush(entry[5])
+                    self.fill_row(entry[5], ship, self.ballpark())
+                elif texts != entry[7]:
+                    for index, text in enumerate(texts):
+                        if text != entry[7][index]:
+                            self.set_text(entry[8][index], text)
+                            if index == 3:
+                                entry[9].width = self.active_width(text)
+                    entry[7] = texts
+                else:
+                    continue
+                changed = True
+            self.refresh_rows()
+            if changed:
+                self.owner.perf('win.rows', started)
 
         def add_holder(self):
             const = self.const
@@ -1599,7 +1656,7 @@ try:
                 self.close('player')
                 return
             try:
-                self.build(self.owner.state)
+                self.draw(self.owner.state)
             except Exception as error:
                 self.emit([_sw_item('ui.render', '%s.%s' % (self.step, _sw_error_name(error)))])
                 self.close('render')
@@ -1698,20 +1755,12 @@ try:
 
         def layout(self, snapshot):
             s = snapshot if isinstance(snapshot, dict) else {}
-            rows = [(_sw_int(ship.get('shipItemID')), ship.get('name'), ship.get('typeName'), ship.get('state'),
-                     ship.get('task'), ship.get('targetName'), ship.get('refusal'), tuple(self.row_verbs(ship)),
-                     self.drones_key(ship), self.engage_of(ship), self.active_key(ship, s),
-                     tuple(ship.get('sets') or ()))
-                    for ship in self.ships(s)]
-            return (s.get('deployed'), s.get('limit'), s.get('truncated'), s.get('refusal'),
-                    tuple(s.get('verbs') or ()), rows, self.formation_of(s), self.button_colors_on(s),
-                    s.get('cargo') is True, _sw_wing_sets(s))
-
-        def drones_key(self, ship):
-            drones = self.drones_of(ship)
-            if drones is None:
-                return None
-            return (drones.get('mode'), self.drones_text(drones))
+            ships = self.ships(s)
+            sets = _sw_wing_sets(s)
+            return ([_sw_row_id(ship) for ship in ships], any([self.drones_of(ship) for ship in ships]),
+                    any([self.engage_of(ship) for ship in ships]), list(s.get('verbs') or ()), self.formation_of(s),
+                    self.button_colors_on(s), s.get('cargo') is True, sets, sets and sets[0] and s.get('limit'),
+                    self.hp_live or [(ship.get('targetName'), ship.get('refusal')) for ship in ships])
 
         def active_key(self, ship, snapshot):
             codes = self.active_of(ship, snapshot)
@@ -1720,13 +1769,17 @@ try:
             return self.active_text(codes, self.active_chars(snapshot))
 
         def state_changed(self, before):
-            if self.layout(before) != self.layout(self.owner.state):
-                self.request_render()
+            if self.render_pending or self.body is None:
                 return
-            for ship in self.ships(self.owner.state):
-                entry = self.rows.get(_sw_int(ship.get('shipItemID')))
-                if entry is not None:
-                    entry[0] = ship
+            state = self.owner.state
+            try:
+                if self.layout(state) == self.drawn_layout:
+                    self.update_rows(state)
+                    if self.layout(state) == self.drawn_layout:
+                        return
+            except Exception as error:
+                self.emit([_sw_item('ui.rows', _sw_error_name(error))])
+            self.request_render()
 
         def toggle(self, ship_id, redraw):
             try:
@@ -1753,7 +1806,8 @@ try:
         def set_note(self, note):
             self.note = note
             if self.header_label is not None:
-                self.set_text(self.header_label, self.header_text(self.owner.state))
+                self.drawn_header = self.header_text(self.owner.state)
+                self.set_text(self.header_label, self.drawn_header)
 
         def click(self, verb, ids):
             try:
@@ -2497,6 +2551,8 @@ try:
             self.cards = _ShipWingCards(self)
             self.intro_sent = False
             self.place = None
+            self.timings = {}
+            self.timed_at = _sw_now()
 
         def lookup(self, name):
             return self.context.get(name, getattr(_sw_builtins, name, None))
@@ -2584,6 +2640,27 @@ try:
             except Exception:
                 pass
 
+        def perf(self, kind, started):
+            spent = max(0.0, _sw_clock() - started)
+            count, top, total = self.timings.get(kind, (0, 0.0, 0.0))
+            self.timings[kind] = (count + 1, max(top, spent), total + spent)
+
+        def perf_flush(self):
+            age = _sw_now() - self.timed_at
+            if 0 <= age < _SW_PERF_SEND_MS:
+                return
+            self.timed_at += age
+            timings, self.timings = self.timings, {}
+            if timings and self.sm is not None:
+                _sw_uthread.new(self.perf_send, ['pf.periodS=%d' % (abs(age) // 1000)] + [
+                    'pf.%s=n%d:max%.1f:sum%.1f' % ((kind,) + timings[kind]) for kind in sorted(timings)])
+
+        def perf_send(self, items):
+            try:
+                self.sm.RemoteSvc(SVC).Report(PROTO, self.client_no, items)
+            except Exception:
+                pass
+
         def fail(self, error, where='run'):
             name = _sw_error_name(error)
             print('SHIPWING_UI:UNAVAILABLE:%s:%s' % (where, name))
@@ -2605,6 +2682,7 @@ try:
                     items.append(_sw_item('ui.wire', 'Mismatch'))
                 return False
             self.state = snapshot
+            self.perf_flush()
             try:
                 self.cards.changed()
             except Exception as error:
@@ -3177,7 +3255,9 @@ try:
                 self.again = True
                 while self.again and _sw_state()['generation'] == self.gen and self.owner.current():
                     self.again = False
+                    started = _sw_clock()
                     self.sync()
+                    self.owner.perf('cards.sync', started)
             except Exception as error:
                 self.fault('build', error)
             self.building = False
@@ -3260,9 +3340,11 @@ try:
             ids = [_sw_row_id(row) for row in shown]
             selection = _sw_state()['selection']
             selection.intersection_update(ids)
+            active, sets = self.wing()
             key = (session.shipid, tuple(ids), id(hud[1]), len(rows), _sw_frozen(self.ui()),
-                   tuple(self.order_verbs()), per, self.wing())
+                   tuple(self.order_verbs()), per, active, [r[:2] for r in sets])
             if key != self.key or self.row is None:
+                started = _sw_clock()
                 self.close_row('rebuild')
                 try:
                     self.make_row(hud, shown, per, max(1, lines))
@@ -3277,6 +3359,7 @@ try:
                 if self.row is None:
                     return
                 self.key = key
+                self.owner.perf('cards.build', started)
                 _sw_uthread.new(self.loop, self.epoch)
             else:
                 for rec, row in zip(self.cards, shown):
@@ -3295,9 +3378,7 @@ try:
             self.sweep = float(self.num('arcSweepDeg', 270))
             self.start = 180.0 + (360.0 - self.sweep) / 2.0
             healthy = _sw_load(_SW_FIGHTER_CONST, 'HEALTHY_FIGHTER_SPACE')
-            self.palette = ([_sw_rgba(healthy, color) for color in _SW_ARC_COLORS],
-                            _sw_rgba(_sw_load(_SW_FIGHTER_CONST, 'DAMAGED_FIGHTER_HIGH'), _SW_ARC_WARN),
-                            _sw_rgba(_sw_load(_SW_FIGHTER_CONST, 'DEAD_FIGHTER'), _SW_ARC_CRITICAL))
+            self.palette = ([_sw_rgba(healthy, color) for color in _SW_ARC_COLORS], _SW_ARC_LOSS)
             width, height = self.num('cardW', 96), self.num('cardH', 142)
             gap = max(0, _sw_int(self.ui().get('cardGap', 4)))
             self.gap = gap
@@ -3416,23 +3497,38 @@ try:
             c = self.const
             cls = self.checks[self.mode][0]
             radius = size / 2.0 - 4 - k * (self.arc_w + 2)
-            base = self.palette[0][k]
-            back = (base[0], base[1], base[2], _SW_ARC_BG_ALPHA)
-            arc = {'k': k, 'frac': -1.0, 'color': None, 'back': back}
+            layer = self.palette[0][k]
+            back = (layer[0], layer[1], layer[2], _SW_ARC_IDLE_ALPHA)
+            arc = {'k': k, 'frac': -1.0, 'color': None, 'back': back, 'idle': back, 'bg': False}
             spot = dict(parent=gauge, state=c.UI_DISABLED)
             first = math.radians(self.start - 90.0)
             full = math.radians(self.sweep)
             if self.mode == 'trace':
                 arc['points'] = _sw_arc_points(size / 2.0, size / 2.0, radius, self.start, self.sweep)
+                arc['remake'] = lambda: cls(align=c.TOPLEFT, width=size, height=size, lineWidth=self.arc_w, **spot)
                 for name in ('back', 'obj'):
-                    arc[name + 'Obj'] = cls(align=c.TOPLEFT, width=size, height=size, lineWidth=self.arc_w, **spot)
+                    arc[name + 'Obj'] = arc['remake']()
                 _sw_trace_points(arc['backObj'], arc['points'], back)
                 arc['objObj'].end = 0.0
             elif self.mode == 'gauge':
                 args, defs, fns = _sw_class_info(cls)
-                extra = {'startAngle': first} if 'startAngle' in set(args) | set(defs) else None
-                arc['objObj'] = self.owner.window.place(cls, extra, align=c.CENTER, radius=radius,
-                                                        lineWidth=self.arc_w, **spot)
+                names = set(args) | set(defs)
+                ring = dict(align=c.CENTER, radius=radius, lineWidth=self.arc_w, **spot)
+                extra = {'startAngle': first} if 'startAngle' in names else {}
+                obj = None
+                if 'colorBg' in names:
+                    try:
+                        obj = cls(colorBg=back, **dict(ring, **extra))
+                        arc['bg'] = True
+                    except Exception:
+                        obj = None
+                arc['objObj'] = obj if obj is not None else self.owner.window.place(cls, extra, **ring)
+                if not arc['bg']:
+                    # Children created later render behind earlier ones, so this full ring sits under the fill.
+                    under = self.owner.window.place(cls, extra, **ring)
+                    under.colorStart = under.colorEnd = back
+                    _sw_gauge_value(under, 1.0)
+                    arc['backObj'] = under
             elif self.mode == 'arc':
                 ring = dict(align=c.CENTER, radius=radius, lineWidth=self.arc_w, startAngle=first, **spot)
                 arc['backObj'] = self.owner.window.place(cls, {'color': back}, endAngle=first + full, **ring)
@@ -3455,8 +3551,41 @@ try:
                 arc['cells'], arc['lit'] = cells, 0
             return arc
 
+        def arc_back(self, arc, color):
+            if color == arc['back']:
+                return
+            arc['back'] = color
+            if self.mode == 'trace':
+                back = arc['backObj']
+                flush = getattr(back, 'Flush', None)
+                if flush is not None:
+                    flush()
+                else:
+                    back.Close()
+                    back = arc['backObj'] = arc['remake']()
+                    back.start = max(0.0, arc['frac'])
+                _sw_trace_points(back, arc['points'], color)
+            elif self.mode == 'gauge':
+                if arc['bg']:
+                    obj = arc['objObj']
+                    setter = getattr(obj, 'SetColorBg', None)
+                    if setter is not None:
+                        setter(color)
+                    else:
+                        obj.colorBg = color
+                else:
+                    under = arc['backObj']
+                    under.colorStart = under.colorEnd = color
+                    _sw_gauge_value(under, 1.0)
+            elif self.mode == 'arc':
+                _sw_tint(arc['backObj'], color)
+            else:
+                for cell in arc['cells'][arc['lit']:]:
+                    _sw_tint(cell, color)
+
         def arc_set(self, arc, fraction, color):
             fraction = max(0.0, min(1.0, fraction))
+            self.arc_back(arc, self.palette[1])
             if abs(fraction - arc['frac']) < 0.01 and color == arc['color']:
                 return
             obj = arc.get('objObj')
@@ -3468,16 +3597,15 @@ try:
                         flush()
                     _sw_trace_points(obj, arc['points'], color)
                 obj.end = fraction
+                arc['backObj'].start = fraction
             elif self.mode == 'gauge':
                 if recolor:
                     obj.colorStart = color
                     obj.colorEnd = color
-                try:
-                    obj.SetValue(fraction, False)
-                except TypeError:
-                    obj.SetValue(fraction)
+                _sw_gauge_value(obj, fraction)
             elif self.mode == 'arc':
                 obj.endAngle = arc['first'] + arc['full'] * fraction
+                arc['backObj'].startAngle = obj.endAngle
                 if recolor:
                     _sw_tint(obj, color)
             else:
@@ -3491,15 +3619,6 @@ try:
                     _sw_tint(cells[index], color if index < lit else arc['back'])
                 arc['lit'] = lit
             arc['frac'], arc['color'] = fraction, color
-
-        def arc_color(self, k, fraction):
-            marks = self.owner.window.hp_marks() or (_SW_HP_WARN_PCT, _SW_HP_CRITICAL_PCT)
-            pct = fraction * 100
-            if pct < marks[1]:
-                return self.palette[2]
-            if pct < marks[0]:
-                return self.palette[1]
-            return self.palette[0][k]
 
         def place_row(self):
             try:
@@ -3577,9 +3696,11 @@ try:
                 entity = _sw_int(row.get('entityID'))
                 hp = self.fractions(ballpark, entity, row)
                 rec['hp'] = hp
-                if hp is not None:
-                    for arc in rec['arcs']:
-                        self.arc_set(arc, hp[arc['k']], self.arc_color(arc['k'], hp[arc['k']]))
+                for arc in rec['arcs']:
+                    if hp is None:
+                        self.arc_back(arc, arc['idle'])
+                    else:
+                        self.arc_set(arc, hp[arc['k']], self.palette[0][arc['k']])
                 where = self.distance(ballpark, entity, row)
                 if self.mode == 'text' and hp is not None:
                     where = ('%s %s' % (_sw_hp_text([int(value * 1000) for value in hp], win.hp_marks()),

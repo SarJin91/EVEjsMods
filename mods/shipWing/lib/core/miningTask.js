@@ -1,6 +1,7 @@
 "use strict";
 
 const { surfaceDistance: vecSurfaceDistance } = require("../util/vec");
+const { takeStep } = require("./stepBudget");
 
 function round6(value) {
   return Math.round(Number(value) * 1e6) / 1e6;
@@ -82,6 +83,7 @@ const ENGINE_COUNTER_NAMES = Object.freeze([
   "mining.seek", "mining.seek.none", "mining.seek.ownerTargetOutOfRange", "mining.approach.hostLeft",
   "mining.mine.hostLeft", "mining.lock.refused",
   ...ENGINE_ACTIVATE_REFUSAL.map((code) => `mining.engine.activateRefused.${code}`),
+  "mining.engine.activateDeferred",
   "mining.unload.ok", "mining.unload.partial", "mining.unload.grantFailed", "mining.unload.hostInvalid",
   "mining.full", "mining.oreLostM3",
   "mining.formation.fromSlot", "mining.formation.toRock",
@@ -113,12 +115,16 @@ function createMineEngine(deps) {
   const hookReady = typeof deps.hookReady === "function" ? deps.hookReady : () => false;
   const isBlocked = typeof deps.isBlocked === "function" ? deps.isBlocked : () => false;
   const cargoStoreOf = typeof deps.cargoStoreOf === "function" ? deps.cargoStoreOf : () => 0;
+  const hostCargoChanged = typeof deps.hostCargoChanged === "function" ? deps.hostCargoChanged : () => {};
   const realOn = config.miningRealCargoEnabled === true && typeof access.deposit === "function";
   const counters = Object.fromEntries(ENGINE_COUNTER_NAMES.map((name) => [name, 0]));
   const claims = new Map();
   let budgetNowMs = null;
   let seeksLeft = 0;
   let depositsLeft = 0;
+  let activationsLeft = 0;
+  const activationsPerTick = Number.isSafeInteger(config.miningMaxActivationsPerTick)
+    ? config.miningMaxActivationsPerTick : Infinity;
 
   function bump(name, by = 1) {
     if (Object.prototype.hasOwnProperty.call(counters, name)) counters[name] = round6(counters[name] + by);
@@ -242,6 +248,7 @@ function createMineEngine(deps) {
     const out = access.unload(rt.hold, { ownerCharacterId: m.ownerCharacterId, hostShipId: m.hostShipId,
       systemId: systemOf(scene) }) || { ok: false, reason: "GRANT_FAILED", movedM3: 0, leftM3: rt.hold.usedM3 };
     if (out.reason === "HOST_INVALID") bump("mining.unload.hostInvalid");
+    if (posNum(out.movedM3) > 0) hostCargoChanged(m.hostShipId);
     if (posNum(out.grantFailed) > 0) bump("mining.unload.grantFailed", out.grantFailed);
     const left = posNum(out.leftM3);
     if (out.ok === true && left === 0) bump("mining.unload.ok");
@@ -319,7 +326,8 @@ function createMineEngine(deps) {
     if (host) ts.followHost(scene, twin, host.itemID, Math.floor(config.miningTransferRangeMeters / 2));
   }
 
-  function activateAll(rt, m, scene, twin, nowMs) {
+  function activateAll(rt, m, ctx, nowMs) {
+    const { scene, twin } = ctx;
     const out = { tried: 0, ok: 0, refused: 0 };
     for (const mod of access.miningModules(twin)) {
       const id = Number(mod.module.itemID);
@@ -329,6 +337,11 @@ function createMineEngine(deps) {
         continue;
       }
       if ((m.retryAtByModule.get(id) || 0) > nowMs) continue;
+      if (activationsLeft <= 0 || !takeStep(ctx)) {
+        bump("mining.engine.activateDeferred");
+        continue;
+      }
+      activationsLeft -= 1;
       if (effect) ts.deactivate(scene, twin, id, "manual");
       m.retryAtByModule.set(id, nowMs + config.miningSeekRetryMs);
       out.tried += 1;
@@ -426,7 +439,7 @@ function createMineEngine(deps) {
     }
     rt.sub = "MINING";
     if (!fromSlot) orbitRock(m, scene, twin, nowMs);
-    const round = activateAll(rt, m, scene, twin, nowMs);
+    const round = activateAll(rt, m, ctx, nowMs);
     m.refusedRounds = round.tried > 0 && round.ok === 0 ? 1 : 0;
   }
 
@@ -465,7 +478,7 @@ function createMineEngine(deps) {
     } else {
       orbitRock(m, scene, twin, nowMs);
     }
-    const round = activateAll(rt, m, scene, twin, nowMs);
+    const round = activateAll(rt, m, ctx, nowMs);
     if (round.ok > 0) m.refusedRounds = 0;
     else if (round.tried > 0) m.refusedRounds += 1;
     if (m.refusedRounds >= REFUSED_ROUNDS_TO_SEEK) toSeek(rt, m, scene, twin, nowMs + config.miningSeekRetryMs);
@@ -509,6 +522,7 @@ function createMineEngine(deps) {
       if (ctx.nowMs !== budgetNowMs) {
         budgetNowMs = ctx.nowMs;
         seeksLeft = config.miningMaxSeeksPerTick;
+        activationsLeft = activationsPerTick;
         depositsLeft = config.miningRealCargoMaxDepositsPerTick;
       }
       if (!ctx.scene || !ctx.twin) return MOVES;

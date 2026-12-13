@@ -1,6 +1,7 @@
 "use strict";
 
 const { createTickBudget } = require("./cycleSchedule");
+const { takeStep, admitStep } = require("./stepBudget");
 const { FAMILY_LAYER, CYCLE_REASON, layerPct, candidates, pick } = require("./logiPolicy");
 
 const DRONE_MODE = Object.freeze(["auto", "off"]);
@@ -18,7 +19,7 @@ const DRONE_COUNTER_NAMES = Object.freeze([
   "drone.repair.cycle", ...CYCLE_REASON.map((reason) => `drone.repair.refused.${reason}`),
   "drone.stranded", "drone.reclaim.skipped.lost", "drone.reclaim.skipped.disabled",
   "drone.mine.cycle", "drone.mine.depleted", ...MINE_REFUSAL.map((reason) => `drone.mine.refused.${reason}`),
-  "drone.launch.skipped.noCombatDrones",
+  "drone.launch.skipped.noCombatDrones", "drone.launch.deferred",
   "drone.salvage.cycle", "drone.salvage.ok", ...SALVAGE_REFUSAL.map((reason) => `drone.salvage.refused.${reason}`),
 ]);
 const DRONE_KINDS = Object.freeze(["combat", "repair", "mining", "salvage"]);
@@ -112,6 +113,7 @@ function createDroneSidecar(deps) {
   const salvageOn = config.droneSalvageEnabled === true && config.salvageEnabled === true
     && typeof access.salvageSnapshot === "function" && typeof access.salvageCycle === "function";
   const journal = deps.journal && typeof deps.journal.add === "function" ? deps.journal : null;
+  const hostCargoChanged = typeof deps.hostCargoChanged === "function" ? deps.hostCargoChanged : () => {};
   const perPilot = new Map();
   const bays = new Map();
   const live = new Map();
@@ -139,11 +141,16 @@ function createDroneSidecar(deps) {
     else perPilot.delete(owner);
   }
 
+  function cachedBay(record) {
+    const cached = bays.get(toInt(record.shipItemId, 0));
+    return cached && cached.launchedAtMs === toNum(record.launchedAtMs, 0) ? cached.bay : null;
+  }
+
   function bayOf(record) {
     const ship = toInt(record.shipItemId, 0);
     const launchedAtMs = toNum(record.launchedAtMs, 0);
-    const cached = bays.get(ship);
-    if (cached && cached.launchedAtMs === launchedAtMs) return cached.bay;
+    const cached = cachedBay(record);
+    if (cached) return cached;
     const owner = toInt(record.ownerCharacterId, 0);
     const read = access.bayDrones(owner, ship);
     const limit = access.limits(owner, ship);
@@ -196,9 +203,9 @@ function createDroneSidecar(deps) {
 
   function moveOnce(info, scene, drone, targetId, rangeM, fast) {
     const moved = info.movedTo;
-    if (moved && moved.targetId === targetId && moved.rangeM === rangeM) return;
-    access.orbit(scene, drone, targetId, rangeM, { fast });
-    info.movedTo = { targetId, rangeM };
+    if (moved && moved.targetId === targetId && moved.rangeM === rangeM
+      && !(typeof access.lostOrbit === "function" && access.lostOrbit(scene, drone, targetId))) return;
+    info.movedTo = access.orbit(scene, drone, targetId, rangeM, { fast }) === true ? { targetId, rangeM } : null;
   }
 
   function reconcile(d, p, scene, twin) {
@@ -247,7 +254,8 @@ function createDroneSidecar(deps) {
     return planLaunch(bay.drones.filter((e) => !e.failed && fits(e)), room, bay.limit.bandwidth - used);
   }
 
-  function launchMore(d, p, scene, twin, nowMs, wanted) {
+  function launchMore(d, p, ctx, nowMs, wanted) {
+    const { scene, twin } = ctx;
     let room = copyCap(d.bay) - d.out.size;
     if (toInt(config.droneMaxPerPilot, 0) > 0) {
       room = Math.min(room, toInt(config.droneMaxPerPilot, 0) - (perPilot.get(p.owner) || 0));
@@ -261,6 +269,10 @@ function createDroneSidecar(deps) {
     }
     for (const entry of planFor(d, wanted, room)) {
       if (entry.failed || entry.left <= 0) continue;
+      if (!takeStep(ctx)) {
+        count("drone.launch.deferred");
+        return;
+      }
       if (!launchBudget.take(nowMs)) return;
       seq += 1;
       const out = access.launch(scene, twin, { ownerCharId: p.owner, shipItemId: p.shipItemId, itemId: entry.itemId,
@@ -373,10 +385,18 @@ function createDroneSidecar(deps) {
     return target;
   }
 
-  function engageRepair(d, p, scene, target, simMs, nowMs) {
+  function waiting(info, targetId, simMs) {
+    return simMs < info.nextCycleAtSimMs && Boolean(info.movedTo) && info.movedTo.targetId === targetId;
+  }
+
+  function cycleFree(ctx, nowMs) {
+    return takeStep(ctx) && cycleBudget.take(nowMs);
+  }
+
+  function engageRepair(d, p, scene, target, simMs, nowMs, ctx) {
     const targetId = toInt(target.itemID, 0);
     for (const [id, info] of d.out) {
-      if (info.kind !== "repair" || info.returning) continue;
+      if (info.kind !== "repair" || info.returning || waiting(info, targetId, simMs)) continue;
       const drone = ts.entity(scene, id);
       if (!drone) continue;
       const snap = access.repairSnapshot(drone, p.proxy);
@@ -388,7 +408,7 @@ function createDroneSidecar(deps) {
       const far = ts.surfaceDistance(scene, drone, target) > r.engagementRange + 1;
       moveOnce(info, scene, drone, targetId, r.movementRange, far);
       if (far || simMs < info.nextCycleAtSimMs) continue;
-      if (!cycleBudget.take(nowMs)) {
+      if (!cycleFree(ctx, nowMs)) {
         count("drone.cycle.deferred");
         continue;
       }
@@ -408,7 +428,7 @@ function createDroneSidecar(deps) {
     const { scene, twin, host } = ctx;
     const targetId = toInt(target.itemID, 0);
     for (const [id, info] of d.out) {
-      if (info.kind !== "combat" || info.returning) continue;
+      if (info.kind !== "combat" || info.returning || waiting(info, targetId, simMs)) continue;
       const drone = ts.entity(scene, id);
       if (!drone) continue;
       const snap = access.combatSnapshot(drone, p.proxy);
@@ -419,7 +439,7 @@ function createDroneSidecar(deps) {
       if (far || simMs < info.nextCycleAtSimMs) continue;
       const checked = combat.checkTarget(scene, twin, host, target);
       if (!checked || checked.ok !== true) return;
-      if (!cycleBudget.take(nowMs)) {
+      if (!cycleFree(ctx, nowMs)) {
         count("drone.cycle.deferred");
         continue;
       }
@@ -477,7 +497,7 @@ function createDroneSidecar(deps) {
         continue;
       }
       if (simMs < info.salvageEndAtSimMs) continue;
-      if (!cycleBudget.take(nowMs)) {
+      if (!cycleFree(ctx, nowMs)) {
         count("drone.cycle.deferred");
         continue;
       }
@@ -486,6 +506,7 @@ function createDroneSidecar(deps) {
         count("drone.salvage.cycle");
         info.salvageEndAtSimMs = simMs + durationMs;
         if (out.salvaged === true) {
+          hostCargoChanged(hostShipId);
           count("drone.salvage.ok");
           d.salvageDoneId = wreckId;
           d.salvageDoneReason = "SALVAGED";
@@ -523,7 +544,7 @@ function createDroneSidecar(deps) {
     return { rock, yieldKind };
   }
 
-  function engageMining(d, p, scene, twin, mineTo, simMs, nowMs) {
+  function engageMining(d, p, scene, twin, mineTo, simMs, nowMs, ctx) {
     const rockId = toInt(mineTo.rock.itemID, 0);
     for (const [id, info] of d.out) {
       if (info.kind !== "mining" || info.returning || info.yieldKind !== mineTo.yieldKind) continue;
@@ -551,7 +572,7 @@ function createDroneSidecar(deps) {
         continue;
       }
       if (simMs < info.mineEndAtSimMs) continue;
-      if (!cycleBudget.take(nowMs)) {
+      if (!cycleFree(ctx, nowMs)) {
         count("drone.cycle.deferred");
         continue;
       }
@@ -582,6 +603,10 @@ function createDroneSidecar(deps) {
     const d = stateOf(rt);
     const p = privFor(rt, record, twin);
     live.set(p.shipItemId, d.out);
+    if (d.bay && !cachedBay(record) && !admitStep(ctx)) {
+      count("drone.cycle.deferred");
+      return FREE;
+    }
     d.bay = bayOf(record);
     const nowMs = toNum(ctx.nowMs, 0);
     const simMs = ts.simNow(scene);
@@ -612,7 +637,7 @@ function createDroneSidecar(deps) {
       d.wanted = { combat: Boolean(target), repair: repairTo ? d.bay.repairFamily : null,
         mining: mineTo ? mineTo.yieldKind : null, salvage: Boolean(salvageTo) };
     }
-    if (d.mode === "auto" && any && !d.blocked) launchMore(d, p, scene, twin, nowMs, d.wanted);
+    if (d.mode === "auto" && any && !d.blocked) launchMore(d, p, ctx, nowMs, d.wanted);
     if (d.out.size === 0) {
       settle(d);
       return FREE;
@@ -628,8 +653,8 @@ function createDroneSidecar(deps) {
       return FREE;
     }
     if (target) engage(d, p, ctx, target, simMs, nowMs);
-    if (repairTo) engageRepair(d, p, scene, repairTo, simMs, nowMs);
-    if (mineTo) engageMining(d, p, scene, twin, mineTo, simMs, nowMs);
+    if (repairTo) engageRepair(d, p, scene, repairTo, simMs, nowMs, ctx);
+    if (mineTo) engageMining(d, p, scene, twin, mineTo, simMs, nowMs, ctx);
     if (salvageTo) engageSalvage(d, p, rt, ctx, salvageTo, simMs, nowMs);
     homeOrScoop(d, p, scene, twin, targets);
     settle(d);

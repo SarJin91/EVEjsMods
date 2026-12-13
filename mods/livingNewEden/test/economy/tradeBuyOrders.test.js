@@ -671,4 +671,47 @@ module.exports = ({ test, skip }) => {
         fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     });
+
+  const toIssuing = (env, stationId, channel) => {
+    const offerId = planned(env, stationId);
+    const r = env.tx((db) => env.offers.transitionOfferInTx(db, { offerId, expectedVersion: 1, from: S.PLANNED,
+      to: S.ISSUING, reason: "", at: clockNow, patch: { expiresAt: clockNow + TTL, channel } }, `k:${offerId}:1`));
+    assert.ok(r.ok, JSON.stringify(r));
+    return offerId;
+  };
+  const openWith = (env, offerId, patch) => env.tx((db) => env.offers.transitionOfferInTx(db, { offerId,
+    expectedVersion: 2, from: S.ISSUING, to: S.OPEN, reason: "", at: clockNow, patch }, `k:${offerId}:2`));
+
+  needsDriver("TBO7 transition refuses a contract id held by another offer; offer, journal and budget untouched",
+    () => H.withStore(driver, async (reopen) => {
+      const opened = reopen();
+      clockNow = AT;
+      const env = envOf(opened);
+      const first = toIssuing(env, "cid-1", S.CHANNEL_CONTRACT);
+      const second = toIssuing(env, "cid-2", S.CHANNEL_CONTRACT);
+      assert.ok(openWith(env, first, { contractId: 9100001 }).ok);
+      const before = budgetOf(env);
+      const refused = openWith(env, second, { contractId: 9100001 });
+      assert.deepStrictEqual(refused, { ok: false, reason: "CONTRACT_ID_TAKEN" });
+      const o = offerOf(env, second);
+      assert.deepStrictEqual([o.version, o.state, o.contractId], [2, S.ISSUING, null]);
+      assert.strictEqual(env.tx((db) => env.journal.findByKey(db, `k:${second}:2`)).found, false);
+      assert.deepStrictEqual(budgetOf(env), before);
+      assert.strictEqual(offerOf(env, first).contractId, 9100001);
+    }));
+
+  needsDriver("TBO8 other sqlite constraint errors are not mapped to taken",
+    () => H.withStore(driver, async (reopen) => {
+      const opened = reopen();
+      clockNow = AT;
+      const env = envOf(opened);
+      const contract = toIssuing(env, "chk-1", S.CHANNEL_CONTRACT);
+      const bad = openWith(env, contract, { contractId: 0 });
+      assert.deepStrictEqual([bad.ok, bad.reason, bad.code], [false, "APPLY_FAILED", "SQLITE_CONSTRAINT_CHECK"]);
+      assert.strictEqual(offerOf(env, contract).version, 2);
+      const market = toIssuing(env, "chk-2", S.CHANNEL_MARKET);
+      const long = openWith(env, market, { marketOrderId: "9".repeat(25) });
+      assert.deepStrictEqual([long.ok, long.reason], [false, "TRADE_INVALID_INPUT"]);
+      assert.strictEqual(offerOf(env, market).version, 2);
+    }));
 };

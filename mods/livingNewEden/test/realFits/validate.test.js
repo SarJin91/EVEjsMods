@@ -73,6 +73,11 @@ module.exports = ({ test }) => {
     assert.strictEqual(retired.dropped, 1, "unpublished cargo charge is dropped, not a fit rejection");
     assert.deepStrictEqual(retired.fit.cargo, []);
 
+    const hauler = run(fx.rawRecord(fx.RIFTER, [[fx.BLASTER, 27, 1], [fx.ANTIMATTER_S, 5, 100], [fx.PASTE, 5, 9],
+      [fx.DC_T2, 5, 1], [fx.SKILL_INJECTOR, 5, 1]]));
+    assert.deepStrictEqual([hauler.fit.cargo, hauler.dropped], [[[fx.DC_T2, 1], [fx.PASTE, 9]], 1],
+      "only supplies of a fight stay in the cargo");
+
     const groups = new Map([[53, { name: "Energy Weapon" }], [509, { name: "Missile Launcher Light" }]]);
     const missing = resolveWeaponGroups(groups);
     assert.strictEqual(missing.ok, false);

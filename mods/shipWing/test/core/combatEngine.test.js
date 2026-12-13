@@ -99,7 +99,7 @@ function fakeWorld(opts = {}) {
   w.isTwin = () => true;
   w.engine = createAttackEngine({ access: w.access, scene: w.ts, config: w.config, isTwin: (t) => w.isTwin(t),
     emit: (owner, changes) => w.emits.push([owner, changes.length]),
-    droneWeapons: opts.droneWeapons });
+    droneWeapons: opts.droneWeapons, reload: opts.reload ? opts.reload(w) : undefined, log: opts.log });
   w.tasks = createWingTasks({ engines: { attack: w.engine }, config: w.config });
   w.add = (e) => {
     w.scene.entities.set(e.itemID, e);
@@ -140,7 +140,7 @@ function withAuto(w, opts = {}) {
     w.autoCalls.push([host.itemID, o]);
     const candidates = [...scene.entities.values()].filter((e) => e.kind === "ship" && e.nativeNpc === true
       && Number(e.distToHost) <= o.rangeM && w.access.checkTarget(scene, twin, host, e).ok === true)
-      .map((e) => ({ id: e.itemID, hostDistanceM: Number(e.distToHost) }));
+      .map((e) => ({ id: e.itemID, hostDistanceM: Number(e.distToHost), ...(e.passive ? { passive: true } : {}) }));
     return { ok: true, candidates, scanned: scene.entities.size, truncated: false };
   };
   return w;
@@ -1251,6 +1251,47 @@ module.exports = ({ test }) => {
     }
   });
 
+  test("AT-P1 auto target skips a passive NPC: a nearer passive miner loses to a rat, a lone miner leaves "
+    + "NO_TARGET; the same miner locking the copy is picked; skip flag off -> the nearest miner as before; the "
+    + "pilot's weapon target on a miner is still followed; a miner the pilot has locked is picked", () => {
+    const run = (cfg, setup, afterDeploy) => {
+      const w = withAuto(fakeWorld({ config: { combatDefendWhenAttacked: false, ...cfg } }));
+      const twin = twinEntity(4200000000000090);
+      setup(w, twin);
+      const { rec } = deploy(w, 581, twin, { order: { source: "window" } });
+      if (afterDeploy) afterDeploy(w);
+      step(w, rec, twin, 1000);
+      return [w.tasks.view(581).targetId, w.tasks.view(581).wait];
+    };
+    const miner = () => rat(RAT2, { distToHost: 3000, passive: true });
+    assert.deepStrictEqual(run({}, (w) => {
+      w.add(rat(RAT, { distToHost: 5000 }));
+      w.add(miner());
+    }), [RAT, null]);
+    assert.deepStrictEqual(run({}, (w) => w.add(miner())), [null, "NO_TARGET"]);
+    assert.deepStrictEqual(run({}, (w, twin) => {
+      w.add(rat(RAT, { distToHost: 5000 }));
+      w.add(miner());
+      w.threats.set(twin.itemID, [RAT2]);
+    }), [RAT2, null]);
+    assert.deepStrictEqual(run({}, (w) => {
+      w.add(miner());
+      w.threats.set(HOST, [RAT2]);
+    }), [RAT2, null]);
+    assert.deepStrictEqual(run({ combatAutoSkipPassiveNpcs: false }, (w) => {
+      w.add(rat(RAT, { distToHost: 5000 }));
+      w.add(miner());
+    }), [RAT2, null]);
+    assert.deepStrictEqual(run({}, (w) => {
+      w.add(miner());
+      w.host.activeModuleEffects.set(1, { weaponFamily: "hybridTurret", targetID: RAT2 });
+    }), [RAT2, null]);
+    assert.deepStrictEqual(run({}, (w) => {
+      w.add(rat(RAT, { distToHost: 5000 }));
+      w.add(miner());
+    }, (w) => w.locks.set(HOST, new Set([RAT2]))), [RAT2, null]);
+  });
+
   test("FM-W1 (formations) ctx.formation true, the target out of optimal + falloff: controlsMovement "
     + "false, no approach/stop, no volley, no combat.approach.timeout after combatApproachTimeoutMs (the target "
     + "stays); the target in range -> a volley and still controlsMovement false, no movement order", () => {
@@ -1337,6 +1378,267 @@ module.exports = ({ test }) => {
         counters(w)["combat.auto.armed"]], [true, "ASSIST", 1], name);
       step(w, d.rec, twin, 1000);
       assert.deepStrictEqual([w.fired.map((f) => f[2]), counters(w)["combat.assist.auto"]], [[RAT2], 1], name);
+    }
+  });
+
+  const RELOAD_ON = { combatReloadEnabled: true, combatAmmoWriteBack: true, combatReloadMaxPerTick: 8,
+    combatReloadRetryMs: 10000, combatReloadFallbackMs: 10000, combatReloadHostRangeMeters: 0,
+    combatReloadFromCopyCargo: true };
+  const RELOAD_MS = 5000;
+  const CHARGE_TYPE = 209;
+
+  function launcher(moduleId = 100, chargeItemId = 7000, quantity = 2) {
+    return { moduleId, flagId: 27, family: "missileLauncher", needsAmmo: true, chargeItemId, chargeQuantity: quantity,
+      chargeTypeId: CHARGE_TYPE };
+  }
+
+  function fakeReload(stacks = []) {
+    const r = { stacks, take: [], find: [], targets: [], returns: [], receipts: new Map(), takeOut: null, size: 8 };
+    r.api = {
+      reloadTimeMs: () => RELOAD_MS,
+      magazineSize: () => r.size,
+      findCharges(q) {
+        r.find.push(q);
+        const order = q.locations.map((l) => l.locationId);
+        const found = r.stacks.filter((s) => order.includes(s.locationId) && s.quantity > 0)
+          .sort((a, b) => order.indexOf(a.locationId) - order.indexOf(b.locationId) || a.itemId - b.itemId)
+          .map((s) => ({ itemId: s.itemId, kind: s.locationId === HOST ? "host" : "copy", quantity: s.quantity }));
+        return { ok: true, stacks: found };
+      },
+      takeCharges(stackItemId, quantity, o) {
+        r.take.push([stackItemId, quantity, o.receiptKey, o.fingerprint]);
+        const forced = r.takeOut ? r.takeOut(stackItemId, o.receiptKey) : null;
+        if (forced) return forced;
+        if (r.receipts.has(o.receiptKey)) return { ok: true, duplicate: true, changes: [] };
+        r.receipts.set(o.receiptKey, o.fingerprint);
+        r.stacks.find((s) => s.itemId === stackItemId).quantity -= quantity;
+        return { ok: true, duplicate: false, changes: [{ item: { itemID: stackItemId } }] };
+      },
+      returnTarget(realId, o) {
+        r.targets.push([realId, o]);
+        const forced = r.targetOut ? r.targetOut(o) : null;
+        if (forced) return forced;
+        return { ok: true, locationId: o.shipItemId, flagId: o.cargoOnly === true ? 5 : 27, typeId: CHARGE_TYPE };
+      },
+      returnCharges(target, quantity, o) {
+        r.returns.push([target, quantity, o.receiptKey]);
+        const forced = r.returnOut ? r.returnOut(target) : null;
+        if (forced) return forced;
+        return { ok: true, duplicate: false, changes: [{ item: { itemID: 1 } }] };
+      },
+    };
+    return r;
+  }
+
+  function reloadWorld(opts = {}) {
+    const r = opts.reload === null ? null : fakeReload(opts.stacks || []);
+    const lines = [];
+    const w = fakeWorld({ config: { ...RELOAD_ON, ...opts.config }, weapons: opts.weapons || (() => [launcher()]),
+      reload: r ? () => r.api : undefined, log: { log: (line) => lines.push(line) } });
+    w.r = r;
+    w.lines = lines;
+    w.add(rat());
+    w.host.activeModuleEffects.set(1, { weaponFamily: "missileLauncher", targetID: RAT });
+    return w;
+  }
+
+  function fight(w, rec, twin, steps, nowMs = 1000) {
+    for (let i = 0; i < steps; i += 1) {
+      step(w, rec, twin, nowMs);
+      w.sim += DURATION;
+    }
+  }
+
+  test("CE-R1 an empty launcher reloads from the copy cargo, then the pilot cargo (3 + 5 = magazine 8), one seq "
+    + "per try; no volley for reloadTimeMs, view wait RELOADING; then 8 volleys", () => {
+    const w = reloadWorld({ stacks: [{ itemId: 7701, locationId: 501, quantity: 3 },
+      { itemId: 6601, locationId: HOST, quantity: 50 }] });
+    const twin = twinEntity(4200000000000070);
+    const { rec } = deploy(w, 501, twin, { map: new Map([[7000, 8000]]), order: { targetId: RAT } });
+    fight(w, rec, twin, 2);
+    assert.strictEqual(w.fired.length, 2);
+    assert.deepStrictEqual(step(w, rec, twin, 1000), { controlsMovement: true }, "the twin keeps its target");
+    assert.deepStrictEqual(w.r.take.map((t) => [t[0], t[1], t[2]]), [[7701, 3, "wing-reload:501:1234:27:1:7701"],
+      [6601, 5, "wing-reload:501:1234:27:1:6601"]]);
+    assert.deepStrictEqual(w.r.take[0][3], { shipItemId: 501, stackItemId: 7701, typeId: CHARGE_TYPE, quantity: 3 });
+    assert.deepStrictEqual(w.r.find[0].locations, [{ kind: "copy", locationId: 501 }, { kind: "host", locationId: HOST }]);
+    assert.strictEqual(w.tasks.view(501).wait, "RELOADING");
+    const startSim = w.sim;
+    while (w.sim < startSim + RELOAD_MS) {
+      w.sim += DURATION;
+      step(w, rec, twin, 1000);
+      if (w.sim < startSim + RELOAD_MS) assert.strictEqual(w.fired.length, 2, "no volley while reloading");
+    }
+    fight(w, rec, twin, 8);
+    assert.strictEqual(w.fired.length, 10, "8 volleys after the reload");
+    assert.deepStrictEqual([counters(w)["combat.reload.started"], counters(w)["combat.reload.done"],
+      counters(w)["combat.ammo.empty"]], [1, 1, 0]);
+  });
+
+  test("CE-R2 net settlement: Q0 2, taken 8, used 5 -> returnCharges(real, 3) with wing-ammo-back:, a second "
+    + "beforeEnd calls nothing; no reload -> consumeAmmo(real, used) as before; the end while RELOADING returns "
+    + "taken - used", () => {
+    const run = (volleysAfter) => {
+      const w = reloadWorld({ stacks: [{ itemId: 6601, locationId: HOST, quantity: 50 }] });
+      const twin = twinEntity(4200000000000071);
+      const { rec } = deploy(w, 501, twin, { map: new Map([[7000, 8000]]), order: { targetId: RAT } });
+      fight(w, rec, twin, 3);
+      if (volleysAfter > 0) {
+        w.sim += RELOAD_MS;
+        fight(w, rec, twin, volleysAfter);
+      }
+      w.tasks.beforeEnd(rec, { scene: w.scene }, "RECALL_DONE");
+      w.tasks.beforeEnd(rec, { scene: w.scene }, "RECALL_DONE");
+      return w;
+    };
+    const done = run(3);
+    assert.strictEqual(done.fired.length, 5);
+    assert.deepStrictEqual(done.r.returns, [[{ ok: true, locationId: 501, flagId: 27, typeId: CHARGE_TYPE }, 3,
+      "wing-ammo-back:501:1234:8000"]]);
+    assert.deepStrictEqual(done.r.targets, [[8000, { ownerCharacterId: OWNER, shipItemId: 501,
+      fallbackTypeId: CHARGE_TYPE }]]);
+    assert.deepStrictEqual([done.consumed.length, counters(done)["combat.ammo.return.ok"]], [0, 1]);
+    const midway = run(0);
+    assert.deepStrictEqual(midway.r.returns.map((x) => x[1]), [6], "ended while reloading: 8 taken - 2 used");
+
+    const plain = reloadWorld({ reload: null });
+    const twin = twinEntity(4200000000000072);
+    const { rec } = deploy(plain, 502, twin, { map: new Map([[7000, 8000]]), order: { targetId: RAT } });
+    fight(plain, rec, twin, 3);
+    plain.tasks.beforeEnd(rec, { scene: plain.scene }, "RECALL_DONE");
+    assert.deepStrictEqual(plain.consumed.map((c) => [c[0], c[1], c[2].receiptKey, c[2].fingerprint]),
+      [[8000, 2, ammoReceiptKey(502, 1234, 8000), { shipItemId: 502, realChargeItemId: 8000, quantity: 2 }]]);
+  });
+
+  test("CE-R6 surplus return: returnTarget ERROR -> the ship's cargo hold in the same call; both grants failing -> "
+    + "the same receipt key twice, one log line, a second beforeEnd calls nothing", () => {
+    const run = (setup) => {
+      const w = reloadWorld({ stacks: [{ itemId: 6601, locationId: HOST, quantity: 50 }] });
+      setup(w.r);
+      const twin = twinEntity(4200000000000077);
+      const { rec } = deploy(w, 501, twin, { map: new Map([[7000, 8000]]), order: { targetId: RAT } });
+      fight(w, rec, twin, 3);
+      w.sim += RELOAD_MS;
+      fight(w, rec, twin, 3);
+      w.tasks.beforeEnd(rec, { scene: w.scene }, "RECALL_DONE");
+      w.tasks.beforeEnd(rec, { scene: w.scene }, "RECALL_DONE");
+      return w;
+    };
+    const cargo = run((r) => { r.targetOut = (o) => (o.cargoOnly === true ? null : { ok: false, reason: "ERROR" }); });
+    assert.deepStrictEqual(cargo.r.returns, [[{ ok: true, locationId: 501, flagId: 5, typeId: CHARGE_TYPE }, 3,
+      "wing-ammo-back:501:1234:8000"]]);
+    assert.deepStrictEqual([counters(cargo)["combat.ammo.return.ok"], counters(cargo)["combat.ammo.return.failed"],
+      cargo.lines], [1, 0, []]);
+    const lost = run((r) => { r.returnOut = () => ({ ok: false, reason: "ERROR", ambiguous: true }); });
+    assert.deepStrictEqual(lost.r.returns.map((x) => [x[0].flagId, x[1], x[2]]),
+      [[27, 3, "wing-ammo-back:501:1234:8000"], [5, 3, "wing-ammo-back:501:1234:8000"]]);
+    assert.deepStrictEqual([counters(lost)["combat.ammo.return.failed"], lost.lines],
+      [1, ["wing 501: 3 charges of item 8000 not returned"]]);
+  });
+
+  test("CE-R7 a take still pending at the end is replayed in beforeEnd and counted in the return; a take stuck as "
+    + "ambiguous on every weapon makes the twin leave its target", () => {
+    const w = reloadWorld({ stacks: [{ itemId: 7701, locationId: 501, quantity: 3 },
+      { itemId: 6601, locationId: HOST, quantity: 50 }] });
+    let unsure = true;
+    w.r.takeOut = (id) => (id === 7701 && unsure ? { ok: false, reason: "AMBIGUOUS", ambiguous: true } : null);
+    const twin = twinEntity(4200000000000078);
+    const { rec } = deploy(w, 501, twin, { map: new Map([[7000, 8000]]), order: { targetId: RAT } });
+    fight(w, rec, twin, 3);
+    assert.strictEqual(w.tasks.context(501).combat.reload.get(100).state, "PENDING_TAKE");
+    assert.strictEqual(w.tasks.context(501).targetId, RAT, "a fresh pending take keeps the target");
+    step(w, rec, twin, 1000);
+    assert.deepStrictEqual([w.tasks.context(501).targetId, counters(w)["combat.ammo.empty"]], [null, 1],
+      "stuck: treated as empty");
+    unsure = false;
+    w.tasks.beforeEnd(rec, { scene: w.scene }, "RECALL_DONE");
+    assert.strictEqual(w.r.take[w.r.take.length - 1][2], "wing-reload:501:1234:27:1:7701");
+    assert.deepStrictEqual(w.r.returns.map((x) => x[1]), [6], "8 taken - 2 used");
+  });
+
+  test("CE-R3 no matching charges: NO_SOURCE, the twin leaves the target, wait NO_AMMO_SOURCE, one log line; attack "
+    + "refused NO_AMMO_SOURCE; after combatReloadRetryMs with a stack added -> it reloads and attack is ok", () => {
+    const w = reloadWorld();
+    const twin = twinEntity(4200000000000073);
+    const { rec } = deploy(w, 501, twin, { map: new Map([[7000, 8000]]), order: { targetId: RAT } });
+    fight(w, rec, twin, 2);
+    assert.deepStrictEqual(step(w, rec, twin, 1000), { controlsMovement: false });
+    assert.deepStrictEqual([w.tasks.view(501).wait, w.tasks.context(501).targetId], ["NO_AMMO_SOURCE", null]);
+    step(w, rec, twin, 5000);
+    assert.strictEqual(w.r.find.length, 1, "no new scan before combatReloadRetryMs");
+    assert.deepStrictEqual(w.lines, ["wing 501: no charges of type 209 in cargo to reload"]);
+    assert.deepStrictEqual(w.tasks.order(rec, null, "attack", { targetId: RAT, twin, scene: w.scene, record: rec }),
+      { ok: false, reason: "NO_AMMO_SOURCE" });
+    step(w, rec, twin, 1000 + RELOAD_ON.combatReloadRetryMs);
+    assert.deepStrictEqual([w.lines.length, counters(w)["combat.reload.noSource"]], [1, 2], "one line per type");
+    w.r.stacks.push({ itemId: 6601, locationId: HOST, quantity: 50 });
+    step(w, rec, twin, 1000 + 2 * RELOAD_ON.combatReloadRetryMs);
+    assert.strictEqual(w.tasks.view(501).wait, "RELOADING");
+    assert.deepStrictEqual(w.tasks.order(rec, null, "attack", { targetId: RAT, twin, scene: w.scene, record: rec }),
+      { ok: true, task: "ATTACK" });
+  });
+
+  test("CE-R4 an ambiguous take: PENDING_TAKE, the next step repeats the same key and fingerprint, no new seq; "
+    + "combatReloadMaxPerTick 1 with two empty twins -> the second waits a tick (combat.reload.deferred)", () => {
+    const w = reloadWorld({ stacks: [{ itemId: 7701, locationId: 501, quantity: 3 },
+      { itemId: 6601, locationId: HOST, quantity: 50 }] });
+    let unsure = true;
+    w.r.takeOut = (id) => (id === 7701 && unsure ? { ok: false, reason: "AMBIGUOUS", ambiguous: true } : null);
+    const twin = twinEntity(4200000000000074);
+    const { rec } = deploy(w, 501, twin, { map: new Map([[7000, 8000]]), order: { targetId: RAT } });
+    fight(w, rec, twin, 3);
+    assert.strictEqual(w.tasks.context(501).combat.reload.get(100).state, "PENDING_TAKE");
+    assert.strictEqual(w.tasks.view(501).wait, "RELOADING");
+    const first = w.r.take[0];
+    step(w, rec, twin, 1000);
+    step(w, rec, twin, 1000);
+    assert.deepStrictEqual([counters(w)["combat.reload.pendingStuck"], w.lines.length, w.tasks.view(501).wait],
+      [1, 1, "RELOADING"], "still ambiguous on replay: one counter, one line, not shown as no ammo");
+    unsure = false;
+    step(w, rec, twin, 1000);
+    assert.deepStrictEqual(w.r.take.slice(2), [first, first, first], "the same call again");
+    assert.ok(w.r.take.every((t) => t[2].includes(":27:1:")), "no new seq");
+    assert.deepStrictEqual([w.tasks.context(501).combat.reload.get(100).state, w.tasks.context(501).combat.taken.get(7000)],
+      ["RELOADING", 8]);
+    assert.strictEqual(counters(w)["combat.reload.takeAmbiguous"], 1);
+
+    const b = reloadWorld({ config: { combatReloadMaxPerTick: 1 }, stacks: [{ itemId: 6601, locationId: HOST,
+      quantity: 50 }] });
+    const t1 = twinEntity(4200000000000075);
+    const t2 = twinEntity(4200000000000076);
+    const r1 = deploy(b, 511, t1, { map: new Map([[7000, 8000]]), order: { targetId: RAT } }).rec;
+    const r2 = deploy(b, 512, t2, { map: new Map([[7000, 8001]]), order: { targetId: RAT } }).rec;
+    for (let i = 0; i < 3; i += 1) {
+      step(b, r1, t1, 1000 + i);
+      step(b, r2, t2, 1000 + i);
+      b.sim += DURATION;
+    }
+    assert.deepStrictEqual([b.r.take.map((t) => t[2]), counters(b)["combat.reload.deferred"]],
+      [["wing-reload:511:1234:27:1:6601"], 1], "only the first twin took charges this tick");
+    assert.deepStrictEqual([b.tasks.context(512).targetId, b.tasks.view(512).wait], [RAT, "RELOADING"],
+      "a deferred twin keeps its target");
+    step(b, r2, t2, 2000);
+    assert.deepStrictEqual(b.r.take.map((t) => t[2]).slice(1), ["wing-reload:512:1234:27:1:6601"]);
+  });
+
+  test("CE-R5 off: no deps.reload, combatReloadEnabled false or combatAmmoWriteBack false -> no reload call, dry as "
+    + "before, wait NO_AMMO; not reloadable (no map entry, c.empty) -> DEAD without calls", () => {
+    const cases = [{ reload: null }, { config: { combatReloadEnabled: false } }, { config: { combatAmmoWriteBack: false } },
+      { map: new Map() }, { empty: true }];
+    for (const [i, c] of cases.entries()) {
+      const name = JSON.stringify(c);
+      const w = reloadWorld({ ...c, stacks: [{ itemId: 6601, locationId: HOST, quantity: 50 }] });
+      if (c.empty) refuseFor(w, 100, "NO_AMMO");
+      const twin = twinEntity(4200000000000080 + i);
+      const { rec } = deploy(w, 520 + i, twin, { map: c.map || new Map([[7000, 8000]]), order: { targetId: RAT } });
+      fight(w, rec, twin, 3);
+      assert.deepStrictEqual([w.tasks.context(520 + i).targetId, counters(w)["combat.ammo.empty"]], [null, 1], name);
+      assert.strictEqual(w.tasks.view(520 + i).wait, "NO_AMMO", name);
+      assert.deepStrictEqual(w.tasks.order(rec, null, "attack", { targetId: RAT, twin, scene: w.scene, record: rec }),
+        { ok: false, reason: "NO_AMMO" }, name);
+      if (w.r) assert.deepStrictEqual([w.r.find.length, w.r.take.length], [0, 0], name);
+      const dead = c.map || c.empty;
+      assert.strictEqual(counters(w)["combat.reload.notReloadable"], dead ? 1 : 0, name);
     }
   });
 };

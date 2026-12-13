@@ -59,6 +59,19 @@ const MAX_SERVICE_ENTRIES = 16;
 const DOCKING_POLICIES = Object.freeze(["public", "alliance", "corp", "owner", "none"]);
 const TETHERING_NONE = "none";
 const PROFILE_ID = 1;
+const PUBLIC_DOCKING = "public";
+const PROFILES_PATH = "services/structure/structureProfilesState";
+const AUTHORITY_PATH = "services/structure/structureServiceAuthority";
+const PROFILE_FUNCTIONS = Object.freeze(["listProfilesForCorporation", "createProfileForCorporation",
+  "saveProfileSettingsForCorporation", "getProfileContextForStructure"]);
+const PUBLIC_PROFILE = Object.freeze({ name: "Living New Eden public",
+  description: "Docking, fitting, repair and insurance for every pilot." });
+// The vendor falls back to the group 0 row when no access group of the pilot matches, so it admits everyone.
+const PUBLIC_GROUP_ID = 0;
+const PUBLIC_SETTING_VALUE = 0;
+const LOOT_PATH = "services/structure/structureDestructionLootState";
+const LOOT_EXPORT = "handleStructureDestroyedLoot";
+const LOOT_MARKER = Symbol.for("livingNewEden.structureLootWithoutCore");
 const ROTATION = Object.freeze([0, 0, 0]);
 const MAX_DETAIL = 120;
 const MAX_STATION_ID_LENGTH = 64;
@@ -177,10 +190,122 @@ const timeOrNull = (v) => {
   return Number.isFinite(n) && n > 0 ? Math.trunc(n) : null;
 };
 
-function toView(row, kind = STATION_KIND, serviceOnline = null) {
-  const view = baseView(row, kind);
-  return Number.isSafeInteger(serviceOnline)
-    ? Object.freeze({ ...view, onlineServiceIds: onlineServiceIdsOf(row, serviceOnline) }) : view;
+function toView(row, kind = STATION_KIND, serviceOnline = null, access = null) {
+  let view = baseView(row, kind);
+  if (Number.isSafeInteger(serviceOnline)) {
+    view = Object.freeze({ ...view, onlineServiceIds: onlineServiceIdsOf(row, serviceOnline) });
+  }
+  const applied = accessAppliedOf(row, access);
+  return applied === null ? view : Object.freeze({ ...view, accessApplied: applied });
+}
+
+function publicAccessSettings(authority) {
+  const ids = authority && authority.STRUCTURE_SETTING_ID;
+  const docking = ids && typeof ids === "object" ? ids.HOUSING_CAN_DOCK : undefined;
+  if (!isId(docking)) return null;
+  return Object.freeze([Object.freeze({ settingID: docking, value: PUBLIC_SETTING_VALUE, groupID: PUBLIC_GROUP_ID })]);
+}
+
+function profileGrantsPublic(profile, settings) {
+  if (!profile || typeof profile !== "object" || profile.name !== PUBLIC_PROFILE.name) return false;
+  const have = profile.settingsBySettingID && typeof profile.settingsBySettingID === "object"
+    ? profile.settingsBySettingID : {};
+  const filled = Object.keys(have).filter((key) => Array.isArray(have[key]) && have[key].length > 0);
+  return filled.length === settings.length && settings.every((s) => {
+    const rows = have[String(s.settingID)];
+    return Array.isArray(rows) && rows.length === 1 && rows[0] && Number(rows[0].groupID) === s.groupID
+      && rows[0].value === s.value;
+  });
+}
+
+function accessAppliedOf(row, access) {
+  if (!access || typeof access !== "object") return null;
+  const docking = row.accessProfile && typeof row.accessProfile === "object" ? row.accessProfile.docking : null;
+  const profileId = Number(row.profileID);
+  if (docking !== PUBLIC_DOCKING) return profileId === PROFILE_ID;
+  if (access.gaveUp instanceof Set && access.gaveUp.has(Number(row.structureID))) return null;
+  const settings = publicAccessSettings(access.authority);
+  if (settings === null) return null;
+  try {
+    const context = access.profiles.getProfileContextForStructure(row);
+    const profile = context && context.profile;
+    const applied = Boolean(profile) && Number(profile.profileID) === profileId && profileGrantsPublic(profile, settings);
+    const owner = Number(row.ownerCorpID);
+    if (!applied && access.cache.get(owner) === profileId) {
+      access.cache.delete(owner);
+      if (access.stats) access.stats.stale += 1;
+    }
+    return applied;
+  } catch (err) {
+    return null;
+  }
+}
+
+function noteAccessUnapplied(access, structureId) {
+  if (!access || !(access.gaveUp instanceof Set) || access.gaveUp.has(structureId)) return;
+  access.gaveUp.add(structureId);
+  if (!access.stats) return;
+  access.stats.failures += 1;
+  if (access.stats.failures === 1 && typeof access.log === "function") {
+    access.log(`structures: public access profile not applied to structure ${structureId}, `
+      + "owner-only access kept until restart");
+  }
+}
+
+function isLneStructureRow(row) {
+  return Boolean(tagOfRow(row) || sovTagOfRow(row) || fcTagOfRow(row) || civilTagOfRow(row));
+}
+
+function wrapLootWithoutCore(original, stats) {
+  const wrapper = function lneStructureLootWithoutCore(structure, options, ...rest) {
+    if (!isLneStructureRow(structure)) return original.call(this, structure, options, ...rest);
+    stats.suppressed += 1;
+    const opts = options && typeof options === "object" ? options : {};
+    return original.call(this, { ...structure, hasQuantumCore: false }, { ...opts, includeQuantumCore: false },
+      ...rest);
+  };
+  Object.defineProperty(wrapper, LOOT_MARKER, { value: stats });
+  return wrapper;
+}
+
+function installLootWithoutCore(lootModule, stats) {
+  if (!lootModule || typeof lootModule !== "object") return unavailable(LOOT_PATH);
+  const current = lootModule[LOOT_EXPORT];
+  if (typeof current !== "function") return unavailable(LOOT_EXPORT);
+  if (current[LOOT_MARKER] && typeof current[LOOT_MARKER] === "object") return { ok: true, stats: current[LOOT_MARKER] };
+  lootModule[LOOT_EXPORT] = wrapLootWithoutCore(current, stats);
+  return { ok: true, stats };
+}
+
+function ensurePublicProfileFrom(access, ownerCorpId) {
+  if (access.cache.has(ownerCorpId)) return { ok: true, profileId: access.cache.get(ownerCorpId) };
+  const settings = publicAccessSettings(access.authority);
+  if (settings === null) return unavailable("STRUCTURE_SETTING_ID.HOUSING_CAN_DOCK");
+  const p = access.profiles;
+  const listed = p.listProfilesForCorporation(ownerCorpId);
+  let profile = (Array.isArray(listed) ? listed : []).find((x) => x && x.name === PUBLIC_PROFILE.name) || null;
+  if (profile === null) {
+    profile = p.createProfileForCorporation(ownerCorpId, PUBLIC_PROFILE.name, PUBLIC_PROFILE.description);
+  }
+  if (!profile || !isId(Number(profile.profileID))) return refuse(REASONS.WRITE_FAILED, "profile");
+  if (!profileGrantsPublic(profile, settings)) {
+    const saved = p.saveProfileSettingsForCorporation(ownerCorpId, profile.profileID, settings.map((s) => ({ ...s })));
+    if (!profileGrantsPublic(saved, settings)) return refuse(REASONS.WRITE_FAILED, "profileSettings");
+  }
+  const profileId = Number(profile.profileID);
+  access.cache.set(ownerCorpId, profileId);
+  return { ok: true, profileId };
+}
+
+function profileIdFor(access, docking, ownerCorpId) {
+  if (!access || typeof access !== "object") return null;
+  if (docking !== PUBLIC_DOCKING) return PROFILE_ID;
+  try {
+    const ensured = ensurePublicProfileFrom(access, ownerCorpId);
+    return ensured.ok ? ensured.profileId : PROFILE_ID;
+  } catch (err) {
+    return PROFILE_ID;
+  }
 }
 
 function baseView(row, kind) {
@@ -263,7 +388,7 @@ function listTaggedStructuresFrom(vendor, kind = STATION_KIND, serviceOnline = n
   if (!isFn(state, "listStructures")) return unavailable("listStructures");
   try {
     return { ok: true, rows: listRows(state).filter((row) => kind.tagOf(row) !== null)
-      .map((row) => toView(row, kind, serviceOnline)) };
+      .map((row) => toView(row, kind, serviceOnline, vendor.access)) };
   } catch (err) {
     return refuse(REASONS.SEAM_ERROR, detailOf(err));
   }
@@ -280,7 +405,7 @@ function getStructureFrom(vendor, structureId, kind = STATION_KIND, serviceOnlin
   if (!isId(structureId)) return refuse(REASONS.INVALID_INPUT, "structureId");
   try {
     const row = readRow(state, structureId);
-    return { ok: true, row: row === null ? null : toView(row, kind, serviceOnline) };
+    return { ok: true, row: row === null ? null : toView(row, kind, serviceOnline, vendor.access) };
   } catch (err) {
     return refuse(REASONS.SEAM_ERROR, detailOf(err));
   }
@@ -394,7 +519,7 @@ function createWithKind(kind, vendor, input, guard) {
       stateEndsAt: input.stateEndsAt,
       upkeepState: upkeep.upkeep.FULL_POWER,
       hasQuantumCore: input.quantumCore,
-      profileID: PROFILE_ID,
+      profileID: guard(() => profileIdFor(vendor.access, input.docking, input.ownerCorpId)) || PROFILE_ID,
       accessProfile: { docking: input.docking, tethering: TETHERING_NONE },
       conditionState: { ...input.condition },
       devFlags: kind.flagsOf(input.tag),
@@ -486,6 +611,9 @@ function updateWithKind(kind, vendor, structureId, tag, patch, guard) {
     const own = ownRow(state, structureId, tag, kind);
     if (!own.ok) return own;
     if (own.row.destroyedAt) return refuse(REASONS.DESTROYED);
+    const after = applyPatch(own.row, base);
+    const profileId = guard(() => profileIdFor(vendor.access, after.accessProfile && after.accessProfile.docking,
+      Number(after.ownerCorpID)));
     let mismatch = false;
     const result = guard(() => state.updateStructureRecord(structureId, (cur) => {
       if (!tagMatches(cur, tag, kind) || cur.destroyedAt) {
@@ -494,10 +622,15 @@ function updateWithKind(kind, vendor, structureId, tag, patch, guard) {
       }
       const next = applyPatch(cur, base);
       if (services !== null) next.serviceStates = { ...(cur.serviceStates || {}), ...services };
+      if (profileId !== null) next.profileID = profileId;
       return next;
     }));
     if (mismatch) return refuse(REASONS.TAG_MISMATCH, "updater");
     if (!result || result.success !== true) return vendorRefusal(result, { STRUCTURE_NOT_FOUND: REASONS.NOT_FOUND });
+    if (profileId !== null) {
+      const written = state.getStructureByID(structureId, { refresh: false });
+      if (written && accessAppliedOf(written, vendor.access) === false) noteAccessUnapplied(vendor.access, structureId);
+    }
     return { ok: true };
   } catch (err) {
     return refuse(REASONS.SEAM_ERROR, detailOf(err));
@@ -518,6 +651,13 @@ function destroyWithKind(kind, vendor, structureId, tag, at, guard) {
     const own = ownRow(state, structureId, tag, kind);
     if (!own.ok) return own;
     if (own.row.destroyedAt) return { ok: true, alreadyDestroyed: true };
+    if (own.row.hasQuantumCore === true) {
+      const stripped = guard(() => state.updateStructureRecord(structureId, (cur) => ({ ...cur,
+        hasQuantumCore: false })));
+      if (!stripped || stripped.success !== true) {
+        return vendorRefusal(stripped, { STRUCTURE_NOT_FOUND: REASONS.NOT_FOUND });
+      }
+    }
     const result = guard(() => state.destroyStructure(structureId, { nowMs: at }));
     if (!result || result.success !== true) return vendorRefusal(result, { STRUCTURE_NOT_FOUND: REASONS.NOT_FOUND });
     return markModDestroyed(state, structureId, at, guard)
@@ -882,7 +1022,15 @@ function createStructureSeam(deps) {
       loaded[key] = r.exports;
     }
     vendor = Object.freeze(loaded);
+    guardLoot();
     return { ok: true };
+  }
+
+  function log(line) {
+    try {
+      if (deps && deps.logger && typeof deps.logger.log === "function") deps.logger.log(line);
+    } catch (err) {
+    }
   }
 
   function guard(fn) {
@@ -933,6 +1081,43 @@ function createStructureSeam(deps) {
     }
     return sovPositionFrom({ ...vendor, sovPlacement }, systemId, offsetM);
   }
+
+  let access = null;
+  function requireLoaded(relPath) {
+    try {
+      const r = deps.requireGame(relPath);
+      return r && r.ok === true && r.exports && typeof r.exports === "object" ? r.exports : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function loadAccess() {
+    if (access !== null) return access;
+    const profiles = requireLoaded(PROFILES_PATH);
+    const authority = requireLoaded(AUTHORITY_PATH);
+    if (profiles === null || authority === null || !PROFILE_FUNCTIONS.every((name) => isFn(profiles, name))
+      || publicAccessSettings(authority) === null) return null;
+    access = Object.freeze({ profiles, authority, cache: new Map(), gaveUp: new Set(),
+      stats: { failures: 0, stale: 0 }, log });
+    return access;
+  }
+
+  let lootGuard = null;
+  function guardLoot() {
+    if (lootGuard !== null) return lootGuard;
+    try {
+      lootGuard = installLootWithoutCore(requireLoaded(LOOT_PATH), { suppressed: 0 });
+    } catch (err) {
+      lootGuard = refuse(REASONS.SEAM_ERROR, detailOf(err));
+    }
+    if (!lootGuard.ok) log(`structures: core loot guard not installed - ${lootGuard.detail}`);
+    return lootGuard;
+  }
+
+  const withAccess = (fn) => withVendor((...args) => fn({ ...vendor, access: loadAccess() }, ...args));
+  const readAccess = (options) => (options && options.access === false ? null : loadAccess());
+  const withReadAccess = (fn) => withVendor((id, options) => fn({ ...vendor, access: readAccess(options) }, id));
 
   let itemStore = null;
   function loadItemStore() {
@@ -996,13 +1181,13 @@ function createStructureSeam(deps) {
   return Object.freeze({
     checkStructureSeams: withVendor(() => checkStructureSeamsFrom(vendor)),
     readStructureStates: withVendor(() => readStructureStatesFrom(vendor)),
-    listTaggedStructures: withVendor(() => listTaggedStructuresFrom(vendor)),
-    getStructure: withVendor((id) => getStructureFrom(vendor, id)),
+    listTaggedStructures: withAccess((v) => listTaggedStructuresFrom(v)),
+    getStructure: withReadAccess((v, id) => getStructureFrom(v, id)),
     isStructureTypeKnown: withVendor((typeId) => isStructureTypeKnownFrom(vendor, typeId)),
     listPlacementAnchors: withVendor((systemId) => listPlacementAnchorsFrom(vendor, systemId)),
     validatePlacement: withVendor((input) => validatePlacementFrom(vendor, input)),
-    createTaggedStructure: withVendor((input) => createTaggedStructureFrom(vendor, input, guard)),
-    updateTaggedStructure: withVendor((id, tag, patch) => updateTaggedStructureFrom(vendor, id, tag, patch, guard)),
+    createTaggedStructure: withAccess((v, input) => createTaggedStructureFrom(v, input, guard)),
+    updateTaggedStructure: withAccess((v, id, tag, patch) => updateTaggedStructureFrom(v, id, tag, patch, guard)),
     destroyTaggedStructure: withVendor((id, tag, at) => destroyTaggedStructureFrom(vendor, id, tag, at, guard)),
     removeTaggedStructure: withVendor((id, tag) => removeTaggedStructureFrom(vendor, id, tag, guard)),
     flushStructures() {
@@ -1026,10 +1211,10 @@ function createStructureSeam(deps) {
       guard)),
     destroyFcTaggedStructure: withVendor((id, tag, at) => destroyFcTaggedStructureFrom(vendor, id, tag, at, guard)),
     removeFcTaggedStructure: withVendor((id, tag) => removeFcTaggedStructureFrom(vendor, id, tag, guard)),
-    listCivilTaggedStructures: withVendor(() => listCivilTaggedStructuresFrom(vendor)),
-    getCivilStructure: withVendor((id) => getCivilStructureFrom(vendor, id)),
-    createCivilTaggedStructure: withVendor((input) => createCivilTaggedStructureFrom(vendor, input, guard)),
-    updateCivilTaggedStructure: withVendor((id, tag, patch) => updateCivilTaggedStructureFrom(vendor, id, tag, patch,
+    listCivilTaggedStructures: withAccess((v) => listCivilTaggedStructuresFrom(v)),
+    getCivilStructure: withReadAccess((v, id) => getCivilStructureFrom(v, id)),
+    createCivilTaggedStructure: withAccess((v, input) => createCivilTaggedStructureFrom(v, input, guard)),
+    updateCivilTaggedStructure: withAccess((v, id, tag, patch) => updateCivilTaggedStructureFrom(v, id, tag, patch,
       guard)),
     destroyCivilTaggedStructure: withVendor((id, tag, at) => destroyCivilTaggedStructureFrom(vendor, id, tag, at,
       guard)),
@@ -1120,5 +1305,14 @@ module.exports = {
   RIG_FLAG_BASE,
   MAX_RIG_DATA_VERSION,
   ITEM_STORE_PATH,
+  PROFILES_PATH,
+  AUTHORITY_PATH,
+  LOOT_PATH,
+  LOOT_EXPORT,
+  PUBLIC_PROFILE,
+  installLootWithoutCore,
+  publicAccessSettings,
+  accessAppliedOf,
+  ensurePublicProfileFrom,
   createStructureSeam,
 };

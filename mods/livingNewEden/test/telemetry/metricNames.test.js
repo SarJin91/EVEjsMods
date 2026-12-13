@@ -19,6 +19,7 @@ const { COUNTER_NAMES: AMBIENT_RATS_COUNTER_NAMES } = require("../../lib/ambient
 const { COUNTER_NAMES: OFFICER_SPAWNS_COUNTER_NAMES } = require("../../lib/officers/schema");
 const { COUNTER_NAMES: SITE_REINF_COUNTER_NAMES } = require("../../lib/siteReinforcements/schema");
 const { NEMESIS_COUNTER_NAMES } = require("../../lib/nemesis/schema");
+const { BUILD_GATE_NOTES } = require("../../lib/strategy/ai/construction");
 const { COUNTER_NAMES: FREE_CORPS_COUNTER_NAMES,
   VENTURE_KIND_COUNTER_NAMES: FREE_CORPS_VENTURE_KIND_COUNTER_NAMES } = require("../../lib/freeCorps/schema");
 const { COUNTER_NAMES: LISTENING_POST_COUNTER_NAMES } = require("../../lib/listeningPosts/schema");
@@ -131,6 +132,7 @@ const TEMPLATE_SETS = Object.freeze({
   "stations/structures/structuresService.js|${metricPrefix}.${name}": () => structuresNames(STRUCTURES_COUNTER_NAMES),
   "stations/structures/structuresService.js|${metricPrefix}.passMs": () => structuresNames(["passMs"]),
   "stations/structures/structuresService.js|${metricPrefix}.projected": () => structuresNames(["projected"]),
+  "strategy/reviewService.js|strategy.buildGate.${buildGate}": () => BUILD_GATE_NOTES,
 });
 
 function structuresNames(suffixes) {

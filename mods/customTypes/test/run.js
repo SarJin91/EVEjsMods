@@ -1207,7 +1207,7 @@ function makeFakeShopVendor(clock) {
     },
     flushIssuers() {
       world.flushes += 1;
-      return { ok: true };
+      return { ok: false, detail: "GAMESTORE_SAVE_CALL_REFUSED" };
     },
     setShopIssuers(corporationID, characterIDs) {
       world.poolSet = [...characterIDs];
@@ -1433,6 +1433,68 @@ test("T-S4 shop issuer wrap: marked CEO session only, original result otherwise,
   })();
 });
 
+test("CT5 an issuer without money: one refused create per pass instead of one per missing contract", async () => {
+  const { throwWrappedUserError } = require(path.join(srcRoot, "common", "machoErrors.js"));
+  const refusal = (info) => {
+    const vendor = shopVendor.createShopVendor({ requireModule: (relative) => {
+      if (relative === shopVendor.MODULES.contracts) {
+        return { CORP_ROLE_CONTRACT_MANAGER: 1n, createContract: async () => throwWrappedUserError("CustomInfo", { info }) };
+      }
+      if (relative === shopVendor.MODULES.items) return { ITEM_FLAGS: { CORP_DELIVERIES: 62 } };
+      throw new Error(`not loaded: ${relative}`);
+    } });
+    return vendor.createListing({ issuer: ORE, issuerCharacterID: ORE_CEO, accountKey: 1000, stationID: 60003760, itemID: 5,
+      price: 2000000, minutesExpire: 43200, title: "x", description: "x" });
+  };
+  const money = "Contract reward escrow and broker fee requires 8000.00 ISK, but the wallet does not have enough funds.";
+  const short = await refusal(money);
+  assert.deepStrictEqual([short.ok, short.fundsShort, short.limitReached, short.detail],
+    [false, true, false, `CustomInfo: ${money}`]);
+  assert.strictEqual((await refusal("Public contract base price is invalid.")).fundsShort, false);
+  const contracts = fs.readFileSync(path.join(srcRoot, "services", "contracts", "contractRuntimeState.js"), "utf8");
+  const check = contracts.slice(contracts.indexOf("function ensureWalletFunds("));
+  assert.match(check.slice(0, check.indexOf("\n}")), /does not have enough funds\./u);
+  assert.ok(contracts.includes("Contract reward escrow and broker fee"));
+
+  const clock = { ms: 1790000000000 };
+  const cfg = shopConfig({ EVEJS_CUSTOMTYPES_SHOP_STATIONS: "60003760,60008494", EVEJS_CUSTOMTYPES_SHOP_CONTRACTS_PER_TYPE: "2",
+    EVEJS_CUSTOMTYPES_SHOP_MAX_ACTIONS_PER_PASS: "500" });
+  const vendor = makeFakeShopVendor(clock);
+  const catalog = shopCatalog.buildCatalog(fixturePlan(false), cfg);
+  const prices = [...new Set(catalog.map((entry) => entry.price))].sort((left, right) => left - right);
+  const create = vendor.createListing;
+  const calls = [];
+  let affordable = 0;
+  vendor.createListing = async (request) => {
+    calls.push(request.price);
+    if (request.price > affordable) {
+      return { ok: false, reason: "CONTRACT_CREATE_FAILED", fundsShort: true, limitReached: false, detail: `CustomInfo: ${request.price}` };
+    }
+    return create(request);
+  };
+  const logs = [];
+  const errors = [];
+  const runner = shopRunner.createShopRunner({ cfg, vendor, catalogOf: () => catalog, log: (line) => logs.push(line),
+    logError: (line) => errors.push(line), now: () => clock.ms, setTimer: () => {} });
+  assert.deepStrictEqual(runner.start(), { ok: true });
+
+  const broke = await runner.runPass();
+  assert.ok(calls.length <= prices.length, `${calls.length} tries for 12 missing contracts`);
+  assert.deepStrictEqual([broke.created, broke.failed + broke.noFunds, broke.failed], [0, 12, calls.length]);
+  assert.strictEqual(Math.min(...calls), prices[0], "cheaper blueprints are still tried");
+  assert.strictEqual(errors.length, 1);
+  assert.match(logs[logs.length - 1], /, no-funds \d+, \d+ ms$/u);
+  assert.strictEqual(runner.state.intervalMs, 60000, "the back-off is unchanged");
+
+  affordable = prices[0];
+  const partly = await runner.runPass();
+  const cheap = catalog.filter((entry) => entry.price === prices[0]).length * 4;
+  assert.deepStrictEqual([partly.created, partly.failed > 0], [cheap, prices.length > 1]);
+  affordable = Infinity;
+  const funded = await runner.runPass();
+  assert.deepStrictEqual([funded.created, funded.failed, funded.noFunds, funded.live], [12 - cheap, 0, 0, 12]);
+});
+
 test("CT2 CLEANUP guard countOutstandingHolding: OUTSTANDING + IN_PROGRESS by enum name; enum without IN_PROGRESS refuses", () => {
   const typeIDs = new Set([340431]);
   const row = (typeID, inCrate = true) => ({ typeID, inCrate });
@@ -1641,11 +1703,12 @@ function issuerRunnerSetup(env, clock = { ms: 1790000000000 }) {
   return { cfg, vendor, logs, errors, make };
 }
 
-test("T-I2 issuer pool: created once with one flush, restart creates none, skills topped up, orphan, no creates, limits", async () => {
+test("T-I2 issuer pool: created once without a sync save, restart creates none, skills topped up, orphan, no creates, limits", async () => {
   const run = issuerRunnerSetup({ EVEJS_CUSTOMTYPES_SHOP_CONTRACTS_PER_TYPE: "10" });
   const { world } = run.vendor;
   assert.deepStrictEqual(run.make().start(), { ok: true });
-  assert.deepStrictEqual([world.issuerCreates, world.flushes, world.pool.size], [4, 1, 4], "target 150 -> 4 issuers");
+  assert.deepStrictEqual([world.issuerCreates, world.flushes, world.pool.size], [4, 0, 4], "target 150 -> 4 issuers, no sync save");
+  assert.deepStrictEqual(run.errors, [], "a store that refuses sync saves logs nothing");
   assert.ok(run.logs[0].endsWith(", 4 issuers (capacity 240, target 150), created 4"), run.logs[0]);
   assert.deepStrictEqual(world.poolSet, [...world.pool.keys()]);
   const [firstID] = world.pool.keys();
@@ -1653,11 +1716,11 @@ test("T-I2 issuer pool: created once with one flush, restart creates none, skill
   world.pool.set(world.nextCharacterID++, { slot: 1, level: 5 });
   const restarted = run.make();
   assert.deepStrictEqual(restarted.start(), { ok: true });
-  assert.deepStrictEqual([world.issuerCreates, world.flushes, world.pool.get(firstID).level], [4, 2, 5], "no create, skills granted");
+  assert.deepStrictEqual([world.issuerCreates, world.flushes, world.pool.get(firstID).level], [4, 0, 5], "no create, skills granted");
   assert.deepStrictEqual(run.errors, [`shop: issuer ${world.nextCharacterID - 1} ignored - orphan (duplicate slot)`]);
   assert.ok(run.logs[1].endsWith(", 4 issuers (capacity 240, target 150), orphan 1"), run.logs[1]);
   assert.strictEqual(run.make().start().ok, true);
-  assert.strictEqual(world.flushes, 2, "nothing changed: no flush");
+  assert.strictEqual(world.flushes, 0, "no sync save on any start");
 
   world.pool.get(firstID).vendorLevel = 0;
   const pass = await restarted.runPass();
@@ -1712,7 +1775,11 @@ test("T-I2 issuer pool: created once with one flush, restart creates none, skill
     }
     if (relative === shopVendor.MODULES.store) {
       return { read: (table) => ({ success: true, data: tables[table] }),
-        flushTablesSync: (list) => { flushed.push(list); return { success: true, results: [] }; } };
+        flushTablesSync: (list) => {
+          flushed.push(list);
+          throw Object.assign(new Error("flushTablesSync is not allowed in the world process"),
+            { code: "GAMESTORE_SAVE_CALL_REFUSED" });
+        } };
     }
     if (relative === shopVendor.MODULES.world) {
       return { getStationByID: (id) => (id === 60003760 ? { stationID: id, solarSystemID: 30000142, constellationID: 20000020,
@@ -1733,8 +1800,7 @@ test("T-I2 issuer pool: created once with one flush, restart creates none, skill
   tables.characters["96000006"] = { ...clone(record), corporationID: 1000125 };
   assert.deepStrictEqual(vendor.listShopIssuers(ORE), { ok: true, issuers: [{ slot: 0, characterID: 95999999, name: "Older Clerk" }],
     orphans: [96000000] });
-  assert.deepStrictEqual(vendor.flushIssuers(), { ok: true });
-  assert.deepStrictEqual(flushed, [["characters", "skills"]]);
+  assert.deepStrictEqual(flushed, [], "issuer writes leave the save to the store");
   names = [];
   const refused = vendor.createShopIssuer({ corporationID: ORE, slot: 1, stationID: 0, nowMs: 1790000000000 });
   assert.deepStrictEqual([refused.ok, refused.reason, refused.step], [false, "ISSUER_CREATE_FAILED", "name"]);

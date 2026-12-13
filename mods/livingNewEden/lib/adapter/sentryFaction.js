@@ -241,6 +241,7 @@ module.exports = {
   SCENE_LOADED,
   deployReceipt,
   ammoReceipt,
+  capacityUnitsOf,
   checkFactionFrom,
   checkFactionAmmoFrom,
   deployFactionSentryFrom,

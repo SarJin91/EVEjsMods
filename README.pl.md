@@ -55,16 +55,19 @@ data** i tak działa na twoim PC, obok klienta EVE.
 
 | Mod | Wersja | Co robi |
 |---|---|---|
-| [livingNewEden](mods/livingNewEden/README.md) | 0.7.0 | Żywy wszechświat: frakcje NPC trzymają terytorium, przesuwają floty, prowadzą gospodarkę i wojny, kiedy grasz; ruch cywilny, górnicy, ratterzy i eksploratorzy wypełniają systemy wokół ciebie. Preset Recommended (domyślny) pokazuje floty frakcji jako statki w kosmosie, zdarzenia, wiadomości i maile wojenne; `!mods setup` na Local sprawdza każdy zainstalowany mod. |
-| [shipWing](mods/shipWing/README.md) | 0.6.0 | Zafitowane statki z Ship Maintenance Bay twojego obecnego statku (bay z rigu SMB) lecą z tobą jako skrzydło: 10 kopii na pilota plus bonusy rigów Hangar Wing Coordinator, karty na HUD i nazwane skrzydła. Wersja testowa, działa od razu po włączeniu w launcherze; wymaga smbForEveryShip i customTypes. |
+| [livingNewEden](mods/livingNewEden/README.md) | 0.8.0 | Żywy wszechświat: frakcje NPC trzymają terytorium, przesuwają floty, prowadzą gospodarkę i wojny, kiedy grasz; ruch cywilny, górnicy, ratterzy i eksploratorzy wypełniają systemy wokół ciebie. Preset Recommended (domyślny) pokazuje floty frakcji jako statki w kosmosie, zdarzenia, wiadomości i maile wojenne; `!mods setup` na Local sprawdza każdy zainstalowany mod. |
+| [shipWing](mods/shipWing/README.md) | 0.8.3 | Zafitowane statki z Ship Maintenance Bay twojego obecnego statku (bay z rigu SMB) lecą z tobą jako skrzydło: 10 kopii na pilota plus bonusy rigów Hangar Wing Coordinator, karty na HUD i nazwane skrzydła. Wersja testowa, działa od razu po włączeniu w launcherze; wymaga smbForEveryShip i customTypes. |
 | [smbForEveryShip](mods/smbForEveryShip/README.md) | 2.0.0 | Nazwa w launcherze: "SMB Rigs (Ship Maintenance Bay)". Statek z zamontowanym rigiem SMB dostaje Ship Maintenance Bay o rozmiarze zależnym od objętości kadłuba i rigu; blueprinty rigów pochodzą z customTypes (rynek w hubach handlowych). Tryb "każdy statek" z wersji 1.x został usunięty. Wymaga customTypes oraz customTypesClient na PC każdego gracza. |
-| [hotPathPerf](mods/hotPathPerf/README.md) | 0.33.0 | Mierzy wolne wywołania EveJS; poprawki długich zawieszeń serwera, przetestowany zestaw domyślnie włączony (preset Recommended). |
+| [hotPathPerf](mods/hotPathPerf/README.md) | 0.35.0 | Mierzy wolne wywołania EveJS; poprawki długich zawieszeń serwera, przetestowany zestaw domyślnie włączony (preset Recommended). |
 | [sharedStorePerfFix](mods/sharedStorePerfFix/README.md) | 1.4.2 | Zapis tabeli struktur przy starcie zostaje liniowy (jedna statystyka planera SQLite), każdy zapis obejmuje tylko zmienione struktury, a zapisy lustra suwerenności bez zmian są pomijane. Obejście błędów EveJS. |
 | [scenePerfFix](mods/scenePerfFix/README.md) | 1.0.2 | Szybsze zatłoczone systemy na starszych wersjach EveJS (stojące wraki, wyszukiwanie po nazwie). Na obecnym EveJS w większości nieaktywny. |
 | [planetaryDrill](mods/planetaryDrill/README.md) | 1.3.1 | Orbital Skyhook poza sov null-sec wydobywa surowiec P0 planety. Wymaga skyhookOrphanFix i customTypes oraz customTypesClient na PC każdego gracza. |
-| [customTypes](mods/customTypes/README.md) | 1.4.0 | Własne typy przedmiotów i blueprinty z paczek danych, w tym rigi SMB i Hangar Wing Coordinator (T1, T2, Elite); blueprinty rigów są sprzedawane na rynku w hubach handlowych. Wypisuje kod danych klienta, żeby gracze wiedzieli, kiedy je zaktualizować. |
-| [customTypesClient](mods/customTypesClient/README.md) | 1.0.3 | Paczka launchera, która wgrywa dane Custom Types do klienta EVE gracza i utrzymuje je w zgodzie z serwerem. Działa na PC gracza; wymaga EVE Launchera 1.0.61 lub nowszego. |
+| [customTypes](mods/customTypes/README.md) | 1.4.2 | Własne typy przedmiotów i blueprinty z paczek danych, w tym rigi SMB i Hangar Wing Coordinator (T1, T2, Elite); blueprinty rigów są sprzedawane na rynku w hubach handlowych. Wypisuje kod danych klienta, żeby gracze wiedzieli, kiedy je zaktualizować. |
+| [customTypesClient](mods/customTypesClient/README.md) | 1.1.0 | Paczka launchera, która wgrywa dane Custom Types do klienta EVE gracza i utrzymuje je w zgodzie z serwerem. Działa na PC gracza; wymaga EVE Launchera 1.0.61 lub nowszego. |
 | [blueprintDrops](mods/blueprintDrops/README.md) | 1.0.2 | Wraki NPC mogą zawierać blueprinty; opcjonalnie rezonatory piratów i łupy frakcji. |
+| [posAnywhere](mods/posAnywhere/README.md) | 1.0.1 | Wieże kontrolne (POS) można kotwiczyć w dowolnym miejscu w kosmosie, nie tylko przy księżycach, a przy jednym księżycu mogą stać dwie. Pola siłowe nie mogą na siebie zachodzić. |
+| [npcWeaponDisruption](mods/npcWeaponDisruption/README.md) | 1.0.1 | Guidance disruptory działają na rakiety zwykłych NPC wystrzeliwane z kadłuba, a zakłócony NPC przestaje strzelać spoza skróconego zasięgu broni. |
+| [dangerNPC](mods/dangerNPC/README.md) | 0.2.1 | Role PvP dla flot NPC: wspólny cel, tackle, neutralizatory energii i logistyka. Korzystają z niego inne mody; sam niczego nie zmienia. Living New Eden używa go, gdy włączone jest `materialization.dangerNpc.enabled`. |
 | [dailyGoalsPersist](mods/dailyGoalsPersist/README.md) | 1.0.3 | Postęp i odebrane nagrody celów dziennych przetrwają restart serwera. Na EveJS 261130.2 i nowszym nieaktywny, bo EveJS zapisuje je sam. |
 | [industryOrphanCleanup](mods/industryOrphanCleanup/README.md) | 1.0.3 | Usuwa osierocone rekordy stanu blueprintów po usunięciu postaci. |
 | [marketAllRegions](mods/marketAllRegions/README.md) | 1.0.3 | Okno rynku pokazuje zlecenia ze wszystkich regionów (handel zostaje regionalny). |
@@ -100,9 +103,8 @@ repozytorium albo po rozpakowaniu ZIP zmień nazwę `loader.js.disabled` na
 
 Każdy mod wskazuje to repozytorium jako źródło aktualizacji, więc **Check mod
 updates** w launcherze pokaże nowsze wydania. Aktualizacja w launcherze
-zachowuje `settings.json` zapisany przez **Configure**, ale nie plik `.env` w
-folderze moda: zrób jego kopię przed aktualizacją albo użyj zmiennych
-środowiskowych.
+zachowuje `settings.json` zapisany przez **Configure**, a w wydaniach od
+2026-12-09 także plik `.env` w folderze moda.
 
 ### b) Docker
 
@@ -116,8 +118,8 @@ folderze moda: zrób jego kopię przed aktualizacją albo użyj zmiennych
 
    Zachowaj tę kolejność modów z tej kolekcji: sharedStorePerfFix,
    scenePerfFix, hotPathPerf, shipWing, smbForEveryShip, blueprintDrops, marketAllRegions,
-   dailyGoalsPersist, industryOrphanCleanup, skyhookOrphanFix, customTypes,
-   planetaryDrill, missionStructureRestore, livingNewEden (jego `loader.js`
+   dailyGoalsPersist, industryOrphanCleanup, skyhookOrphanFix, posAnywhere, customTypes,
+   planetaryDrill, missionStructureRestore, dangerNPC, npcWeaponDisruption, livingNewEden (jego `loader.js`
    na końcu). customTypesClient nie ma `loader.js`: to paczka launchera
    działająca na PC każdego gracza, obok klienta EVE, więc nie ma jej na tej
    liście. Bez launchera gracze wgrywają dane klienta przez

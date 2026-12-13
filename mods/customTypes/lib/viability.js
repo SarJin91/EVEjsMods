@@ -171,7 +171,7 @@ const SHOP_REQUIREMENTS = Object.freeze([
   Object.freeze({
     key: "gameStoreIssuers",
     file: "server/src/gameStore/index.js",
-    required: Object.freeze(["function read(table, pth) {", "function flushTablesSync(tables = []) {", "  flushTablesSync,\n"]),
+    required: Object.freeze(["function read(table, pth) {"]),
   }),
   Object.freeze({
     key: "contractSettlementState",

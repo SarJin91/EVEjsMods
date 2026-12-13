@@ -116,8 +116,8 @@ module.exports = ({ test }) => {
     const resolved = civilSettingsOf(base);
     assert.ok(resolved.ok, JSON.stringify(resolved));
     assert.deepStrictEqual([resolved.settings.enabled, resolved.settings.maxTotal, [...resolved.settings.bands],
-      resolved.settings.targets, resolved.settings.excludeSystemIds.size, resolved.settings.planMs], [false, 600,
-      ["highsec", "lowsec"], { highsec: 60, lowsec: 24 }, 5, 3600000]);
+      resolved.settings.targets, resolved.settings.excludeSystemIds.size, resolved.settings.planMs], [false, 5000,
+      ["highsec", "lowsec"], { highsec: 300, lowsec: 200 }, 5, 3600000]);
     const civ = base.civilStructures;
     assert.strictEqual(civilSettingsOf({ civilStructures: { ...civ, empire: { ...civ.empire, bands: "nullsec" } } })
       .ok, false);

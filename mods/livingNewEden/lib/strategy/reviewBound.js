@@ -3,6 +3,7 @@
 const { reviewRowBound, reactiveRowBound, blockadeRowsOf, withDepartureRows, advancedStartRows,
   fortressTxRowsOf, battleAnnounceTxRowsOf, transitTxRowsOf, listeningPostTxRowsOf } = require("./reviewRows");
 const { sentryFactionParamsOf } = require("./sentryParams");
+const { factionPosParamsOf, guardPostsParamsOf } = require("./factionPosParams");
 const { replenishLedgerRowsPerChange } = require("../lossReplacement/rowBudget");
 const { ROWS_PER_DISPATCH, ROWS_PER_LOAD, convoyStepRows, convoyDispatchRows } = require("../economy/schema");
 
@@ -100,7 +101,7 @@ function rowBoundsOfConfig(config) {
   strategyOn && st.mergeEnabled === true ? { maxMergesPerReview: st.maxMergesPerReview } : null,
   sentryFactionParamsOf(c),
   { swarmEnabled: strategyOn && section("hive").enabled === true && section("hive").swarmEnabled === true },
-  section("world").maxFactionsPerSystem);
+  section("world").maxFactionsPerSystem, factionPosParamsOf(c), guardPostsParamsOf(c));
   const T = fortressTxRowsOf(c) + battleAnnounceTxRowsOf(c) + transitTxRowsOf(c) + listeningPostTxRowsOf(c);
   const ledgerRows = reviewLedgerRowsOf(c, st, logisticsOn ? lc : null, strategyOn);
   return {

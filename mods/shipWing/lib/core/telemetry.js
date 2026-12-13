@@ -27,11 +27,13 @@ function formatTelemetry(parts) {
   nonZero(all, p.salvage && p.salvage.counters);
   nonZero(all, p.salvageCredit && p.salvageCredit.counters);
   nonZero(all, p.combat && p.combat.counters);
+  nonZero(all, p.reload && p.reload.counters);
   nonZero(all, p.mirror && p.mirror.counters);
   nonZero(all, p.safeLogoff && p.safeLogoff.counters);
   nonZero(all, p.npcAggro && p.npcAggro.counters);
   nonZero(all, p.board && p.board.counters);
   nonZero(all, p.cargo && p.cargo.counters);
+  nonZero(all, p.droneHome, "droneHome.");
   nonZero(all, p.start);
   nonZero(all, p.perf && p.perf.counters);
   const tail = [...all.keys()].sort().map((name) => `${name}=${show(all.get(name))}`);

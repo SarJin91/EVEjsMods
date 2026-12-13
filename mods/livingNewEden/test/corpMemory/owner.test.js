@@ -3,6 +3,7 @@
 const assert = require("node:assert");
 
 const { resolveOwner } = require("../../lib/corpMemory/owner");
+const { corpKillFactsOf } = require("../../lib/adapter/killObservation");
 
 const FREE_CORP = 98000555;
 const CIVIL_CORP = 98000123;
@@ -82,5 +83,16 @@ module.exports = ({ test }) => {
     const odd = readers({ chainOfCorp: () => ({ ok: true, found: false }) });
     odd.r.legacyKind = () => "weird";
     assert.strictEqual(resolveOwner(kill(), odd.r).ownerKind, "npc_corp");
+  });
+
+  test("CM-IND1 a miner under the corporation of its fleet faction: the grudge goes to that npc corporation and "
+    + "faction, not to ORE", () => {
+    const factionOfCorp = { 1000005: 500001, 1000129: 500014 };
+    const deps = { resolveVictimFactionID: (v) => factionOfCorp[v.corporationID] || 0 };
+    const ownerOf = (corporationId) => resolveOwner({ victimId: 555, ...corpKillFactsOf({ itemID: 555,
+      ownerID: corporationId, corporationID: corporationId, warFactionID: 0 }, deps) }, readers().r);
+    const miner = ownerOf(1000005);
+    assert.deepStrictEqual([miner.ownerId, miner.ownerKind, miner.victimFactionId], [1000005, "npc_corp", 500001]);
+    assert.strictEqual(ownerOf(1000129).victimFactionId, 500014);
   });
 };

@@ -458,6 +458,8 @@ module.exports = ({ test, skip }) => {
           "disabled",
           "disabled",
           "disabled",
+          "disabled",
+          "disabled",
           "running"], reason);
       const refusals = logger.lines.filter((l) => l.startsWith("services not started - "));
       assert.strictEqual(refusals.length, 1, logger.lines.join("\n"));
@@ -729,6 +731,19 @@ module.exports = ({ test, skip }) => {
     const rhythm = { tag: "rhythm" };
     ctx.rhythm = rhythm;
     assert.strictEqual(deps.getRhythm(), rhythm, "read lazily");
+  });
+
+  test("SVG1 the guardPosts definition hands startGuardPosts a lazy getFactionPos that reads ctx.factionPos", () => {
+    let deps = null;
+    const def = buildDefaultServiceDefs({ startGuardPosts: (d) => {
+      deps = d;
+      return { ok: false, reason: "TEST_STOP" };
+    } }).find((d) => d.name === "guardPosts");
+    const ctx = { config: {}, clock: { now: () => 0 } };
+    def.start(ctx, { logger: { log() {} } });
+    assert.strictEqual(deps.getFactionPos(), null);
+    ctx.factionPos = { tag: "factionPos" };
+    assert.strictEqual(deps.getFactionPos(), ctx.factionPos);
   });
 
   test("localContacts grudge reader refuses while corpMemory is the unavailable stand-in", () => {

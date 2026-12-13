@@ -5,6 +5,7 @@ const { isAmbientVictim } = require("./ambientRats");
 const { isHeavyEventVictim } = require("./heavyEventScene");
 const { isTrafficVictim } = require("./highsecTrafficScene");
 const { convoyOwnerOf } = require("./convoyVictims");
+const { isIndustryVictim } = require("./industryVictims");
 const { bountyShipOf } = require("./bountyVictims");
 const { situationShipOf } = require("./situationShips");
 const { SITUATION_OPERATOR_KIND } = require("./data/liveProfiles");
@@ -14,9 +15,11 @@ let trafficVictimSkipped = 0;
 let convoyVictimSeen = 0;
 let bountyVictimSeen = 0;
 let situationVictimSeen = 0;
+let industryVictimSeen = 0;
 
 function killObservationCounters() {
-  return { heavyEventVictimSkipped, trafficVictimSkipped, convoyVictimSeen, bountyVictimSeen, situationVictimSeen };
+  return { heavyEventVictimSkipped, trafficVictimSkipped, convoyVictimSeen, bountyVictimSeen, situationVictimSeen,
+    industryVictimSeen };
 }
 
 function isSituationShip(entity) {
@@ -244,7 +247,9 @@ function observeKill(result, victimEntity, killerCharacterID, options, deps) {
     kill.convoyOwnerFactionId = owner;
     convoyVictimSeen += 1;
   }
-  const skipLiberation = owner > 0
+  const industry = safeCall(deps.isIndustryVictim, victimEntity, false) === true;
+  if (industry) industryVictimSeen += 1;
+  const skipLiberation = owner > 0 || industry
     || (navy && !(typeof deps.navyKillsLiberate === "function" && deps.navyKillsLiberate() === true));
   const siteInstanceId = toPositiveInt(victimEntity && victimEntity.dungeonSiteInstanceID);
   const results = {};
@@ -379,6 +384,7 @@ function wrapNpcKillStandingLoss(originalFn, opts = {}) {
     navyKillsLiberate: typeof opts.navyKillsLiberate === "function" ? opts.navyKillsLiberate : navyKillsLiberate,
     getShipAiKills: typeof opts.getShipAiKills === "function" ? opts.getShipAiKills : getShipAiKills,
     convoyOwnerOf: typeof opts.convoyOwnerOf === "function" ? opts.convoyOwnerOf : convoyOwnerOf,
+    isIndustryVictim: typeof opts.isIndustryVictim === "function" ? opts.isIndustryVictim : isIndustryVictim,
     bountyShipOf: typeof opts.bountyShipOf === "function" ? opts.bountyShipOf : bountyShipOf,
     getBounty: typeof opts.getBounty === "function" ? opts.getBounty : getBounty,
     situationShipOf: typeof opts.situationShipOf === "function" ? opts.situationShipOf : situationShipOf,

@@ -1,16 +1,27 @@
 "use strict";
 
-const { AMMO_RECEIPT_PREFIX } = require("./combatTask");
+const { AMMO_RECEIPT_PREFIX, RELOAD_RECEIPT_PREFIX, RETURN_RECEIPT_PREFIX } = require("./combatTask");
 
-const KEY_RE = /^(\d+):(\d+):(\d+)$/;
+const KEY_PARTS = Object.freeze([
+  [AMMO_RECEIPT_PREFIX, 3], [RELOAD_RECEIPT_PREFIX, 5], [RETURN_RECEIPT_PREFIX, 3],
+]);
+const DIGITS_RE = /^\d+$/;
 
 function parseAmmoReceiptKey(key) {
-  if (typeof key !== "string" || !key.startsWith(AMMO_RECEIPT_PREFIX)) return null;
-  const m = KEY_RE.exec(key.slice(AMMO_RECEIPT_PREFIX.length));
-  if (!m) return null;
-  const [shipItemId, launchedAtMs, realChargeItemId] = [m[1], m[2], m[3]].map(Number);
-  if (![shipItemId, launchedAtMs, realChargeItemId].every(Number.isSafeInteger)) return null;
-  return { shipItemId, launchedAtMs, realChargeItemId };
+  if (typeof key !== "string") return null;
+  const entry = KEY_PARTS.find(([prefix]) => key.startsWith(prefix));
+  if (!entry) return null;
+  const [prefix, count] = entry;
+  const parts = key.slice(prefix.length).split(":");
+  if (parts.length !== count || !parts.every((p) => DIGITS_RE.test(p))) return null;
+  const numbers = parts.map(Number);
+  if (!numbers.every(Number.isSafeInteger)) return null;
+  return { prefix, shipItemId: numbers[0], launchedAtMs: numbers[1] };
+}
+
+function receiptAtMs(receipt) {
+  const hasCompleted = receipt.completedAtMs !== undefined && receipt.completedAtMs !== null;
+  return Number(hasCompleted ? receipt.completedAtMs : receipt.grantedAtMs);
 }
 
 function launchKey(shipItemId, launchedAtMs) {
@@ -35,7 +46,7 @@ function createAmmoReceiptSweeper(deps) {
       const parsed = parseAmmoReceiptKey(receipt && receipt.receiptKey);
       if (!parsed || live.has(launchKey(parsed.shipItemId, parsed.launchedAtMs))) return false;
       if (minAgeMs > 0) {
-        const at = Number(receipt.completedAtMs);
+        const at = receiptAtMs(receipt);
         if (!Number.isFinite(at) || nowMs - at < minAgeMs) return false;
       }
       return true;

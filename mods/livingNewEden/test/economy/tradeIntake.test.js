@@ -988,6 +988,48 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual([...env.adapter._state.contracts.keys()], [830002], "live offer's contract kept");
     assert.strictEqual(env.wallets.length, 3, "one defund per deleted orphan");
   }));
+
+  test("accepted offer stays accepted when the intake outbox is refused", () => H.withStore(driver, async (reopen) => {
+    const { stepAccepted } = require("../../lib/economy/trade/intake");
+    const opened = reopen();
+    insertStation(opened.store, CLOCK);
+    const adapter = createFakeTradeAdapter();
+    const { journal, budgets, offers } = createRepos();
+    const tx = (fn) => { const r = opened.store.transaction("test", fn); assert.ok(r.ok, JSON.stringify(r)); return r.value; };
+    fundBudget(tx, budgets);
+    clockNow = AT + 10000;
+    const offer = openOfferAccepted(tx, offers, journal, "air1", AT, 939393);
+    adapter._addHangarStack(CORP, STATION_ID, 9300, TYPE_ID, QUANTITY);
+    const before = getOffer(tx, offers, offer.offerId);
+    const refusingJournal = { ...journal, enqueueOutbox: () => ({ ok: false, reason: "JOURNAL_REFUSED" }) };
+    const deps = { store: opened.store, journal: refusingJournal, offers, adapter, config: makeConfig(), clock: CLOCK, telemetry: null, logger: { log: () => {} } };
+    const res = await stepAccepted(deps, before, { stationId: STATION_ID, destroyed: false });
+    assert.deepStrictEqual(res, { action: "ERROR", reason: "JOURNAL_REFUSED" });
+    const after = getOffer(tx, offers, offer.offerId);
+    assert.deepStrictEqual([after.state, after.version], ["ACCEPTED", before.version]);
+  }));
+
+  test("accepted offer reports an error when the intake transition is refused", () => H.withStore(driver, async (reopen) => {
+    const { stepAccepted } = require("../../lib/economy/trade/intake");
+    const opened = reopen();
+    insertStation(opened.store, CLOCK);
+    const adapter = createFakeTradeAdapter();
+    const { journal, budgets, offers } = createRepos();
+    const tx = (fn) => { const r = opened.store.transaction("test", fn); assert.ok(r.ok, JSON.stringify(r)); return r.value; };
+    fundBudget(tx, budgets);
+    clockNow = AT + 10000;
+    const offer = openOfferAccepted(tx, offers, journal, "air2", AT, 949494);
+    adapter._addHangarStack(CORP, STATION_ID, 9400, TYPE_ID, QUANTITY);
+    const before = getOffer(tx, offers, offer.offerId);
+    const refusing = { ...offers, transitionOfferInTx: (db, spec, key) => (spec.to === S.INTAKE
+      ? { ok: false, reason: "VERSION_CONFLICT" } : offers.transitionOfferInTx(db, spec, key)) };
+    const deps = { store: opened.store, journal, offers: refusing, adapter, config: makeConfig(), clock: CLOCK, telemetry: null, logger: { log: () => {} } };
+    const res = await stepAccepted(deps, before, { stationId: STATION_ID, destroyed: false });
+    assert.deepStrictEqual(res, { action: "ERROR", reason: "VERSION_CONFLICT" });
+    const after = getOffer(tx, offers, offer.offerId);
+    assert.deepStrictEqual([after.state, after.version], ["ACCEPTED", before.version]);
+    assert.strictEqual(tx((db) => journal.findByKey(db, S.intakeOutboxKey(offer.offerId))).found, false);
+  }));
 };
 
 const VCHAR = 90000123;

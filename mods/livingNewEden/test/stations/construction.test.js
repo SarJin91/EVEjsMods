@@ -239,9 +239,9 @@ module.exports = ({ test, skip }) => {
     const c = DEFAULTS.construction;
     assert.deepStrictEqual([c.enabled, c.maxOpenBuildsPerFaction, c.supplyTimeoutMs, c.recheckMs, c.anchoringMs,
       c.maxLostConvoys, c.maxStepsPerPass, c.reconcileMaxBuilds, c.reconcileMaxAttempts, c.kitId],
-    [true, 2, 259200000, 3600000, 43200000, 1, 20, 200, 8, "astrahus"]);
+    [true, 4, 259200000, 3600000, 43200000, 1, 20, 200, 8, "astrahus"]);
     assert.deepStrictEqual([c.maxBuildsPerReview, c.targetsGateMax, c.overdueMs, c.minGapMs, c.maxOpenBuildsTotal,
-      c.maxLiveStationsTotal], [1, 3, 172800000, 21600000, 8, 100]);
+      c.maxLiveStationsTotal, c.kitStockPermille], [1, 16, 43200000, 7200000, 32, 100000, 500]);
     const stub = createUnavailableConstruction("x");
     assert.deepStrictEqual([stub.getMode(), stub.planInTx().reason, stub.receiveInTx().reason],
       ["off", "CONSTRUCTION_UNAVAILABLE", "CONSTRUCTION_UNAVAILABLE"]);

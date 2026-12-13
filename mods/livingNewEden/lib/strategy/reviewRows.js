@@ -16,6 +16,10 @@ const REPLENISH_FLEET_ROWS = 2;
 const REPLENISH_FACTION_ROWS = 2;
 const BUILD_PLAN_ROWS = 5;
 const SENTRY_BUILD_ROWS = 7;
+const TOWER_BUILD_ROWS = 6;
+const GUARD_POST_OPEN_ROWS = 1;
+const GUARD_ATTACH_ROWS = 2;
+const GUARD_BUY_ROWS = 3;
 const TRADE_OFFER_ROWS = 4;
 const TRADE_CANCEL_ROWS = 4;
 const WTS_EXTRA_ROWS = 2;
@@ -128,7 +132,20 @@ function beltReleaseRows(s, maxFactionsPerSystem) {
   return E.releasePerReview * (TRIM_SYSTEM_ROWS + mfs);
 }
 
-function reviewRowBound(s, m, p, u, l, c, r, t, d, tr, ty, mg, sf, hv, wf) {
+function guardMobilizeRows(gp) {
+  const groups = gp && gp.escortTemplate ? Object.keys(gp.escortTemplate).length : 0;
+  const capitals = gp && Array.isArray(gp.escortNullCapitals) ? gp.escortNullCapitals.length : 0;
+  return ROWS.standaloneMobilize + groups + capitals + 2 + capitals + STOCK_CHANGE_FIXED_ROWS + GUARD_BUY_ROWS
+    + GUARD_ATTACH_ROWS;
+}
+
+function guardRowsOf(s, gp, combatMobilize) {
+  if (!gp) return 0;
+  const slots = Math.min(gp.maxMobilizationsPerReview || 0, s.maxMobilizationsPerReview || 0);
+  return slots * Math.max(0, guardMobilizeRows(gp) - combatMobilize);
+}
+
+function reviewRowBound(s, m, p, u, l, c, r, t, d, tr, ty, mg, sf, hv, wf, fp, gp) {
   const hulls = p && p.mobilizeHulls === "required" ? HULL_TAKE_ROWS : 0;
   const F = s.maxFleetsPerOperation;
   const B = blockadeRowsOf(s);
@@ -165,7 +182,9 @@ function reviewRowBound(s, m, p, u, l, c, r, t, d, tr, ty, mg, sf, hv, wf) {
         + CONVOY_DISPATCH_BASE_ROWS + B + l.maxCargoItems + l.pruneBatch) : 0)
       + (l.retireEnabled === true || l.strandedReturnEnabled === true ? (l.maxRetiresPerReview || 0) * retire
         : 0) : 0)
-    + Math.max(c ? BUILD_PLAN_ROWS * c.maxBuildsPerReview : 0, sf ? SENTRY_BUILD_ROWS * (sf.maxBuildsPerReview || 0) : 0)
+    + Math.max(c ? BUILD_PLAN_ROWS * c.maxBuildsPerReview : 0, sf ? SENTRY_BUILD_ROWS * (sf.maxBuildsPerReview || 0) : 0,
+      fp ? (TOWER_BUILD_ROWS + (gp ? GUARD_POST_OPEN_ROWS : 0)) * (fp.maxBuildsPerReview || 0) : 0)
+    + guardRowsOf(s, gp, combatMobilize)
     + (r ? r.maxReliefPerReview * reliefRows(F, B) : 0)
     + (t ? t.maxOffersPerReview * TRADE_OFFER_ROWS + t.maxCancelsPerReview * TRADE_CANCEL_ROWS : 0)
     + (t && Number.isSafeInteger(t.wtsOffersPerReview)
@@ -214,7 +233,7 @@ module.exports = { reviewRowBound, reactiveRowBound, REVIEW_ROWS: ROWS, MINING_D
   PRODUCTION_START_MINERALS, STOCK_CHANGE_FIXED_ROWS, advancedStartRows,
   RELEASE_ROWS, UPKEEP_ROWS, UPKEEP_ABANDON_ROWS, UPKEEP_TRADE_ROWS, UNIT_PURCHASE_ROWS, CONVOY_DISPATCH_BASE_ROWS, BUILD_PLAN_ROWS,
   RETIRE_ROWS, RETURN_ROWS, reliefRows, TRADE_OFFER_ROWS, TRADE_CANCEL_ROWS, WTS_EXTRA_ROWS, UPGRADE_ROWS, TRIM_PLAN_ROWS, trimBatchRows,
-  TRIBUTE_MARKER_ROWS, HIVE_SWARM_MARKER_ROWS, TREASURY_BASE_ROWS, MERGE_ROWS, SENTRY_BUILD_ROWS, GARRISON_RELEASE_ROWS, UPKEEP_DISBAND_ROWS,
-  MAX_GROUPS_PER_TAKE, blockadeRowsOf,
+  TRIBUTE_MARKER_ROWS, HIVE_SWARM_MARKER_ROWS, TREASURY_BASE_ROWS, MERGE_ROWS, SENTRY_BUILD_ROWS, TOWER_BUILD_ROWS, GARRISON_RELEASE_ROWS, UPKEEP_DISBAND_ROWS,
+  GUARD_POST_OPEN_ROWS, GUARD_ATTACH_ROWS, GUARD_BUY_ROWS, guardMobilizeRows, MAX_GROUPS_PER_TAKE, blockadeRowsOf,
   gridCrossingRowsOf, fortressTxRowsOf, battleAnnounceTxRowsOf, transitTxRowsOf, listeningPostTxRowsOf, withDepartureRows, blockadeGateOnOf, blockadeGateRowsOf,
   borderPostRows, borderPostScanRowsOf, borderPostScanPageOf, interceptRows, reactiveIntentRowsOf };

@@ -25,6 +25,7 @@ const lowsecSchema = require("../../lib/strategy/lowsec/schema");
 const expSchema = require("../../lib/strategy/expeditions/schema");
 const capsSchema = require("../../lib/strategy/capsuleers/schema");
 const sentrySchema = require("../../lib/sentries/schema");
+const fposSchema = require("../../lib/factionPos/schema");
 const situationSchema = require("../../lib/situations/schema");
 const { checkpointKey: transitCheckpointKey } = require("../../lib/strategy/transit/service");
 const hraidSchema = require("../../lib/stations/harvestRaid/schema");
@@ -316,6 +317,8 @@ module.exports = ({ test, skip }) => {
       [sentrySchema.reconcileKey(12), "sentry-reconcile"],
       [sentrySchema.deployKey(sentrySchema.factionSentryId("a".repeat(64))), "sentry-deploy"],
       [sentrySchema.attritionKey(30002000, 1999), "sentry-attrition"],
+      [fposSchema.deployKey(12), "fpos-deploy"],
+      [fposSchema.stateKey(12, 1), null],
       [sovSchema.reconcileKey(12, "CONTROL", "sovs:30002000:500019:4:1"), "sov-reconcile"],
       [sovSchema.reconcileKey(12, "ADOPT", ""), "sov-reconcile"],
       [bannSchema.checkKeyOf("op_1_1_a", 0), "battle-announce-check"],
@@ -346,7 +349,7 @@ module.exports = ({ test, skip }) => {
       return [key, hits.length === 0 ? null : hits.map((c) => c.id).join("+")];
     });
     assert.deepStrictEqual(got, expected);
-    assert.strictEqual(CLASSES.length, 56);
+    assert.strictEqual(CLASSES.length, 57);
     const base = CLASSES.find((c) => c.id === "lowsec-plan");
     assert.throws(() => validateClasses([{ ...base, id: "std", prefix: "lne:std:" }]), TypeError);
     const two = (p1, p2) => () => validateClasses([{ ...base, id: "a", prefix: p1 }, { ...base, id: "b", prefix: p2 }]);

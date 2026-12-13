@@ -11,6 +11,9 @@ const {
 } = require("../lib/dungeonReadCache");
 const { createPreloadSkip, MARKER: SKIP_MARKER } = require("../lib/preloadSkip");
 
+const READ_BEFORE_PRELOAD = Object.freeze(["explorationAuthority", "itemTypes", "npcHostileUtilities", "shipDogmaAttributes",
+  "skillTypes", "solarSystems", "stargates", "stations"]);
+
 function seeded(seed) {
   let s = seed >>> 0;
   return () => {
@@ -182,6 +185,32 @@ function register({ test, src, listJs, capture, loader, SERVER_SRC }) {
     });
   });
 
+  test("preload-skip-one-copy: a table read before the preload keeps that one object, the others are preloaded as before", () => {
+    const DATA = path.resolve(os.tmpdir(), "hotpath-one-copy");
+    const all = ["dungeonClientContent", "dungeonAuthority", ...READ_BEFORE_PRELOAD, "typeDogma"];
+    const fakeFs = { readdirSync: () => all.map((name) => ({ name, isDirectory: () => true })) };
+    const cache = {};
+    const parses = [];
+    const loadTable = (table) => { parses.push(table); cache[table] = { table }; };
+    const store = {
+      _dataDir: DATA, _sqliteTables: new Set(),
+      read(table) { if (!(table in cache)) loadTable(table); return cache[table]; },
+      preloadAll() { for (const entry of fakeFs.readdirSync(DATA)) loadTable(entry.name); },
+    };
+    const { loadConfig } = require("../config");
+    const config = loadConfig({ env: {}, settingsPath: path.join(__dirname, "missing.json"), overrideValues: {} });
+    const early = READ_BEFORE_PRELOAD.map((table) => store.read(table));
+    const out = capture();
+    assert.strictEqual(createPreloadSkip({ config, fs: fakeFs, log: out.log }).patchGameStore(store), true);
+    store.preloadAll();
+    READ_BEFORE_PRELOAD.forEach((table, i) => assert.strictEqual(store.read(table), early[i], table));
+    assert.deepStrictEqual(parses, [...READ_BEFORE_PRELOAD, "typeDogma"]);
+    assert.ok(!out.lines.some((l) => l.startsWith("WARN")), out.lines.join("|"));
+    for (const table of [...READ_BEFORE_PRELOAD, "dungeonClientContent", "dungeonAuthority"]) {
+      assert.ok(src("gameStore/tableOwnership.js").includes(`"${table}"`), `${table} is still a vendor table`);
+    }
+  });
+
   test("dungeon-read-cache-preload-skip: tables filtered for the preload only, readdirSync restored, lazy read works, flags off keep the vendor, vendor facts", () => {
     const DATA = path.resolve(os.tmpdir(), "hotpath-skip-data");
     const dirent = (name) => ({ name, isDirectory: () => true });
@@ -248,7 +277,7 @@ function register({ test, src, listJs, capture, loader, SERVER_SRC }) {
     assert.deepStrictEqual([def.dungeonReadCache, def.dungeonReadCacheVerifySample, def.dungeonReadCacheBatch, def.dungeonReadCachePauseMs,
       def.dungeonReadCacheStartDelayMs, def.dungeonReadCacheBusyTimeoutMs, def.preloadSkip, def.preloadSkipTables,
       def.dungeonReadCacheWorkerHeapMb, def.dungeonReadCachePackSize],
-    [true, 64, 200, 50, 60000, 5000, true, "dungeonClientContent,dungeonAuthority", 512, 500]);
+    [true, 64, 200, 50, 60000, 5000, true, ["dungeonClientContent", "dungeonAuthority", ...READ_BEFORE_PRELOAD].join(","), 512, 500]);
     const clamped = loadConfig({ env: { HOTPATH_DUNGEON_READ_CACHE_WORKER_HEAP_MB: "9", HOTPATH_DUNGEON_READ_CACHE_PACK_SIZE: "99999" },
       settingsPath: MISSING, overrideValues: {}, warn: () => {} });
     assert.deepStrictEqual([clamped.dungeonReadCacheWorkerHeapMb, clamped.dungeonReadCachePackSize], [64, 5000]);

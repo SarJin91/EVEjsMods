@@ -32,6 +32,7 @@ const GOVERNOR_CLASS = "OPERATIONAL";
 
 const TRADE_SEAM_UNAVAILABLE = Object.freeze({ ok: false, reason: "TRADE_SEAM_UNAVAILABLE" });
 const INTAKE_RETRIES_EXHAUSTED = "INTAKE_RETRIES_EXHAUSTED";
+const CONTRACT_ID_TAKEN = "CONTRACT_ID_TAKEN";
 
 class ExhaustRollback extends Error {
   constructor(refusal) {
@@ -1073,6 +1074,56 @@ function createTradeExecutor(deps) {
     if (Number.isSafeInteger(value.feeShortIsk) && value.feeShortIsk > 0) metric(telemetry, "trade.privateFeeShort", 1);
   }
 
+  function cancelIssuing(currentOfferData, journalId, now, reason, detail) {
+    const abortTx = store.transaction("trade.issue.abort", (db) => {
+      const transRes = offers.transitionOfferInTx(db, {
+        offerId: currentOfferData.offerId,
+        expectedVersion: currentOfferData.version,
+        from: S.ISSUING,
+        to: S.CANCELLED,
+        reason,
+        at: now,
+      }, transitionKey(currentOfferData.offerId, currentOfferData.stateSeq + 1, S.CANCELLED));
+      if (!transRes.ok) throw new IssuingRollback(transRes);
+      const markRes = journal.markFailed(db, journalId, detail);
+      if (!markRes.ok) throw new IssuingRollback(markRes);
+      return { ok: true };
+    });
+    return abortTx.ok ? { ok: true } : { ok: false, reason: issuingRefusal(abortTx).reason };
+  }
+
+  function cancelTakenContract(currentOfferData, journalId, now, contractId) {
+    const abortTx = cancelIssuing(currentOfferData, journalId, now, S.END_REASON_ISSUE_FAILED, "aborted:contract_id_taken");
+    if (abortTx.ok) {
+      lastPermanent.delete(currentOfferData.offerId);
+      metric(telemetry, "trade.contractIdTaken", 1);
+      log(logger, `[tradeExecutor] contract ${contractId} already bound to another offer, offer ${currentOfferData.offerId} cancelled`);
+      return { action: "aborted", reason: CONTRACT_ID_TAKEN };
+    }
+    return { action: "error", reason: abortTx.reason };
+  }
+
+  const contractIdTaken = (txRes) => !txRes.ok && issuingRefusal(txRes).reason === CONTRACT_ID_TAKEN;
+
+  function openIssuing(currentOfferData, journalId, now, contractId, openFeeSpec) {
+    return store.transaction("trade.issuing_open", (db) => {
+      const transRes = offers.transitionOfferInTx(db, {
+        offerId: currentOfferData.offerId,
+        expectedVersion: currentOfferData.version,
+        from: S.ISSUING,
+        to: S.OPEN,
+        reason: "",
+        at: now,
+        patch: { contractId },
+        ...openFeeSpec,
+      }, transitionKey(currentOfferData.offerId, currentOfferData.stateSeq + 1, S.OPEN));
+      if (!transRes.ok) throw new IssuingRollback(transRes);
+      const markRes = journal.markApplied(db, journalId);
+      if (!markRes.ok) throw new IssuingRollback(markRes);
+      return { ok: true, offer: transRes.offer, feeChargedIsk: transRes.feeChargedIsk, feeShortIsk: transRes.feeShortIsk };
+    });
+  }
+
   async function stepIssue(offer, station, issuerCorporationId) {
     const currentOffer = store.transaction("trade.issue.read_offer", (db) => {
       return offers.getOffer(db, offer.offerId);
@@ -1110,25 +1161,12 @@ function createTradeExecutor(deps) {
       noteWalletResult(fundRes, currentOfferData.offerId, "fund");
       if (!fundRes.ok) {
         if (fundRes.permanent) {
-          const abortTx = store.transaction("trade.issue.abort", (db) => {
-            const transRes = offers.transitionOfferInTx(db, {
-              offerId: currentOfferData.offerId,
-              expectedVersion: currentOfferData.version,
-              from: S.ISSUING,
-              to: S.CANCELLED,
-              reason,
-              at: now,
-            }, transitionKey(currentOfferData.offerId, currentOfferData.stateSeq + 1, S.CANCELLED));
-            if (!transRes.ok) return transRes;
-            const markRes = journal.markFailed(db, journalId, `aborted:${reason}`);
-            if (!markRes.ok) return markRes;
-            return { ok: true };
-          });
+          const abortTx = cancelIssuing(currentOfferData, journalId, now, reason, `aborted:${reason}`);
           if (abortTx.ok) {
             lastPermanent.delete(currentOfferData.offerId);
             return { action: "aborted", reason };
           }
-          return { action: "error", reason: abortTx.value?.reason || abortTx.reason };
+          return { action: "error", reason: abortTx.reason };
         }
         return { action: "retry" };
       }
@@ -1137,51 +1175,24 @@ function createTradeExecutor(deps) {
       if (!defundRes.ok && defundRes.reason === "INSUFFICIENT_FUNDS") {
         metric(telemetry, "trade.defundShort", 1);
       }
-      const abortTx = store.transaction("trade.issue.abort", (db) => {
-        const transRes = offers.transitionOfferInTx(db, {
-          offerId: currentOfferData.offerId,
-          expectedVersion: currentOfferData.version,
-          from: S.ISSUING,
-          to: S.CANCELLED,
-          reason,
-          at: now,
-        }, transitionKey(currentOfferData.offerId, currentOfferData.stateSeq + 1, S.CANCELLED));
-        if (!transRes.ok) return transRes;
-        const markRes = journal.markFailed(db, journalId, `aborted:${reason}`);
-        if (!markRes.ok) return markRes;
-        return { ok: true };
-      });
+      const abortTx = cancelIssuing(currentOfferData, journalId, now, reason, `aborted:${reason}`);
       if (abortTx.ok) {
         lastPermanent.delete(currentOfferData.offerId);
         return { action: "aborted", reason };
       }
-      return { action: "error", reason: abortTx.value?.reason || abortTx.reason };
+      return { action: "error", reason: abortTx.reason };
     }
 
     if (findRes.found === "record") {
       const contractId = findRes.contractId;
-      const txRes = store.transaction("trade.issuing_open", (db) => {
-        const transRes = offers.transitionOfferInTx(db, {
-          offerId: currentOfferData.offerId,
-          expectedVersion: currentOfferData.version,
-          from: S.ISSUING,
-          to: S.OPEN,
-          reason: "",
-          at: now,
-          patch: { contractId },
-          ...openFeeSpec,
-        }, transitionKey(currentOfferData.offerId, currentOfferData.stateSeq + 1, S.OPEN));
-        if (!transRes.ok) return transRes;
-        const markRes = journal.markApplied(db, journalId);
-        if (!markRes.ok) return markRes;
-        return { ok: true, offer: transRes.offer, feeChargedIsk: transRes.feeChargedIsk, feeShortIsk: transRes.feeShortIsk };
-      });
-      if (txRes.ok && txRes.value.ok) {
+      const txRes = openIssuing(currentOfferData, journalId, now, contractId, openFeeSpec);
+      if (txRes.ok) {
         noteFeeCharged(txRes.value);
         if (findRes.duplicates > 0) log(logger, `[tradeExecutor] duplicate contracts for ${currentOfferData.offerId}: ${findRes.duplicates}`);
         return { action: "opened", contractId };
       }
-      return { action: "error", reason: txRes.value?.reason || txRes.reason };
+      if (contractIdTaken(txRes)) return cancelTakenContract(currentOfferData, journalId, now, contractId);
+      return { action: "error", reason: issuingRefusal(txRes).reason };
     }
 
     if (findRes.found === "pending") {
@@ -1194,24 +1205,11 @@ function createTradeExecutor(deps) {
     noteWalletResult(fundRes, currentOfferData.offerId, "fund");
     if (!fundRes.ok) {
       if (fundRes.permanent) {
-        const abortTx = store.transaction("trade.issue.abort", (db) => {
-          const transRes = offers.transitionOfferInTx(db, {
-            offerId: currentOfferData.offerId,
-            expectedVersion: currentOfferData.version,
-            from: S.ISSUING,
-            to: S.CANCELLED,
-            reason: "ISSUE_FAILED",
-            at: now,
-          }, transitionKey(currentOfferData.offerId, currentOfferData.stateSeq + 1, S.CANCELLED));
-          if (!transRes.ok) return transRes;
-          const markRes = journal.markFailed(db, journalId, `aborted:fund_${fundRes.reason}`);
-          if (!markRes.ok) return markRes;
-          return { ok: true };
-        });
+        const abortTx = cancelIssuing(currentOfferData, journalId, now, "ISSUE_FAILED", `aborted:fund_${fundRes.reason}`);
         if (abortTx.ok) {
           return { action: "aborted", reason: fundRes.reason };
         }
-        return { action: "error", reason: abortTx.value?.reason || abortTx.reason };
+        return { action: "error", reason: abortTx.reason };
       }
       return { action: "retry" };
     }
@@ -1232,25 +1230,12 @@ function createTradeExecutor(deps) {
           if (!defundRes.ok && defundRes.reason === "INSUFFICIENT_FUNDS") {
             metric(telemetry, "trade.defundShort", 1);
           }
-          const abortTx = store.transaction("trade.issue.abort", (db) => {
-            const transRes = offers.transitionOfferInTx(db, {
-              offerId: currentOfferData.offerId,
-              expectedVersion: currentOfferData.version,
-              from: S.ISSUING,
-              to: S.CANCELLED,
-              reason: "ISSUE_FAILED",
-              at: now,
-            }, transitionKey(currentOfferData.offerId, currentOfferData.stateSeq + 1, S.CANCELLED));
-            if (!transRes.ok) return transRes;
-            const markRes = journal.markFailed(db, journalId, `aborted:create_${createRes.reason}`);
-            if (!markRes.ok) return markRes;
-            return { ok: true };
-          });
+          const abortTx = cancelIssuing(currentOfferData, journalId, now, "ISSUE_FAILED", `aborted:create_${createRes.reason}`);
           if (abortTx.ok) {
             lastPermanent.delete(currentOfferData.offerId);
             return { action: "aborted", reason: createRes.reason };
           }
-          return { action: "error", reason: abortTx.value?.reason || abortTx.reason };
+          return { action: "error", reason: abortTx.reason };
         }
         return { action: "retry" };
       }
@@ -1263,28 +1248,14 @@ function createTradeExecutor(deps) {
       log(logger, `[tradeExecutor] create returned no contractId for offer ${currentOfferData.offerId}`);
       return { action: "retry" };
     }
-    const txRes = store.transaction("trade.issuing_open", (db) => {
-      const transRes = offers.transitionOfferInTx(db, {
-        offerId: currentOfferData.offerId,
-        expectedVersion: currentOfferData.version,
-        from: S.ISSUING,
-        to: S.OPEN,
-        reason: "",
-        at: now,
-        patch: { contractId },
-        ...openFeeSpec,
-      }, transitionKey(currentOfferData.offerId, currentOfferData.stateSeq + 1, S.OPEN));
-      if (!transRes.ok) return transRes;
-      const markRes = journal.markApplied(db, journalId);
-      if (!markRes.ok) return markRes;
-      return { ok: true, offer: transRes.offer, feeChargedIsk: transRes.feeChargedIsk, feeShortIsk: transRes.feeShortIsk };
-    });
-    if (txRes.ok && txRes.value?.ok) {
+    const txRes = openIssuing(currentOfferData, journalId, now, contractId, openFeeSpec);
+    if (txRes.ok) {
       noteFeeCharged(txRes.value);
       if (createRes.duplicate) log(logger, `[tradeExecutor] duplicate contracts for ${currentOfferData.offerId}`);
       return { action: "opened", contractId };
     }
-    return { action: "error", reason: txRes.value?.reason || txRes.reason };
+    if (contractIdTaken(txRes)) return cancelTakenContract(currentOfferData, journalId, now, contractId);
+    return { action: "error", reason: issuingRefusal(txRes).reason };
   }
 
   async function stepPoll(offer, station) {

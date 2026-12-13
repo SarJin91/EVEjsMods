@@ -285,6 +285,8 @@ module.exports = ({ test }) => {
         + "playerSiege=disabled:disabled_by_config "
         + "harvestRaid=disabled:disabled_by_config "
         + "sentries=disabled:disabled_by_config "
+        + "factionPos=disabled:disabled_by_config "
+        + "guardPosts=disabled:disabled_by_config "
         + "hunt=disabled:disabled_by_config "
         + "lowsec=disabled:disabled_by_config "
         + "blockade=disabled:disabled_by_config "

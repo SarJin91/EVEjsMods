@@ -12,6 +12,7 @@ const { WARP_COUNTER_NAMES, SYNC_PHASES, landingSlots, refusedCode, decide: deci
   decideSync, decideQueued, queuedKey, adoptOrderKey } = require("./wingWarp");
 const { effectiveLimit, parseTypeMap } = require("./wingLimit");
 const { rotate } = require("./cycleSchedule");
+const { createStepBudget } = require("./stepBudget");
 
 const FORMATION_RANGE = -1;
 const NO_FORMATION = "none";
@@ -42,7 +43,10 @@ function enabledVerbs(config, taskReady, tasks) {
 }
 
 const FIXED_COUNTERS = Object.freeze([
-  "lost", "badTransition", "tick.maxMs", "tick.overBudget", "tick.error", "end.removeRetry",
+  "lost", "badTransition", "tick.maxMs", "tick.overBudget", "tick.error", "tick.work.deferred", "tick.work.cut",
+  "tick.work.debt", "tick.step.deferred",
+  "launch.queue.queued", "launch.queue.launched", "launch.queue.cancelled", "launch.queue.timeout",
+  "end.removeRetry",
   "end.storeWriteFailed", "listener.error", "notify.task",
   "loss.destroyed", "loss.missing", "loss.settleFailed", "loss.settleStuck", "loss.hullInUse", "loss.hookError",
   "loss.storeWriteFailed", "loss.purged", "condition.written", "condition.writeFailed", "entity.error",
@@ -174,7 +178,7 @@ function createWingService(deps) {
   const perf = deps.perf && typeof deps.perf.record === "function" && typeof deps.perf.start === "function"
     && typeof deps.perf.observe === "function" ? deps.perf : null;
   const tasks = deps.tasks || createWingTasks({ engines: deps.taskEngines, sidecars: deps.taskSidecars, config, clock,
-    log });
+    log, perf: perf || undefined });
   const planActive = typeof deps.planActive === "function" ? deps.planActive : null;
   const taskReady = typeof deps.taskReady === "function" ? deps.taskReady : () => false;
   const onOrderAccepted = typeof deps.onOrderAccepted === "function" ? deps.onOrderAccepted : null;
@@ -212,6 +216,16 @@ function createWingService(deps) {
   const warpPlans = new Map();
   let warpBudget = 0;
   let warpTickSeq = 0;
+  let workCursor = 0;
+  let workResumeId = null;
+  let tickStartedAt = 0;
+  let workDeadlineAt = Number.POSITIVE_INFINITY;
+  let workBudgetMs = 0;
+  let workDebtMs = 0;
+  let launchSlots = 0;
+  let launchesThisTick = 0;
+  const launchQueue = new Map();
+  const queueCounters = {};
   const WING_WARP_SITES_ON = WING_WARP_ON && typeof adapter.warpSiteOf === "function";
   const WING_WARP_SYNC_CAPABLE = WING_WARP_ON && config.wingWarpSyncEnabled === true
     && config.wingWarpSpeedMode === "host"
@@ -354,13 +368,19 @@ function createWingService(deps) {
     }
   }
 
-  function flyingCount(charId) {
+  function flyingCount(charId, withQueued = true) {
     let n = 0;
     for (const id of byOwner.get(charId) || []) {
       const record = recordOf(id);
       if (record && FLYING_STATES.includes(record.state)) n += 1;
     }
-    return n;
+    const queued = withQueued ? launchQueue.get(charId) : null;
+    return queued ? n + queued.ships.length : n;
+  }
+
+  function isQueued(charId, shipItemId) {
+    const queued = launchQueue.get(charId);
+    return Boolean(queued) && queued.ships.includes(shipItemId);
   }
 
   function activeTwinsOf(charId) {
@@ -447,26 +467,72 @@ function createWingService(deps) {
     return Array.isArray(list) ? list.filter((s) => s && posInt(Number(s.itemID))) : [];
   }
 
-  function launch(charId, shipItemId, opts) {
-    const relaunched = opts.source === "relaunch";
-    const deny = (reason) => (relaunched ? refusal(reason) : refuse(reason));
-    if (stopped || config.enabled !== true || !adapter) return deny("DISABLED");
-    if (!guardsReady()) return deny("GUARDS_UNAVAILABLE");
-    if (!lossReady()) return deny("LOSS_UNAVAILABLE");
-    if (!derivedReady()) return deny("DERIVED_GUARD_UNAVAILABLE");
-    if (!tickReady()) return deny("TICK_UNAVAILABLE");
+  function launchPrecheck(charId, shipItemId, opts) {
+    if (stopped || config.enabled !== true || !adapter) return { reason: "DISABLED" };
+    if (!guardsReady()) return { reason: "GUARDS_UNAVAILABLE" };
+    if (!lossReady()) return { reason: "LOSS_UNAVAILABLE" };
+    if (!derivedReady()) return { reason: "DERIVED_GUARD_UNAVAILABLE" };
+    if (!tickReady()) return { reason: "TICK_UNAVAILABLE" };
     const last = lastLaunch.get(charId);
     const sameCommand = last && opts.commandId !== undefined && opts.commandId === last.commandId;
-    if (last && !sameCommand && clock.now() - last.atMs < cooldownMs()) return deny("COOLDOWN");
+    const joinsQueue = opts.queue === true && launchQueue.has(charId);
+    if (last && !sameCommand && !joinsQueue && clock.now() - last.atMs < cooldownMs()) return { reason: "COOLDOWN" };
     const ctx = ownerContext(charId);
-    if (ctx.refusal) return deny(ctx.refusal);
+    if (ctx.refusal) return { reason: ctx.refusal };
     const ship = bayShips(ctx.space.shipId).find((s) => Number(s.itemID) === shipItemId);
-    if (!ship) return deny("NOT_IN_SMB");
+    if (!ship) return { reason: "NOT_IN_SMB" };
+    if (isQueued(charId, shipItemId)) return { reason: "ALREADY_DEPLOYED" };
     const shipProblem = shipRefusal(charId, ship, wingLimit(ctx.space.shipId));
-    if (shipProblem) return deny(shipProblem);
+    if (shipProblem) return { reason: shipProblem };
+    return { reason: null, ctx, ship };
+  }
+
+  function enqueueLaunch(charId, shipItemId, opts) {
+    const checked = launchPrecheck(charId, shipItemId, opts);
+    if (checked.reason) return refuse(checked.reason);
+    const hostShipId = checked.ctx.space.shipId;
+    let entry = launchQueue.get(charId);
+    if (entry && entry.hostShipId !== hostShipId) {
+      launchQueue.delete(charId);
+      bumpQueue("dropped.HOST_CHANGED", entry.ships.length);
+      entry = null;
+    }
+    if (!entry) {
+      entry = { hostShipId, commandId: opts.commandId, sinceMs: clock.now(), ships: [] };
+      launchQueue.set(charId, entry);
+    }
+    entry.ships.push(shipItemId);
+    bump("launch.queue.queued");
+    bump("orderCopy.ok.launch");
+    notify(charId);
+    return { ok: true, state: "LAUNCHING", queued: true };
+  }
+
+  function bumpQueue(name, by = 1) {
+    const key = `launch.queue.${name}`;
+    queueCounters[key] = (queueCounters[key] || 0) + by;
+  }
+
+  function cancelQueued(charId, shipItemId) {
+    const entry = launchQueue.get(charId);
+    if (!entry || !entry.ships.includes(shipItemId)) return null;
+    entry.ships = entry.ships.filter((id) => id !== shipItemId);
+    if (entry.ships.length === 0) launchQueue.delete(charId);
+    bump("launch.queue.cancelled");
+    bump("orderCopy.ok.return");
+    notify(charId);
+    return { ok: true, state: "IN_BAY" };
+  }
+
+  function launch(charId, shipItemId, opts) {
+    const relaunched = opts.source === "relaunch" || opts.source === "queue";
+    const deny = (reason) => (relaunched ? refusal(reason) : refuse(reason));
+    const checked = launchPrecheck(charId, shipItemId, opts);
+    if (checked.reason) return deny(checked.reason);
+    const { ctx, ship } = checked;
 
     const fit = value("readFit", shipItemId);
-    const slot = launchSlot(ctx.host, flyingCount(charId), config.launchOffsetMeters);
+    const slot = launchSlot(ctx.host, flyingCount(charId, false), config.launchOffsetMeters);
     const skills = call("skillMap", charId);
     if (!skills.ok || !(skills.value instanceof Map)) {
       bump("launch.noSkills");
@@ -564,6 +630,8 @@ function createWingService(deps) {
 
   function recall(charId, shipItemId) {
     if (stopped || config.enabled !== true || !adapter) return refuse("DISABLED");
+    const cancelled = cancelQueued(charId, shipItemId);
+    if (cancelled) return cancelled;
     const record = recordOf(shipItemId);
     if (!record) return refuse("NOT_DEPLOYED");
     if (record.ownerCharacterId !== charId) return refuse("NOT_OWNER");
@@ -629,7 +697,7 @@ function createWingService(deps) {
     if (verb === "launch") {
       if (!posInt(character) || !posInt(item)) return refuse(posInt(character) ? "NOT_IN_SMB" : "NOT_IN_SPACE");
       const startedAt = perf ? perf.start() : 0;
-      out = launch(character, item, options);
+      out = options.queue === true ? enqueueLaunch(character, item, options) : launch(character, item, options);
       if (perf) perf.record("launch", startedAt, () => `live=${live.size} pending=${pending.size}`);
     } else {
       if (!posInt(character) || !posInt(item)) return refuse("NOT_DEPLOYED");
@@ -1070,6 +1138,10 @@ function createWingService(deps) {
       const id = Number(ship.itemID);
       seen.add(id);
       const record = recordOf(id);
+      if (!record && isQueued(character, id)) {
+        view.ships.push({ ...viewOf(null, ship, false, null, ctx), state: "LAUNCHING" });
+        continue;
+      }
       const foreign = ctx.refusal === "NOT_IN_SPACE" && Number(ship.ownerID) !== character;
       const reason = foreign ? "NOT_OWNER" : ctx.refusal || shipRefusal(character, ship, limit);
       view.ships.push(viewOf(record, ship, reason === null, reason, ctx));
@@ -2016,8 +2088,10 @@ function createWingService(deps) {
     runtime.leashAnchorId = null;
     try {
       const formation = FORMATION_ON && formationOf(record.ownerCharacterId) !== NO_FORMATION;
+      const budget = createStepBudget({ hrNow, stepMs: config.tickStepBudgetMs, deadlineAt: workDeadlineAt });
       const out = tasks.step(record, runtime, { twin: checked.twin, host: checked.host, nowMs, scene: runtime.scene,
-        record, formation, formationSlot: formation ? () => formationSlot(record, checked) : null });
+        record, formation, formationSlot: formation ? () => formationSlot(record, checked) : null, budget });
+      if (budget.deferred > 0) bump("tick.step.deferred", budget.deferred);
       if (out && Number.isSafeInteger(out.leashAnchorId) && out.leashAnchorId > 0) {
         runtime.leashAnchorId = out.leashAnchorId;
       }
@@ -2030,7 +2104,7 @@ function createWingService(deps) {
     }
   }
 
-  function tickRecord(shipItemId, runtime, nowMs) {
+  function tickRecord(shipItemId, runtime, nowMs, mode) {
     const record = store.get(shipItemId);
     if (record && record.state === "LAUNCHING" && runtime.aborted === true) {
       const reason = value("isSceneLoaded", record.sceneKey, runtime.scene) === true ? "LAUNCH_ABORTED" : "SCENE_GONE";
@@ -2058,6 +2132,13 @@ function createWingService(deps) {
       if (nowMs - record.stateChangedAtMs >= config.recallTimeoutMs) {
         return endRecord(record, runtime, "RECALL_TIMEOUT", "RECALL_TIMEOUT", nowMs);
       }
+    }
+    if (mode) {
+      if (mode.work === false) {
+        mode.deferred = true;
+        return false;
+      }
+      mode.worked = true;
     }
     if (record.state === "ACTIVE" && stepTask(record, runtime, checked, nowMs)) {
       runtime.formationPoint = null;
@@ -2141,9 +2222,10 @@ function createWingService(deps) {
       return 0;
     }
     let calls = 0;
-    while (entry.ships.length > 0 && calls < budget) {
+    while (entry.ships.length > 0 && calls < budget && launchSlotFree()) {
       const { shipItemId } = entry.ships[0];
       calls += 1;
+      takeLaunchSlot();
       const out = launch(charId, shipItemId, { commandId: entry.commandId, source: "relaunch",
         minLaunchedAtMs: entry.lastAtMs + 1 });
       if (out.ok) {
@@ -2165,11 +2247,86 @@ function createWingService(deps) {
     return calls;
   }
 
+  function launchSlotFree() {
+    return launchSlots > 0 && ((launchesThisTick === 0 && workBudgetMs >= config.tickWorkBudgetMs)
+      || hrNow() - tickStartedAt < workBudgetMs);
+  }
+
+  function takeLaunchSlot() {
+    launchSlots -= 1;
+    launchesThisTick += 1;
+  }
+
+  function dropQueued(charId, counter, count) {
+    launchQueue.delete(charId);
+    if (counter === "timeout") bump("launch.queue.timeout", count);
+    else bumpQueue(counter, count);
+    log.debug(`queued launch of character ${charId} dropped (${counter}, ${count} ship(s))`);
+    notify(charId);
+  }
+
+  function drainPilot(charId, entry, nowMs) {
+    if (nowMs - entry.sinceMs >= config.launchQueueTimeoutMs) {
+      dropQueued(charId, "timeout", entry.ships.length);
+      return;
+    }
+    const activeShipId = typeof adapter.activeShipId === "function" ? value("activeShipId", charId) : 0;
+    if (posInt(activeShipId) && activeShipId !== entry.hostShipId) {
+      dropQueued(charId, "dropped.HOST_CHANGED", entry.ships.length);
+      return;
+    }
+    while (entry.ships.length > 0 && launchSlotFree()) {
+      const shipItemId = entry.ships.shift();
+      takeLaunchSlot();
+      const out = launch(charId, shipItemId, { commandId: entry.commandId, source: "queue" });
+      if (out.ok) {
+        bump("launch.queue.launched");
+        continue;
+      }
+      if (RELAUNCH_HOLD.includes(out.reason)) {
+        entry.ships.unshift(shipItemId);
+        break;
+      }
+      bumpQueue(`dropped.${out.reason}`);
+      notify(charId);
+      if (RELAUNCH_STOP.includes(out.reason)) break;
+    }
+    if (entry.ships.length === 0 && launchQueue.get(charId) === entry) launchQueue.delete(charId);
+  }
+
+  function pilotLeftSpace(charId) {
+    const session = value("findSession", charId);
+    if (!session) return "dropped.LOGOFF";
+    if (dockedAt(session) > 0) return "dropped.DOCKED";
+    const ctx = ownerContext(charId);
+    if (ctx.refusal === "OWNER_WARPING" && ctx.host
+      && (value("hostStatus", ctx.scene, ctx.host) || {}).docking === true) return "dropped.DOCKED";
+    return null;
+  }
+
+  function drainLaunches(nowMs) {
+    if (launchQueue.size === 0) return;
+    for (const [charId, entry] of [...launchQueue.entries()]) {
+      try {
+        const gone = pilotLeftSpace(charId);
+        if (gone) {
+          dropQueued(charId, gone, entry.ships.length);
+          continue;
+        }
+        if (!launchSlotFree() && nowMs - entry.sinceMs < config.launchQueueTimeoutMs) continue;
+        drainPilot(charId, entry, nowMs);
+      } catch (err) {
+        bump("tick.error");
+        log.debug(`queued launch of character ${charId} threw - ${(err && err.message) || err}`);
+      }
+    }
+  }
+
   function tickRelaunch(nowMs) {
     if (relaunch.size === 0) return;
     let budget = config.formationRelaunchPerTick;
     for (const [charId, entry] of [...relaunch.entries()]) {
-      if (budget <= 0) break;
+      if (budget <= 0 || !launchSlotFree()) break;
       try {
         budget -= relaunchPilot(charId, entry, nowMs, budget);
       } catch (err) {
@@ -2198,14 +2355,43 @@ function createWingService(deps) {
     formationCache.clear();
     warpBudget = config.wingWarpOrdersPerTick;
     warpTickSeq += 1;
-    for (const [shipItemId, runtime] of rotate([...live.entries()], warpTickSeq)) {
+    const entries = [...live.entries()];
+    let startAt = workCursor;
+    if (workResumeId !== null) {
+      const at = entries.findIndex(([id]) => id === workResumeId);
+      if (at >= 0) startAt = at;
+    }
+    const debtMs = workDebtMs;
+    if (debtMs > 0) bump("tick.work.debt");
+    workBudgetMs = config.tickWorkBudgetMs - debtMs;
+    workDeadlineAt = started + workBudgetMs;
+    const minCopies = debtMs > 0 ? 0 : config.tickWorkMinCopies;
+    let worked = 0;
+    let deferred = 0;
+    let firstDeferred = null;
+    for (const [shipItemId, runtime] of rotate(entries, startAt)) {
       processed += 1;
+      const mode = { work: worked < minCopies || hrNow() - started < workBudgetMs, worked: false, deferred: false };
       try {
-        if (tickRecord(shipItemId, runtime, now)) ended += 1;
+        if (tickRecord(shipItemId, runtime, now, mode)) ended += 1;
       } catch (err) {
         bump("tick.error");
         log.debug(`tick of wing ${shipItemId} threw - ${(err && err.message) || err}`);
       }
+      if (mode.worked) worked += 1;
+      if (mode.deferred) {
+        deferred += 1;
+        if (firstDeferred === null) firstDeferred = shipItemId;
+      }
+    }
+    if (deferred > 0) {
+      bump("tick.work.deferred", deferred);
+      bump("tick.work.cut");
+      workResumeId = firstDeferred;
+      workCursor = Math.max(0, entries.findIndex(([id]) => id === firstDeferred));
+    } else {
+      workResumeId = null;
+      workCursor = startAt + 1;
     }
     if (warpPlans.size > 0) prunePlans();
     if (queuedWarps.size > 0) pruneQueued();
@@ -2213,9 +2399,17 @@ function createWingService(deps) {
       perf.record("tick.twins", phase, detail);
       phase = perf.start();
     }
+    tickStartedAt = started;
+    launchSlots = config.launchesPerTick;
+    launchesThisTick = 0;
     tickRelaunch(now);
     if (perf) {
       perf.record("tick.relaunch", phase, detail);
+      phase = perf.start();
+    }
+    drainLaunches(now);
+    if (perf) {
+      perf.record("tick.launch", phase, detail);
       phase = perf.start();
     }
     for (const shipItemId of [...lossTwins.keys()]) {
@@ -2236,8 +2430,11 @@ function createWingService(deps) {
     pruneCooldowns();
     pruneBoardCooldowns(now);
     flushFormations();
+    flushStore();
     if (perf) perf.record("tick.flush", phase, detail);
     const tookMs = hrNow() - started;
+    workDebtMs = config.tickWorkRestAfterOverrun === true && debtMs === 0
+      ? Math.max(0, tookMs - config.tickWorkBudgetMs) : 0;
     if (tookMs > counters["tick.maxMs"]) counters["tick.maxMs"] = tookMs;
     if (tookMs > config.tickBudgetMs) bump("tick.overBudget");
     if (perf) perf.observe("tick.total", tookMs, detail);
@@ -2254,6 +2451,19 @@ function createWingService(deps) {
     }
   }
 
+  function flushStore() {
+    if (typeof store.flush !== "function") return;
+    try {
+      const out = store.flush();
+      if (out && out.ok === false && out.readOnly !== true) {
+        log.debug(`wing state flush failed - ${out.error || out.reason}`);
+      }
+    } catch (err) {
+      bump("tick.error");
+      log.debug(`wing state flush threw - ${(err && err.message) || err}`);
+    }
+  }
+
   function bootSweep() {
     const swept = store.bootSweep();
     try {
@@ -2263,6 +2473,9 @@ function createWingService(deps) {
     }
     live.clear();
     relaunch.clear();
+    launchQueue.clear();
+    workCursor = 0;
+    workResumeId = null;
     warpPlans.clear();
     syncByScene.clear();
     queuedWarps.clear();
@@ -2299,7 +2512,8 @@ function createWingService(deps) {
     return { records: blocked.size, live: live.size, listeners: listeners.size, storeReadOnly: store.isReadOnly(),
       pending: pending.size, tasks: taskStats.tasks, cooldowns: lastLaunch.size,
       relaunchPending: relaunch.size,
-      counters: { ...counters, ...taskStats.counters, ...formationCounters, ...setCounters, ...wingSetCounters } };
+      counters: { ...counters, ...taskStats.counters, ...formationCounters, ...setCounters, ...wingSetCounters,
+        ...queueCounters } };
   }
 
   function twinOf(entityOrId) {
@@ -2362,6 +2576,7 @@ function createWingService(deps) {
 
   function stop() {
     stopped = true;
+    flushStore();
     if (typeof tasks.releaseEffects === "function") {
       try {
         tasks.releaseEffects((id) => {
@@ -2374,6 +2589,7 @@ function createWingService(deps) {
     }
     listeners.clear();
     relaunch.clear();
+    launchQueue.clear();
     warpPlans.clear();
     syncByScene.clear();
     queuedWarps.clear();
@@ -2400,6 +2616,7 @@ function createWingService(deps) {
     collectOn: COLLECT_ON,
     collectCargo,
     formationOn: FORMATION_ON,
+    launchQueueOn: config.launchQueueEnabled === true,
     wingWarpOn: WING_WARP_ON,
     wingWarpSitesOn: WING_WARP_SITES_ON,
     wingWarpSyncCapable: WING_WARP_SYNC_CAPABLE,

@@ -42,6 +42,7 @@ const MATERIALIZATION = "materialization";
 const LOCAL_RESOURCES = "localResources";
 const TRADE_CATALOG = "tradeCatalog";
 const PLAYER_HUNT = "playerHunt";
+const GUARD_ANCHOR = "guardAnchor";
 const BELT_NAVY_AGGRO = "beltNavyAggro";
 const SITE_NAVY = "siteNavy";
 const ESCALATIONS = "escalations";
@@ -81,6 +82,7 @@ const PLAYER_SIEGE = "playerSiege";
 const SENTRIES = "sentries";
 const SENTRY_TEXTS = "sentryTexts";
 const SENTRY_FACTION = "sentryFaction";
+const FACTION_POS = "factionPos";
 const SENTRY_BATTLE = "sentryBattle";
 const SENTRY_LOOK = "sentryLook";
 const POPULATION_HULLS = "population.hulls";
@@ -256,8 +258,8 @@ const GAME_MODULES = Object.freeze([
         name === "getSolarSystemByID" ? ["sites", TRIG_BRIDGE, FAME_CONCORD, HS_GANK, HS_GANK_LIVE] : ["sites"],
         "sites; graph reads ensureLoaded; trig bridge jump scope")),
     sym("getMovementAttributesForType", "export", [TRIG_BRIDGE], "trig bridge ship mass of the type"),
-    sym("getStargatesForSystem", "export", ["sites", MATERIALIZATION, SENTRIES, GRID_ANCHORS, BOUNTY_REVENGE],
-      "sites; spawn anchor; sentry anchor; grid anchors; bounty revenge"),
+    sym("getStargatesForSystem", "export", ["sites", MATERIALIZATION, SENTRIES, GRID_ANCHORS, BOUNTY_REVENGE,
+      FACTION_POS], "sites; spawn anchor; sentry anchor; grid anchors; bounty revenge; faction tower anchor"),
     sym("getStationsForSystem", "export", ["sites", MATERIALIZATION, "capsuleers", SENTRIES, GRID_ANCHORS,
       BOUNTY_REVENGE],
     "sites; spawn anchor; capsuleer base; sentry anchor; grid anchors; bounty revenge"),
@@ -265,8 +267,8 @@ const GAME_MODULES = Object.freeze([
       "buy order station_metadata; dock gate; highsec traffic undock point; "
       + "season reward station"),
     sym("getCelestialsForSystem", "export", ["sites", "structures", PLAYER_HUNT, GRID_ANCHORS, FC_STRUCTURES,
-      CIVIL_STRUCTURES, BOUNTY_REVENGE, EXTRACTION], "hunt sweep; grid sun; anchors; "
-      + "bounty revenge; moon/PI yield"),
+      CIVIL_STRUCTURES, BOUNTY_REVENGE, EXTRACTION, FACTION_POS], "hunt sweep; grid sun; anchors; "
+      + "bounty revenge; moon/PI yield; faction tower moon"),
     sym("getAsteroidBeltsForSystem", "export", ["sites", MATERIALIZATION, GRID_ANCHORS, BOUNTY_REVENGE, SITUATIONS],
       "spawn anchor; grid belts; bounty revenge; situation belt names"),
   ]),
@@ -313,7 +315,7 @@ const GAME_MODULES = Object.freeze([
       "sentry faction sentry entity (dynamicEntities.js), only after isSolarSystemSceneLoaded"),
     sym("isSolarSystemSceneLoaded", "prototypeMethod", [SALVAGE, MATERIALIZATION, SENTRIES, SENTRY_FACTION,
       AMBIENT_RATS, HEAVY_EVENTS, HIGHSEC_TRAFFIC, SHIP_AI_WING, OFFICER_SPAWNS, BOUNTY, TRIG_BRIDGE, SITUATIONS,
-      FAME_CONCORD, CORP_GRUDGE_AGGRO, SITE_REINFORCEMENTS, HS_GANK_LIVE],
+      FAME_CONCORD, CORP_GRUDGE_AGGRO, SITE_REINFORCEMENTS, HS_GANK_LIVE, FACTION_POS],
     "vendor fact; scene"
       + " guard; spawn guard; sentry heal guard; sentry faction guard; faction ambient rats scene guard"
       + " heavy events scene guard; highsec traffic scene guard; ship-ai wing scene guard; officer spawns scene guard;"
@@ -321,6 +323,8 @@ const GAME_MODULES = Object.freeze([
     sym("getStationUndockSpawnState", "prototypeMethod", [HIGHSEC_TRAFFIC],
       "highsec traffic undock spawn state and dock point"),
     sym("syncStructureSceneState", "prototypeMethod", [TRIG_BRIDGE], "trig bridge Jump in the menu after a link"),
+    sym("removeDynamicEntity", "prototypeMethod", [FACTION_POS],
+      "abandoned faction tower and battery entities out of a loaded scene"),
     ...["ensureScene", "warpDynamicEntityToPoint"]
       .map((name) => sym(name, "prototypeMethod", [], "vendor fact; never called")),
   ], { factDir: "space/runtime/spaceRuntime" }),
@@ -432,7 +436,7 @@ const GAME_MODULES = Object.freeze([
   mod("services/inventory/itemTypeRegistry", [
     sym("resolveItemByTypeID", "export", [SALVAGE, TRADE_CATALOG, SENTRY_FACTION, FREE_CORPS_CONTRACTS,
       FREE_CORPS_COURIERS, CONVOY_CARGO, KILLBOARD_PRICES, BOUNTY, TRIG_BRIDGE, HARVEST_RAID, HARVEST_RAID_SKYHOOK,
-      SENTRY_LOOK, POPULATION_HULLS, HIGHSEC_TRAFFIC_CARGO, REAL_FITS],
+      SENTRY_LOOK, POPULATION_HULLS, HIGHSEC_TRAFFIC_CARGO, REAL_FITS, FACTION_POS],
     "item / fallback wreck types; trade catalog; sentry charge volume; portion; "
       + "courier volume; cargo hold type; basePrice; bounty hunters "
       + "boss loot type; trig bridge core type; harvest raid moon material; harvest raid skyhook reagent volume; "
@@ -442,9 +446,13 @@ const GAME_MODULES = Object.freeze([
       "item / fallback wreck types; item by name"),
     sym("listItemTypes", "export", [SHIP_AI_TOOLS], "ship-ai fuzzy item search by name fragments"),
   ]),
-  mod("space/combat/killmailTracker", ["enqueueKillmailFromDestruction", "recordKillmailFromDestruction"]
-    .map((name) => sym(name, "export", ["materialization", CAPSULE_FX], "killmail of a live kill; capsule effect",
-      { firstLoad: true }))),
+  mod("space/combat/killmailTracker", [
+    ...["enqueueKillmailFromDestruction", "recordKillmailFromDestruction"]
+      .map((name) => sym(name, "export", ["materialization", CAPSULE_FX], "killmail of a live kill; capsule effect",
+        { firstLoad: true })),
+    ...["resolveHighestDamageAttacker", "snapshotDamageLedger"]
+      .map((name) => sym(name, "export", [GUARD_ANCHOR], "damage ledger of a guarded tower (optional read)")),
+  ]),
   mod("services/dungeon/dungeonRuntime", [
     sym("createInstance", "export", ["sites"], "site instance create"),
     sym("findInstanceBySiteKey", "export", ["sites", SALVAGE, ARCHAEOLOGY],
@@ -566,8 +574,8 @@ const GAME_MODULES = Object.freeze([
       "table name of the flush; player siege"),
     ...["peekStructures", "applyAdminStructureDamage", "resolveStructureEffectiveHitpoints",
       "resolveStructureLayerDamageLimits"]
-      .map((name) => sym(name, "export", name === "peekStructures" ? [PLAYER_SIEGE, SENTRIES] : [PLAYER_SIEGE],
-        "player siege index, hit, EHP, damage cap; sentry anchors")),
+      .map((name) => sym(name, "export", name === "peekStructures" ? [PLAYER_SIEGE, SENTRIES, FACTION_POS]
+        : [PLAYER_SIEGE], "player siege index, hit, EHP, damage cap; sentry and faction tower anchors")),
     sym("peekStructuresForSystem", "export", [GRID_ANCHORS], "grid structure, LNE station and TCU anchors"),
   ]),
   mod("services/structure/structureConstants", [
@@ -577,6 +585,19 @@ const GAME_MODULES = Object.freeze([
     sym("STRUCTURE_FAMILY", "export", [PLAYER_SIEGE], "player siege family names", { valueType: "object" }),
     sym("STRUCTURE_SERVICE_STATE", "export", [CIVIL_STRUCTURES], "civil structure service states",
       { valueType: "object" }),
+  ]),
+  mod("services/structure/structureProfilesState", [
+    ...["listProfilesForCorporation", "createProfileForCorporation", "saveProfileSettingsForCorporation",
+      "getProfileContextForStructure"]
+      .map((name) => sym(name, "export", ["structures", CIVIL_STRUCTURES], "public access profile of LNE structures")),
+  ]),
+  mod("services/structure/structureServiceAuthority", [
+    sym("STRUCTURE_SETTING_ID", "export", ["structures", CIVIL_STRUCTURES], "docking setting of the public profile",
+      { valueType: "object" }),
+  ]),
+  mod("services/structure/structureDestructionLootState", [
+    sym("handleStructureDestroyedLoot", "export", ["structures"], "no quantum core loot from LNE structures",
+      { wrap: true }),
   ]),
   mod("services/structure/structureAssetSafetyState", [
     sym("isAssetSafetyDisabledForStructure", "export", [PLAYER_SIEGE], "player siege asset safety gate"),
@@ -627,8 +648,9 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("space/npc/npcEquipment", [
     sym("getNpcAssistanceModules", "export", [CAPITAL_FAX], "FAX repair guard"),
-    ...["getNpcWeaponModules", "getNpcLoadedChargeForModule"]
-      .map((name) => sym(name, "export", [REAL_FITS], "real fit NPC dps check at spawn")),
+    sym("getNpcWeaponModules", "export", [REAL_FITS, CORP_GRUDGE_AGGRO],
+      "real fit NPC dps check at spawn; unarmed NPCs get no grudge attack"),
+    sym("getNpcLoadedChargeForModule", "export", [REAL_FITS], "real fit NPC dps check at spawn"),
   ]),
   mod("space/runtime/weaponSnapshot", [
     sym("buildWeaponSnapshotForEntity", "export", [REAL_FITS], "real fit NPC dps check at spawn"),
@@ -982,12 +1004,14 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("services/inventory/itemStore", [
     sym("listContainerItems", "export", ["trade", SENTRY_FACTION, FREE_CORPS_CONTRACTS, FREE_CORPS_COURIERS,
-      SHIP_AI_DB, HARVEST_RAID, TRADE_MARKET_SELL, CIVIL_STRUCTURES, BOUNTY_REVENGE_SMB], "hangar; sentry charges of "
+      SHIP_AI_DB, HARVEST_RAID, TRADE_MARKET_SELL, CIVIL_STRUCTURES, BOUNTY_REVENGE_SMB, FACTION_POS],
+      "hangar; sentry charges of "
       + "flag 27; CEO hangar; cargo / fitting; harvest raid Moon Material Bay; moon/PI sell escrow; civil structure "
       + "items; ship maintenance bay of the hunted player"),
     sym("consumeInventoryItemQuantityIdempotent", "export", [HARVEST_RAID], "harvest raid take of a Metenox stack"),
-    sym("updateInventoryItem", "export", [SENTRY_FACTION, SENTRIES],
-      "sentry faction sentry anchored + online; sentry off-scene attrition damage"),
+    sym("updateInventoryItem", "export", [SENTRY_FACTION, SENTRIES, FACTION_POS],
+      "sentry faction sentry anchored + online; sentry off-scene attrition damage; faction tower and battery "
+      + "space state"),
     sym("ITEM_FLAGS", "export", ["trade", SALVAGE, FREE_CORPS_CONTRACTS, FREE_CORPS_COURIERS, SHIP_AI_DB, TRIG_BRIDGE,
       TRADE_MARKET_SELL, BOUNTY_REVENGE_SMB], "flags; HANGAR of wreck items; cargo / drone bay / fleet "
       + "hangar; moon/PI sell escrow HANGAR; ship maintenance bay of the hunted player",
@@ -995,23 +1019,25 @@ const GAME_MODULES = Object.freeze([
     sym("getItemMetadata", "export", [SALVAGE], "wreck item group/category/volume"),
     sym("listOwnedItems", "export", [SHIP_AI_DB], "assets / find_item"),
     sym("grantItemToOwnerLocationIdempotent", "export", ["tradeSell", SENTRY_FACTION, FREE_CORPS_CONTRACTS,
-      FREE_CORPS_COURIERS, SEASON_REWARDS, CIVIL_STRUCTURES],
-    "contract volume WTS grant; sentry faction sentry + ammo; season reward item; civil structure rigs"),
+      FREE_CORPS_COURIERS, SEASON_REWARDS, CIVIL_STRUCTURES, FACTION_POS],
+    "contract volume WTS grant; sentry faction sentry + ammo; season reward item; civil structure rigs; "
+    + "faction tower, fuel, batteries and ammo"),
     sym("getIdempotentGrantReceipt", "export", ["tradeSell", SENTRY_FACTION, FREE_CORPS_CONTRACTS, FREE_CORPS_COURIERS,
-      HARVEST_RAID, SEASON_REWARDS, CIVIL_STRUCTURES], "contract volume WTS grant receipt; sentry ammo top-up "
-      + "receipt; harvest raid take receipt; season reward item receipt; civil structure rig receipt"),
+      HARVEST_RAID, SEASON_REWARDS, CIVIL_STRUCTURES, FACTION_POS], "contract volume WTS grant receipt; sentry ammo "
+      + "top-up receipt; harvest raid take receipt; season reward item receipt; civil structure rig receipt; "
+      + "abandoned faction tower receipts"),
     sym("pruneIdempotentGrantReceipts", "export", [SENTRY_FACTION], "sentry receipt prune"),
     sym("retireIdempotentGrantReceipts", "export", [CIVIL_STRUCTURES], "civil structure rig receipt retire"),
     sym("findItemById", "export", [LOYALTY_DOCK, SENTRIES, SENTRY_FACTION, PLAYER_SOV_GATE, CAPSULE_SWEEP,
-      SHIP_AI_TOOLS, SHIP_AI_DB, TRIG_BRIDGE, HARVEST_RAID, TRADE_MARKET_SELL],
+      SHIP_AI_TOOLS, SHIP_AI_DB, TRIG_BRIDGE, HARVEST_RAID, TRADE_MARKET_SELL, FACTION_POS],
     "dock gate ship item; sentry sentry item; sentry faction sentry item; "
       + "type of a deployed item; capsule sweep capsule item; "
       + "moon/PI sell escrow stack"),
     sym("listStarbaseItems", "export", [SENTRIES, GRID_ANCHORS], "sentry sentry items; grid POS towers"),
     sym("isCapsuleTypeID", "export", [LOYALTY_DOCK, CAPSULE_SWEEP],
       "dock gate capsule exemption; capsule sweep board out of a capsule"),
-    sym("removeInventoryItem", "export", [CAPSULE_SWEEP, CIVIL_STRUCTURES],
-      "capsule sweep capsule item removal; civil structure own rig removal"),
+    sym("removeInventoryItem", "export", [CAPSULE_SWEEP, CIVIL_STRUCTURES, FACTION_POS],
+      "capsule sweep capsule item removal; civil structure own rig removal; abandoned faction tower removal"),
   ]),
   mod("services/inventory/itemCustody", [
     sym("transfer", "export", ["trade", FREE_CORPS_CONTRACTS, FREE_CORPS_COURIERS, TRIG_BRIDGE],
@@ -1087,20 +1113,44 @@ const GAME_MODULES = Object.freeze([
   mod("services/starbase/starbaseInventoryRuntime", [
     sym("validateBatteryAmmoInventoryAccess", "export", [SENTRIES], "sentry ammo without a tower",
       { wrap: true, firstLoad: true }),
-    sym("getBatteryAmmoCapacity", "export", [SENTRY_FACTION], "sentry ammo capacity of a faction sentry"),
+    sym("getBatteryAmmoCapacity", "export", [SENTRY_FACTION, FACTION_POS],
+      "sentry ammo capacity of a faction sentry; faction tower battery ammo cap"),
   ]),
   mod("services/fitting/liveFittingState", [
-    sym("isChargeCompatibleWithModule", "export", [SENTRY_FACTION], "sentry default ammo check"),
+    sym("isChargeCompatibleWithModule", "export", [SENTRY_FACTION, FACTION_POS],
+      "sentry default ammo check; faction tower battery ammo check before grants"),
     ...["isShipFittingFlag", "isChargeItem", "isFittedModuleItem"]
       .map((name) => sym(name, "export", [SHIP_AI_DB], "fitting")),
-    sym("getTypeAttributeMap", "export", [NEMESIS_EWAR], "nemesis EWAR hull attributes"),
+    sym("getTypeAttributeMap", "export", [NEMESIS_EWAR, FACTION_POS],
+      "nemesis EWAR hull attributes; faction tower force field radius"),
   ]),
   mod("services/starbase/starbaseAnchoringPolicy", [
     sym("validateCorporationAuthority", "export", [SENTRIES], "sentry corporation authority (no tower)"),
   ]),
   mod("services/starbase/posGmState", [
-    sym("forcePosOnlineState", "export", [SENTRIES], "sentry anchored + online + entity respawn"),
+    sym("forcePosOnlineState", "export", [SENTRIES, FACTION_POS],
+      "sentry anchored + online + entity respawn; faction tower and battery online without a session"),
     sym("applyPosDamage", "export", [SENTRIES], "sentry proxy damage of LNE ships (shield/armor/hull/kill)"),
+  ]),
+  mod("services/ship/controlTowerRuntime", [
+    ...["isControlTowerType", "getControlTowerFuelRequirements", "getControlTowerOnlineState"]
+      .map((name) => sym(name, "export", [FACTION_POS], "faction tower fuel, online state")),
+    sym("ATTRIBUTE_SHIELD_RADIUS", "export", [FACTION_POS], "faction tower force field radius",
+      { valueType: "number" }),
+    sym("removeControlTowerForceFields", "export", [FACTION_POS], "abandoned faction tower force field removal"),
+  ]),
+  mod("services/starbase/starbaseAccessRuntime", [
+    sym("normalizeStarbaseAccessState", "export", [FACTION_POS], "faction tower sentry standing threshold"),
+  ]),
+  mod("services/starbase/starbaseResourceRuntime", [
+    sym("validateModuleResources", "export", [FACTION_POS], "faction battery CPU/PG before online"),
+    sym("listTowerModules", "export", [FACTION_POS], "faction tower batteries"),
+  ]),
+  mod("services/starbase/starbaseReinforcementRuntime", [
+    sym("getReinforcementState", "export", [FACTION_POS], "faction tower reinforce timer"),
+    sym("getReinforcementProfile", "export", [FACTION_POS], "faction tower strontium per hour"),
+    ...["STRONTIUM_TYPE_ID", "STRONTIUM_BAY_FLAG"]
+      .map((name) => sym(name, "export", [FACTION_POS], "faction tower strontium bay", { valueType: "number" })),
   ]),
   mod("services/dogma/dogmaService", [
     sym("_formatStarbaseModuleUserError", "classPrototypeMethod", [SENTRY_TEXTS], "sentry refusal texts",

@@ -12,7 +12,7 @@ const { TAIL } = require("../../lib/adapter/handshakeHook");
 const { formatTelemetry } = require("../../lib/core/telemetry");
 const { SERVICE_NAME, NOTIFY, WIRE_VERSION: SERVICE_WIRE_VERSION } = require("../../lib/adapter/clientService");
 const { WIRE_VERSION, REPORT_PROTO, MAX_VERB_CHARS, MAX_REPORT_ITEMS, MAX_REPORT_ITEM_CHARS, EVENT_PREFIX,
-  parseReportItem } = require("../../lib/channels/clientWindow");
+  PERF_ITEM_RE, parseReportItem } = require("../../lib/channels/clientWindow");
 
 const WING_PY = path.resolve(__dirname, "..", "..", "client", "wing.py");
 
@@ -430,10 +430,12 @@ module.exports = ({ test }) => {
     assert.ok(/^ {4}_SW_BAR_MAX_BUTTONS = 8$/m.test(text), "_SW_BAR_MAX_BUTTONS = 8");
     const lines = build.indexOf("_sw_bar_lines(main, toggles, _SW_BAR_MAX_BUTTONS)");
     assert.ok(lines > 0 && build.indexOf("self.fit(bar, group, _SW_BUTTON_HEIGHT)") > lines, "lines, then fit");
-    assert.ok(/self\.fit\(low, buttons, _SW_LINE_HEIGHT\)/.test(build), "row line 2 fits its buttons");
-    assert.ok(/self\.fit\(top, \[select\], _SW_LINE_HEIGHT\)/.test(build),
+    const fill = method("fill_row");
+    assert.ok(build.includes("self.fill_row(row, ship, ballpark)"), "build fills every row with fill_row");
+    assert.ok(/self\.fit\(low, buttons, _SW_LINE_HEIGHT\)/.test(fill), "row line 2 fits its buttons");
+    assert.ok(/self\.fit\(top, \[select\], _SW_LINE_HEIGHT\)/.test(fill),
       "row line 1 fits the select control only (F moved to line 2)");
-    assert.ok(/row\.height = line1 \+ high/.test(build), "row = both lines");
+    assert.ok(/row\.height = line1 \+ high/.test(fill), "row = both lines");
     assert.ok(method("fit").includes("cont.height = height"));
     assert.ok(!method("header_text").includes("Ship Wing"), "No caption in the header");
     assert.ok(method("refresh_rows").includes("self.reason_of(ship)"), "Reason label refreshed");
@@ -500,7 +502,7 @@ module.exports = ({ test }) => {
     const plain = method("hp_plain");
     assert.ok(plain.includes("self.hp_color = False") && plain.includes("_sw_item('ui.hp', _sw_error_name(error))"));
     assert.ok(method("refresh_rows").includes("text = self.hp_plain(error, text)"), "refresh fallback");
-    assert.ok(method("build").includes("text = self.hp_plain(error, text)"), "build fallback");
+    assert.ok(method("fill_row").includes("text = self.hp_plain(error, text)"), "row fallback");
     assert.ok(/self\.hp_color = True\n\s+self\.hp_live = True/.test(method("open")), "open() tries colours again");
 
     const cmd = python();
@@ -572,7 +574,7 @@ module.exports = ({ test }) => {
     assert.notStrictEqual(colors["drones.off"], colors["drones.auto"]);
     assert.notStrictEqual(colors["engage.off"], colors["engage.on"]);
     assert.ok(/self\.btn_color = True\n\s+self\.hp_color = True/.test(method("open")), "open() tries colours again");
-    const build = method("build");
+    const build = method("build") + method("fill_row");
     assert.ok(!build.includes("self.place(button") && !build.includes("button(parent"), "no plain button in build");
     assert.strictEqual(build.split("self.add_button(").length - 1, 2, "2 add_button calls");
     assert.ok(method("layout").includes("self.button_colors_on(s)"), "layout knows the switch");
@@ -708,7 +710,7 @@ module.exports = ({ test }) => {
     assert.ok(cargo.includes("parent=row, label=text, func=lambda *a, **k: cargo.toggle()"), "Cargo on the bar");
     assert.ok(!cargo.includes("parent=self.body"), "no Cargo row of its own");
     assert.ok(/self\.owner\.cargo\.cargo_ok = False[\s\S]*return \[\]/.test(cargo), "a Cargo error = no button");
-    const rows = build.slice(build.indexOf("for ship in ships:"));
+    const rows = method("fill_row");
     const line1 = rows.slice(rows.indexOf("top = cont("), rows.indexOf("low = cont("));
     assert.ok(!line1.includes("add_button") && !line1.includes("_SW_ENGAGE_LABELS"), "no F on line 1");
     order(["low = cont(", "hp_box = self.place(cont, clip, parent=low, align=const.TOLEFT, width=_SW_HP_WIDTH)",
@@ -886,8 +888,10 @@ module.exports = ({ test }) => {
       "    return s",
       "w = owner.window",
       "act = active_state(['prop', 'bogus', 'web'])",
-      "out['act'] = [w.layout(state(True)) == w.layout(state(True)), w.layout(state(True)) != w.layout(act),",
-      "              w.layout(act) != w.layout(active_state(['prop'])), w.active_key(act['ships'][0], act),",
+      "prop = active_state(['prop'])",
+      "out['act'] = [w.layout(state(True)) == w.layout(state(True)), w.layout(state(True)) == w.layout(act),",
+      "              w.active_key(act['ships'][0], act) != w.active_key(prop['ships'][0], prop),",
+      "              w.active_key(act['ships'][0], act),",
       "              w.active_key(act['ships'][0], state(True)), w.active_chars({'ui': {'activeChars': 60}})]",
       "def cargo_button():",
       "    return [c for c in owner.window.body.children[2].children if 'Crg' in '%s' % c.kw.get('label')][0]",
@@ -2023,6 +2027,145 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(out.forcedText, ["text", ["arc.forced=0:gauge"]]);
   });
 
+  test("CD20b HUD card arcs: the filled part keeps the layer colour at any HP, the missing part up to the full "
+    + "sweep is red in every arc mode and follows the fill when HP drops, nothing red at 100%; unknown HP keeps "
+    + "the faint layer track before the first value and again after it", () => {
+    const out = cardsRun([
+      "DMG = [None]",
+      "def _dmg(self, entity):",
+      "    if DMG[0] is None:",
+      "        raise RuntimeError('off grid')",
+      "    return DMG[0]",
+      "Ball.GetDamageState = _dmg",
+      "def col(x):",
+      "    v = x.__dict__.get('color')",
+      "    if v is None:",
+      "        v = x.kw.get('color')",
+      "    return [round(p, 2) for p in v]",
+      "def look(c):",
+      "    m = c.mode",
+      "    r = []",
+      "    for a in c.cards[0]['arcs']:",
+      "        if m == 'trace':",
+      "            r.append([col(a['backObj']), a['backObj'].__dict__.get('start'), col(a['objObj']) if a['color'] else None])",
+      "        elif m == 'gauge':",
+      "            o = a['objObj']",
+      "            bg = o.__dict__.get('colorBg', o.kw['colorBg']) if a['bg'] else a['backObj'].colorStart",
+      "            r.append([[round(p, 2) for p in bg], a['frac'],",
+      "                      [round(p, 2) for p in o.colorStart] if a['color'] else None])",
+      "        elif m == 'arc':",
+      "            b = a['backObj']",
+      "            span = (b.kw['endAngle'] - b.__dict__.get('startAngle', b.kw['startAngle'])) / a['full']",
+      "            r.append([col(b), round(span, 2), col(a['objObj']) if a['color'] else None])",
+      "        else:",
+      "            lit = a['cells'][:a['lit']]",
+      "            r.append([sorted(set(tuple(col(x)) for x in a['cells'][a['lit']:])), a['lit'],",
+      "                      sorted(set(tuple(col(x)) for x in lit))])",
+      "    return r",
+      "def phases():",
+      "    DMG[0] = None",
+      "    owner = client()",
+      "    owner.take_state(snap([ship(1, ['return'], hp=None)]))",
+      "    drain()",
+      "    c = owner.cards",
+      "    res = [c.mode, look(c)]",
+      "    for dmg in ((0.5, (0.8, 0), 1.0), (0.3, (0.4, 0), 0.9), None):",
+      "        DMG[0] = dmg",
+      "        c.draw()",
+      "        res.append(look(c))",
+      "    return res",
+      "out['trace'] = phases()",
+      "class TraceNoFlush(Trace):",
+      "    Flush = None",
+      "    most = [0]",
+      "    def AddPoints(self, points, color):",
+      "        self.points = getattr(self, 'points', []) + list(points); self.color = color",
+      "        TraceNoFlush.most[0] = max(TraceNoFlush.most[0], len(self.points))",
+      "fake('carbonui.primitives.vectorlinetrace', VectorLineTrace=TraceNoFlush)",
+      "out['traceNoFlush'] = phases()",
+      "out['traceMost'] = [TraceNoFlush.most[0], len(_sw_arc_points(0.0, 0.0, 1.0, 0.0, 270.0))]",
+      "class TraceNoEnd(Ctl):",
+      "    def AddPoints(self, points, color):",
+      "        pass",
+      "fake('carbonui.primitives.vectorlinetrace', VectorLineTrace=TraceNoEnd)",
+      "class Gauge(Ctl):",
+      "    default_radius = 10",
+      "    default_lineWidth = 2",
+      "    default_colorBg = None",
+      "    def SetValue(self, value, animate=True):",
+      "        self.value = value",
+      "fake('carbonui.control.gaugeCircular', GaugeCircular=Gauge)",
+      "out['gauge'] = phases()",
+      "class StrictGauge(Gauge):",
+      "    def __init__(self, **kw):",
+      "        if 'colorBg' in kw:",
+      "            raise ValueError('colorBg')",
+      "        Gauge.__init__(self, **kw)",
+      "    default_startAngle = 0.0",
+      "fake('carbonui.control.gaugeCircular', GaugeCircular=StrictGauge)",
+      "o = client()",
+      "o.take_state(snap([ship(1, ['return'])]))",
+      "drain()",
+      "out['strict'] = [o.cards.mode, ['startAngle' in a['objObj'].kw for a in o.cards.cards[0]['arcs']],",
+      "                 [a['bg'] for a in o.cards.cards[0]['arcs']],",
+      "                 [[a['backObj'].value, a['objObj'].kw['parent'].children.index(a['backObj'])",
+      "                   > a['objObj'].kw['parent'].children.index(a['objObj'])] for a in o.cards.cards[0]['arcs']]]",
+      "out['strictPhases'] = phases()",
+      "del sys.modules['carbonui.control.gaugeCircular']",
+      "class Arc(Ctl):",
+      "    default_radius = 10",
+      "    default_lineWidth = 2",
+      "    default_startAngle = 0.0",
+      "    default_endAngle = 1.0",
+      "fake('carbonui.primitives.vectorArc', VectorArc=Arc)",
+      "out['arc'] = phases()",
+      "del sys.modules['carbonui.primitives.vectorArc']",
+      "class Xf(Ctl):",
+      "    rotation = 0.0",
+      "fake('carbonui.primitives.transform', Transform=Xf)",
+      "out['segments'] = phases()",
+    ]);
+    if (!out) return;
+    const layers = [[0.3, 0.65, 1, 1], [0.85, 0.85, 0.85, 1], [0.9, 0.7, 0.35, 1]];
+    const idle = layers.map((l) => [l[0], l[1], l[2], 0.15]);
+    const red = [1, 0.1, 0.1, 0.9];
+    const known = [0.5, 0.8, 1];
+    const dropped = [0.3, 0.4, 0.9];
+    const rows = (f) => [0, 1, 2].map(f);
+    assert.deepStrictEqual(out.trace, ["trace",
+      rows((k) => [idle[k], null, null]),
+      rows((k) => [red, known[k], layers[k]]),
+      rows((k) => [red, dropped[k], layers[k]]),
+      rows((k) => [idle[k], dropped[k], layers[k]])],
+      "trace: faint track while HP is unknown, red from the end of the fill once known, faint again when lost");
+    assert.deepStrictEqual(out.traceNoFlush, out.trace, "trace without Flush rebuilds the back line instead of "
+      + "appending a second ring");
+    assert.strictEqual(out.traceMost[0], out.traceMost[1], "no trace ever holds more than one ring of points");
+    assert.deepStrictEqual(out.gauge, ["gauge",
+      rows((k) => [idle[k], -1, null]),
+      rows((k) => [red, known[k], layers[k]]),
+      rows((k) => [red, dropped[k], layers[k]]),
+      rows((k) => [idle[k], dropped[k], layers[k]])], "gauge: colorBg follows the same rule");
+    assert.deepStrictEqual(out.strict, ["gauge", [true, true, true], [false, false, false],
+      [[1, true], [1, true], [1, true]]],
+      "a gauge that rejects colorBg keeps startAngle and gets a full back ring behind the fill");
+    assert.deepStrictEqual(out.strictPhases, ["gauge",
+      rows((k) => [idle[k], -1, null]),
+      rows((k) => [red, known[k], layers[k]]),
+      rows((k) => [red, dropped[k], layers[k]]),
+      rows((k) => [idle[k], dropped[k], layers[k]])], "gauge without colorBg: the back ring carries the same colours");
+    assert.deepStrictEqual(out.arc, ["arc",
+      rows((k) => [idle[k], 1, null]),
+      rows((k) => [red, [0.5, 0.2, 0][k], layers[k]]),
+      rows((k) => [red, [0.7, 0.6, 0.1][k], layers[k]]),
+      rows((k) => [idle[k], [0.7, 0.6, 0.1][k], layers[k]])], "arc: red spans the missing fraction, none at 100%");
+    assert.deepStrictEqual(out.segments, ["segments",
+      rows((k) => [[idle[k]], 0, []]),
+      rows((k) => [k < 2 ? [red] : [], [6, 10, 12][k], [layers[k]]]),
+      rows((k) => [[red], [4, 5, 11][k], [layers[k]]]),
+      rows((k) => [[idle[k]], [4, 5, 11][k], [layers[k]]])], "segments: unlit cells red only while HP is known");
+  });
+
   test("CD21 HUD card menu: verbs of the row only, All submenu with more than one card, a selection gives the "
     + "selection menu, Clear gives the card menu back; orders are Command(ids, verb, target, 'card')", () => {
     const out = cardsRun([
@@ -2964,7 +3107,259 @@ module.exports = ({ test }) => {
       .includes("self.open_ok)"), "signature");
   });
 
-  test("CD-CM1 cargo menu: Open Cargo Hold for an own ship in the bay of the active ship calls OpenShipHangarCargo "
+  const rowRun = (body) => cardsRun([
+    "import copy",
+    "closed, texts, builds = [0], [0], [0]",
+    "def drop(c):",
+    "    for k in c.children:",
+    "        closed[0] += 1",
+    "        drop(k)",
+    "def _flush(self):",
+    "    drop(self)",
+    "    self.children = []",
+    "Ctl.Flush = _flush",
+    "_set_text, _build = _ShipWingWindow.set_text, _ShipWingWindow.build",
+    "def counted_text(self, label, text):",
+    "    texts[0] += 1",
+    "    return _set_text(self, label, text)",
+    "def counted_build(self, s):",
+    "    builds[0] += 1",
+    "    return _build(self, s)",
+    "_ShipWingWindow.set_text, _ShipWingWindow.build = counted_text, counted_build",
+    "def shown(c):",
+    "    return getattr(c, 'text', c.kw.get('text'))",
+    "def tree(c):",
+    "    kw = sorted((k, repr(v)) for k, v in c.kw.items()",
+    "                if k not in ('parent', 'func', 'callback', 'text', 'width', 'height', 'checked'))",
+    "    return [kw, shown(c), c.width, c.height, getattr(c, 'hint', None), [tree(k) for k in c.children]]",
+    "def flat(c):",
+    "    return [c] + [x for k in c.children for x in flat(k)]",
+    "def fleet():",
+    "    verbs = ['return', 'hold', 'attack']",
+    "    s = snap([ship(i, list(verbs), task='MINE', engage='off', active=['prop'],",
+    "                   drones={'mode': 'auto', 'out': 1, 'max': 5}) for i in (1, 2, 3)], cards=False, activeChars=24)",
+    "    s['verbs'] = ['launch', 'return', 'attack']",
+    "    s['formation'] = {'current': 'sphere', 'options': ['none', 'sphere']}",
+    "    return s",
+    "owner = client()",
+    "w = owner.window",
+    "owner.take_state(fleet())",
+    "w.open(owner.state, [])",
+    "drain()",
+    "rows = lambda: w.body.children[-1].children",
+    "def send(edit=None, run=True):",
+    "    s = copy.deepcopy(owner.state)",
+    "    if edit:",
+    "        edit(s)",
+    "    n = [builds[0], made[0], closed[0], texts[0]]",
+    "    owner.OnShipWingState(s)",
+    "    if run:",
+    "        drain()",
+    "    return [builds[0] - n[0], made[0] - n[1], closed[0] - n[2], texts[0] - n[3]]",
+    "def one(**kw):",
+    "    return lambda s: s['ships'][1].update(kw)",
+    "def same_as_build():",
+    "    a = tree(w.body)",
+    "    w.build(owner.state)",
+    "    return a == tree(w.body)",
+    ...body,
+  ]);
+
+  test("CD-RU1 window row updates: an identical state touches no control; state, task, target, refusal, name, drone "
+    + "count, module list and header change one text each, without build(), new or closed controls; the result equals "
+    + "a full build()", () => {
+    const out = rowRun([
+      "out['same'] = send()",
+      "edits = [('task', one(task='ATTACK')), ('target', one(targetName='Rat')), ('refusal', one(refusal='COOLDOWN')),",
+      "         ('name', one(name='New')), ('count', one(drones={'mode': 'auto', 'out': 3, 'max': 5})),",
+      "         ('active', one(active=['prop', 'web'])), ('deployed', lambda s: s.update(deployed=2)),",
+      "         ('limit', lambda s: s.update(limit=7)), ('head', lambda s: s.update(refusal='DOCKED'))]",
+      "out['text'] = dict((name, send(edit)) for name, edit in edits)",
+      "out['equal'] = same_as_build()",
+      "out['again'] = send()",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.same, [0, 0, 0, 0]);
+    for (const [name, counts] of Object.entries(out.text)) assert.deepStrictEqual(counts, [0, 0, 0, 1], name);
+    assert.strictEqual(out.equal, true, "same controls, texts, sizes and hints as a full build");
+    assert.deepStrictEqual(out.again, [0, 0, 0, 0]);
+  });
+
+  test("CD-RU2 window row rebuild: other buttons, drone mode, F, a first module or a new ship state rebuild that row "
+    + "in its place only; other rows keep their controls; selection, the scroll and the bars stay; the result "
+    + "equals a full build()", () => {
+    const out = rowRun([
+      "w.toggle(2, False)",
+      "edits = [('verbs', one(verbs=['return'])), ('drones', one(drones={'mode': 'off', 'out': 0, 'max': 5})),",
+      "         ('engage', one(engage='on')), ('noactive', one(active=[])), ('active', one(active=['web'])),",
+      "         ('state', one(state='RETURNING'))]",
+      "holder, bar = w.body.children[-1], w.body.children[1]",
+      "for name, edit in edits:",
+      "    boxes, others = list(rows()), flat(rows()[0]) + flat(rows()[2])",
+      "    size = len(flat(rows()[1])) - 1",
+      "    n = send(edit)",
+      "    now = rows()",
+      "    select = now[1].children[0].children[0]",
+      "    out[name] = [n[0], n[1] == len(flat(now[1])) - 1, n[2] == size, n[3],",
+      "                 all(a is b for a, b in zip(boxes, now)) and len(now) == 3,",
+      "                 all(a is b for a, b in zip(others, flat(now[0]) + flat(now[2]))), select.kw['checked'],",
+      "                 w.body.children[-1] is holder and w.body.children[1] is bar]",
+      "def command(self, ids, verb, target):",
+      "    calls.append(['Command', list(ids), verb])",
+      "    return {'v': WIRE, 'ok': True, 'results': []}",
+      "Svc.Command = command",
+      "rows()[1].children[1].children[1].children[-1].kw['func']()",
+      "drain()",
+      "out['calls'] = [c for c in calls if c[0] == 'Command']",
+      "out['equal'] = same_as_build()",
+    ]);
+    if (!out) return;
+    for (const name of ["verbs", "drones", "engage", "noactive", "active", "state"]) {
+      assert.deepStrictEqual(out[name], [0, true, true, 0, true, true, true, true], name);
+    }
+    assert.deepStrictEqual(out.calls, [["Command", [2], "return"]], "the button of the rebuilt row sends its command");
+    assert.strictEqual(out.equal, true);
+  });
+
+  test("CD-RU3 window full build: ship list, order, bar verbs, last drone switch, formation, wings, button colors, "
+    + "cargo and request_render() build once; a pending render takes later states without row updates; the compare "
+    + "uses the drawn state, not the previous one", () => {
+    const out = rowRun([
+      "sets = {'active': 'w1', 'sets': [{'id': 'w1', 'name': 'Alpha', 'n': 2}]}",
+      "def no_drones(s):",
+      "    for x in s['ships']:",
+      "        x.pop('drones')",
+      "edits = [('order', lambda s: s['ships'].reverse()), ('gone', lambda s: s['ships'].pop()),",
+      "         ('verbs', lambda s: s['verbs'].append('mine')), ('drones', no_drones),",
+      "         ('formation', lambda s: s['formation'].update(current='none')),",
+      "         ('sets', lambda s: s.update(wingSets=sets)), ('limit', lambda s: s.update(limit=9)),",
+      "         ('colors', lambda s: s['ui'].update(buttonColors=False)), ('cargo', lambda s: s.update(cargo=True))]",
+      "out['full'] = dict((name, send(edit)[0]) for name, edit in edits)",
+      "w.request_render()",
+      "out['asked'] = send()[0]",
+      "n = [builds[0], texts[0]]",
+      "w.request_render()",
+      "send(one(task='ATTACK'), False)",
+      "send(one(task='SALVAGE'), False)",
+      "out['pending'] = [builds[0] - n[0], texts[0] - n[1]]",
+      "drain()",
+      "out['after'] = [builds[0] - n[0], w.rows[owner.state['ships'][1]['shipItemID']][7][0] == ",
+      "                w.state_text(owner.state['ships'][1])]",
+      "s = copy.deepcopy(owner.state)",
+      "s['ships'][1]['task'] = 'MINE'",
+      "owner.take_state(s)",
+      "out['drawn'] = send()",
+    ]);
+    if (!out) return;
+    for (const [name, count] of Object.entries(out.full)) assert.strictEqual(count, 1, name);
+    assert.strictEqual(out.asked, 1);
+    assert.deepStrictEqual(out.pending, [0, 0]);
+    assert.deepStrictEqual(out.after, [1, true], "one build with the last state");
+    assert.deepStrictEqual(out.drawn, [0, 0, 0, 1], "a state taken without a window update is caught up later");
+  });
+
+  test("CD-RU4 window row errors: a failing row rebuild, label or HP refresh ends with one full build and an open "
+    + "window; without live HP refresh a new target still shows", () => {
+    const out = rowRun([
+      "_fill = _ShipWingWindow.fill_row",
+      "def broken(self, *a):",
+      "    _ShipWingWindow.fill_row = _fill",
+      "    raise RuntimeError()",
+      "_ShipWingWindow.fill_row = broken",
+      "out['row'] = [send(one(verbs=['return']))[0], w.is_open(), len(w.rows), 'ui.rows=0:RuntimeError' in reported()]",
+      "def broken_text(self, label, text):",
+      "    _ShipWingWindow.set_text = _set_text",
+      "    raise ValueError()",
+      "_ShipWingWindow.set_text = broken_text",
+      "out['text'] = [send(one(task='ATTACK'))[0], w.is_open(), 'ui.rows=0:ValueError' in reported()]",
+      "w.hp_live = False",
+      "out['hp'] = [send(one(targetName='Rat'))[0], 'Rat' in w.rows[2][2], send(one(targetName='Rat2'))[0],",
+      "             'Rat2' in w.rows[2][2], send()[0]]",
+      "out['equal'] = same_as_build()",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.row, [1, true, 3, true]);
+    assert.deepStrictEqual(out.text, [1, true, true]);
+    assert.deepStrictEqual(out.hp, [1, true, 1, true, 0]);
+    assert.strictEqual(out.equal, true);
+  });
+
+  test("CD-RU5 HUD cards: the same state, a new text or a new ship count of a wing builds no control", () => {
+    const out = cardsRun([
+      ...wingCards,
+      "import copy",
+      "WS[0] = ws('w1')",
+      "o = deliver([ship(1, ['return'], sets=['w1']), bay(3, ['w1'])])",
+      "def send(edit):",
+      "    s = copy.deepcopy(o.state)",
+      "    edit(s)",
+      "    n = made[0]",
+      "    o.take_state(s)",
+      "    drain()",
+      "    return made[0] - n",
+      "out['same'] = send(lambda s: None)",
+      "out['text'] = send(lambda s: s['ships'][0].update(name='New'))",
+      "out['shown'] = o.cards.cards[0]['texts'][0]",
+      "out['count'] = send(lambda s: s['wingSets']['sets'][0].update(n=5))",
+      "out['name'] = send(lambda s: s['wingSets']['sets'][0].update(name='Gamma')) > 0",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out, { same: 0, text: 0, shown: "New", count: 0, name: true });
+  });
+
+  test("CD-RU6 client timings: window builds, row updates and card builds go out as one pf.* report after 65 s, "
+    + "items fit the server pattern, nothing drawn = nothing sent, a clock set back does not block it", () => {
+    const out = rowRun([
+      "class Clock(object):",
+      "    t = 5000.0",
+      "    def time(self):",
+      "        return Clock.t",
+      "_sw_time = Clock()",
+      "def slow(self, s):",
+      "    Clock.t += 0.0412",
+      "    return _build(self, s)",
+      "_ShipWingWindow.build = slow",
+      "def perf():",
+      "    found = [c[1] for c in calls if c[0] == 'Report' and c[1][0].startswith('pf.')]",
+      "    del calls[:]",
+      "    return found",
+      "owner.timings = {}",
+      "owner.timed_at = _sw_now()",
+      "w.request_render()",
+      "drain()",
+      "w.request_render()",
+      "drain()",
+      "send(one(task='ATTACK'))",
+      "send()",
+      "Clock.t += 64",
+      "send()",
+      "out['early'] = perf()",
+      "Clock.t += 1",
+      "send()",
+      "out['sent'] = perf()",
+      "Clock.t += 70",
+      "send()",
+      "out['idle'] = perf()",
+      "send(one(task='MINE'))",
+      "Clock.t -= 600",
+      "send()",
+      "out['back'] = len(perf())",
+      "send(lambda s: s['ui'].update(cards=True))",
+      "Clock.t += 70",
+      "send()",
+      "out['cards'] = perf()",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual([out.early, out.idle, out.back], [[], [], 1]);
+    assert.deepStrictEqual(out.sent, [["pf.periodS=65", "pf.win.build=n2:max41.2:sum82.4",
+      "pf.win.rows=n1:max0.0:sum0.0"]]);
+    assert.strictEqual(out.cards.length, 1);
+    assert.deepStrictEqual(out.cards[0].map((item) => item.split("=")[0]).filter((k) => k.startsWith("pf.cards")),
+      ["pf.cards.build", "pf.cards.sync"]);
+    for (const item of [...out.sent[0], ...out.cards[0]]) assert.ok(PERF_ITEM_RE.test(item), item);
+  });
+
+  test("CD-CM1 cargo menu:Open Cargo Hold for an own ship in the bay of the active ship calls OpenShipHangarCargo "
     + "with that ship id; other items, flag off and a CCP entry keep the original; the bay node lists the ship once; "
     + "an error keeps the original menu; missing API -> inv.cargoMenu=0:Absent", () => {
     const text = wingText();

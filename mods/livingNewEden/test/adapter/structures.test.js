@@ -113,7 +113,7 @@ module.exports = ({ test }) => {
     const { seam, loads } = seamOn(f.vendor);
     assert.deepStrictEqual(loads, [], "lazy: nothing required before the first call");
     assert.deepStrictEqual(seam.checkStructureSeams(), { ok: true });
-    assert.deepStrictEqual(loads, Object.values(structures.PATHS));
+    assert.deepStrictEqual(loads, [...Object.values(structures.PATHS), structures.LOOT_PATH]);
     assert.deepStrictEqual(seam.readStructureStates().states.ANCHOR_VULNERABLE, 115);
 
     const heard = [];

@@ -228,4 +228,57 @@ module.exports = ({ test, skip }) => {
     assert.strictEqual(off.plan.keepsConquest, false);
     assert.ok(off.views.length > 0 && off.views.every((k) => k === false), JSON.stringify(off.views));
   });
+
+  needsDriver("DC6 Deathless withdrawal through the service: a STABLE beachhead stays Deathless with the flag on and "
+    + "is abandoned with it off", async () => {
+    const base = { EVEJS_LNE_INVASIONS_ENABLED: "true", EVEJS_LNE_INVASIONS_CHANCE_PERMILLE: "0",
+      EVEJS_LNE_INVASIONS_CHECK_INTERVAL_MS: "60000", EVEJS_LNE_INVASIONS_ROLL_INTERVAL_MS: "3600000",
+      EVEJS_LNE_INVASIONS_HOLD_MIN_FLEETS: "1", EVEJS_LNE_INVASIONS_WITHDRAW_RETRY_MS: "60000",
+      EVEJS_LNE_INVASIONS_WITHDRAW_MAX_ROUNDS: "3", EVEJS_LNE_INVADER_ECONOMY_ENABLED: "1" };
+    const BEACHHEAD = 30001867;
+    const id = "inv-dc6-deathless";
+    const ends = [];
+    for (const vars of [{ ...base, EVEJS_LNE_INVADER_ECONOMY_DEATHLESS_EMPOWERED: "1" }, base]) {
+      await H.withStore(driver, async (reopen) => {
+        const env = H.bootFull(reopen(), H.configOf(vars));
+        const sr = env.storeResult;
+        const at = env.clock.now();
+        const change = (expectedVersion, state, influence, key) => {
+          const r = H.tx(sr, (db) => env.repo.applyChange(db, { systemId: BEACHHEAD, expectedVersion,
+            reason: "SEED_STABLE", state, influence }, key));
+          assert.ok(r.ok, JSON.stringify(r));
+        };
+        change(0, { securityClass: "nullsec", controllerFactionId: null }, [], "dc6:create");
+        change(1, { controllerFactionId: DEATHLESS, occupationState: OCC.STABLE, capturedAt: at - H.DAY },
+          [{ factionId: DEATHLESS, influenceScore: 60 }], "dc6:stable");
+        const fleet = H.tx(sr, (db) => env.fleets.repository.createFleet(db, { factionId: DEATHLESS,
+          corporationId: env.strategy.registry.corporationFor(DEATHLESS, "invasion"), currentSystemId: BEACHHEAD,
+          homeSystemId: BEACHHEAD, fleetRole: "invasion", doctrineId: null,
+          composition: [{ hullGroup: "cruiser", count: 2 }] }, S.fleetKey(id, 0)));
+        assert.ok(fleet.ok, JSON.stringify(fleet));
+        const inserted = H.tx(sr, (db) => R.insertInvasionInTx(db, { invasionId: id, idempotencyKey: S.spawnKey(id),
+          rollRound: 0, factionId: DEATHLESS, profileId: "deathless-conduit-v1", beachheadSystemId: BEACHHEAD,
+          captureRangeJumps: 1, fleetIds: [fleet.fleetId], plan: { v: 1 }, startedAt: at, withdrawAt: at }));
+        assert.ok(inserted.ok, JSON.stringify(inserted));
+        const interval = env.invasionsConfig.invasions.checkIntervalMs;
+        H.tx(sr, (db) => env.scheduler.enqueue(S.EVENT_TYPE_STEP, id, at + interval,
+          { invasionId: id, seq: 0, trigger: "tick" },
+          S.stepKey(id, 0, interval, Math.floor((at + interval) / interval)), { tx: db, chained: true }));
+        const rowOf = () => H.tx(sr, (db) => R.getInvasion(db, id)).invasion;
+        for (let i = 1; i <= 6 && rowOf().state !== S.STATE_ENDED; i += 1) {
+          env.clock.set(at + i * interval);
+          await env.scheduler.runPass();
+        }
+        const c = env.invasions.getStatus().counters;
+        const sys = H.tx(sr, (db) => env.repo.getSystem(db, BEACHHEAD, { includeInfluence: false })).system;
+        ends.push({ state: rowOf().state, controller: sys.controllerFactionId, started: c.withdrawStarted,
+          kept: c.withdrawKeptConquest, abandoned: c.withdrawAbandoned });
+        ["invasions", "occupation", "strategy", "battle", "scheduler"].forEach((k) => env[k].stop("test"));
+      });
+    }
+    assert.deepStrictEqual(ends, [
+      { state: S.STATE_ENDED, controller: DEATHLESS, started: 1, kept: 1, abandoned: 0 },
+      { state: S.STATE_ENDED, controller: null, started: 1, kept: 0, abandoned: 1 },
+    ]);
+  });
 };

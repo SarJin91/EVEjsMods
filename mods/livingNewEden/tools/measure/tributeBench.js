@@ -21,6 +21,7 @@ const OFF_WALL_PERMILLE = 1200;
 const PERMILLE = 1000;
 const MS_PER_S = 1000;
 const TRIBUTE_READ = "strategy.tributeReadMs";
+const TRIBUTE_STATION_READ = "strategy.tributeStationReadMs";
 const REVIEW_NAMES = Object.freeze(["strategy.reviewReadMs", "strategy.decideMs"]);
 const READ_FAILED = "TRIBUTE_READ_FAILED";
 const THREW_RE = /THREW/i;
@@ -94,10 +95,14 @@ function recipientInfo(run) {
 
 function checkT1(on, limits) {
   const s = statOf(on, TRIBUTE_READ);
-  if (s.n === 0) return { id: "T1", ok: false, line: `T1 FAIL TRIBUTE_NOT_EXERCISED (0 samples of ${TRIBUTE_READ})` };
-  const ok = s.p95 <= limits.sliceMs;
-  return { id: "T1", ok, line: `T1 ${ok ? "PASS" : "FAIL"} p95 tributeReadMs=${fmt(s.p95)} ms ${ok ? "<=" : ">"} `
-    + `scheduler.sliceMs=${fmt(limits.sliceMs)} (n=${s.n})` };
+  const st = statOf(on, TRIBUTE_STATION_READ);
+  const missing = s.n === 0 ? TRIBUTE_READ : st.n === 0 ? TRIBUTE_STATION_READ : null;
+  if (missing !== null) return { id: "T1", ok: false, line: `T1 FAIL TRIBUTE_NOT_EXERCISED (0 samples of ${missing})` };
+  const part = (label, value) => `${label}=${fmt(value)} ms ${value <= limits.sliceMs ? "<=" : ">"} slice`;
+  const ok = [s.p95, st.p95, st.max].every((v) => v <= limits.sliceMs);
+  return { id: "T1", ok, line: `T1 ${ok ? "PASS" : "FAIL"} scheduler.sliceMs=${fmt(limits.sliceMs)}: `
+    + `${part("p95 tributeReadMs", s.p95)} (n=${s.n}); ${part("p95 tributeStationReadMs", st.p95)}, `
+    + `${part("max", st.max)} (n=${st.n})` };
 }
 
 function checkT2(off, on, limits) {

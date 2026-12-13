@@ -655,6 +655,32 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(ENGINE_COUNTER_NAMES.filter((n) => hookNames.includes(n) || taskNames.includes(n)), []);
   });
 
+  test("ME-AB1 activation budget: 4 twins in LOCK with 3 lasers and miningMaxActivationsPerTick 6 -> 6 activations "
+    + "in tick 1 and 6 in tick 2, the deferred lasers are not refused rounds and no twin goes back to SEEK", () => {
+    const w = fakeWorld({ config: { miningMaxSeeksPerTick: 4, miningMaxActivationsPerTick: 6 } });
+    const pairs = [];
+    for (let i = 0; i < 4; i += 1) {
+      w.addRock(rock(5301 + i, 1500 + i * 100));
+      const twin = twinEntity(4200000000000300 + i * 10);
+      twin.fittedItems = [1, 2, 3].map((k) => ({ itemID: twin.itemID + k, typeID: MINER, flagID: 26 + k,
+        locationID: twin.itemID }));
+      pairs.push([deploy(w, 700 + i, twin), twin]);
+    }
+    for (const nowMs of [1000, 1500]) for (const [rec, twin] of pairs) step(w, rec, twin, nowMs);
+    assert.deepStrictEqual(pairs.map(([rec]) => w.tasks.context(rec.shipItemId).sub), ["LOCK", "LOCK", "LOCK", "LOCK"]);
+    const activations = () => w.calls.filter((c) => c[0] === "activate").length;
+    for (const [rec, twin] of pairs) step(w, rec, twin, 2000);
+    assert.strictEqual(activations(), 6, "tick 1");
+    for (const [rec, twin] of pairs) step(w, rec, twin, 2500);
+    assert.strictEqual(activations(), 12, "tick 2");
+    for (const [rec] of pairs) {
+      const rt = w.tasks.context(rec.shipItemId);
+      assert.strictEqual(rt.sub, "MINING", `twin ${rec.shipItemId}`);
+      assert.strictEqual(rt.mine.refusedRounds, 0, `twin ${rec.shipItemId}`);
+    }
+    assert.strictEqual(w.engine.stats().counters["mining.engine.activateDeferred"], 6);
+  });
+
   test("ME7 far rock: an owner target out of range is skipped and a nearby rock picked "
     + "a stale rt.targetId is cleared once; host leaves during APPROACH -> SEEK; an explicit far target -> "
     + "TARGET_INVALID; in range unchanged", () => {

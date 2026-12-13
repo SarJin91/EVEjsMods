@@ -14,8 +14,21 @@ const underLimit = (s, C) => (s.liveStations || 0) < C.maxPerSystem
   && (s.ownLiveStations || 0) < C.maxPerSystemPerFaction;
 
 const DEV_HARD_NOTES = Object.freeze(["CONSTRUCTION_OFF", "CONSTRUCTION_INACTIVE", "CONSTRUCTION_TRUNCATED",
-  "CONSTRUCTION_GLOBAL_CAP", "CONSTRUCTION_FACTION_CAP", "CONSTRUCTION_GAP", "CONSTRUCTION_BUSY", "CONSTRUCTION_NO_KIT",
-  "CONSTRUCTION_NO_STOCK_DATA", "OUTPOST_CAP"]);
+  "CONSTRUCTION_GLOBAL_CAP", "CONSTRUCTION_LIVE_CAP", "CONSTRUCTION_FACTION_CAP", "CONSTRUCTION_GAP",
+  "CONSTRUCTION_BUSY", "CONSTRUCTION_NO_KIT", "CONSTRUCTION_NO_STOCK_DATA", "OUTPOST_CAP"]);
+const BUILD_GATE_NOTES = Object.freeze([
+  "CONSTRUCTION_OFF", "CONSTRUCTION_INACTIVE", "CONSTRUCTION_TRUNCATED", "CONSTRUCTION_TERRITORY_LIMIT",
+  "CONSTRUCTION_FACTION_CAP", "CONSTRUCTION_GLOBAL_CAP", "CONSTRUCTION_LIVE_CAP", "CONSTRUCTION_GAP",
+  "CONSTRUCTION_HAS_TARGETS", "CONSTRUCTION_BUSY", "CONSTRUCTION_NO_STOCK_DATA", "CONSTRUCTION_NO_KIT",
+  "CONSTRUCTION_NO_SITE", "CONSTRUCTION_DEV_BUSY", "OUTPOST_WAIT", "OUTPOST_CAP", "OUTPOST_NO_SITE",
+  "FILL_CAP", "FILL_NO_SITE"]);
+const BUILD_PLAN_NOTES = Object.freeze(["CONSTRUCTION_PLAN", "CONSTRUCTION_DEV_PLAN", "OUTPOST_PLAN",
+  "CONSTRUCTION_FILL_PLAN"]);
+const FILL_AFTER_NOTES = Object.freeze(["CONSTRUCTION_NO_SITE", "CONSTRUCTION_HAS_TARGETS",
+  "CONSTRUCTION_TERRITORY_LIMIT", "OUTPOST_NO_SITE"]);
+const FILL_AFTER_SET = new Set(FILL_AFTER_NOTES);
+const BUILD_GATE_SET = new Set(BUILD_GATE_NOTES);
+const BUILD_PLAN_SET = new Set(BUILD_PLAN_NOTES);
 const STABLE = "STABLE";
 const siteFilterOf = (sc) => (typeof sc.siteAllowed === "function" ? sc.siteAllowed : () => true);
 
@@ -23,11 +36,46 @@ function planConstruction(snapshot, supply, params) {
   const base = planBaseConstruction(snapshot, supply, params);
   const C = params.construction;
   const sc = snapshot.construction;
-  if (!C || !C.dev || !sc || !(sc.devLevels instanceof Map)) return base;
+  if (!C || !sc) return base;
   if (base.intents.length > 0 || base.notes.some((n) => DEV_HARD_NOTES.includes(n))
     || !snapshot.doctrine || snapshot.doctrine.buildsStations === false) return base;
-  const dev = planDevStations(snapshot, supply, sc, C);
-  return { intents: dev.intents, notes: [...base.notes, ...dev.notes] };
+  const dev = C.dev && sc.devLevels instanceof Map ? planDevStations(snapshot, supply, sc, C) : null;
+  if (dev !== null && dev.intents.length > 0) return { intents: dev.intents, notes: [...base.notes, ...dev.notes] };
+  if (C.fillEnabled === true && base.notes.some((n) => FILL_AFTER_SET.has(n))) {
+    const fill = planFillStations(snapshot, supply, sc, C);
+    return { intents: fill.intents, notes: [...base.notes, ...(dev !== null ? dev.notes : []), ...fill.notes] };
+  }
+  return dev !== null ? { intents: [], notes: [...base.notes, ...dev.notes] } : base;
+}
+
+function planFillStations(snapshot, supply, sc, C) {
+  const done = (note) => ({ intents: [], notes: [note] });
+  const shared = sharedGateNote(sc, C);
+  if (shared !== null) return done(shared);
+  const open = Array.isArray(sc.open) ? sc.open : [];
+  const room = Math.min(C.maxBuildsPerReview, C.maxOpenBuildsPerFaction - open.length,
+    numberOr(C.maxOpenBuildsTotal, Infinity) - numberOr(sc.openTotal, 0));
+  if (room <= 0) return done("CONSTRUCTION_BUSY");
+  const ownUpwell = (snapshot.stations || []).filter((s) => s.kind === UPWELL).length;
+  if (ownUpwell + open.length >= numberOr(C.fillMaxOwnUpwell, 0)) return done("FILL_CAP");
+  const kitNote = kitShortNote(snapshot, sc, C);
+  if (kitNote !== null) return done(kitNote);
+  const f = snapshot.factionId;
+  const reach = supply && supply.captureReach instanceof Map ? supply.captureReach : null;
+  const far = reach !== null ? numberOr(supply.captureJumps, 0) + 1 : 0;
+  const distOf = (id) => (reach !== null && reach.has(id) ? reach.get(id) : far);
+  const stationSystems = new Set((supply && supply.stationSystems) || []);
+  const building = new Set(open.map((b) => b.systemId));
+  const allowed = siteFilterOf(sc);
+  const sites = snapshot.systems.filter((s) => s.controllerFactionId === f && (s.occupationState || STABLE) === STABLE
+    && !stationSystems.has(s.systemId) && !building.has(s.systemId) && underLimit(s, C) && allowed(s.systemId))
+    .map((s) => s.systemId)
+    .sort((a, b) => distOf(b) - distOf(a) || a - b)
+    .slice(0, C.maxSiteCandidates);
+  if (sites.length === 0) return done("FILL_NO_SITE");
+  const intents = sites.slice(0, room).map((systemId, slot) => ({ type: "BUILD_PLAN", slot, systemId,
+    kitId: sc.kit.kitId }));
+  return { intents, notes: ["CONSTRUCTION_FILL_PLAN"] };
 }
 
 function planDevStations(snapshot, supply, sc, C) {
@@ -140,8 +188,8 @@ function planBaseConstruction(snapshot, supply, params) {
 function sharedGateNote(sc, C) {
   if (sc.factionCapped === true) return "CONSTRUCTION_FACTION_CAP";
   const openTotal = numberOr(sc.openTotal, 0);
-  if (openTotal >= numberOr(C.maxOpenBuildsTotal, Infinity)
-    || numberOr(sc.liveTotal, 0) >= numberOr(C.maxLiveStationsTotal, Infinity)) return "CONSTRUCTION_GLOBAL_CAP";
+  if (openTotal >= numberOr(C.maxOpenBuildsTotal, Infinity)) return "CONSTRUCTION_GLOBAL_CAP";
+  if (numberOr(sc.liveTotal, 0) >= numberOr(C.maxLiveStationsTotal, Infinity)) return "CONSTRUCTION_LIVE_CAP";
   const since = Number.isSafeInteger(sc.sinceLastBuildMs) ? sc.sinceLastBuildMs : null;
   if (since !== null && since < numberOr(C.minGapMs, 0)) return "CONSTRUCTION_GAP";
   return null;
@@ -151,12 +199,21 @@ function kitShortNote(snapshot, sc, C) {
   if (C.requireKitInStock !== true) return null;
   const pr = snapshot.production;
   if (!pr || pr.mode !== READY || pr.truncated === true) return "CONSTRUCTION_NO_STOCK_DATA";
+  const permille = Number.isSafeInteger(C.kitStockPermille) && C.kitStockPermille > 0
+    ? Math.min(1000, C.kitStockPermille) : 1000;
   for (const key of Object.keys(sc.kit.items)) {
     const k = key.startsWith(MINERAL_PREFIX) ? key.slice(MINERAL_PREFIX.length) : null;
     const have = k === null ? 0 : pr.stations.reduce((n, s) => n + (((s.minerals || {})[k]) || 0), 0);
-    if (have < sc.kit.items[key]) return "CONSTRUCTION_NO_KIT";
+    const need = Math.ceil((sc.kit.items[key] * permille) / 1000);
+    if (have < need) return "CONSTRUCTION_NO_KIT";
   }
   return null;
+}
+
+function stoppingBuildGate(notes) {
+  if (!Array.isArray(notes) || notes.some((n) => BUILD_PLAN_SET.has(n))) return null;
+  const gate = notes.findLast((n) => BUILD_GATE_SET.has(n));
+  return gate === undefined ? null : gate;
 }
 
 function planOutposts(snapshot, sc, C) {
@@ -186,4 +243,5 @@ function planOutposts(snapshot, sc, C) {
   return { intents, notes: ["OUTPOST_PLAN"] };
 }
 
-module.exports = { planConstruction, planBaseConstruction, planDevStations, DEV_HARD_NOTES };
+module.exports = { planConstruction, planBaseConstruction, planDevStations, planFillStations, stoppingBuildGate,
+  DEV_HARD_NOTES, BUILD_GATE_NOTES, BUILD_PLAN_NOTES, FILL_AFTER_NOTES };

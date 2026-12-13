@@ -5,7 +5,7 @@ const workerThreads = require("node:worker_threads");
 const defaultLogger = require("./lib/log");
 const { presetLine } = require("./lib/settingsPreset");
 
-const MOD_VERSION = "0.7.0";
+const MOD_VERSION = "0.8.0";
 const MOD_DIR = __dirname;
 
 const INSTALL_FLAG = "__livingNewEdenLoaderInstalled";
@@ -117,8 +117,10 @@ function reportVirtualFleets(ctx, config) {
 function getAdapter(ctx) {
   if (!ctx.adapterInstance) {
     const { createAdapter } = require("./lib/adapter");
-    const deps = { moduleApi: ctx.moduleApi, logger: ctx.logger, ...ctx.adapterDeps };
-    if (ctx.config) deps.config = ctx.config;
+    const { config: injectedConfig, ...rest } = ctx.adapterDeps || {};
+    const deps = { moduleApi: ctx.moduleApi, logger: ctx.logger, ...rest };
+    // The adapter can be created by a catalog hook before boot loads the config, so config is read lazily.
+    Object.defineProperty(deps, "config", { enumerable: true, get: () => ctx.config || injectedConfig });
     ctx.adapterInstance = createAdapter(deps);
   }
   return ctx.adapterInstance;
@@ -409,6 +411,12 @@ function factionProfilesEnabled(ctx) {
     && c.materialization.factionProfilesEnabled === true;
 }
 
+function factionHullLookEnabled(ctx) {
+  const cfg = getConfig(ctx);
+  const c = cfg.ok ? cfg.config : null;
+  return Boolean(c) && Boolean(c.materialization) && c.materialization.factionHullLookEnabled !== false;
+}
+
 function bountyFreightersEnabled(ctx) {
   const cfg = getConfig(ctx);
   const c = cfg.ok ? cfg.config : null;
@@ -457,6 +465,9 @@ function noteFactionProfiles(ctx, outcome, detail) {
   if (outcome === "built") {
     ctx.logger.log(`factionLiveProfiles: ${ctx.state.factionProfiles} - ${detail.rowsInjected} NPC profile row(s) `
       + "injected");
+    for (const line of Array.isArray(detail.fallbacks) ? detail.fallbacks : []) {
+      ctx.logger.log(`factionLiveProfiles: ${line}`);
+    }
   } else {
     ctx.logger.log(`factionLiveProfiles: build failed (${detail.reason}) - vendor NPC tables only`);
     const err = detail.error;
@@ -469,6 +480,17 @@ function realFitProfilesEnabled(ctx) {
   const c = cfg.ok ? cfg.config : null;
   const r = Boolean(c) && c.enabled === true ? c.realFits : null;
   return Boolean(r) && r.enabled === true && Boolean(r.profiles) && r.profiles.enabled === true;
+}
+
+function dangerNpcSettings(ctx) {
+  const cfg = getConfig(ctx);
+  const c = cfg.ok ? cfg.config : null;
+  const modules = c && c.modules ? c.modules : null;
+  if (!c || c.enabled !== true || !modules || !modules.materialization || modules.materialization.enabled !== true) {
+    return null;
+  }
+  const d = c.materialization ? c.materialization.dangerNpc : null;
+  return d && d.enabled === true ? d : null;
 }
 
 function realFitsOf(ctx) {
@@ -2397,6 +2419,8 @@ function buildHooks(ctx) {
         const r = require("./lib/adapter/factionProfiles").install(exports, {
           build: () => require("./lib/adapter/factionProfiles").buildFactionProfileRows({
             data: require("./lib/adapter/data/factionLiveProfiles"), includeFactions: factions,
+            ...(factions ? { typeLooks: (ids) => getAdapter(ctx).readTypeLooks(ids),
+              hullLooks: factionHullLookEnabled(ctx) } : {}),
             bountyFreighters: freighters,
             ...(civilians ? { civilianRows: true, civilianData: require("./lib/adapter/data/civilianLiveProfiles")
               .civilianDataOf({ pilotHulls: pilotHullsEnabled(ctx), fleetHulls: miningFleetHullsEnabled(ctx),
@@ -2439,6 +2463,37 @@ function buildHooks(ctx) {
           return;
         }
         ctx.state.realFitProfiles = r.alreadyInstalled ? "already_installed" : "wrapped";
+      },
+    },
+    {
+      name: "dangerNpcProfiles",
+      match(request, exports) {
+        return request.includes("capitalNpcCatalog") && exportHas(exports, "getCapitalNpcGeneratedRows", "function");
+      },
+      run(exports) {
+        const danger = dangerNpcSettings(ctx);
+        if (danger === null) {
+          ctx.state.dangerNpcProfiles = "disabled";
+          ctx.logger.debug("dangerNpcProfiles: not wrapped - disabled by config");
+          return;
+        }
+        const profiles = require("./lib/adapter/dangerNpcProfiles");
+        const r = profiles.install(exports, {
+          build: () => profiles.buildDangerNpcProfileRows({
+            read: require("./lib/adapter/dangerNpc").readDangerNpcApi(),
+            doctrines: require("./lib/realFits/data/doctrines"), dpsFits: danger.dpsFits === true }),
+          onOutcome: (outcome, detail) => {
+            if (outcome === "built") {
+              ctx.logger.log(`dangerNpcProfiles: ${detail.rowsInjected} role profile row(s) injected`);
+            } else ctx.logger.log(`dangerNpcProfiles: no role profiles (${detail.reason}) - faction profiles only`);
+          },
+        });
+        if (!r.ok) {
+          ctx.state.dangerNpcProfiles = "refused";
+          ctx.logger.log(`dangerNpcProfiles wrap refused - ${r.reason}`);
+          return;
+        }
+        ctx.state.dangerNpcProfiles = r.alreadyInstalled ? "already_installed" : "wrapped";
       },
     },
     {

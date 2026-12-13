@@ -3,6 +3,7 @@
 const { deriveSeed, deterministicUnit } = require("../util/rng");
 const { planRepel } = require("./repel");
 const { END_REASONS } = require("./schema");
+const { isPosted } = require("../guardPosts/posted");
 
 const PERMILLE = 1000;
 
@@ -148,7 +149,7 @@ function pickCandidate(fleets, opts) {
     && f.refitPending !== true && Array.isArray(opts.roles) && opts.roles.includes(f.fleetRole)
     && Number.isSafeInteger(f.shipCount) && f.shipCount > 0
     && (opts.oversizeOk === true || f.shipCount <= opts.maxShips)
-    && !excluded.includes(f.factionId) && hasKind(f.factionId));
+    && !excluded.includes(f.factionId) && hasKind(f.factionId) && !isPosted(f.fleetId));
   ok.sort(compareHuntCandidates);
   return ok.length > 0 ? ok[0] : null;
 }
@@ -176,7 +177,7 @@ function pickClaimCandidates(fleets, claim, opts) {
     && ((f.state === "IDLE" && (f.operationId === null || f.operationId === undefined)) || f.state === "STAGED")
     && f.refitPending !== true && roles.includes(f.fleetRole)
     && Number.isSafeInteger(f.shipCount) && f.shipCount > 0
-    && (opts.oversizeOk === true || f.shipCount <= opts.maxShips));
+    && (opts.oversizeOk === true || f.shipCount <= opts.maxShips) && !isPosted(f.fleetId));
   ok.sort((a, b) => b.shipCount - a.shipCount || (a.fleetId < b.fleetId ? -1 : a.fleetId > b.fleetId ? 1 : 0));
   return ok;
 }

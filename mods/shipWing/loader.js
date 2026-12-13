@@ -5,7 +5,7 @@ const workerThreads = require("node:worker_threads");
 const defaultLogger = require("./lib/log");
 const { presetLine } = require("./lib/settingsPreset");
 
-const MOD_VERSION = "0.6.0";
+const MOD_VERSION = "0.8.3";
 const MOD_DIR = __dirname;
 
 const INSTALL_FLAG = "__shipWingLoaderInstalled";
@@ -65,11 +65,13 @@ function logTelemetry(ctx, final) {
     salvage: ctx.salvageHook ? ctx.salvageHook.stats() : null,
     salvageCredit: ctx.salvageCredit ? ctx.salvageCredit.stats() : null,
     combat: ctx.combatAccess ? ctx.combatAccess.stats() : null,
+    reload: ctx.reloadAccess ? ctx.reloadAccess.stats() : null,
     mirror: ctx.commandMirror ? ctx.commandMirror.stats() : null,
     safeLogoff: ctx.safeLogoffHook ? ctx.safeLogoffHook.stats() : null,
     npcAggro: ctx.npcAggro ? ctx.npcAggro.stats() : null,
     board: ctx.boardHook ? ctx.boardHook.stats() : null,
     cargo: ctx.cargoAccess && typeof ctx.cargoAccess.stats === "function" ? ctx.cargoAccess.stats() : null,
+    droneHome: ctx.droneHomeHook ? ctx.droneHomeHook.stats() : null,
     start: ctx.state.startErrors || null,
     perf: ctx.perf ? ctx.perf.snapshot({ reset: true }) : null,
   });
@@ -91,6 +93,7 @@ function stopServices(ctx, reason) {
     if (ctx.clientWindow && ctx.clientWindow.channel) ctx.clientWindow.channel.stop();
     if (ctx.driver) ctx.driver.stop();
     if (ctx.warpSyncHook) ctx.warpSyncHook.uninstall();
+    if (ctx.droneHomeHook) ctx.droneHomeHook.uninstall();
     ctx.state.warpSyncReady = false;
     if (ctx.wing) ctx.wing.stop();
     ctx.logger.log(`stopped (${reason})`);
@@ -237,10 +240,23 @@ function startWarpSyncHook(ctx, wing) {
   return "ok";
 }
 
+function startDroneHomeHook(ctx) {
+  if (ctx.config.droneHomeOnTargetLoss !== true) return;
+  const { installDroneHomeHookFromGame } = require("./lib/adapter/droneHomeHook");
+  const installed = installDroneHomeHookFromGame(ctx.adapter,
+    { logError: (message, err) => ctx.logger.logError(message, err) });
+  if (!installed.ok) {
+    ctx.logger.log(`drone home hook NOT installed - ${installed.reason}; drones may fly on after a kill`);
+    return;
+  }
+  ctx.droneHomeHook = installed.hook;
+  ctx.logger.log("drone home hook installed (SolarSystemScene.prototype.unregisterDynamicEntity)");
+}
+
 function startMiningHook(ctx, wing) {
   if (ctx.config.miningEnabled !== true) return "off";
   const { installMiningHookFromGame } = require("./lib/adapter/miningHook");
-  const installed = installMiningHookFromGame(ctx.adapter, { wing, config: ctx.config });
+  const installed = installMiningHookFromGame(ctx.adapter, { wing, config: ctx.config, perf: ctx.perf || undefined });
   if (!installed.ok) {
     ctx.logger.log(`mining hook NOT installed - ${installed.reason}; mine off`);
     return installed.reason;
@@ -360,6 +376,23 @@ function startCombatAccess(ctx) {
   return "ok";
 }
 
+function startReloadAccess(ctx) {
+  if (ctx.config.combatReloadEnabled !== true) return "off";
+  if (ctx.reloadAccess) return "ok";
+  if (ctx.config.combatAmmoWriteBack !== true) {
+    ctx.logger.log("reload NOT available - needs combatAmmoWriteBack; copies do not reload");
+    return "needs_write_back";
+  }
+  const { createReloadAccessFromGame } = require("./lib/adapter/reloadAccess");
+  const created = createReloadAccessFromGame(ctx.adapter, { config: ctx.config });
+  if (!created.ok) {
+    ctx.logger.log(`reload NOT available - ${created.reason}; copies do not reload`);
+    return created.reason;
+  }
+  ctx.reloadAccess = created.access;
+  return "ok";
+}
+
 function weaponsStatus(ctx, combat) {
   if (combat === "off") return "off";
   if (ctx.combatAccess && typeof ctx.combatAccess.weaponKinds === "function") {
@@ -412,7 +445,14 @@ function createMineTaskEngine(ctx, live) {
     isBlocked: (id) => Boolean(ctx.wing && ctx.wing.isBlocked(id)),
     cargoStoreOf: (hostShipId) => (ctx.wing && typeof ctx.wing.cargoStoreOf === "function"
       ? ctx.wing.cargoStoreOf(hostShipId) : 0),
+    hostCargoChanged: hostCargoChangedOf(ctx),
   });
+}
+
+function hostCargoChangedOf(ctx) {
+  return (hostShipId) => {
+    if (ctx.hostCargo && typeof ctx.hostCargo.forget === "function") ctx.hostCargo.forget(hostShipId);
+  };
 }
 
 function createCargo(ctx, live) {
@@ -449,7 +489,7 @@ function createSalvageTaskEngine(ctx) {
   }
   return {
     engine: createSalvageEngine({
-      access: access.access, scene, config: ctx.config,
+      access: access.access, scene, config: ctx.config, cargoMemo: ctx.hostCargo || null,
       hookReady: () => Boolean(ctx.salvageHook && ctx.salvageHook.isActive()),
       isBlocked: (id) => Boolean(ctx.wing && ctx.wing.isBlocked(id)),
       droneSalvage: (_twin, c) => Boolean(ctx.drones && typeof ctx.drones.hasSalvageDrones === "function"
@@ -496,11 +536,19 @@ function startSalvageHook(ctx, wing, made) {
 
 function createAttackTaskEngine(ctx, live) {
   const combat = startCombatAccess(ctx);
-  if (combat !== "ok") return { engine: null, combat };
+  if (combat !== "ok") return { engine: null, combat, reload: "off" };
   if (!taskReadyFor(ctx.adapter)("attack")) {
     const missing = VERB_CONSUMERS.attack.filter((name) => !ctx.adapter.isConsumerAvailable(name));
     ctx.logger.log(`attack engine NOT created - probe_${missing.join("_")}_unavailable; attack off`);
-    return { engine: null, combat };
+    return { engine: null, combat, reload: "off" };
+  }
+  let reload;
+  try {
+    reload = startReloadAccess(ctx);
+  } catch (err) {
+    startStepFailed(ctx, "reload", "reload access failed - copies do not reload", err);
+    ctx.reloadAccess = null;
+    reload = "error";
   }
   const { createTwinScene } = require("./lib/adapter/twinScene");
   const { createAttackEngine } = require("./lib/core/combatTask");
@@ -513,8 +561,9 @@ function createAttackTaskEngine(ctx, live) {
     access: ctx.combatAccess, scene: createTwinScene(), config: ctx.config, emit,
     isTwin: (twin) => Boolean(ctx.wing && ctx.wing.twinOf(twin)),
     droneWeapons: (_twin, c) => Boolean(ctx.drones && ctx.drones.hasCombatDrones(c && c.record)),
+    reload: ctx.reloadAccess || null, log: ctx.logger,
   });
-  return { engine, combat };
+  return { engine, combat, reload };
 }
 
 function createActiveModules(ctx, collectBurst = null) {
@@ -632,7 +681,7 @@ function createDrones(ctx) {
   const { createDroneSidecar } = require("./lib/core/droneTask");
   const { createTwinScene } = require("./lib/adapter/twinScene");
   const sidecar = createDroneSidecar({ access: made.access, scene: createTwinScene(), combat: ctx.combatAccess || null,
-    config: ctx.config, log: ctx.logger, journal: openDroneJournal(ctx),
+    config: ctx.config, log: ctx.logger, journal: openDroneJournal(ctx), hostCargoChanged: hostCargoChangedOf(ctx),
     wingTwins: (charId) => (ctx.wing && typeof ctx.wing.activeTwinsOf === "function"
       ? ctx.wing.activeTwinsOf(charId) : []),
     ...droneMiningDeps(ctx) });
@@ -973,9 +1022,12 @@ function defaultStartServices(world, ctx) {
   ctx.state.warpSyncReady = false;
   ctx.state.startErrors = {};
   ctx.perf = createPerf(ctx);
+  if (ctx.perf && ctx.store && typeof ctx.store.attachPerf === "function") ctx.store.attachPerf(ctx.perf);
   const live = vendor.createLiveAdapter(ctx.adapter,
     ctx.npcAggro ? { afterSpawn: (entity) => ctx.npcAggro && ctx.npcAggro.attach(entity) } : {});
   if (!live.ok) ctx.logger.log(`live adapter NOT available - ${live.reason}; launch refused (DISABLED)`);
+  const { createHostCargoMemo } = require("./lib/core/hostCargoMemo");
+  ctx.hostCargo = createHostCargoMemo({ ttlMs: ctx.config.salvageCargoCacheMs });
   let mine = null;
   try {
     mine = createMineTaskEngine(ctx, live);
@@ -991,10 +1043,12 @@ function defaultStartServices(world, ctx) {
   }
   let attack = null;
   let combat;
+  let reload = "off";
   try {
     const made = createAttackTaskEngine(ctx, live);
     attack = made.engine;
     combat = made.combat;
+    reload = made.reload;
   } catch (err) {
     startStepFailed(ctx, "combat", "combat access failed - attack off", err);
     combat = "error";
@@ -1123,6 +1177,11 @@ function defaultStartServices(world, ctx) {
     startStepFailed(ctx, "warpSync", "wing warp sync hook failed - copies warp after the pilot", err);
     warpSyncHook = "hook_failed";
   }
+  try {
+    startDroneHomeHook(ctx);
+  } catch (err) {
+    startStepFailed(ctx, "droneHome", "drone home hook failed - drones may fly on after a kill", err);
+  }
   let aggro;
   try {
     aggro = startNpcAggro(ctx, wing);
@@ -1220,6 +1279,7 @@ function defaultStartServices(world, ctx) {
     + `${ctx.config.miningRealCargoEnabled === true ? ` realCargo=${mine && ctx.realCargoReady === true ? "on" : "off"}`
       : ""}${ctx.config.cargoPanelEnabled === true ? ` cargo=${cargo.status}` : ""}`
     + `${ctx.config.ewarEnabled === true ? ` ewar=${activeModules.ewar}` : ""}`
+    + `${ctx.config.combatReloadEnabled === true ? ` reload=${reload}` : ""}`
     + ` wingWarp=${wingWarpStatus(ctx, live, wing)}`
     + `${ctx.config.wingRigBonusesEnabled === true ? ` rigs=${wingRigs.status}` : ""}`
     + `${wingWarpStatus(ctx, live, wing) === "ok" ? ` wingWarpSites=${wingWarpSitesStatus(ctx, live, wing)} `
@@ -1305,7 +1365,8 @@ function runProbe(ctx) {
 
 function openStore(ctx) {
   const { createWingStore } = require("./lib/store/wingStore");
-  const store = createWingStore({ filePath: ctx.config.stateFile, ...ctx.storeDeps });
+  const store = createWingStore({ filePath: ctx.config.stateFile, writeBehind: ctx.config.storeWriteBehind === true,
+    ...ctx.storeDeps });
   const loaded = store.load();
   if (loaded.recovered) {
     ctx.logger.log(`state file unreadable (${loaded.recovered.reason}) - moved to `
@@ -1574,6 +1635,7 @@ function install(deps = {}) {
     salvageHook: null,
     salvageCredit: null,
     combatAccess: null,
+    reloadAccess: null,
     ammoReceipts: null,
     commandMirror: null,
     safeLogoffHook: null,
@@ -1611,7 +1673,7 @@ function install(deps = {}) {
 
 module.exports = {
   MOD_VERSION, INSTALL_FLAG, NO_INSTALL_ENV, exportHas, buildHooks, installModuleHook, install, taskReadyFor,
-  startAmmoReceiptPrune, weaponsStatus, autoTargetStatus, droneMiningStatus, openWingSets,
+  startAmmoReceiptPrune, startReloadAccess, createAttackTaskEngine, weaponsStatus, autoTargetStatus, droneMiningStatus, openWingSets,
 };
 
 if (process.env[NO_INSTALL_ENV] !== "1") {

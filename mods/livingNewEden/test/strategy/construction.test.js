@@ -153,8 +153,9 @@ module.exports = ({ test }) => {
       { intents: [], notes: ["CONSTRUCTION_HAS_TARGETS"] });
   });
 
-  test("CB2 planConstruction: the last build < minGapMs ago -> CONSTRUCTION_GAP; openTotal / liveTotal at the "
-    + "global limit -> CONSTRUCTION_GLOBAL_CAP; the room is cut by maxOpenBuildsTotal - openTotal", () => {
+  test("CB2 planConstruction: the last build < minGapMs ago -> CONSTRUCTION_GAP; openTotal at the global limit -> "
+    + "CONSTRUCTION_GLOBAL_CAP, liveTotal -> CONSTRUCTION_LIVE_CAP; the room is cut by maxOpenBuildsTotal - openTotal",
+  () => {
     const run = (sc, c) => {
       const s = snap(SANSHA, { sc });
       return planConstruction(s, supplyOf(s), withC(c || SUB1));
@@ -164,7 +165,7 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(run({ openTotal: 8, liveTotal: 0, sinceLastBuildMs: null }),
       { intents: [], notes: ["CONSTRUCTION_GLOBAL_CAP"] });
     assert.deepStrictEqual(run({ openTotal: 0, liveTotal: 100, sinceLastBuildMs: null }),
-      { intents: [], notes: ["CONSTRUCTION_GLOBAL_CAP"] });
+      { intents: [], notes: ["CONSTRUCTION_LIVE_CAP"] });
     const two = { ...SUB1, maxBuildsPerReview: 2, maxOpenBuildsPerFaction: 2 };
     assert.strictEqual(run({ openTotal: 0, liveTotal: 0, sinceLastBuildMs: null }, two).intents.length, 2);
     const cut = run({ openTotal: 2, liveTotal: 0, sinceLastBuildMs: null }, { ...two, maxOpenBuildsTotal: 3 });
@@ -247,6 +248,42 @@ module.exports = ({ test }) => {
     const gap = (s) => { s.construction.sinceLastBuildMs = HOUR; };
     assert.deepStrictEqual(outpostRun(AMARR, READY_TWO, gap), { intents: [], notes: ["CONSTRUCTION_GAP"] });
     assert.deepStrictEqual(outpostRun(SANSHA, READY_TWO), { intents: PLAN_3, notes: ["CONSTRUCTION_PLAN"] });
+  });
+
+  test("CB5 live stations at the cap give CONSTRUCTION_LIVE_CAP and open builds at the cap give "
+    + "CONSTRUCTION_GLOBAL_CAP in the base, outpost and dev branches", () => {
+    const LIVE = { openTotal: 0, liveTotal: 100, sinceLastBuildMs: null };
+    const OPEN = { openTotal: 8, liveTotal: 0, sinceLastBuildMs: null };
+    const base = (sc) => {
+      const s = snap(SANSHA, { sc });
+      return planConstruction(s, supplyOf(s), withC(SUB1)).notes;
+    };
+    const outpost = (sc) => outpostRun(AMARR, READY_TWO, (s) => { Object.assign(s.construction, sc); }).notes;
+    const dev = (sc) => {
+      const s = snap(AMARR, { sc: { ...sc, devLevels: new Map([[2, { ind: 3, trade: 3 }]]) } });
+      return planConstruction(s, supplyOf(s), withC({ ...SUB1, dev: { minLevelSum: 6, maxOpen: 1 } })).notes;
+    };
+    for (const branch of [base, outpost, dev]) {
+      assert.deepStrictEqual(branch(LIVE), ["CONSTRUCTION_LIVE_CAP"], branch.name);
+      assert.deepStrictEqual(branch(OPEN), ["CONSTRUCTION_GLOBAL_CAP"], branch.name);
+      assert.deepStrictEqual(branch({ ...LIVE, liveTotal: 99 }).length, 1, branch.name);
+      assert.ok(!branch({ ...LIVE, liveTotal: 99 })[0].endsWith("_CAP"), branch.name);
+    }
+  });
+
+  test("CB6 kitStockPermille 500 plans with 60% of the kit, refuses with 40%, and 1000 needs the whole kit", () => {
+    const run = (minerals, permille) => {
+      const s = snap(SANSHA, { minerals });
+      const c = permille === undefined ? CONSTRUCTION : { ...CONSTRUCTION, kitStockPermille: permille };
+      return planConstruction(s, supplyOf(s), withC(c)).notes;
+    };
+    const share = (p) => ({ "type:34": (3000 * p) / 100, "type:35": (1000 * p) / 100 });
+    assert.deepStrictEqual(run(share(60), 500), ["CONSTRUCTION_PLAN"]);
+    assert.deepStrictEqual(run(share(40), 500), ["CONSTRUCTION_NO_KIT"]);
+    assert.deepStrictEqual(run(share(50), 500), ["CONSTRUCTION_PLAN"]);
+    assert.deepStrictEqual(run(share(60), 1000), ["CONSTRUCTION_NO_KIT"]);
+    assert.deepStrictEqual(run(share(100), 1000), ["CONSTRUCTION_PLAN"]);
+    assert.deepStrictEqual(run(share(60)), ["CONSTRUCTION_NO_KIT"], "no permille = the whole kit");
   });
 
   test("CO3 readOutpostSites: borderNeighbours from the graph (nullsec outside the territory), own station "

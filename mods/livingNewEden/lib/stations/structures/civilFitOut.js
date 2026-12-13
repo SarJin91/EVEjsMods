@@ -11,6 +11,7 @@ const { SCHEMA } = require("../../../config");
 const T = C.TABLE_NAME;
 const FIT_PREFIX = "civilStructures.fitOut";
 const ONLINE_SERVICE = "ONLINE";
+const NO_ACCESS = Object.freeze({ access: false });
 
 const RANGE_KEYS = Object.freeze({ rigs: ["maxFitsPerPass", "perStructure"], services: ["maxPatchesPerPass"] });
 
@@ -175,7 +176,7 @@ function createCivilFitOut(deps) {
         servicesDone.add(structureId);
         continue;
       }
-      const got = seam.getCivilStructure(structureId);
+      const got = seam.getCivilStructure(structureId, NO_ACCESS);
       if (!got || got.ok !== true) {
         status.lastError = `SERVICES:${reasonOf(got)}`;
         return patched;

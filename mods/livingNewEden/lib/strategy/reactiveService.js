@@ -12,6 +12,7 @@ const { FACTION_AGGREGATE, EVENT_STRATEGY_INTENT } = require("./schema");
 const { gateLegOf } = require("../fleets/crossing");
 const { jumpMsForComposition } = require("../fleets/travel");
 const { parseOperationTypeList } = require("../fleets/schema");
+const { isPosted } = require("../guardPosts/posted");
 
 const EVENT_TYPE = "FACTION_REACTIVE_SWEEP";
 const LEGACY_EVENT_TYPE = "FACTION_REACTIVE_REVIEW";
@@ -352,7 +353,9 @@ function createReactiveService(deps) {
       fleets: fleetList, operations, operationsTruncated, occupations, threats: th.threats, siege: sieges.of(f),
       ...(playerSieges && playerSieges.of(f) !== null ? { playerSiege: playerSieges.of(f) } : {}),
       neighbors: (id) => graph.getNeighbors(id),
-      reactive: { room: room.room }, ...(incoming ? { incoming } : {}) } };
+      reactive: { room: room.room }, ...(incoming ? { incoming } : {}),
+      ...(params.guardPosts ? { guardPosts: { mode: "ready", posts: fleetList.filter((x) => isPosted(x.fleetId))
+        .map((x) => ({ fleetId: x.fleetId })) } } : {}) } };
   }
 
   function readSweep(b, at, graph) {

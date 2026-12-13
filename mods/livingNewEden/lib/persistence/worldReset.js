@@ -187,6 +187,10 @@ const TABLE_POLICY = Object.freeze({
   lne_native_wreck_tags: ACTION.KEEP,
   lne_player_welcome: ACTION.KEEP,
   lne_client_data_notice: ACTION.KEEP,
+  world_faction_towers: ACTION.WIPE,
+  world_faction_tower_modules: ACTION.WIPE,
+  world_faction_tower_cooldowns: ACTION.WIPE,
+  world_guard_posts: ACTION.WIPE,
   [AFF_ORGS_TABLE]: ACTION.PARTIAL_AFFILIATION,
   [AFF_PILOTS_TABLE]: ACTION.PARTIAL_AFFILIATION,
 });

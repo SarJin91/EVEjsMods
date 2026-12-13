@@ -528,6 +528,8 @@ class PowerShellHelper(unittest.TestCase):
             (suite / "venv" / "pyvenv.cfg").write_text(f"home = {root / 'suite-base'}\n", "utf-8")
             self.assertIsNone(self.resolve(root, probe=True)["pythonSource"], "the suite venv does not start")
 
+    @unittest.skipUnless((3, 11) <= sys.version_info[:2] <= (3, 14),
+                         "needs the test interpreter inside the supported Python 3 range")
     def test_system_python_outside_the_pillow_range_falls_back_to_the_download(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

@@ -111,6 +111,24 @@ function candidatesOf(input, factionId, faction, group, tally) {
 }
 
 /**
+ * Orders fits so that every hull gives its first fit before any hull gives a second one.
+ * @param {{fitKey:string, shipTypeId:number}[]} fits
+ * @returns {object[]}
+ */
+function hullsInTurn(fits) {
+  const sorted = [...fits].sort((a, b) => (a.fitKey < b.fitKey ? -1 : a.fitKey > b.fitKey ? 1 : 0));
+  const perHull = new Map();
+  const rounds = [];
+  for (const fit of sorted) {
+    const round = perHull.get(fit.shipTypeId) || 0;
+    perHull.set(fit.shipTypeId, round + 1);
+    if (!rounds[round]) rounds[round] = [];
+    rounds[round].push(fit);
+  }
+  return rounds.flat();
+}
+
+/**
  * @param {{catalog:object, doctrines:object, factions:number[], maxFitsPerGroup:number, maxRows:number,
  *   maxChargesPerModule:number, reference?:object|null, minDpsPermille?:number}} input
  * @returns {{ok:true, rows:{npcProfiles:object[], npcLoadouts:object[]}, index:Map<string,string[]>,
@@ -127,18 +145,18 @@ function buildFitRows(input) {
   const index = new Map();
   const samples = new Map();
   const tally = { skipped: 0, skippedNoRef: 0, skippedLowDps: 0 };
-  let full = false;
-  for (const factionId of input.factions) {
-    const faction = hasOwn(doctrines.FACTIONS, String(factionId)) ? doctrines.FACTIONS[String(factionId)] : null;
-    if (faction === null) continue;
+  const factions = input.factions.filter((id) => hasOwn(doctrines.FACTIONS, String(id)));
+  for (const [turn, factionId] of factions.entries()) {
+    const faction = doctrines.FACTIONS[String(factionId)];
+    const rowLimit = Math.floor((maxRows * (turn + 1)) / factions.length);
+    let full = false;
     for (const group of catalog.hullGroups()) {
-      const fits = candidatesOf(input, factionId, faction, group, tally)
-        .sort((a, b) => (a.fitKey < b.fitKey ? -1 : a.fitKey > b.fitKey ? 1 : 0));
+      const fits = hullsInTurn(candidatesOf(input, factionId, faction, group, tally));
       const ids = [];
       for (let i = 0; i < fits.length; i += 1) {
         const fit = fits[i];
         const needed = loadoutKeys.has(fit.fitKey) ? 1 : 2;
-        if (full || i >= maxFitsPerGroup || profiles.length + loadouts.length + needed > maxRows) {
+        if (full || i >= maxFitsPerGroup || profiles.length + loadouts.length + needed > rowLimit) {
           if (i < maxFitsPerGroup) full = true;
           tally.skipped += 1;
           continue;

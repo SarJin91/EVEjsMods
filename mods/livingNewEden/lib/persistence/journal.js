@@ -139,6 +139,9 @@ function createJournal(opts) {
         FROM ${T} WHERE idempotency_key > ? AND idempotency_key < ? ORDER BY idempotency_key LIMIT ?`),
       scanRecent: db.prepare(`SELECT journal_id, idempotency_key, kind, event_type, state, created_at, applied_at
         FROM ${T} WHERE idempotency_key >= ? AND idempotency_key < ? ORDER BY journal_id DESC LIMIT ?`),
+      pendingRange: db.prepare(`SELECT journal_id, idempotency_key, created_at FROM ${T}
+        WHERE state = '${STATE_PENDING}' AND kind = '${KIND_OUTBOX}' AND event_type = ? AND idempotency_key >= ?
+        AND idempotency_key < ? AND created_at >= ? ORDER BY created_at, journal_id LIMIT ?`),
       purgeTerminal: db.prepare(`DELETE FROM ${T} WHERE journal_id IN (SELECT value FROM json_each(?))
         AND state IN ('${STATE_APPLIED}', '${STATE_FAILED}') AND idempotency_key >= ? AND idempotency_key < ?`),
     };
@@ -342,6 +345,19 @@ function createJournal(opts) {
       createdAt: row.created_at, appliedAt: row.applied_at })) };
   }
 
+  function listPendingRange(tx, spec) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!spec || typeof spec !== "object") return invalid("spec");
+    const bad = checkRange(spec.fromKey, spec.toKey);
+    if (bad) return bad;
+    if (!isText(spec.eventType, JOURNAL_MAX_NAME_LENGTH)) return invalid("eventType");
+    if (!Number.isSafeInteger(spec.createdFrom)) return invalid("createdFrom");
+    if (!Number.isSafeInteger(spec.limit) || spec.limit < 1 || spec.limit > maxRows) return invalid("limit");
+    return { ok: true, rows: retentionHandles(tx).pendingRange.all(spec.eventType, spec.fromKey, spec.toKey,
+      spec.createdFrom, spec.limit).map((row) => ({ journalId: row.journal_id, key: row.idempotency_key,
+      createdAt: row.created_at })) };
+  }
+
   function purgeTerminal(tx, spec) {
     if (txMissing(tx)) return TX_REQUIRED;
     if (!spec || typeof spec !== "object") return invalid("spec");
@@ -382,7 +398,7 @@ function createJournal(opts) {
   }
 
   return Object.freeze({ applyOnce, enqueueOutbox, markApplied, markFailed, listPending, listRecent, findByKey,
-    countKeyRange, scanKeyRange, purgeTerminal, listAfter, headId });
+    countKeyRange, scanKeyRange, listPendingRange, purgeTerminal, listAfter, headId });
 }
 
 module.exports = { createJournal, KIND_APPLY, KIND_OUTBOX, STATE_PENDING, STATE_APPLIED, STATE_FAILED };

@@ -38,6 +38,7 @@ function fakeNpcSpawn(log) {
     profileOptions: [],
     anchorSpecs: [],
     gridCalls: [],
+    specs: [],
     resolveProfiles(requests, options) {
       log.push(["resolveProfiles", requests.length, options.seedPrefix]);
       f.profileOptions.push({ ...options });
@@ -56,6 +57,7 @@ function fakeNpcSpawn(log) {
       log.push(["spawnShip", sys, spec.profileId, spec.spawnDistanceMeters]);
       f.owners.push([spec.profileId, spec.ownerId]);
       f.anchorSpecs.push(spec.anchorDescriptor);
+      f.specs.push(spec);
       if (f.spawnFail) {
         const r = f.spawnFail(f.spawnCalls);
         if (r) return r;
@@ -192,7 +194,7 @@ function setup(driver, opts = {}) {
         return { cancel() {}, hasRef: () => false };
       }, hooks: extra.hooks, getFleets: extra.getFleets, ownerFactionIds: extra.ownerFactionIds,
       ownerCorporationOf: extra.ownerCorporationOf, getPlayerHunt: extra.getPlayerHunt, getFactionKind: extra.getFactionKind,
-      getFleetExposure: extra.getFleetExposure });
+      getFleetExposure: extra.getFleetExposure, corporationFor: extra.corporationFor });
     assert.ok(r.ok, JSON.stringify(r));
     return r.materialization;
   };
@@ -642,12 +644,12 @@ module.exports = ({ test, skip }) => {
       notPromise(stub.runPass());
       assert.strictEqual(stub.getStatus().state, "unavailable");
       assert.strictEqual(new Set(COUNTER_NAMES).size, COUNTER_NAMES.length);
-      assert.strictEqual(COUNTER_NAMES.length, 50, "loss* (3), externallyEnded: - structureSettled "
+      assert.strictEqual(COUNTER_NAMES.length, 69,"loss* (3), externallyEnded: - structureSettled "
         + "structureExited, structureReadFailed: + ownerUnknown; garrison-battles-live: + garrison* (2) "
         + "live-battle-ships-dormancy: + despawnPurged: + capitalSpawned, capitalNoProfile "
         + "npc-fleet-colors: + relation* (4); klmtw-angels-white: + relationUnchanged "
         + "grid: + gridAnchorUsed, gridAnchorFallback: + wave* (5) "
-        + "profileFallback: + governorIdlePasses");
+        + "profileFallback: + governorIdlePasses; + dangerNpc.* (18); + industryCorporationMissing");
 
       const id = s.mk(SYS);
       svc.runPass();
@@ -1107,7 +1109,7 @@ module.exports = ({ test, skip }) => {
     + "(default false, env 1 -> true); seam method list unchanged", () => {
     assert.deepStrictEqual([...SEAM_METHODS], ["resolveProfiles", "isSceneLoaded", "pickAnchor", "spawnShip",
       "engage", "publish", "despawn", "countAlive", "orderAttack", "listAlive", "setRelation", "pickGridAnchor",
-      "seedCargo", "markConvoyShips", "forgetConvoyShips", "admitScene"]);
+      "seedCargo", "markConvoyShips", "forgetConvoyShips", "admitScene", "industryRoleOf"]);
     const envFlag = config.resolveConfig({ modDir: MOD_DIR,
       env: { EVEJS_LNE_MATERIALIZATION_INVADER_PROFILES_ENABLED: "1" } }).config.materialization.invaderProfilesEnabled;
     assert.strictEqual(envFlag, true);
@@ -1163,6 +1165,90 @@ module.exports = ({ test, skip }) => {
     }
     assert.deepStrictEqual(got, { off: ["PENDING", "LIVE_UNSUPPORTED", 0, 1, [false]],
       on: ["LIVE", null, 1, 0, [true]] });
+  });
+
+  needsDriver("SVC-IND1 industry faction identity: flag on -> the industry spec carries the role corporation, "
+    + "flag off -> no industryIdentity field", () => {
+    const comp = [{ hullGroup: "cruiser", count: 1 }, { hullGroup: "industrial", count: 1 }];
+    const got = {};
+    for (const [name, on] of [["off", false], ["on", true]]) {
+      const s = setup(driver);
+      try {
+        const asked = [];
+        s.npc.industryRoleOf = (profileId) => (String(profileId).endsWith("_industrial") ? "logistics" : null);
+        const id = s.mk(SYS, undefined, comp);
+        const svc = s.start({ materialization: { industryProfilesEnabled: true, industryFactionIdentityEnabled: on },
+          corporationFor: (factionId, role) => {
+            asked.push([factionId, role]);
+            return role === "logistics" ? 1000999 : null;
+          } });
+        svc.runPass();
+        got[name] = [s.rec(id).state,
+          s.npc.specs.map((spec) => [spec.profileId, spec.industryIdentity === undefined ? null
+            : spec.industryIdentity]),
+          asked];
+        svc.stop("test");
+      } finally {
+        s.env.close();
+      }
+    }
+    const industrial = `prof_${C.SANSHA}_industrial`;
+    assert.strictEqual(got.on[0], "LIVE");
+    assert.deepStrictEqual(got.on[1].filter(([p]) => p === industrial),
+      [[industrial, { corporationId: 1000999, trackCap: 4096 }]]);
+    assert.ok(got.on[1].filter(([p]) => p !== industrial).every(([, ident]) => ident === null));
+    assert.deepStrictEqual(got.on[2], [[C.SANSHA, "logistics"]]);
+    assert.ok(got.off[1].length > 0 && got.off[1].every(([, ident]) => ident === null));
+    assert.deepStrictEqual(got.off[2], []);
+  });
+
+  needsDriver("SVC-IND2 the service hands the industry identity to the fleet exposures: a shown miner fleet spawns "
+    + "with the mining corporation of its faction, flag off -> no industryIdentity field", () => {
+    const got = {};
+    for (const [name, on] of [["off", false], ["on", true]]) {
+      const s = setup(driver, { config: { "battle.liveLossImport.enabled": true, "fleetExposure.enabled": true,
+        "fleetExposure.convoysEnabled": false } });
+      try {
+        const { env } = s;
+        s.npc.industryRoleOf = (profileId) => (String(profileId).endsWith("_mining_barge") ? "mining" : null);
+        const fx = startFleetExposure({ config: env.cfg, persistence: { ok: true, store: env.store,
+          journal: env.journal }, clock: env.clock, getFleets: () => env.fleets, logger: { log() {} } });
+        assert.ok(fx.ok, JSON.stringify(fx));
+        const made = env.fleets.createFleet({ factionId: C.SANSHA, currentSystemId: SYS, homeSystemId: SYS,
+          fleetRole: "mining", composition: [{ hullGroup: "mining_barge", count: 1 }] }, "ind2:create");
+        assert.ok(made.ok, JSON.stringify(made));
+        const op = env.fleets.createOperation({ operationType: "mining", factionId: C.SANSHA, originSystemId: SYS,
+          targetSystemId: SYS, objective: "mine", dueAt: null,
+          fleets: [{ fleetId: made.fleetId, expectedVersion: 1 }] }, "ind2:op");
+        assert.ok(op.ok, JSON.stringify(op));
+        const f = env.fleet(made.fleetId);
+        const staged = s.T((db) => env.fleets.repository.transition(db, { fleetId: made.fleetId,
+          expectedVersion: f.version, from: f.state, to: "STAGED", patch: {} }, "ind2:stage"));
+        assert.ok(staged.ok, JSON.stringify(staged));
+        const scene = {
+          listSystemObjects: () => ({ ok: true, objects: [{ kind: "sun", itemId: 40000001,
+            position: { x: 0, y: 0, z: 0 } }] }),
+          readPlayerShips: () => ({ ok: true, ships: [] }),
+          readShips: () => ({ ok: true, ships: [] }),
+          readAggressors: () => ({ ok: true, aggressors: [] }),
+          warpShips: () => ({ ok: true, warped: 0, failed: [] }),
+        };
+        const svc = s.start({ materialization: { industryProfilesEnabled: true, industryFactionIdentityEnabled: on },
+          corporationFor: (factionId, role) => (factionId === C.SANSHA && role === "mining" ? 1000888 : null),
+          getFleets: () => env.fleets, getFleetExposure: () => fx.fleetExposure,
+          adapter: { bindLiveLossSink: () => ({ ok: true, unbind() {} }), checkHuntScene: () => ({ ok: true }),
+            getHuntScene: () => scene } });
+        assert.deepStrictEqual(svc.runPass().refused, {});
+        got[name] = s.npc.specs.map((spec) => [spec.profileId, spec.industryIdentity]);
+        svc.stop("test");
+        fx.fleetExposure.stop();
+      } finally {
+        s.env.close();
+      }
+    }
+    const barge = `prof_${C.SANSHA}_mining_barge`;
+    assert.deepStrictEqual(got, { off: [[barge, undefined]],
+      on: [[barge, { corporationId: 1000888, trackCap: 4096 }]] });
   });
 
   needsDriver("MS-TEL DoD 11: happy-path counters (passes/attempted/materialized/shipsSpawned/exited), LIVE "

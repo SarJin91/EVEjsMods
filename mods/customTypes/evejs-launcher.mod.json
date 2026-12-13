@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "customTypes",
   "displayName": "Custom Types",
-  "version": "1.4.0",
+  "version": "1.4.2",
   "description": "Server half of custom item types and their industry blueprints (data/*.json packs): adds the item type rows and blueprint definitions in memory at startup, without writing EveJS tables. The client needs the matching data: enable 'Custom Types client data' in the launcher (it applies the client data and keeps it in sync). On as soon as the mod is turned on in the launcher; before turning it off read the README section Remove (items of the pack types become unknown, jobs of pack blueprints are never delivered). Optional blueprint shop: public NPC item exchange contracts with the pack blueprints in the trade hubs (shopEnabled or EVEJS_CUSTOMTYPES_SHOP_ENABLED).",
   "kind": "loader",
   "supportedBackends": [

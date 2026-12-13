@@ -467,7 +467,8 @@ module.exports = ({ test }) => {
   });
 
   test("CW8 real core on a fake adapter: foreign shipItemID -> NOT_IN_SMB / NOT_OWNER per copy; return of "
-    + "another pilot's copy -> NOT_OWNER, of a copy not out -> NOT_DEPLOYED", () => {
+    + "another pilot's copy -> NOT_OWNER, of a copy not out -> NOT_DEPLOYED; launchQueueEnabled off launches inside "
+    + "the command", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shipwing-cw-"));
     try {
       const host = 1000000400;
@@ -509,8 +510,8 @@ module.exports = ({ test }) => {
       };
       const store = createWingStore({ filePath: path.join(dir, "wings.json") });
       store.load();
-      const cfg = config();
-      const wing = createWingService({ adapter, store, config: cfg, clock: fakeClock(), guardsReady: () => true,
+      const cfg = config({ launchQueueEnabled: false });
+      const wing = createWingService({ adapter, store, config: cfg, clock: fakeClock(), hrNow: () => 0, guardsReady: () => true,
         lossReady: () => true, derivedReady: () => true, tickReady: () => true });
       const channel = createClientWindowChannel({ core: wing, config: cfg, clock: fakeClock(), timers: fakeTimers(),
         notify: () => ({ ok: true }) });
@@ -839,6 +840,32 @@ module.exports = ({ test }) => {
     const counters = t.channel.stats().counters;
     assert.deepStrictEqual([counters["ui.command.window"], counters["ui.command.card"], counters["ui.command.space"],
       counters["ui.command.badOrigin"], counters["refused.BAD_ARGS"]], [7, 1, 1, 4, undefined]);
+  });
+
+  test("CW-PF1 pf.* report -> one SHIPWING_UI:PERF line with its own interval; bad items are left out, a report "
+    + "without a good one is refused, a probe report is not held back", () => {
+    const t = setup();
+    const send = (items) => t.channel.report(CHAR, { proto: 1, clientBuild: 3724492, items });
+    const good = ["pf.periodS=65", "pf.win.build=n3:max41.2:sum80.5", "pf.win.rows=n12:max1.4:sum6.0"];
+    assert.strictEqual(send([...good, "pf.win.build=1", "pf.x=n1:max1:sum1", `pf.${"a".repeat(96)}=n1:max1.0:sum1.0`]).ok,
+      true);
+    t.clock.t += 10;
+    send(["win.carbon=1"]);
+    t.clock.t += 59980;
+    send(good);
+    t.clock.t += 10;
+    send(good.slice(0, 2));
+    assert.deepStrictEqual(t.lines, [
+      "SHIPWING_UI:PERF char=90000001 build=3724492 proto=1 "
+        + "items=periodS=65;win.build=n3:max41.2:sum80.5;win.rows=n12:max1.4:sum6.0",
+      "SHIPWING_UI:PROBE char=90000001 build=3724492 proto=1 ok=win.carbon missing= dropped=0",
+      "SHIPWING_UI:PERF char=90000001 build=3724492 proto=1 items=periodS=65;win.build=n3:max41.2:sum80.5",
+    ]);
+    t.clock.t += 60000;
+    assert.strictEqual(send(["pf.win.build=1"]).ok, false);
+    const counters = t.channel.stats().counters;
+    assert.deepStrictEqual([counters["report.perf"], counters["report.perfSuppressed"], counters["refused.BAD_ARGS"]],
+      [2, 1, 1]);
   });
 
   test("CW-HC3 defaults keep the snapshot byte-identical (no card fields, no hold); cards on -> ui card fields in "

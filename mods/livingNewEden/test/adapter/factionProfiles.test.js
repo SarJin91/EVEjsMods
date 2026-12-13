@@ -19,8 +19,13 @@ const SOE = 500016;
 const HULLS = { frigate: 33468, destroyer: 16240, cruiser: 33470, battlecruiser: 16229, battleship: 33472 };
 const PRESENTATION = { frigate: 57797, destroyer: 25125, cruiser: 57798, battlecruiser: 46076, battleship: 57799 };
 const DEATHLESS = 500029;
-const DEATHLESS_HULLS = { frigate: [17932, "Dramiel"], destroyer: [85087, "Tholos"], cruiser: [17720, "Cynabal"],
-  battlecruiser: [85086, "Cenotaph"], battleship: [17738, "Machariel"] };
+const THOLOS = 85087;
+const CENOTAPH = 85086;
+const DEATHLESS_HULLS = { frigate: [THOLOS, "Tholos"], destroyer: [THOLOS, "Tholos"], cruiser: [CENOTAPH, "Cenotaph"],
+  battlecruiser: [CENOTAPH, "Cenotaph"], battleship: [CENOTAPH, "Cenotaph"] };
+const DEATHLESS_SOURCE = { frigate: "destroyer", destroyer: "destroyer", cruiser: "battlecruiser",
+  battlecruiser: "battlecruiser", battleship: "battlecruiser" };
+const HULL_GRAPHIC = { [THOLOS]: 27875, [CENOTAPH]: 27876 };
 const SHIP_CATEGORY = 6;
 const ENTITY_CATEGORY = 11;
 
@@ -55,11 +60,13 @@ module.exports = ({ test, skip }) => {
     assert.ok(!Object.prototype.hasOwnProperty.call(NAVY_PROFILES_BY_FACTION_ID, String(SOE)), "SOE has no navy profile");
   });
 
-  test("F1b builder: 5 rows lne_faction_500029_<class> for the Deathless Circle (Deathless Wraiths, angelCartel); "
-    + "the SoE rows are identical to a build of the SoE entry alone", () => {
+  test("F1b builder: 5 rows lne_faction_500029_<class> for the Deathless Circle fly only Tholos and Cenotaph "
+    + "(angelCartel); the SoE rows are identical to a build of the SoE entry alone", () => {
     const r = fp.buildFactionProfileRows({ data });
     assert.strictEqual(r.ok, true);
+    assert.deepStrictEqual([r.looks, r.fallbacks], [{}, []], "no type lookup -> no look, no fallback");
     const rows = r.rows.npcProfiles.filter((p) => p.factionID === DEATHLESS);
+    assert.ok(rows.every((p) => p.shipTypeID === THOLOS || p.shipTypeID === CENOTAPH), "only own hulls");
     assert.deepStrictEqual(rows.map((p) => [p.profileID, p.shipTypeID, p.name]),
       HULL_CLASSES.map((c) => [`lne_faction_${DEATHLESS}_${c}`, DEATHLESS_HULLS[c][0],
         `Deathless Circle ${DEATHLESS_HULLS[c][1]}`]));
@@ -218,8 +225,9 @@ module.exports = ({ test, skip }) => {
     assert.ok(![...profiles.values()].some((p) => p.factionID === SOE), "no vendor SoE profile");
   });
 
-  test("F4c vendor and SDE facts for the Deathless Circle: hulls are ships, presentations are entities, "
-    + "Republic FW behaviour profiles, angel loadouts armed from the angelCartel hardware block", () => {
+  test("F4c vendor and SDE facts for the Deathless Circle: Tholos / Cenotaph are ships with a graphicID, "
+    + "presentation and behaviour from parity_angel_autocannon_<destroyer|battlecruiser>, no Republic profile, "
+    + "angel loadouts armed from the angelCartel hardware block", () => {
     const hw = readText(path.join(SERVER_SRC, "space", "npc", "npcHardwareCatalog.js"));
     const faction = data.FACTION_LIVE_PROFILES[DEATHLESS];
     const weapons = hardwareWeapons(hw, faction.hardwareFamily);
@@ -229,19 +237,58 @@ module.exports = ({ test, skip }) => {
     const profiles = table("npcProfiles", "profiles", "profileID");
     const behaviours = table("npcBehaviorProfiles", "behaviorProfiles", "behaviorProfileID");
     const loadouts = table("npcLoadouts", "loadouts", "loadoutID");
-    const categoryOf = (typeID) => (setupTables.typeByID.get(typeID) || {}).categoryID;
-    for (const [i, cls] of HULL_CLASSES.entries()) {
+    const typeOf = (typeID) => setupTables.typeByID.get(typeID) || {};
+    for (const cls of HULL_CLASSES) {
       const c = faction.byClass[cls];
-      assert.strictEqual(categoryOf(c.typeId), SHIP_CATEGORY, `${cls} hull ${c.typeId}`);
-      assert.strictEqual(categoryOf(c.presentationTypeId), ENTITY_CATEGORY, `${cls} presentation ${c.presentationTypeId}`);
-      assert.notStrictEqual(c.presentationTypeId, c.typeId, cls);
-      const fw = profiles.get(`parity_faction_warfare_entities_${75366 + i}_republic_${cls}`);
-      assert.ok(fw, `FW profile ${75366 + i} ${cls}`);
-      assert.strictEqual(fw.behaviorProfileID, c.behaviorProfileId, cls);
+      assert.strictEqual(typeOf(c.typeId).categoryID, SHIP_CATEGORY, `${cls} hull ${c.typeId}`);
+      assert.strictEqual(typeOf(c.typeId).graphicID, HULL_GRAPHIC[c.typeId], `${cls} hull graphic`);
+      assert.strictEqual(typeOf(c.fallbackTypeId).categoryID, SHIP_CATEGORY, `${cls} fallback ${c.fallbackTypeId}`);
+      assert.strictEqual(typeOf(c.presentationTypeId).categoryID, ENTITY_CATEGORY,
+        `${cls} presentation ${c.presentationTypeId}`);
+      const src = profiles.get(`parity_angel_autocannon_${DEATHLESS_SOURCE[cls]}`);
+      assert.ok(src, `vendor profile parity_angel_autocannon_${DEATHLESS_SOURCE[cls]}`);
+      assert.deepStrictEqual([c.behaviorProfileId, c.presentationTypeId], [src.behaviorProfileID,
+        src.presentationTypeID], cls);
+      assert.ok(!/republic/i.test(c.behaviorProfileId), cls);
       assert.ok(behaviours.has(c.behaviorProfileId), c.behaviorProfileId);
+      assert.deepStrictEqual(loadouts.get(src.loadoutID).modules, [], "vendor entity loadout is empty");
       const lo = loadouts.get(c.loadoutId);
       assert.ok(lo && lo.modules.length > 0, c.loadoutId);
       for (const m of lo.modules) assert.ok(hasTypeId(weapons, m.typeID), `${c.loadoutId} ${m.typeID}`);
+    }
+  });
+
+  test("FB hull check: known hulls -> look per profile; Tholos missing -> Dramiel with one log line; "
+    + "registry unavailable or throwing -> own hulls kept, no look, one skipped line", () => {
+    const deathless = { ...data, FACTION_LIVE_PROFILES: { [DEATHLESS]: data.FACTION_LIVE_PROFILES[DEATHLESS] } };
+    const lookup = (missing) => (ids) => ({ ok: true, missing: ids.filter((id) => missing.includes(id)),
+      looks: new Map(ids.filter((id) => !missing.includes(id)).map((id) => [id,
+        { typeId: id, graphicID: HULL_GRAPHIC[id], categoryID: SHIP_CATEGORY }])) });
+    const build = (typeLooks) => fp.buildFactionProfileRows({ data: deathless, typeLooks });
+    const hullsOf = (r) => r.rows.npcProfiles.map((p) => p.shipTypeID);
+
+    const all = build(lookup([]));
+    assert.deepStrictEqual(all.looks, Object.fromEntries(HULL_CLASSES.map((c) => [`lne_faction_${DEATHLESS}_${c}`,
+      HULL_GRAPHIC[DEATHLESS_HULLS[c][0]]])));
+    assert.deepStrictEqual(all.fallbacks, []);
+    assert.deepStrictEqual(fp.buildFactionProfileRows({ data: deathless, typeLooks: lookup([]), hullLooks: false })
+      .looks, {}, "look switched off");
+
+    const noTholos = build(lookup([THOLOS]));
+    assert.deepStrictEqual(hullsOf(noTholos), [17932, 17932, CENOTAPH, CENOTAPH, CENOTAPH]);
+    assert.strictEqual(noTholos.rows.npcProfiles[0].name, "Deathless Circle Dramiel");
+    assert.deepStrictEqual(Object.keys(noTholos.looks), HULL_CLASSES.slice(2).map((c) => `lne_faction_${DEATHLESS}_${c}`));
+    assert.strictEqual(noTholos.fallbacks.length, 1, noTholos.fallbacks.join("\n"));
+    assert.ok(noTholos.fallbacks[0].includes(String(THOLOS)) && noTholos.fallbacks[0].includes("17932"));
+
+    for (const typeLooks of [() => ({ ok: false, reason: "ITEM_TYPES_UNAVAILABLE" }),
+      () => { throw new Error("registry down"); }]) {
+      const r = build(typeLooks);
+      assert.strictEqual(r.ok, true);
+      assert.deepStrictEqual(hullsOf(r), HULL_CLASSES.map((c) => DEATHLESS_HULLS[c][0]));
+      assert.deepStrictEqual(r.looks, {});
+      assert.strictEqual(r.fallbacks.length, 1);
+      assert.ok(r.fallbacks[0].includes("skipped"), r.fallbacks[0]);
     }
   });
 

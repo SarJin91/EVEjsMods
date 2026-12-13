@@ -522,6 +522,57 @@ module.exports = ({ test, skip }) => {
     });
   });
 
+  needsDriver("GS6 relaunch cooldown: an ended patrol fleet starts no new patrol in the same system before "
+    + "relaunchCooldownMs (refusedRelaunch), another fleet does, the cooled fleet starts again after the wait; "
+    + "relaunchCooldownMs 0 = a new patrol on the next scan", () => {
+    const run = (gp) => withStore(driver, (opened) => {
+      const env = setup(opened, { gp: { startDelayMs: 0, ...gp } });
+      const G = env.config.garrisonPatrol;
+      const fleetId = env.newFleet("gs6");
+      env.w.player(101);
+      env.pass(0);
+      assert.deepStrictEqual(env.rows().map((r) => r.state), ["LIVE"]);
+      env.w.players = [];
+      env.pass(1000);
+      env.pass(G.exitGraceMs);
+      assert.deepStrictEqual(env.rows().map((r) => r.end_reason), ["UNOBSERVED"]);
+      env.w.player(101);
+      env.pass(G.scanIntervalMs);
+      const early = { rows: env.rows().length, refused: env.counters().refusedRelaunch };
+      if (G.relaunchCooldownMs === 0) return { early };
+      const other = env.newFleet("gs6-other");
+      env.pass(G.scanIntervalMs);
+      const otherRows = env.rows().filter((r) => r.state === "LIVE").map((r) => r.fleet_id);
+      return { early, other: [other, otherRows], fleetId };
+    });
+    const on = run({ relaunchCooldownMs: 600000 });
+    assert.deepStrictEqual(on.early, { rows: 1, refused: 1 }, "no relaunch inside the cooldown");
+    assert.deepStrictEqual(on.other[1], [on.other[0]], "another fleet still patrols");
+    const off = run({ relaunchCooldownMs: 0 });
+    assert.deepStrictEqual(off.early, { rows: 2, refused: 0 }, "0 = relaunch on the next scan");
+    for (const restart of [false, true]) {
+      withStore(driver, (opened) => {
+        const env = setup(opened, { gp: { startDelayMs: 0, relaunchCooldownMs: 60000 } });
+        const G = env.config.garrisonPatrol;
+        env.newFleet("gs6-wait");
+        env.w.player(101);
+        env.pass(0);
+        env.w.players = [];
+        env.pass(1000);
+        env.pass(G.exitGraceMs);
+        env.w.player(101);
+        env.pass(G.scanIntervalMs);
+        assert.strictEqual(env.rows().length, 1, "inside the cooldown");
+        if (restart) {
+          env.restart();
+          env.pass(0);
+        } else env.pass(G.relaunchCooldownMs);
+        assert.deepStrictEqual(env.rows().map((r) => r.state), ["ENDED", "LIVE"],
+          restart ? "a restart clears the in-memory wait" : "after the cooldown");
+      });
+    }
+  });
+
   needsDriver("GS5 garrisonPatrol.enabled false: zero adapter calls, zero transactions; the methods of the real "
     + "facade", () => {
     withStore(driver, (opened) => {

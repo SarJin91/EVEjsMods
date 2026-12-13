@@ -12,10 +12,10 @@ const COUNTER_NAMES = Object.freeze(["killsSeen", "granted", "debounced", "daily
   "convoyCharged", "convoyDebounced",
   "pirateKillCharged", "pirateKillDebounced",
   "corpGrudgeGranted", "corpGrudgeDebounced", "corpGrudgeDailyCap", "corpGrudgeNotNpcOwner", "corpGrudgeFactsFailed",
-  "corpGrudgeSpilled", "skipAllianceFaction", "helpEmitted", "helpEmitFailed"]);
+  "corpGrudgeSpilled", "skipAllianceFaction", "helpEmitted", "helpEmitFailed", "batches", "batchCovered"]);
 const PARAM_KEYS = Object.freeze(["rawChangePerGrant", "debounceWindowMs", "maxGrantsPerCharacterDay",
-  "maxGrantsPerPass", "grantMaxAgeMs", "navyPenaltyEnabled", "navyAttackRaw", "navyKillRaw", "navyAttackWindowMs",
-  "pirateSideEnabled", "pirateSideRawChangePerGrant", "convoyPenaltyEnabled", "convoyAttackRaw", "convoyKillRaw",
+  "maxGrantsPerPass", "maxGrantsPerBatch", "batchScanRows", "grantMaxAgeMs", "navyPenaltyEnabled", "navyAttackRaw",
+  "navyKillRaw", "navyAttackWindowMs", "pirateSideEnabled", "pirateSideRawChangePerGrant", "convoyPenaltyEnabled", "convoyAttackRaw", "convoyKillRaw",
   "pirateKillChargeRaw"]);
 const OUTCOME_COUNTER = Object.freeze({ GRANTED: "granted", DEBOUNCED: "debounced", DAILY_CAP: "dailyCap",
   NOT_PIRATE: "notPirate", NOT_PIRATE_SYSTEM: "notPirateSystem", NO_BENEFICIARY: "noBeneficiary", NO_ROW: "noRow",
@@ -24,6 +24,8 @@ const PIRATE_OUTCOME_COUNTER = Object.freeze({ GRANTED: "pirateSideGranted", DEB
   DAILY_CAP: "pirateSideDailyCap", NOT_ANTI_PIRATE: "pirateSideNoBeneficiary",
   NO_PIRATE_BENEFICIARY: "pirateSideNoBeneficiary", NO_ROW: "pirateSideNoRow", KILL_INVALID_INPUT: "invalidKill" });
 const KEY_REUSED_DETAIL = "KEY_REUSED_APPLIED";
+const PENDING_STATE = "PENDING";
+const APPLIED_STATE = "APPLIED";
 const MAX_DETAIL = 120;
 const MAX_HELP_KEY = 256;
 
@@ -60,6 +62,7 @@ function createStandingsService(deps) {
   const params = Object.freeze(Object.fromEntries(PARAM_KEYS.map((k) => [k, config.standings[k]])));
   const rules = Object.freeze({ pirateIds, data, params });
   const corpParams = corpParamsOf(config);
+  const maxRowsPerTx = config.persistence ? config.persistence.maxRowsPerTransaction : undefined;
   const counters = Object.fromEntries(COUNTER_NAMES.map((n) => [n, 0]));
   let stopped = false;
   let seq = 0;
@@ -476,6 +479,174 @@ function createStandingsService(deps) {
 
   const markFailed = (journalId, detail) => (tx) => journal.markFailed(tx, journalId, detail);
 
+  function grantShapeOf(key, p) {
+    const navy = p.rawChange < 0;
+    const slot = (S.parseGrantKey(key) || {}).slot;
+    const convoy = navy && S.isConvoySlot(slot);
+    const pirateKill = navy && S.isPirateKillSlot(slot);
+    const corpGrudge = navy && S.isCorpGrudgeSlot(slot);
+    const pirate = !navy && pirateIds.has(p.factionId);
+    const reason = convoy ? S.REASON_CONVOY : pirateKill ? S.REASON_PIRATE_KILL
+      : corpGrudge ? S.REASON_CORP_GRUDGE : navy ? S.REASON_NAVY : pirate ? S.REASON_PIRATE_SIDE : S.REASON;
+    return { navy, pirate, reason, eventTypeId: navy ? data.navyEventTypeId : data.eventTypeId };
+  }
+
+  const batchSeam = Boolean(adapter && typeof adapter.applyStandingGrantBatch === "function"
+    && typeof adapter.listStandingReceiptKeys === "function");
+  const rowsCap = Number.isSafeInteger(maxRowsPerTx) && maxRowsPerTx > 0 ? maxRowsPerTx : Infinity;
+  const batchScanLimit = Math.min(params.batchScanRows, rowsCap);
+  const maxSiblings = Math.max(0, Math.min(params.maxGrantsPerBatch, rowsCap - S.STANDINGS_ROWS) - 1);
+
+  const startedAt = clock.now();
+  let topBatchedId = 0;
+
+  function mayBeBatched(journalId, createdAt) {
+    return createdAt < startedAt || journalId <= topBatchedId;
+  }
+
+  function markExpired(journalId) {
+    return (tx) => {
+      const r = journal.markFailed(tx, journalId, "EXPIRED");
+      return r && r.state === APPLIED_STATE ? { ok: true, alreadyApplied: true } : r;
+    };
+  }
+
+  function readBatch(fn) {
+    let r;
+    try {
+      r = store.transaction("standings.batchRead", fn);
+    } catch (err) {
+      if (!(err instanceof Rollback)) throw err;
+      r = { ok: false, reason: messageOf(err) };
+    }
+    return r && r.ok ? { ok: true, ...r.value } : { ok: false, reason: (r && r.reason) || "TX_FAILED" };
+  }
+
+  function readBatchRows(p, key, now) {
+    const range = S.charRange(p.characterId);
+    return readBatch((tx) => {
+      const own = journal.findByKey(tx, key);
+      if (!own.ok) throw new Rollback(own.reason);
+      const ownState = own.found ? own.entry.state : null;
+      const ownCreatedAt = own.found ? own.entry.createdAt : null;
+      if (ownState !== PENDING_STATE || maxSiblings === 0) return { ownState, ownCreatedAt, candidates: [] };
+      const scan = journal.listPendingRange(tx, { fromKey: range.from, toKey: range.to, eventType: S.EVENT_TYPE,
+        createdFrom: now - params.grantMaxAgeMs, limit: batchScanLimit });
+      if (!scan.ok) throw new Rollback(scan.reason);
+      return { ownState, ownCreatedAt, candidates: scan.rows.filter((row) => {
+        const parsed = row.key === key ? null : S.parseGrantKey(row.key);
+        return parsed !== null && !isAllianceSlot(parsed.factionId);
+      }) };
+    });
+  }
+
+  function readSiblings(candidates, characterId) {
+    return readBatch((tx) => {
+      const siblings = [];
+      for (const row of candidates) {
+        if (siblings.length >= maxSiblings) break;
+        const found = journal.findByKey(tx, row.key);
+        if (!found.ok) throw new Rollback(found.reason);
+        const s = found.found ? siblingOf(row, found.entry.payload, characterId) : null;
+        if (s !== null) siblings.push(s);
+      }
+      return { siblings };
+    });
+  }
+
+  function siblingOf(row, q, characterId) {
+    if (!q || q.characterId !== characterId || !S.isId(q.factionId) || typeof q.rawChange !== "number"
+      || !Number.isFinite(q.rawChange) || q.rawChange === 0 || isAllianceSlot(q.factionId)) return null;
+    return { key: row.key, journalId: row.journalId, characterId, factionId: q.factionId, rawChange: q.rawChange,
+      systemId: q.systemId };
+  }
+
+  function coveredKeys(characterId) {
+    const listed = adapter.listStandingReceiptKeys(characterId, S.charRange(characterId).from);
+    if (!listed || listed.ok !== true || !Array.isArray(listed.keys)) {
+      return { ok: false, reason: (listed && listed.reason) || "RECEIPT_READ_FAILED" };
+    }
+    const own = new Set(listed.keys);
+    const viaBatch = new Set();
+    for (const k of listed.keys) for (const m of S.batchMembersOf(k) || []) viaBatch.add(m);
+    return { ok: true, own, viaBatch };
+  }
+
+  function batchRefused(reason) {
+    bump("transient");
+    refuse("standings.batch", reason);
+    return { done: { ok: false, reason } };
+  }
+
+  function batchDone(p, outcome, tag) {
+    return { ok: true, outcome, effect: (tx) => journal.markApplied(tx, p.journalId),
+      onCommitted: () => {
+        bump("batchCovered");
+        log(`standings: ${outcome === "DUPLICATE" ? "duplicate" : "batched"} ${tag}`);
+      } };
+  }
+
+  function planBatch(p, key, now, tag) {
+    const rows = readBatchRows(p, key, now);
+    if (!rows.ok) return batchRefused(rows.reason);
+    if (rows.ownState === APPLIED_STATE) return { done: batchDone(p, "BATCHED", tag) };
+    if (rows.ownState !== PENDING_STATE) return null;
+    const covered = coveredKeys(p.characterId);
+    if (!covered.ok) {
+      const single = covered.reason === "SEAM_UNAVAILABLE" && !mayBeBatched(p.journalId, rows.ownCreatedAt);
+      return single ? null : batchRefused(covered.reason);
+    }
+    if (covered.viaBatch.has(key)) return { done: batchDone(p, "DUPLICATE", tag) };
+    if (covered.own.has(key)) return null;
+    const free = rows.candidates.filter((row) => !covered.own.has(row.key) && !covered.viaBatch.has(row.key));
+    if (free.length === 0) return null;
+    const read = readSiblings(free, p.characterId);
+    if (!read.ok) return batchRefused(read.reason);
+    const { siblings } = read;
+    if (siblings.length === 0) return null;
+    const members = [{ key, journalId: p.journalId, characterId: p.characterId, factionId: p.factionId,
+      rawChange: p.rawChange, systemId: p.systemId }, ...siblings].sort((a, b) => a.journalId - b.journalId);
+    return { members };
+  }
+
+  function applyBatch(p, members, t0) {
+    const shaped = members.map((m) => ({ ...m, shape: grantShapeOf(m.key, m) }));
+    const bKey = S.batchKey(p.characterId, shaped.map((m) => m.key));
+    if (bKey === null) return null;
+    topBatchedId = Math.max(topBatchedId, ...shaped.map((m) => m.journalId));
+    const w = adapter.applyStandingGrantBatch({ key: bKey, characterId: p.characterId,
+      grants: shaped.map((m) => ({ factionId: m.factionId, rawChange: m.rawChange, reason: m.shape.reason,
+        eventTypeId: m.shape.eventTypeId })) }, { msgByReason: data.msgByReason });
+    metric("observe", "world.standings.grantMs", Math.round((nowMs() - t0) * 100) / 100);
+    if (!w || w.ok !== true) {
+      if (w && w.permanent === true) return null;
+      const reason = (w && w.reason) || "STANDING_WRITE_FAILED";
+      bump("transient");
+      refuse("standings.batch", w && w.detail ? `${reason}:${w.detail}` : reason);
+      return { ok: false, reason };
+    }
+    const duplicate = w.outcome === "DUPLICATE";
+    return { ok: true, outcome: duplicate ? "DUPLICATE" : "APPLIED",
+      effect: (tx) => {
+        for (const m of shaped) {
+          const r = journal.markApplied(tx, m.journalId);
+          if (!r || !r.ok) return r || { ok: false, reason: "MARK_APPLIED_FAILED" };
+        }
+        return { ok: true };
+      },
+      onCommitted: () => {
+        bump("batches");
+        shaped.forEach((m, i) => {
+          bump(duplicate ? "duplicates" : m.shape.pirate ? "pirateApplied" : "applied");
+          const change = m.shape.navy ? String(m.rawChange) : `+${m.rawChange}`;
+          const tag = `char=${m.characterId} faction=${m.factionId} system=${m.systemId} key=${m.key}`;
+          const st = Array.isArray(w.standings) && w.standings[i] ? w.standings[i] : {};
+          log(duplicate ? `standings: ${change} duplicate ${tag}`
+            : `standings: ${change} ${tag} standing ${st.previousStanding} -> ${st.standing}`);
+        });
+      } };
+  }
+
   function handler(ev, hctx) {
     try {
       const p = S.parsePayload(ev && ev.payload);
@@ -489,7 +660,7 @@ function createStandingsService(deps) {
       const decidedAt = Number.isSafeInteger(ev.createdAt) ? ev.createdAt : ev.dueAt;
       const tag = `char=${p.characterId} faction=${p.factionId} system=${p.systemId} key=${key}`;
       if (now - decidedAt > params.grantMaxAgeMs) {
-        return { ok: true, outcome: "EXPIRED", effect: markFailed(p.journalId, "EXPIRED"),
+        return { ok: true, outcome: "EXPIRED", effect: markExpired(p.journalId),
           onCommitted: () => {
             bump("expired");
             log(`standings: expired (age ${now - decidedAt} ms) ${tag}`);
@@ -500,17 +671,18 @@ function createStandingsService(deps) {
           onCommitted: () => bump("skipAllianceFaction") };
       }
       const t0 = nowMs();
-      const navy = p.rawChange < 0;
-      const slot = (S.parseGrantKey(key) || {}).slot;
-      const convoy = navy && S.isConvoySlot(slot);
-      const pirateKill = navy && S.isPirateKillSlot(slot);
-      const corpGrudge = navy && S.isCorpGrudgeSlot(slot);
-      const pirate = !navy && pirateIds.has(p.factionId);
-      const grantReason = convoy ? S.REASON_CONVOY : pirateKill ? S.REASON_PIRATE_KILL
-        : corpGrudge ? S.REASON_CORP_GRUDGE : navy ? S.REASON_NAVY : pirate ? S.REASON_PIRATE_SIDE : S.REASON;
+      if (batchSeam) {
+        const plan = planBatch(p, key, now, tag);
+        if (plan && plan.done) return plan.done;
+        if (plan && plan.members) {
+          const r = applyBatch(p, plan.members, t0);
+          if (r !== null) return r;
+        }
+      }
+      const { navy, pirate, reason: grantReason, eventTypeId } = grantShapeOf(key, p);
       const w = adapter.applyStandingGrant({ key, characterId: p.characterId, factionId: p.factionId,
         rawChange: p.rawChange, reason: grantReason },
-      { eventTypeId: navy ? data.navyEventTypeId : data.eventTypeId, msgByReason: data.msgByReason });
+      { eventTypeId, msgByReason: data.msgByReason });
       metric("observe", "world.standings.grantMs", Math.round((nowMs() - t0) * 100) / 100);
       if (w && w.ok === true) {
         const duplicate = w.outcome === "DUPLICATE";

@@ -84,6 +84,7 @@ const ROWS = [
     "the single settlement of a raid (vendor takes with receipts)"],
   ["SENTRY_RECONCILE", 4, "sentries", true, "periodic reconcile of sentries with the vendor items"],
   ["SENTRY_DEPLOY", 3, "sentry", false, "deploy of a faction sentry after its build time"],
+  ["FPOS_DEPLOY", 3, "world_faction_tower", false, "anchor and online of a faction control tower"],
   ["SENTRY_ATTRITION", 3, "world_system", false, "attrition round of sentries under hostile fleets"],
   ["SENTRY_BATTLE_DAMAGE", 3, "battle", false, "damage projection from battle settlement to vendor items"],
   ["SOV_STRUCTURE_STEP", 3, "sov_structure", false,

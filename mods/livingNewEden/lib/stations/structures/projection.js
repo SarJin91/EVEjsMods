@@ -81,6 +81,9 @@ function diffStructure(desired, actual, own) {
   for (const [want, have] of COMPARED) {
     if (nullable(desired[want]) !== nullable(actual[have])) patch[want] = nullable(desired[want]);
   }
+  if (actual.accessApplied === false && !Object.prototype.hasOwnProperty.call(patch, "docking")) {
+    patch.docking = nullable(desired.docking);
+  }
   const stateChanged = Object.prototype.hasOwnProperty.call(patch, "state");
   if (stateChanged) patch.condition = desired.condition;
   if (Object.keys(patch).length === 0) return { op: OPS.NOOP };

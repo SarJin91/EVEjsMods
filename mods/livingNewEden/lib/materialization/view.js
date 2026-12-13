@@ -8,8 +8,8 @@ const HUNT_PHASE_LABELS = Object.freeze({ SWEEP_DWELL: "holding at object", SWEE
 const HUNT_MODE_LABELS = Object.freeze({ SWEEP: "object sweep", SCAN: "scanner" });
 const HUNT_STATE_LABELS = Object.freeze({ SPAWNING: "spawn", LIVE: "live", ENDING: "ending" });
 const PATROL_PHASE_LABELS = Object.freeze({ PATROL_DWELL: "holding at object", PATROL_WARP: "warping to object",
-  CAMP_HOLD: "gate camp", ENGAGED: "fighting", CAMP_WARP: "warping to exit gate" });
-const PATROL_MODE_LABELS = Object.freeze({ PATROL: "patrol", GATE_CAMP: "gate camp" });
+  CAMP_HOLD: "gate camp", ENGAGED: "fighting", CAMP_WARP: "warping to exit gate", GUARD_ORBIT: "orbiting the tower" });
+const PATROL_MODE_LABELS = Object.freeze({ PATROL: "patrol", GATE_CAMP: "gate camp", GUARD: "tower guard" });
 const SECOND_MS = 1000;
 const MINUTE_S = 60;
 

@@ -17,6 +17,7 @@ const MATERIALIZATION_METHODS = Object.freeze(["runPass", "getStatus", "stop", "
 const NOT_LIVE = Object.freeze({ ok: false, reason: "NOT_LIVE" });
 const INBOUND_UNAVAILABLE = Object.freeze({ ok: false, reason: "UNAVAILABLE" });
 const INBOUND_STOPPED = Object.freeze({ ok: false, reason: "STOPPED" });
+const DANGER_NOT_LOADED = Object.freeze({ ok: false, reason: "NOT_LOADED" });
 
 function messageOf(err) {
   return String((err && err.message) || err);
@@ -205,6 +206,8 @@ function startMaterialization(deps) {
       getHuntScene, getPlayerHunt: deps.getPlayerHunt, getFactionKind: deps.getFactionKind, getFleets: deps.getFleets,
       getGraph: deps.getGraph, getCrews: deps.getCrews,
       getWorld: deps.getWorld,
+      guardSettings: config.guardPosts && typeof config.guardPosts === "object" ? config.guardPosts : null,
+      getGuardPosts: deps.getGuardPosts, getFactionPos: deps.getFactionPos,
       isFactionEnemy: typeof deps.isFactionEnemy === "function" ? deps.isFactionEnemy : null,
       readStanding: typeof adapter.readCharacterStanding === "function"
         ? (characterId, factionId) => adapter.readCharacterStanding(characterId, factionId) : null,
@@ -259,12 +262,15 @@ function startMaterialization(deps) {
         garrisonLive: config.battle && config.battle.garrisonLive ? config.battle.garrisonLive : null },
       telemetry, logger, hooks: deps.hooks, nowMs: deps.nowMs,
       getFleets: deps.getFleets, ownerFactionIds: deps.ownerFactionIds, ownerCorporationOf: deps.ownerCorporationOf,
-      lossTracker, lossImportOn, liveEnd: { enabled: endCfg.enabled === true, timeoutMs: endCfg.timeoutMs }, hunt,
+      corporationFor: deps.corporationFor, lossTracker, lossImportOn, liveEnd: { enabled: endCfg.enabled === true, timeoutMs: endCfg.timeoutMs }, hunt,
       exposure, patrol, relationColors, sentries, sentryHold, presence,
       fitPilots: createFitPilots({ getLivePilots: deps.getLivePilots,
         secClassOf: ambushLookups(deps, adapter).secClassOf }),
       readDormancyGuardStats: typeof adapter.readDormancyGuardStats === "function"
         ? () => adapter.readDormancyGuardStats() : null,
+      dangerNpc: M.dangerNpc && M.dangerNpc.enabled === true ? { dpsFits: M.dangerNpc.dpsFits === true,
+        tools: () => (typeof adapter.dangerNpcTools === "function" ? adapter.dangerNpcTools() : DANGER_NOT_LOADED) }
+        : null,
       ...(slcOn ? { structureSeam: safeCall(() => adapter.getStructureSeam()) } : {}) });
 
     let unsubscribe = [];

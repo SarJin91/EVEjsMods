@@ -140,7 +140,7 @@ const STRUCTURE_OPEN_STATES = Object.freeze(["PLANNED", "ANCHORING", "ONLINE"]);
 const STRUCTURE_END_REASONS = Object.freeze(["DESTROYED", "VANISHED", "CORP_CLOSED", "CLEANUP", "MOD_DESTROYED",
   "EXPIRED"]);
 const MAX_STRUCTURE_END_REASON = 32;
-const STRUCTURES_MAX_TOTAL = 8;
+const STRUCTURES_MAX_TOTAL = 32;
 const STRUCTURE_NAME_MAX = 64;
 const keyStructure = (corpId, n) => `${KEY_PREFIX}st:${corpId}:${n}`;
 

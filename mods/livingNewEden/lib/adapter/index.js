@@ -23,7 +23,7 @@ const { readItemTypeFactsFrom, readTypeLooksFrom } = require("./itemTypeFacts");
 const { writeVirtualKillmailWith } = require("./virtualKillmail");
 const { moveFreeCharacterWith, setCorporationDescriptionWith } = require("./freeCorpRecycle");
 const { readWormholePairsFrom } = require("./wormholePairs");
-const { applyStandingGrantFrom, readPirateFactionIdsFrom } = require("./standingWrite");
+const { applyStandingGrantFrom, applyStandingBatchFrom, readPirateFactionIdsFrom } = require("./standingWrite");
 const { listReceiptKeysFrom, pruneReceiptsFrom } = require("./receiptPrune");
 const { readPersonalContactsFrom, applyPersonalContactsFrom } = require("./personalContacts");
 const { readCharacterStandingFrom, readOwnerFactsFrom } = require("./standingRead");
@@ -107,6 +107,8 @@ const { createBookmarkSiteWarpTools } = require("./bookmarkSiteWarp");
 const { createDscanNamesTools } = require("./dscanNames");
 const { readCustomTypesClientData: readClientDataFrom } = require("./customTypesClientData");
 const liveProfiles = require("./data/liveProfiles");
+const dangerNpc = require("./dangerNpc");
+const dangerNpcProfiles = require("./dangerNpcProfiles");
 const { NAVY_PROFILES_BY_FACTION_ID } = require("./empireNavyCatalog");
 const { CAPSULEER_LIVE_PROFILES } = require("./data/capsuleerLiveProfiles");
 const { ALLIANCE_LIVE_PROFILES } = require("./data/allianceLiveProfiles");
@@ -132,6 +134,7 @@ const { createHarvestBaySeam } = require("./harvestBays");
 const { createPlayerOrgNames, readCharacterNamesFrom } = require("./playerOrgNames");
 const { readVendorKillsFrom } = require("./vendorKills");
 const sentrySeamsModule = require("./sentrySeams");
+const { createFactionPosSeam } = require("./factionPosSeams");
 const { CONSUMER: GRID_ANCHORS_CONSUMER, UNAVAILABLE: GRID_ANCHORS_UNAVAILABLE,
   createGridAnchorSeam } = require("./gridAnchors");
 const { createVirtualIdentitiesAdapter } = require("./virtualIdentities");
@@ -209,6 +212,8 @@ function deepFreeze(value) {
 function hasOwn(value, property) {
   return value !== null && typeof value === "object" && Object.prototype.hasOwnProperty.call(value, property);
 }
+
+const lookOf = (looks, profileId) => (hasOwn(looks, profileId) ? looks[profileId] : 0);
 
 const SCANNER_PROVIDER_PATH = "services/exploration/signatures/providers/sceneAnomalySiteProvider";
 const SCAN_MGR_PATH = "services/exploration/scanMgrService";
@@ -552,6 +557,12 @@ function createAdapter(deps = {}) {
     const runtime = requireGame(STANDING_RUNTIME);
     if (!runtime.ok) return { ok: false, reason: "SEAM_UNAVAILABLE", permanent: false, detail: runtime.reason };
     return applyStandingGrantFrom(runtime.exports, grant, data);
+  }
+
+  function applyStandingGrantBatch(batch, data) {
+    const runtime = requireGame(STANDING_RUNTIME);
+    if (!runtime.ok) return { ok: false, reason: "SEAM_UNAVAILABLE", permanent: false, detail: runtime.reason };
+    return applyStandingBatchFrom(runtime.exports, batch, data);
   }
 
   function checkStandingWrite() {
@@ -1132,7 +1143,7 @@ function createAdapter(deps = {}) {
     return "unknown";
   }
 
-  const identities = createVirtualIdentitiesAdapter({ requireGame, config: deps.config });
+  const identities = createVirtualIdentitiesAdapter({ requireGame, getConfig: () => deps.config });
 
   const factionNameOverlay = createFactionNameOverlay();
 
@@ -1340,6 +1351,7 @@ function createAdapter(deps = {}) {
         capitalIndex: () => capitalProfiles.readIndex(),
         attackLock: () => attackLockOf(deps.config, "live"),
         admit: admitSceneNpc,
+        slimGraphicOf: (id) => lookOf(factionProfiles.installedLooks(), id),
         data: liveProfiles });
     }
     return npcSpawn;
@@ -1822,6 +1834,24 @@ function createAdapter(deps = {}) {
     return capitalFaxToolsMemo;
   }
 
+  let dangerNpcToolsMemo = null;
+  function dangerNpcTools() {
+    if (dangerNpcToolsMemo) return dangerNpcToolsMemo;
+    const read = dangerNpc.readDangerNpcApi();
+    if (!read.ok) return read;
+    const api = read.api;
+    dangerNpcToolsMemo = { ok: true, tools: Object.freeze({
+      client: dangerNpc.CLIENT,
+      minorVersion: read.minorVersion,
+      rolesOf: (members) => dangerNpc.rolesOf(members),
+      profileIndex: () => dangerNpcProfiles.installedIndex(),
+      registerFleet: (spec) => api.registerFleet(spec),
+      updateFleet: (key, patch) => api.updateFleet(key, patch),
+      releaseFleet: (key) => api.releaseFleet(key),
+    }) };
+    return dangerNpcToolsMemo;
+  }
+
   let localPilotsSeam = null;
   function localPilotsSeams() {
     const disabled = state.report ? state.report.disabledModules : null;
@@ -2127,7 +2157,7 @@ function createAdapter(deps = {}) {
 
   let structureSeam = null;
   function getStructureSeam() {
-    if (structureSeam === null) structureSeam = createStructureSeam({ requireGame });
+    if (structureSeam === null) structureSeam = createStructureSeam({ requireGame, logger: { log: logAdapter } });
     return structureSeam;
   }
 
@@ -2214,6 +2244,21 @@ function createAdapter(deps = {}) {
     }
     if (disabled && hasOwn(disabled, "sentryLook")) optional.sentryLook = String(disabled.sentryLook);
     return { ok: true, seam: sentrySeam, optional };
+  }
+
+  let factionPosSeam = null;
+  function factionPosSeams() {
+    const settings = deps.config && deps.config.factionPos;
+    if (!settings || settings.enabled !== true) {
+      return { ok: false, reason: "FPOS_SEAM_UNAVAILABLE", detail: "disabled_by_config" };
+    }
+    const disabled = state.report ? state.report.disabledModules : null;
+    if (disabled && hasOwn(disabled, "factionPos")) {
+      return { ok: false, reason: "FPOS_SEAM_UNAVAILABLE", detail: String(disabled.factionPos) };
+    }
+    if (factionPosSeam === null) factionPosSeam = createFactionPosSeam({ requireGame });
+    const check = factionPosSeam.check();
+    return check.ok ? { ok: true, seam: factionPosSeam } : check;
   }
 
   const runSovCall = async (requireGameFn, logger, sovGmState, functionName, args) => {
@@ -2566,7 +2611,7 @@ function createAdapter(deps = {}) {
   const ensureCorpIssuerAuthority = createCorpIssuerAuthorityInstaller(requireGame, logAdapter);
   const contractSkills = createContractSkills({
     requireGame,
-    enabled: !(deps.config && deps.config.trade && deps.config.trade.contractSkillsEnabled === false),
+    enabled: () => !(deps.config && deps.config.trade && deps.config.trade.contractSkillsEnabled === false),
     disabledReason: (consumer) => {
       const disabled = state.report ? state.report.disabledModules : null;
       return disabled && hasOwn(disabled, consumer) ? String(disabled[consumer]) : null;
@@ -4009,6 +4054,7 @@ function createAdapter(deps = {}) {
     readTypeLooks,
     readWormholePairs,
     applyStandingGrant,
+    applyStandingGrantBatch,
     checkStandingWrite,
     listStandingReceiptKeys,
     pruneStandingReceipts,
@@ -4150,6 +4196,7 @@ function createAdapter(deps = {}) {
       return getHarvestBaySeam();
     },
     sentrySeams,
+    factionPosSeams,
     bindSentryPolicy: (policy, opts) => sentrySeamsModule.bindPolicy(policy, opts),
     checkTradeSeams,
     tradeCreateContract,
@@ -4272,6 +4319,7 @@ function createAdapter(deps = {}) {
     capitalLiveIndex,
     capitalFighterTools,
     capitalFaxTools,
+    dangerNpcTools,
     getProbeReport: () => state.report,
     getDisabledModules: () => (state.report ? state.report.disabledModules : {}),
     getLoadedOutsideCache: () => [...state.loadedOutsideCache],

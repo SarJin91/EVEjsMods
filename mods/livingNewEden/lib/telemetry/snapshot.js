@@ -94,7 +94,8 @@ const MODULE_CHANNELS = Object.freeze(["scheduler", "economy", "battleResolver",
   "realFits",
   "perf",
   "welcome",
-  "clientDataMail"]);
+  "clientDataMail",
+  "factionPos"]);
 
 const ALARMS = Object.freeze([
   Object.freeze({ id: "journal.conflict", counter: "journal.conflicts", level: "error",

@@ -99,6 +99,7 @@ const DEFAULTS = Object.freeze({
   sovBootSkipMirrorSliceMs: 250,
   sovStoreSingleCopy: false,
   sovStateWriteNoCopy: false,
+  packFactsDrop: true,
   authorityCache: true,
   authorityCacheVerify: false,
   authorityCacheHashMode: "sha256",
@@ -114,7 +115,8 @@ const DEFAULTS = Object.freeze({
   dungeonReadCacheWorkerHeapMb: 512,
   dungeonReadCachePackSize: 500,
   preloadSkip: true,
-  preloadSkipTables: "dungeonClientContent,dungeonAuthority",
+  preloadSkipTables: "dungeonClientContent,dungeonAuthority,explorationAuthority,itemTypes,npcHostileUtilities," +
+    "shipDogmaAttributes,skillTypes,solarSystems,stargates,stations",
   bootTimeline: true,
   cynoBroadcastSessionFilter: true,
   incursionTalesMemo: false,
@@ -126,6 +128,35 @@ const DEFAULTS = Object.freeze({
   reprocessingReceiptRetireDefer: false,
   reprocessingReceiptRetireDelayMs: 30000,
   reprocessingReceiptRetireMaxPendingKeys: 20000,
+  fitGraphCache: false,
+  fitGraphCacheDryRun: false,
+  fitGraphCacheVerify: false,
+  fitGraphCacheVerifySample: 1,
+  fitGraphCacheMaxEntries: 256,
+  fitGraphCachePerHost: 48,
+  bountyListCache: true,
+  bountyListCacheMaxEntries: 32,
+  bountyListCacheParityCheck: false,
+  droneAttributeReuse: true,
+  receiptOnlyWrite: true,
+  slowTickLog: true,
+  slowTickMs: 250,
+  slowTickMaxLinesPerMinute: 20,
+});
+
+const SLOW_TICK_RANGES = Object.freeze({
+  slowTickMs: Object.freeze([20, 60000]),
+  slowTickMaxLinesPerMinute: Object.freeze([0, 600]),
+});
+
+const FIT_GRAPH_CACHE_RANGES = Object.freeze({
+  fitGraphCacheVerifySample: Object.freeze([1, 1000]),
+  fitGraphCacheMaxEntries: Object.freeze([16, 4096]),
+  fitGraphCachePerHost: Object.freeze([4, 512]),
+});
+
+const BOUNTY_LIST_CACHE_RANGES = Object.freeze({
+  bountyListCacheMaxEntries: Object.freeze([1, 1024]),
 });
 
 const CAREER_REPROCESSING_RANGES = Object.freeze({
@@ -275,6 +306,7 @@ const ENV = Object.freeze({
   sovBootSkipMirrorSliceMs: "HOTPATH_SOV_BOOT_SKIP_MIRROR_SLICE_MS",
   sovStoreSingleCopy: "HOTPATH_SOV_STORE_SINGLE_COPY",
   sovStateWriteNoCopy: "HOTPATH_SOV_STATE_WRITE_NO_COPY",
+  packFactsDrop: "HOTPATH_PACK_FACTS_DROP",
   authorityCache: "HOTPATH_AUTHORITY_CACHE",
   authorityCacheVerify: "HOTPATH_AUTHORITY_CACHE_VERIFY",
   authorityCacheHashMode: "HOTPATH_AUTHORITY_CACHE_HASH",
@@ -302,6 +334,20 @@ const ENV = Object.freeze({
   reprocessingReceiptRetireDefer: "HOTPATH_REPROCESSING_RECEIPT_RETIRE_DEFER",
   reprocessingReceiptRetireDelayMs: "HOTPATH_REPROCESSING_RECEIPT_RETIRE_DELAY_MS",
   reprocessingReceiptRetireMaxPendingKeys: "HOTPATH_REPROCESSING_RECEIPT_RETIRE_MAX_PENDING_KEYS",
+  fitGraphCache: "HOTPATH_FIT_GRAPH_CACHE",
+  fitGraphCacheDryRun: "HOTPATH_FIT_GRAPH_CACHE_DRY_RUN",
+  fitGraphCacheVerify: "HOTPATH_FIT_GRAPH_CACHE_VERIFY",
+  fitGraphCacheVerifySample: "HOTPATH_FIT_GRAPH_CACHE_VERIFY_SAMPLE",
+  fitGraphCacheMaxEntries: "HOTPATH_FIT_GRAPH_CACHE_MAX",
+  fitGraphCachePerHost: "HOTPATH_FIT_GRAPH_CACHE_PER_HOST",
+  bountyListCache: "HOTPATH_BOUNTY_LIST_CACHE",
+  bountyListCacheMaxEntries: "HOTPATH_BOUNTY_LIST_CACHE_MAX",
+  bountyListCacheParityCheck: "HOTPATH_BOUNTY_LIST_CACHE_PARITY",
+  droneAttributeReuse: "HOTPATH_DRONE_ATTRIBUTE_REUSE",
+  receiptOnlyWrite: "HOTPATH_RECEIPT_ONLY_WRITE",
+  slowTickLog: "HOTPATH_SLOW_TICK_LOG",
+  slowTickMs: "HOTPATH_SLOW_TICK_MS",
+  slowTickMaxLinesPerMinute: "HOTPATH_SLOW_TICK_LINES_PER_MINUTE",
 });
 
 function parseValue(key, raw) {
@@ -436,7 +482,9 @@ function loadConfig(options = {}) {
     config.schedulerDueGateMaxHoldHardMs = config.schedulerDueGateMaxHoldMs;
   }
   for (const [key, [min, max]] of [...Object.entries(CAREER_REPROCESSING_RANGES), ...Object.entries(SOV_BOOT_SKIP_RANGES),
-    ...Object.entries(AUTHORITY_CACHE_RANGES), ...Object.entries(DUNGEON_READ_CACHE_RANGES)]) {
+    ...Object.entries(AUTHORITY_CACHE_RANGES), ...Object.entries(DUNGEON_READ_CACHE_RANGES),
+    ...Object.entries(FIT_GRAPH_CACHE_RANGES), ...Object.entries(BOUNTY_LIST_CACHE_RANGES),
+    ...Object.entries(SLOW_TICK_RANGES)]) {
     const value = Math.floor(config[key]);
     const clamped = Math.min(max, Math.max(min, value));
     if (clamped !== value) warnGate(`WARN ${key}=${value} clamped to ${clamped} (${min}..${max})`);
@@ -467,4 +515,5 @@ function loadConfig(options = {}) {
 
 module.exports = { DEFAULTS, ENV, loadConfig, resolveDataDir, TICK_STRUCTURES_MAX_INTERVAL_MS, SCHEDULER_MAX_PENDING_CAP,
   SCHEDULER_REQUEST_TIMEOUT_CAP_MS, CONFIG_SNAPSHOT_MEMO_REVALIDATE_CAP_MS, SCHEDULER_DUE_GATE_RANGES, STALL_WATCH_RANGES, SOV_BOOT_SKIP_RANGES,
-  AUTHORITY_CACHE_RANGES, AUTHORITY_CACHE_HASH_MODES, DUNGEON_READ_CACHE_RANGES };
+  AUTHORITY_CACHE_RANGES, AUTHORITY_CACHE_HASH_MODES, DUNGEON_READ_CACHE_RANGES, FIT_GRAPH_CACHE_RANGES, BOUNTY_LIST_CACHE_RANGES,
+  SLOW_TICK_RANGES };

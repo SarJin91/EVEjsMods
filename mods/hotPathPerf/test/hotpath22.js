@@ -58,6 +58,18 @@ function register(ctx) {
     }
   });
 
+  test("preset-default-unknown: an unknown HOTPATH_PRESET without settings.json warns and falls back to recommended", () => {
+    const warns = [];
+    const summaries = [];
+    const config = loadConfig({ env: { HOTPATH_PRESET: "all" }, settingsPath: missingSettings(),
+      warn: (m) => warns.push(m), overrideValues: {}, onPreset: (s) => summaries.push(s) });
+    assert.strictEqual(config.preset, "recommended");
+    for (const key of KEYS) assert.strictEqual(config[key], true, key);
+    assert.strictEqual(warns.filter((m) => m.includes("WARN preset \"all\"") && m.includes("ignored")).length, 1,
+      warns.join("|"));
+    assert.ok(presetLine(summaries[0]).startsWith("preset recommended (default): 8 of 8"), presetLine(summaries[0]));
+  });
+
   test("preset-default-explicit-off: an env 0 beats the default preset; trial and parity keys stay off", () => {
     const { config, summary } = fresh({ HOTPATH_DUNGEON_INDEX: "0" });
     assert.strictEqual(config.preset, "recommended");
@@ -73,7 +85,7 @@ function register(ctx) {
   test("preset-default-manifest: preset first with recommended, two fields on top, contiguous groups, 8 preset fields on", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(MOD_ROOT, "evejs-launcher.mod.json"), "utf8"));
     const fields = manifest.settings.fields;
-    assert.strictEqual(fields.length, 54);
+    assert.strictEqual(fields.length, 65);
     assert.strictEqual(fields[0].id, "preset");
     assert.strictEqual(fields[0].default, "recommended");
     assert.deepStrictEqual(fields.filter((f) => f.advanced !== true).map((f) => f.id), ["preset", "enabled"]);

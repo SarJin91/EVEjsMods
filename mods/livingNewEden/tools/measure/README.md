@@ -354,7 +354,7 @@ node --require ./mods/livingNewEden/tools/liveSim/sqliteShim/preload.js mods/liv
 
 | check | condition |
 |---|---|
-| T1 | on: at least one `strategy.tributeReadMs` sample and its p95 ≤ `scheduler.sliceMs` (0 samples = `TRIBUTE_NOT_EXERCISED`) |
+| T1 | on: p95 of `strategy.tributeReadMs` (every payer review, mostly the cheap marker read) and both p95 and max of `strategy.tributeStationReadMs` (only the reviews that read the recipient stations) ≤ `scheduler.sliceMs`; 0 samples of either = `TRIBUTE_NOT_EXERCISED` |
 | T2 | p95 of `strategy.reviewReadMs` and of `strategy.decideMs`: on ≤ off × 1.10 + 0.5 ms |
 | T3 | off: 0 `strategy.tributeReadMs` samples and 0 TRIBUTE convoys |
 | T4 | review row bound on − off = `TRIBUTE_MARKER_ROWS`, no overflow of `persistence.maxRowsPerTransaction`, no new config warning |

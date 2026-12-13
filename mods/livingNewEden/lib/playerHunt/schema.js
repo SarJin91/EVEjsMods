@@ -39,12 +39,13 @@ function upPlayerHunts(db) {
 
 const HUNT_STATES = Object.freeze(["CLAIMED", "LIVE", "ENDED"]);
 const OPEN_STATES = Object.freeze(["CLAIMED", "LIVE"]);
-const MODES = Object.freeze(["SWEEP", "SCAN", "PATROL", "GATE_CAMP"]);
+const MODES = Object.freeze(["SWEEP", "SCAN", "PATROL", "GATE_CAMP", "GUARD"]);
 const HUNT_MODES = Object.freeze(["SWEEP", "SCAN"]);
 const COOLDOWN_EXEMPT_END_REASONS = Object.freeze(["RESTART"]);
 const MEMBER_STATES = Object.freeze(["PLANNED", "SPAWNED", "DESTROYED"]);
 const END_REASONS = Object.freeze(["SPAWN_FAILED", "TARGET_GONE", "TARGET_DOWN", "WIPED", "TIMEOUT", "NOT_FOUND",
-  "SCENE_GONE", "RESTART", "DISABLED", "SPAWN_NOT_VISIBLE", "PURSUIT", "RETREATED", "TARGET_DOCKED", "UNOBSERVED"]);
+  "SCENE_GONE", "RESTART", "DISABLED", "SPAWN_NOT_VISIBLE", "PURSUIT", "RETREATED", "TARGET_DOCKED", "UNOBSERVED",
+  "ANCHOR_GONE"]);
 const OUTCOMES = Object.freeze(["RELEASED", "DESTROYED"]);
 const RELEASE_CONTACT_SKIP_REASONS = Object.freeze(["PURSUIT", "RETREATED"]);
 const RELEASE_CONTACT_ROWS = 1;

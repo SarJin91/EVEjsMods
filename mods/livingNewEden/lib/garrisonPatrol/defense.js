@@ -1,5 +1,7 @@
 "use strict";
 
+const { isPosted } = require("../guardPosts/posted");
+
 const STATE_IDLE = "IDLE";
 const STATE_STAGED = "STAGED";
 
@@ -70,7 +72,8 @@ function pickDefenseFleets(fleets, operationsById, o) {
   if (kind === null || !kinds.includes(kind)) return [];
   const out = [];
   for (const f of fleets) {
-    if (!f || f.factionId !== o.ownerFactionId || !roles.includes(f.fleetRole) || f.refitPending === true) continue;
+    if (!f || f.factionId !== o.ownerFactionId || !roles.includes(f.fleetRole) || f.refitPending === true
+      || isPosted(f.fleetId)) continue;
     if (!Number.isSafeInteger(f.shipCount) || f.shipCount < 1) continue;
     const noOperation = f.operationId === null || f.operationId === undefined;
     if (f.state === STATE_IDLE && noOperation) {

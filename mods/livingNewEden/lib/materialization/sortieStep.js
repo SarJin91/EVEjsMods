@@ -4,6 +4,7 @@ const { planSortie, retargetOnArrival, parseSortieKinds } = require("../playerHu
 const { approachSystems } = require("../playerHunt/approach");
 const { locateCharacter } = require("../playerHunt/pursuit");
 const PH = require("../playerHunt/schema");
+const { isPosted } = require("../guardPosts/posted");
 
 const SPACE = "space";
 
@@ -82,7 +83,8 @@ function createSortieStep(deps) {
   function eligible(f, factionId) {
     return f && f.state === "IDLE" && (f.operationId === null || f.operationId === undefined)
       && f.refitPending !== true && f.factionId === factionId && roles.includes(f.fleetRole)
-      && !excluded.includes(f.factionId) && ![...pending.values()].some((p) => p.fleetId === f.fleetId);
+      && !excluded.includes(f.factionId) && !isPosted(f.fleetId)
+      && ![...pending.values()].some((p) => p.fleetId === f.fleetId);
   }
 
   function readSources(ph, jumpsOf, controller, hostiles) {

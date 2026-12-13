@@ -23,8 +23,9 @@ const MIGRATIONS = Object.freeze({
 
 const COUNTER_NAMES = Object.freeze([
   "store.write.ok", "store.write.failed", "store.load.corrupt", "store.record.dropped", "store.sweep.cleared",
-  "store.write.readOnly", "store.load.backup",
+  "store.write.readOnly", "store.load.backup", "store.write.deferred", "store.flush.ok",
 ]);
+const DURABLE_STATES = Object.freeze(["LOST", "SETTLED"]);
 
 function isObj(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -55,9 +56,12 @@ function createWingStore(deps) {
   const fsApi = (deps && deps.fs) || nodeFs;
   const now = (deps && typeof deps.now === "function") ? deps.now : () => Date.now();
   const filePath = deps && deps.filePath;
+  const writeBehind = Boolean(deps && deps.writeBehind === true);
   const records = new Map();
   const counters = Object.fromEntries(COUNTER_NAMES.map((name) => [name, 0]));
   let readOnly = false;
+  let perf = null;
+  let dirty = false;
 
   function readOnlyRefusal(extra) {
     bump("store.write.readOnly");
@@ -74,6 +78,40 @@ function createWingStore(deps) {
   }
 
   function write() {
+    if (!perf) return writeOut();
+    const startedAt = perf.start();
+    try {
+      return writeOut();
+    } finally {
+      perf.record("store.write", startedAt);
+    }
+  }
+
+  function writeOut() {
+    const written = writeFile();
+    if (written.ok) dirty = false;
+    return written;
+  }
+
+  function defer() {
+    dirty = true;
+    bump("store.write.deferred");
+  }
+
+  function flush() {
+    if (!dirty) return { ok: true, wrote: false };
+    if (readOnly) return { ...readOnlyRefusal(), wrote: false };
+    const written = write();
+    if (!written.ok) return { ...written, wrote: false };
+    bump("store.flush.ok");
+    return { ok: true, wrote: true };
+  }
+
+  function attachPerf(value) {
+    perf = value && typeof value.start === "function" && typeof value.record === "function" ? value : null;
+  }
+
+  function writeFile() {
     const tmp = `${filePath}.tmp`;
     try {
       if (typeof filePath !== "string" || filePath === "") throw new Error("no state file path");
@@ -126,6 +164,7 @@ function createWingStore(deps) {
   function loadInner() {
     records.clear();
     readOnly = false;
+    dirty = false;
     let text;
     try {
       text = fsApi.readFileSync(filePath, "utf8");
@@ -171,6 +210,10 @@ function createWingStore(deps) {
     if (readOnly) return readOnlyRefusal();
     const previous = records.get(record.shipItemId);
     records.set(record.shipItemId, { ...record });
+    if (writeBehind && !DURABLE_STATES.includes(record.state)) {
+      defer();
+      return { ok: true, deferred: true };
+    }
     const written = write();
     if (!written.ok) {
       if (previous) records.set(record.shipItemId, previous);
@@ -181,7 +224,12 @@ function createWingStore(deps) {
 
   function remove(shipItemId) {
     if (readOnly) return readOnlyRefusal({ removed: false });
+    const previous = records.get(shipItemId);
     if (!records.delete(shipItemId)) return { ok: true, removed: false };
+    if (writeBehind && !DURABLE_STATES.includes(previous.state)) {
+      defer();
+      return { ok: true, removed: true };
+    }
     const written = write();
     return written.ok ? { ok: true, removed: true } : { ...written, removed: true };
   }
@@ -211,7 +259,8 @@ function createWingStore(deps) {
     return { records: records.size, readOnly, counters: { ...counters } };
   }
 
-  return { filePath, load, list, get, put, remove, bootSweep, stats, isReadOnly: () => readOnly };
+  return { filePath, load, list, get, put, remove, flush, bootSweep, stats, attachPerf,
+    isReadOnly: () => readOnly };
 }
 
 module.exports = {

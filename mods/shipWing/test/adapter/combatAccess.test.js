@@ -378,9 +378,9 @@ module.exports = ({ test }) => {
     const TURRET = { kind: "turret", steers: true, needsLock: true };
     assert.deepStrictEqual(f.access.listWeapons(f.twin), [
       { moduleId: 1001, flagId: 27, family: "hybridTurret", needsAmmo: true, chargeItemId: 2001, chargeQuantity: 100,
-        ...TURRET },
+        chargeTypeId: 230, ...TURRET },
       { moduleId: 1002, flagId: 28, family: "hybridTurret", needsAmmo: true, chargeItemId: 0, chargeQuantity: 0,
-        ...TURRET },
+        chargeTypeId: 0, ...TURRET },
     ]);
     const host = { itemID: 1000000501 };
     assert.deepStrictEqual(f.access.checkTarget(f.scene, f.twin, host, f.rat), { ok: true });
@@ -463,9 +463,9 @@ module.exports = ({ test }) => {
     const list = on.access.listWeapons(on.twin, { countUnsupported: true });
     assert.deepStrictEqual(list.map((w) => [w.moduleId, w.kind]), [...TURRETS, [1003, "missile"]]);
     assert.deepStrictEqual(list[2], { moduleId: 1003, flagId: 29, family: "missileLauncher", kind: "missile",
-      steers: true, needsLock: true, needsAmmo: true, chargeItemId: 2003, chargeQuantity: 20 });
+      steers: true, needsLock: true, needsAmmo: true, chargeItemId: 2003, chargeQuantity: 20, chargeTypeId: 209 });
     assert.deepStrictEqual(list[0], { moduleId: 1001, flagId: 27, family: "hybridTurret", kind: "turret", steers: true,
-      needsLock: true, needsAmmo: true, chargeItemId: 2001, chargeQuantity: 100 }, "turret as before + handler fields");
+      needsLock: true, needsAmmo: true, chargeItemId: 2001, chargeQuantity: 100, chargeTypeId: 230 }, "turret as before + handler fields");
     assert.deepStrictEqual(on.access.weaponKinds(), ["turret", "missile"]);
     assert.ok(Object.entries(on.access.stats().counters).every(([n, v]) => !n.startsWith("combat.weapons.") || v === 0),
       "the offline module is not a weapon of the list and not counted");
@@ -621,7 +621,7 @@ module.exports = ({ test }) => {
     const f = precursorFixture();
     const dis = f.access.listWeapons(f.twin, { countUnsupported: true }).find((w) => w.moduleId === 1002);
     assert.deepStrictEqual(dis, { moduleId: 1002, flagId: 28, family: "precursorTurret", kind: "precursor",
-      steers: true, needsLock: true, needsAmmo: true, chargeItemId: 2002, chargeQuantity: 50,
+      steers: true, needsLock: true, needsAmmo: true, chargeItemId: 2002, chargeQuantity: 50, chargeTypeId: 47924,
       state: { weaponFamily: "precursorTurret", moduleID: 1002, targetID: 0, lastFireSimMs: null } });
     assert.deepStrictEqual(f.access.weaponKinds(), ["turret", "precursor"]);
     assert.deepStrictEqual(f.access.weaponRange(f.twin, dis), { ok: true, optimalM: 6000, falloffM: 0 });
@@ -856,15 +856,16 @@ module.exports = ({ test }) => {
       "broadcastSpecialFx:logi", "broadcastSpecialFx:prop",
       "broadcastVortonCycleSpecialFx:combatVorton", "buildGenericModuleSpecialFxGraphicInfo:combatArea",
       "dynamicEntities:mirror",
+      "getControllerByEntityID:combatPassive",
       "getEntitySurfaceDistance:mining", "getEntitySurfaceDistance:spawn",
       "getEntitySurfaceDistance:twinControl", "getExpertSystemMutationVersion:drones", "getItemMutationVersion:cargo",
       "getShipChangePursuitError:board", "getSkillMutationVersion:cargo", "getSkillMutationVersion:drones",
       "getTargetersForEntity:combat", "isBreacherPodTarget:combatBreacher", "listContainerItems:wingRigs",
       "listFittedItems:drones", "peekCharacterRecord:drones",
-      "planWarpCapacitorCost:wingWarpSyncCapacitor"]);
+      "planWarpCapacitorCost:wingWarpSyncCapacitor", "resolveEffectiveModuleReloadTimeMs:combatReload"]);
     const hardById = GAME_MODULES.flatMap((m) => m.symbols.filter((s) => s.name === "getEntityByID" && !s.optional)
       .map((s) => s.consumer)).sort();
-    assert.deepStrictEqual(hardById, ["active", "combat", "ewar", "mining", "spawn", "twinControl"]);
+    assert.deepStrictEqual(hardById, ["active", "combat", "droneHome", "ewar", "mining", "spawn", "twinControl"]);
 
     const table = GAME_MODULES.filter((m) => m.path === "space/runtime/solarSystemScene")
       .map((m) => ({ path: m.path, symbols: m.symbols.filter((s) => ["combat", "active", "logi", "prop"]
@@ -1451,6 +1452,54 @@ module.exports = ({ test }) => {
         s.optional === true])),
     [["space/runtime/solarSystemScene", "dynamicEntities", "exportClassInstanceField", "SolarSystemScene", false,
       false, false]]);
+  });
+
+  test("AC-P1 autoCandidates marks passive NPCs (npc_passive_idle profile, miner or hauler role) only with "
+    + "combatAutoSkipPassiveNpcs; an EWAR-only fit, an empty fit and no controller stay unmarked; an in-place "
+    + "profile change takes effect on the next scan; the GAME_MODULES row", () => {
+    const run = (config) => {
+      const f = fixture({ config });
+      const controllers = new Map();
+      let reads = 0;
+      f.deps.getNpcController = (id) => {
+        reads += 1;
+        return controllers.get(id) || null;
+      };
+      f.deps.resolveWeaponFamily = (module) => (module.typeID === 3146 ? "hybridTurret" : null);
+      const host = { itemID: 9000014, kind: "ship", characterID: OWNER, session: { characterID: OWNER }, hp: 1000 };
+      f.entities.set(host.itemID, host);
+      const add = (e) => {
+        f.entities.set(e.itemID, e);
+        return e;
+      };
+      f.rat.fittedItems = [{ itemID: 1, typeID: 3146 }];
+      add(makeRat({ itemID: 9000021, hostDistM: 2000 }));
+      const idle = { behaviorProfileID: "npc_passive_idle" };
+      controllers.set(9000021, idle);
+      add(makeRat({ itemID: 9000022, hostDistM: 2000 }));
+      controllers.set(9000022, { behaviorProfile: {}, definitionSnapshot: { profile: { miningRole: "miner" } } });
+      add(makeRat({ itemID: 9000023, hostDistM: 2000, fittedItems: [{ itemID: 2, typeID: 526 }] }));
+      controllers.set(9000023, { behaviorProfileID: "npc_aggressive", definitionSnapshot: { profile: {} } });
+      add(makeRat({ itemID: 9000024, hostDistM: 2000, fittedItems: [] }));
+      add(makeRat({ itemID: 9000025, hostDistM: 2000 }));
+      controllers.set(9000025, { definitionSnapshot: { profile: { miningRole: "Hauler" } } });
+      const scan = () => f.access.autoCandidates(f.scene, f.twin, host, { rangeM: 10000, maxEntities: 2000 })
+        .candidates.filter((c) => c.passive === true).map((c) => c.id);
+      return { f, scan, idle, reads: () => reads };
+    };
+    const on = run({ combatAutoSkipPassiveNpcs: true });
+    assert.deepStrictEqual(on.scan(), [9000021, 9000022, 9000025]);
+    on.idle.behaviorProfileID = "npc_aggressive";
+    assert.deepStrictEqual(on.scan(), [9000022, 9000025]);
+    const off = run({ combatAutoSkipPassiveNpcs: false });
+    assert.deepStrictEqual([off.scan(), off.reads()], [[], 0]);
+
+    assert.deepStrictEqual(GAME_MODULES.flatMap((m) => m.symbols.filter((s) => s.consumer === "combatPassive")
+      .map((s) => [m.path, s.name, s.kind, s.optional === true])),
+    [["space/npc/npcRegistry", "getControllerByEntityID", "export", true]]);
+    const registry = path.resolve(__dirname, "..", "..", "..", "..", "server", "src", "space", "npc",
+      "npcRegistry.js");
+    assert.ok(fs.readFileSync(registry, "utf8").includes("function getControllerByEntityID(entityID)"));
   });
 
   test("CA-S an NPC site structure in staticEntitiesByID: checkTarget -> ok "

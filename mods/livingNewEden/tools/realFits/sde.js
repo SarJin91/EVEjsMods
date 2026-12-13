@@ -132,8 +132,9 @@ async function readFitSde(sdeDir, typeIds) {
     row.effects.sort();
   });
   for (const row of rows.values()) {
-    if (row.metaGroupId === null && Number.isSafeInteger(row.attrs[ATTR.metaGroupID])) {
-      row.metaGroupId = row.attrs[ATTR.metaGroupID];
+    const metaGroup = row.attrs[ATTR.metaGroupID];
+    if (row.metaGroupId === null && Number.isSafeInteger(metaGroup) && metaGroup > 0) {
+      row.metaGroupId = metaGroup;
     }
   }
   const model = createSdeModel({ build: header.buildNumber, releaseDate: header.releaseDate,

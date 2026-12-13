@@ -503,6 +503,8 @@ function createOfferRepository(deps) {
       if (spec.patch && typeof spec.patch.marketOrderId === "string" && db.prepare(
         "SELECT 1 AS hit FROM world_trade_offers WHERE market_order_id = ? AND offer_id <> ? LIMIT 1")
         .get(spec.patch.marketOrderId, toBind(spec.offerId))) return MARKET_ORDER_TAKEN;
+      const holder = spec.patch && spec.patch.contractId ? s.byContractId.get(toBind(spec.patch.contractId)) : null;
+      if (holder && holder.offer_id !== spec.offerId) return CONTRACT_ID_TAKEN;
 
       const newSeq = nextStateSeq(row.state_seq);
       const now = spec.at;
@@ -573,9 +575,6 @@ function createOfferRepository(deps) {
       const update = updateWithVersion(db, OFFERS_TABLE, spec.offerId, spec.expectedVersion, updateObj);
       if (!update.ok) {
         if (update.reason === "VERSION_CONFLICT") return VERSION_CONFLICT;
-        if (update.reason === "UNIQUE_CONSTRAINT") {
-          return spec.patch && spec.patch.marketOrderId ? MARKET_ORDER_TAKEN : CONTRACT_ID_TAKEN;
-        }
         return update;
       }
 

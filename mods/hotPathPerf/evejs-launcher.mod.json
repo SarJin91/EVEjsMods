@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "hotPathPerf",
   "displayName": "Hot Path Performance",
-  "version": "0.33.0",
+  "version": "0.35.0",
   "description": "Diagnostics for long server stalls: measures the wall time of selected EveJS calls (dungeon site scheduler boundary, Agency/scanner site lists, empty-scene sweep, scene creation, location lookups) and logs the slow ones plus periodic stats. No gameplay change. On by default (Recommended preset): active site index, career Abyssal and combat item reads without parsing the whole table, read-only dungeon templates for site lists, batched saving of ore left in dungeon rocks, per-system structure reads without copying every structure, batched mining drone saves, structure timers advanced once per 5-10 s. Optional (off by default): keeping docked systems' scenes loaded, skipping a repeated fresh structure timer refresh, fast Industry blueprint list, fast NPC wreck list, server config remembered between logins.",
   "kind": "loader",
   "supportedBackends": [
@@ -500,6 +500,94 @@
         "file": "settings",
         "key": [
           "tickStructuresThrottle"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "droneAttributeReuse",
+        "label": {
+          "en": "Lighter drone fights",
+          "pl": "Lżejsze walki dronów",
+          "de": "Leichtere Drohnenkämpfe",
+          "fr": "Combats de drones allégés",
+          "ru": "Облегчённые бои дронов",
+          "zh_CN": "减轻无人机战斗负载",
+          "ja": "ドローン戦闘の負荷軽減",
+          "ko": "드론 전투 부하 줄이기",
+          "nl": "Lichtere dronegevechten"
+        },
+        "description": {
+          "en": "An attacking or mining player drone no longer gets its unchanged attributes written and copied again on every server tick. Drone stats and behavior stay the same. Turns itself off (server behavior) if the server code is not the expected version. Default: on.",
+          "pl": "Atakujący lub kopiący dron gracza nie ma już w każdym ticku serwera ponownie zapisywanych i kopiowanych atrybutów, które się nie zmieniły. Statystyki i zachowanie dronów pozostają takie same. Wyłącza się sama (zachowanie serwera), jeśli kod serwera nie jest w oczekiwanej wersji. Domyślnie: włączony.",
+          "de": "Bei einer angreifenden oder abbauenden Spielerdrohne werden unveränderte Attribute nicht mehr bei jedem Server-Tick erneut geschrieben und kopiert. Werte und Verhalten der Drohnen bleiben gleich. Schaltet sich selbst ab (Serververhalten), wenn der Servercode nicht die erwartete Version hat. Standard: an.",
+          "fr": "Les attributs inchangés d'un drone de joueur qui attaque ou extrait ne sont plus réécrits et recopiés à chaque tick du serveur. Les statistiques et le comportement des drones restent les mêmes. Se désactive (comportement du serveur) si le code du serveur n'est pas dans la version attendue. Par défaut : activé.",
+          "ru": "Неизменившиеся атрибуты атакующего или добывающего дрона игрока больше не записываются и не копируются заново на каждом тике сервера. Характеристики и поведение дронов остаются прежними. Отключается сама (поведение сервера), если код сервера не ожидаемой версии. По умолчанию: вкл.",
+          "zh_CN": "玩家无人机在攻击或采矿时，未变化的属性不再于每个服务器 tick 重新写入和复制。无人机的属性和行为保持不变。如果服务器代码不是预期版本，会自动关闭（使用服务器行为）。默认：开。",
+          "ja": "攻撃中または採掘中のプレイヤードローンについて、変化していない属性をサーバー tick ごとに書き直したりコピーしたりしなくなります。ドローンの性能と動作は変わりません。サーバーコードが想定バージョンでない場合は自動的にオフになります (サーバー標準の動作)。既定値: オン。",
+          "ko": "공격 중이거나 채굴 중인 플레이어 드론의 바뀌지 않은 속성을 서버 tick마다 다시 쓰고 복사하지 않습니다. 드론의 능력치와 동작은 그대로입니다. 서버 코드가 예상 버전이 아니면 스스로 꺼집니다 (서버 기본 동작). 기본값: 켜짐.",
+          "nl": "Bij een aanvallende of mijnende spelersdrone worden ongewijzigde attributen niet meer bij elke servertick opnieuw geschreven en gekopieerd. De waarden en het gedrag van drones blijven gelijk. Schakelt zichzelf uit (servergedrag) als de servercode niet de verwachte versie is. Standaard: aan."
+        },
+        "group": {
+          "en": "Recommended patches",
+          "pl": "Łatki z zestawu Zalecany",
+          "de": "Empfohlene Patches",
+          "fr": "Correctifs recommandés",
+          "ru": "Рекомендуемые патчи",
+          "zh_CN": "推荐补丁",
+          "ja": "推奨パッチ",
+          "ko": "권장 패치",
+          "nl": "Aanbevolen patches"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "droneAttributeReuse"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "receiptOnlyWrite",
+        "label": {
+          "en": "Lighter loot receipts",
+          "pl": "Lżejsze pokwitowania łupów",
+          "de": "Leichtere Beutebelege",
+          "fr": "Reçus de butin allégés",
+          "ru": "Облегчённые квитанции добычи",
+          "zh_CN": "减轻战利品凭据负载",
+          "ja": "戦利品レシートの負荷軽減",
+          "ko": "전리품 영수증 부하 줄이기",
+          "nl": "Lichtere buitbewijzen"
+        },
+        "description": {
+          "en": "Saving or deleting an inventory receipt no longer makes the server index every item in the game again. Items and receipts stay the same. Turns itself off (server behavior) if the server code is not the expected version. Default: on.",
+          "pl": "Zapis lub usunięcie pokwitowania ekwipunku nie zmusza już serwera do ponownego indeksowania wszystkich przedmiotów w grze. Przedmioty i pokwitowania pozostają takie same. Wyłącza się sama (zachowanie serwera), jeśli kod serwera nie jest w oczekiwanej wersji. Domyślnie: włączony.",
+          "de": "Das Speichern oder Löschen eines Inventarbelegs lässt den Server nicht mehr alle Gegenstände im Spiel neu indizieren. Gegenstände und Belege bleiben gleich. Schaltet sich selbst ab (Serververhalten), wenn der Servercode nicht die erwartete Version hat. Standard: an.",
+          "fr": "Enregistrer ou supprimer un reçu d'inventaire n'oblige plus le serveur à réindexer tous les objets du jeu. Les objets et les reçus restent les mêmes. Se désactive (comportement du serveur) si le code du serveur n'est pas dans la version attendue. Par défaut : activé.",
+          "ru": "Запись или удаление квитанции инвентаря больше не заставляет сервер заново индексировать все предметы в игре. Предметы и квитанции остаются прежними. Отключается сама (поведение сервера), если код сервера не ожидаемой версии. По умолчанию: вкл.",
+          "zh_CN": "保存或删除库存凭据时，服务器不再为游戏中的所有物品重建索引。物品和凭据保持不变。如果服务器代码不是预期版本，会自动关闭（使用服务器行为）。默认：开。",
+          "ja": "インベントリのレシートを保存または削除しても、サーバーがゲーム内の全アイテムの索引を作り直さなくなります。アイテムとレシートは変わりません。サーバーコードが想定バージョンでない場合は自動的にオフになります (サーバー標準の動作)。既定値: オン。",
+          "ko": "인벤토리 영수증을 저장하거나 삭제할 때 서버가 게임의 모든 아이템 색인을 다시 만들지 않습니다. 아이템과 영수증은 그대로입니다. 서버 코드가 예상 버전이 아니면 스스로 꺼집니다 (서버 기본 동작). 기본값: 켜짐.",
+          "nl": "Het opslaan of verwijderen van een inventarisbewijs laat de server niet meer alle items in het spel opnieuw indexeren. Items en bewijzen blijven gelijk. Schakelt zichzelf uit (servergedrag) als de servercode niet de verwachte versie is. Standaard: aan."
+        },
+        "group": {
+          "en": "Recommended patches",
+          "pl": "Łatki z zestawu Zalecany",
+          "de": "Empfohlene Patches",
+          "fr": "Correctifs recommandés",
+          "ru": "Рекомендуемые патчи",
+          "zh_CN": "推荐补丁",
+          "ja": "推奨パッチ",
+          "ko": "권장 패치",
+          "nl": "Aanbevolen patches"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "receiptOnlyWrite"
         ],
         "advanced": true
       },
@@ -2283,6 +2371,279 @@
         "advanced": true
       },
       {
+        "id": "fitGraphCache",
+        "label": {
+          "en": "Fit graph cache for weapons and modules",
+          "pl": "Cache grafu fitu dla broni i modułów",
+          "de": "Fit-Graph-Cache für Waffen und Module",
+          "fr": "Cache du graphe de fitting pour armes et modules",
+          "ru": "Кэш графа фита для оружия и модулей",
+          "zh_CN": "武器和模块的装配图缓存",
+          "ja": "武器とモジュール用のフィットグラフキャッシュ",
+          "ko": "무기와 모듈용 피팅 그래프 캐시",
+          "nl": "Fit-graafcache voor wapens en modules"
+        },
+        "description": {
+          "en": "Every weapon cycle, module and drone rebuilt the whole Dogma graph of the ship fit. This keeps built graphs, keyed by the fit content, and shares them between calls, so a repeated fit costs a lookup instead of a build. Memory: about 0.3-0.5 MB per entry. Turns itself off (server behavior) if the server code is not the expected version. Off = server behavior. Default: off.",
+          "pl": "Każdy cykl broni, moduł i dron budował od nowa cały graf Dogmy fitu statku. Ta opcja zachowuje zbudowane grafy, kluczowane treścią fitu, i dzieli je między wywołaniami, więc powtórzony fit kosztuje wyszukanie zamiast budowy. Pamięć: około 0,3-0,5 MB na wpis. Wyłącza się sama (zachowanie serwera), jeśli kod serwera nie jest w oczekiwanej wersji. Wyłączony = zachowanie serwera. Domyślnie: wyłączony.",
+          "de": "Jeder Waffenzyklus, jedes Modul und jede Drohne baute den ganzen Dogma-Graphen des Schiffsfits neu. Dies behält gebaute Graphen, nach Fit-Inhalt geschlüsselt, und teilt sie zwischen Aufrufen, sodass ein wiederholter Fit eine Suche statt eines Neubaus kostet. Speicher: etwa 0,3-0,5 MB pro Eintrag. Schaltet sich selbst ab (Serververhalten), wenn der Servercode nicht die erwartete Version hat. Aus = Serververhalten. Standard: aus.",
+          "fr": "Chaque cycle d'arme, module et drone reconstruisait tout le graphe Dogma du fitting du vaisseau. Cette option garde les graphes construits, indexés par le contenu du fitting, et les partage entre les appels : un fitting répété coûte une recherche au lieu d'une construction. Mémoire : environ 0,3-0,5 Mo par entrée. Se désactive (comportement du serveur) si le code du serveur n'est pas dans la version attendue. Désactivé = comportement du serveur. Par défaut : désactivé.",
+          "ru": "Каждый цикл оружия, модуль и дрон заново строили весь граф Dogma фита корабля. Эта опция хранит построенные графы с ключом по содержимому фита и делит их между вызовами, так что повторный фит стоит поиска, а не построения. Память: около 0,3-0,5 МБ на запись. Отключается сама (поведение сервера), если код сервера не ожидаемой версии. Выкл. = поведение сервера. По умолчанию: выкл.",
+          "zh_CN": "每个武器循环、模块和无人机都会重新构建整艘船装配的 Dogma 图。此选项保留已构建的图（按装配内容作为键）并在调用之间共享，重复的装配只需查找而不必重建。内存：每条约 0.3-0.5 MB。如果服务器代码不是预期版本，会自动关闭（使用服务器行为）。关 = 服务器行为。默认：关。",
+          "ja": "武器サイクル、モジュール、ドローンのたびに、艦のフィット全体の Dogma グラフが作り直されていました。これは作成済みのグラフをフィット内容をキーにして保持し、呼び出し間で共有するので、同じフィットは作成ではなく検索のコストで済みます。メモリ: 1 エントリあたり約 0.3-0.5 MB。サーバーコードが想定バージョンでない場合は自動的にオフになります (サーバー標準の動作)。オフ = サーバー標準の動作。既定値: オフ。",
+          "ko": "무기 사이클, 모듈, 드론마다 함선 피팅 전체의 Dogma 그래프를 새로 만들었습니다. 이 설정은 만들어진 그래프를 피팅 내용을 키로 보관하고 호출 간에 공유하므로, 같은 피팅은 생성 대신 조회 비용만 듭니다. 메모리: 항목당 약 0.3-0.5 MB. 서버 코드가 예상 버전이 아니면 스스로 꺼집니다 (서버 기본 동작). 꺼짐 = 서버 기본 동작. 기본값: 꺼짐.",
+          "nl": "Elke wapencyclus, elke module en elke drone bouwde de hele Dogma-graaf van de scheepsfit opnieuw. Dit bewaart gebouwde grafen, gesleuteld op de inhoud van de fit, en deelt ze tussen aanroepen, zodat een herhaalde fit een opzoeking kost in plaats van een bouw. Geheugen: ongeveer 0,3-0,5 MB per item. Schakelt zichzelf uit (servergedrag) als de servercode niet de verwachte versie is. Uit = servergedrag. Standaard: uit."
+        },
+        "group": {
+          "en": "Off by default (trial or memory cost)",
+          "pl": "Domyślnie wyłączone (próba albo koszt pamięci)",
+          "de": "Standardmäßig aus (Testphase oder Speicherkosten)",
+          "fr": "Désactivés par défaut (essai ou coût mémoire)",
+          "ru": "Выключены по умолчанию (испытание или расход памяти)",
+          "zh_CN": "默认关闭（试用或内存开销）",
+          "ja": "既定でオフ (試験中またはメモリコスト)",
+          "ko": "기본 꺼짐 (시험 중 또는 메모리 비용)",
+          "nl": "Standaard uit (proef of geheugenkosten)"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fitGraphCache"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "fitGraphCacheDryRun",
+        "label": {
+          "en": "Fit graph cache: count only",
+          "pl": "Cache grafu fitu: tylko liczenie",
+          "de": "Fit-Graph-Cache: nur zählen",
+          "fr": "Cache du graphe de fitting : comptage seul",
+          "ru": "Кэш графа фита: только подсчёт",
+          "zh_CN": "装配图缓存：仅统计",
+          "ja": "フィットグラフキャッシュ: 集計のみ",
+          "ko": "피팅 그래프 캐시: 집계만",
+          "nl": "Fit-graafcache: alleen tellen"
+        },
+        "description": {
+          "en": "Counts keys, hits and misses but always returns a fresh build, so the hit rate shows in the stats line without any risk. Works only with the fit graph cache on. Default: off.",
+          "pl": "Liczy klucze, trafienia i chybienia, ale zawsze zwraca świeżą budowę, więc odsetek trafień widać w linii statystyk bez ryzyka. Działa tylko przy włączonym cache grafu fitu. Domyślnie: wyłączony.",
+          "de": "Zählt Schlüssel, Treffer und Fehlgriffe, liefert aber immer einen frischen Bau, sodass die Trefferquote ohne Risiko in der Statistikzeile steht. Wirkt nur mit eingeschaltetem Fit-Graph-Cache. Standard: aus.",
+          "fr": "Compte les clés, les succès et les échecs mais renvoie toujours une construction neuve : le taux de succès apparaît dans la ligne de statistiques sans risque. Fonctionne seulement avec le cache du graphe de fitting activé. Par défaut : désactivé.",
+          "ru": "Считает ключи, попадания и промахи, но всегда возвращает свежее построение, так что доля попаданий видна в строке статистики без риска. Работает только при включённом кэше графа фита. По умолчанию: выкл.",
+          "zh_CN": "统计键、命中和未命中，但始终返回新构建的结果，因此命中率会无风险地显示在统计行中。仅在装配图缓存开启时生效。默认：关。",
+          "ja": "キー、ヒット、ミスを数えますが、常に新しく作成した結果を返すので、リスクなしで統計行にヒット率が出ます。フィットグラフキャッシュがオンのときだけ有効です。既定値: オフ。",
+          "ko": "키, 적중, 미스를 세지만 항상 새로 만든 결과를 반환하므로 위험 없이 통계 줄에 적중률이 나옵니다. 피팅 그래프 캐시가 켜져 있을 때만 작동합니다. 기본값: 꺼짐.",
+          "nl": "Telt sleutels, treffers en missers maar geeft altijd een verse bouw terug, zodat het trefpercentage zonder risico in de statistiekregel staat. Werkt alleen met de fit-graafcache aan. Standaard: uit."
+        },
+        "group": {
+          "en": "Off by default (trial or memory cost)",
+          "pl": "Domyślnie wyłączone (próba albo koszt pamięci)",
+          "de": "Standardmäßig aus (Testphase oder Speicherkosten)",
+          "fr": "Désactivés par défaut (essai ou coût mémoire)",
+          "ru": "Выключены по умолчанию (испытание или расход памяти)",
+          "zh_CN": "默认关闭（试用或内存开销）",
+          "ja": "既定でオフ (試験中またはメモリコスト)",
+          "ko": "기본 꺼짐 (시험 중 또는 메모리 비용)",
+          "nl": "Standaard uit (proef of geheugenkosten)"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fitGraphCacheDryRun"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "fitGraphCacheVerify",
+        "label": {
+          "en": "Fit graph cache: verify hits",
+          "pl": "Cache grafu fitu: sprawdzanie trafień",
+          "de": "Fit-Graph-Cache: Treffer prüfen",
+          "fr": "Cache du graphe de fitting : vérifier les succès",
+          "ru": "Кэш графа фита: проверка попаданий",
+          "zh_CN": "装配图缓存：校验命中",
+          "ja": "フィットグラフキャッシュ: ヒットを検証",
+          "ko": "피팅 그래프 캐시: 적중 검증",
+          "nl": "Fit-graafcache: treffers controleren"
+        },
+        "description": {
+          "en": "Every N-th hit (the sample setting) also builds a fresh graph and compares all attributes; one mismatch turns the cache off (server behavior). Costs one extra build per checked hit. Default: off.",
+          "pl": "Co N-te trafienie (ustawienie próbki) buduje też świeży graf i porównuje wszystkie atrybuty; jedna niezgodność wyłącza cache (zachowanie serwera). Kosztuje jedną dodatkową budowę na sprawdzone trafienie. Domyślnie: wyłączony.",
+          "de": "Jeder N-te Treffer (Einstellung Stichprobe) baut zusätzlich einen frischen Graphen und vergleicht alle Attribute; eine Abweichung schaltet den Cache ab (Serververhalten). Kostet einen zusätzlichen Bau pro geprüftem Treffer. Standard: aus.",
+          "fr": "Chaque N-ième succès (réglage d'échantillon) construit aussi un graphe neuf et compare tous les attributs ; une seule différence désactive le cache (comportement du serveur). Coûte une construction de plus par succès vérifié. Par défaut : désactivé.",
+          "ru": "Каждое N-е попадание (настройка выборки) также строит свежий граф и сравнивает все атрибуты; одно расхождение отключает кэш (поведение сервера). Стоит одного лишнего построения на проверенное попадание. По умолчанию: выкл.",
+          "zh_CN": "每第 N 次命中（抽样设置）还会新建一张图并比较所有属性；只要有一次不一致就关闭缓存（使用服务器行为）。每次校验的命中多一次构建。默认：关。",
+          "ja": "N 回目ごとのヒット (サンプル設定) で新しいグラフも作成して全属性を比較します。1 回でも不一致があればキャッシュをオフにします (サーバー標準の動作)。検証するヒットごとに作成が 1 回増えます。既定値: オフ。",
+          "ko": "N번째 적중마다(표본 설정) 새 그래프도 만들어 모든 속성을 비교하며, 한 번이라도 불일치하면 캐시를 끕니다 (서버 기본 동작). 검증하는 적중마다 생성 1회가 추가됩니다. 기본값: 꺼짐.",
+          "nl": "Elke N-de treffer (steekproefinstelling) bouwt ook een verse graaf en vergelijkt alle attributen; één verschil schakelt de cache uit (servergedrag). Kost één extra bouw per gecontroleerde treffer. Standaard: uit."
+        },
+        "group": {
+          "en": "Off by default (trial or memory cost)",
+          "pl": "Domyślnie wyłączone (próba albo koszt pamięci)",
+          "de": "Standardmäßig aus (Testphase oder Speicherkosten)",
+          "fr": "Désactivés par défaut (essai ou coût mémoire)",
+          "ru": "Выключены по умолчанию (испытание или расход памяти)",
+          "zh_CN": "默认关闭（试用或内存开销）",
+          "ja": "既定でオフ (試験中またはメモリコスト)",
+          "ko": "기본 꺼짐 (시험 중 또는 메모리 비용)",
+          "nl": "Standaard uit (proef of geheugenkosten)"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fitGraphCacheVerify"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "fitGraphCacheVerifySample",
+        "label": {
+          "en": "Fit graph cache: verify every N-th hit",
+          "pl": "Cache grafu fitu: sprawdzaj co N-te trafienie",
+          "de": "Fit-Graph-Cache: jeden N-ten Treffer prüfen",
+          "fr": "Cache du graphe de fitting : vérifier un succès sur N",
+          "ru": "Кэш графа фита: проверять каждое N-е попадание",
+          "zh_CN": "装配图缓存：每 N 次命中校验一次",
+          "ja": "フィットグラフキャッシュ: N 回ごとにヒットを検証",
+          "ko": "피팅 그래프 캐시: N번째 적중마다 검증",
+          "nl": "Fit-graafcache: elke N-de treffer controleren"
+        },
+        "description": {
+          "en": "Used only with verify on. 1 = every hit. Default: 1.",
+          "pl": "Używane tylko przy włączonym sprawdzaniu. 1 = każde trafienie. Domyślnie: 1.",
+          "de": "Nur mit eingeschalteter Prüfung. 1 = jeder Treffer. Standard: 1.",
+          "fr": "Utilisé seulement avec la vérification activée. 1 = chaque succès. Par défaut : 1.",
+          "ru": "Используется только при включённой проверке. 1 = каждое попадание. По умолчанию: 1.",
+          "zh_CN": "仅在开启校验时使用。1 = 每次命中。默认：1。",
+          "ja": "検証がオンのときだけ使われます。1 = 毎回のヒット。既定値: 1。",
+          "ko": "검증이 켜져 있을 때만 사용됩니다. 1 = 모든 적중. 기본값: 1.",
+          "nl": "Alleen gebruikt met controle aan. 1 = elke treffer. Standaard: 1."
+        },
+        "group": {
+          "en": "Off by default (trial or memory cost)",
+          "pl": "Domyślnie wyłączone (próba albo koszt pamięci)",
+          "de": "Standardmäßig aus (Testphase oder Speicherkosten)",
+          "fr": "Désactivés par défaut (essai ou coût mémoire)",
+          "ru": "Выключены по умолчанию (испытание или расход памяти)",
+          "zh_CN": "默认关闭（试用或内存开销）",
+          "ja": "既定でオフ (試験中またはメモリコスト)",
+          "ko": "기본 꺼짐 (시험 중 또는 메모리 비용)",
+          "nl": "Standaard uit (proef of geheugenkosten)"
+        },
+        "type": "integer",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 1000,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fitGraphCacheVerifySample"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "fitGraphCacheMaxEntries",
+        "label": {
+          "en": "Fit graph cache: max entries",
+          "pl": "Cache grafu fitu: maks. wpisów",
+          "de": "Fit-Graph-Cache: max. Einträge",
+          "fr": "Cache du graphe de fitting : entrées max.",
+          "ru": "Кэш графа фита: макс. записей",
+          "zh_CN": "装配图缓存：最大条目数",
+          "ja": "フィットグラフキャッシュ: 最大エントリ数",
+          "ko": "피팅 그래프 캐시: 최대 항목 수",
+          "nl": "Fit-graafcache: max. items"
+        },
+        "description": {
+          "en": "Most graphs kept at once; the least recently used goes first. About 0.3-0.5 MB per entry. Default: 256.",
+          "pl": "Najwięcej grafów trzymanych naraz; najpierw odpada najdawniej używany. Około 0,3-0,5 MB na wpis. Domyślnie: 256.",
+          "de": "Höchstzahl gleichzeitig gehaltener Graphen; der am längsten unbenutzte fällt zuerst. Etwa 0,3-0,5 MB pro Eintrag. Standard: 256.",
+          "fr": "Nombre maximal de graphes gardés à la fois ; le moins récemment utilisé part en premier. Environ 0,3-0,5 Mo par entrée. Par défaut : 256.",
+          "ru": "Наибольшее число графов в памяти; первым уходит давно не использованный. Около 0,3-0,5 МБ на запись. По умолчанию: 256.",
+          "zh_CN": "同时保留的最多图数；最久未使用的先移除。每条约 0.3-0.5 MB。默认：256。",
+          "ja": "同時に保持するグラフの最大数。最も長く使われていないものから外れます。1 エントリあたり約 0.3-0.5 MB。既定値: 256。",
+          "ko": "동시에 보관하는 최대 그래프 수이며, 가장 오래 사용하지 않은 것부터 빠집니다. 항목당 약 0.3-0.5 MB. 기본값: 256.",
+          "nl": "Maximaal aantal grafen tegelijk; de langst niet gebruikte gaat eerst. Ongeveer 0,3-0,5 MB per item. Standaard: 256."
+        },
+        "group": {
+          "en": "Off by default (trial or memory cost)",
+          "pl": "Domyślnie wyłączone (próba albo koszt pamięci)",
+          "de": "Standardmäßig aus (Testphase oder Speicherkosten)",
+          "fr": "Désactivés par défaut (essai ou coût mémoire)",
+          "ru": "Выключены по умолчанию (испытание или расход памяти)",
+          "zh_CN": "默认关闭（试用或内存开销）",
+          "ja": "既定でオフ (試験中またはメモリコスト)",
+          "ko": "기본 꺼짐 (시험 중 또는 메모리 비용)",
+          "nl": "Standaard uit (proef of geheugenkosten)"
+        },
+        "type": "integer",
+        "default": 256,
+        "minimum": 16,
+        "maximum": 4096,
+        "step": 16,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fitGraphCacheMaxEntries"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "fitGraphCachePerHost",
+        "label": {
+          "en": "Fit graph cache: max entries per ship",
+          "pl": "Cache grafu fitu: maks. wpisów na statek",
+          "de": "Fit-Graph-Cache: max. Einträge pro Schiff",
+          "fr": "Cache du graphe de fitting : entrées max. par vaisseau",
+          "ru": "Кэш графа фита: макс. записей на корабль",
+          "zh_CN": "装配图缓存：每艘船最大条目数",
+          "ja": "フィットグラフキャッシュ: 艦ごとの最大エントリ数",
+          "ko": "피팅 그래프 캐시: 함선당 최대 항목 수",
+          "nl": "Fit-graafcache: max. items per schip"
+        },
+        "description": {
+          "en": "Most graphs kept for one ship or structure (one per combination of module states); that ship's oldest goes first. Default: 48.",
+          "pl": "Najwięcej grafów dla jednego statku albo struktury (jeden na kombinację stanów modułów); najpierw odpada najstarszy tego statku. Domyślnie: 48.",
+          "de": "Höchstzahl der Graphen für ein Schiff oder eine Struktur (einer pro Kombination der Modulzustände); der älteste dieses Schiffs fällt zuerst. Standard: 48.",
+          "fr": "Nombre maximal de graphes pour un vaisseau ou une structure (un par combinaison d'états de modules) ; le plus ancien de ce vaisseau part en premier. Par défaut : 48.",
+          "ru": "Наибольшее число графов для одного корабля или структуры (по одному на сочетание состояний модулей); первым уходит самый старый граф этого корабля. По умолчанию: 48.",
+          "zh_CN": "单艘船或单个建筑最多保留的图数（每种模块状态组合一张）；先移除该船最旧的。默认：48。",
+          "ja": "1 隻の艦または 1 つのストラクチャーで保持するグラフの最大数 (モジュール状態の組み合わせごとに 1 つ)。その艦の最も古いものから外れます。既定値: 48。",
+          "ko": "함선 또는 구조물 하나에 보관하는 최대 그래프 수(모듈 상태 조합당 하나)이며, 그 함선의 가장 오래된 것부터 빠집니다. 기본값: 48.",
+          "nl": "Maximaal aantal grafen voor één schip of structuur (één per combinatie van modulestatussen); de oudste van dat schip gaat eerst. Standaard: 48."
+        },
+        "group": {
+          "en": "Off by default (trial or memory cost)",
+          "pl": "Domyślnie wyłączone (próba albo koszt pamięci)",
+          "de": "Standardmäßig aus (Testphase oder Speicherkosten)",
+          "fr": "Désactivés par défaut (essai ou coût mémoire)",
+          "ru": "Выключены по умолчанию (испытание или расход памяти)",
+          "zh_CN": "默认关闭（试用或内存开销）",
+          "ja": "既定でオフ (試験中またはメモリコスト)",
+          "ko": "기본 꺼짐 (시험 중 또는 메모리 비용)",
+          "nl": "Standaard uit (proef of geheugenkosten)"
+        },
+        "type": "integer",
+        "default": 48,
+        "minimum": 4,
+        "maximum": 512,
+        "step": 4,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fitGraphCachePerHost"
+        ],
+        "advanced": true
+      },
+      {
         "id": "templateReadOnlyCallers",
         "label": {
           "en": "Read-only templates for guide texts and scanner",
@@ -2505,6 +2866,144 @@
         "file": "settings",
         "key": [
           "statsLogMinutes"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "slowTickLog",
+        "label": {
+          "en": "Slow scene tick report",
+          "pl": "Raport wolnego ticka scen",
+          "de": "Bericht über langsame Szenen-Ticks",
+          "fr": "Rapport des ticks de scène lents",
+          "ru": "Отчёт о медленных тиках сцен",
+          "zh_CN": "慢场景 tick 报告",
+          "ja": "低速シーン tick のレポート",
+          "ko": "느린 씬 틱 보고",
+          "nl": "Rapport over trage scèneticks"
+        },
+        "description": {
+          "en": "Writes one log line for every slow scene tick with its likely cause: the server waited for the CPU, garbage collection, or the game code itself. It only measures and changes nothing in the game. Default: on.",
+          "pl": "Zapisuje do logu jedną linię na każdy wolny tick scen z prawdopodobną przyczyną: serwer czekał na procesor, odśmiecanie pamięci albo sam kod gry. Tylko mierzy, niczego w grze nie zmienia. Domyślnie: włączony.",
+          "de": "Schreibt für jeden langsamen Szenen-Tick eine Logzeile mit der wahrscheinlichen Ursache: Warten auf die CPU, Speicherbereinigung oder der Spielcode selbst. Misst nur und ändert nichts im Spiel. Standard: an.",
+          "fr": "Écrit une ligne de journal pour chaque tick de scène lent avec sa cause probable : attente du processeur, ramasse-miettes ou le code du jeu lui-même. Mesure seulement et ne change rien au jeu. Par défaut : activé.",
+          "ru": "Пишет в лог одну строку на каждый медленный тик сцен с вероятной причиной: ожидание процессора, сборка мусора или сам код игры. Только измеряет и ничего не меняет в игре. По умолчанию: вкл.",
+          "zh_CN": "为每个慢场景 tick 写入一行日志，并给出可能的原因：等待 CPU、垃圾回收或游戏代码本身。仅测量，不改变游戏内容。默认：开。",
+          "ja": "低速なシーン tick ごとに、考えられる原因（CPU 待ち、ガベージコレクション、ゲームコード自体）を含む 1 行をログに書き込みます。計測のみで、ゲームには何も変更しません。既定値: オン。",
+          "ko": "느린 씬 틱마다 가능한 원인(CPU 대기, 가비지 컬렉션, 게임 코드 자체)을 담은 로그 한 줄을 기록합니다. 측정만 하며 게임은 바꾸지 않습니다. 기본값: 켜짐.",
+          "nl": "Schrijft voor elke trage scènetick één logregel met de waarschijnlijke oorzaak: wachten op de CPU, geheugenopruiming of de spelcode zelf. Meet alleen en verandert niets in het spel. Standaard: aan."
+        },
+        "group": {
+          "en": "Logging",
+          "pl": "Logi",
+          "de": "Protokollierung",
+          "fr": "Journalisation",
+          "ru": "Журналирование",
+          "zh_CN": "日志",
+          "ja": "ログ",
+          "ko": "로그",
+          "nl": "Logboek"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "slowTickLog"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "slowTickMs",
+        "label": {
+          "en": "Slow scene tick threshold (ms)",
+          "pl": "Próg wolnego ticka scen (ms)",
+          "de": "Schwelle für langsame Szenen-Ticks (ms)",
+          "fr": "Seuil de tick de scène lent (ms)",
+          "ru": "Порог медленного тика сцен (ms)",
+          "zh_CN": "慢场景 tick 阈值 (ms)",
+          "ja": "低速シーン tick のしきい値 (ms)",
+          "ko": "느린 씬 틱 임계값 (ms)",
+          "nl": "Drempel voor trage scènetick (ms)"
+        },
+        "description": {
+          "en": "A scene tick taking at least this long is reported. Default: 250.",
+          "pl": "Tick scen, który trwa co najmniej tyle, trafia do raportu. Domyślnie: 250.",
+          "de": "Ein Szenen-Tick, der mindestens so lange dauert, wird gemeldet. Standard: 250.",
+          "fr": "Un tick de scène qui dure au moins ce temps est signalé. Par défaut : 250.",
+          "ru": "Тик сцен, который длится не меньше этого времени, попадает в отчёт. По умолчанию: 250.",
+          "zh_CN": "耗时不少于该值的场景 tick 会被报告。默认：250。",
+          "ja": "この時間以上かかったシーン tick を報告します。既定値: 250。",
+          "ko": "이 시간 이상 걸린 씬 틱을 보고합니다. 기본값: 250.",
+          "nl": "Een scènetick die minstens zo lang duurt, wordt gemeld. Standaard: 250."
+        },
+        "group": {
+          "en": "Logging",
+          "pl": "Logi",
+          "de": "Protokollierung",
+          "fr": "Journalisation",
+          "ru": "Журналирование",
+          "zh_CN": "日志",
+          "ja": "ログ",
+          "ko": "로그",
+          "nl": "Logboek"
+        },
+        "type": "integer",
+        "default": 250,
+        "minimum": 20,
+        "maximum": 60000,
+        "step": 10,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "slowTickMs"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "slowTickMaxLinesPerMinute",
+        "label": {
+          "en": "Slow scene tick lines per minute",
+          "pl": "Linie wolnych ticków scen na minutę",
+          "de": "Zeilen für langsame Szenen-Ticks pro Minute",
+          "fr": "Lignes de ticks de scène lents par minute",
+          "ru": "Строк о медленных тиках сцен в минуту",
+          "zh_CN": "每分钟慢场景 tick 日志行数",
+          "ja": "低速シーン tick の 1 分あたりの行数",
+          "ko": "분당 느린 씬 틱 로그 줄 수",
+          "nl": "Regels over trage scèneticks per minuut"
+        },
+        "description": {
+          "en": "Most lines written per minute; the rest is only counted in the stats. 0 = only the stats. Default: 20.",
+          "pl": "Najwięcej linii na minutę; reszta jest tylko liczona w statystykach. 0 = tylko statystyki. Domyślnie: 20.",
+          "de": "Höchstzahl der Zeilen pro Minute; der Rest wird nur in der Statistik gezählt. 0 = nur Statistik. Standard: 20.",
+          "fr": "Nombre maximal de lignes par minute ; le reste est seulement compté dans les statistiques. 0 = statistiques seules. Par défaut : 20.",
+          "ru": "Максимум строк в минуту; остальное только учитывается в статистике. 0 = только статистика. По умолчанию: 20.",
+          "zh_CN": "每分钟最多写入的行数；其余仅计入统计。0 = 仅统计。默认：20。",
+          "ja": "1 分あたりの最大行数。残りは統計でのみ数えます。0 = 統計のみ。既定値: 20。",
+          "ko": "분당 최대 줄 수이며 나머지는 통계에만 집계됩니다. 0 = 통계만. 기본값: 20.",
+          "nl": "Maximaal aantal regels per minuut; de rest telt alleen mee in de statistieken. 0 = alleen statistieken. Standaard: 20."
+        },
+        "group": {
+          "en": "Logging",
+          "pl": "Logi",
+          "de": "Protokollierung",
+          "fr": "Journalisation",
+          "ru": "Журналирование",
+          "zh_CN": "日志",
+          "ja": "ログ",
+          "ko": "로그",
+          "nl": "Logboek"
+        },
+        "type": "integer",
+        "default": 20,
+        "minimum": 0,
+        "maximum": 600,
+        "step": 5,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "slowTickMaxLinesPerMinute"
         ],
         "advanced": true
       }

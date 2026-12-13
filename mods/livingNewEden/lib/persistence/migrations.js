@@ -92,6 +92,8 @@ const { upHighsecGank, upHighsecGankLive } = require("../highsecLife/gank/schema
 const { upCustomsSystemOwners, CUSTOMS_SYSTEM_OWNERS_MIGRATION, upCustomsOfficeState,
   CUSTOMS_OFFICE_STATE_MIGRATION } = require("../customsOffices/schema");
 const { upPlayerWelcome, upClientDataNotice } = require("../playerSetup/schema");
+const { upFactionPos } = require("../factionPos/schema");
+const { upGuardPosts } = require("../guardPosts/schema");
 
 const MAX_UINT32 = 0xFFFFFFFF;
 const META_TABLE = "lne_meta";
@@ -911,6 +913,16 @@ const MIGRATIONS = Object.freeze([
     version: 155,
     name: "client-data-notice",
     up: upClientDataNotice,
+  }),
+  Object.freeze({
+    version: 156,
+    name: "faction-towers",
+    up: upFactionPos,
+  }),
+  Object.freeze({
+    version: 157,
+    name: "guard-posts",
+    up: upGuardPosts,
   }),
 ]);
 

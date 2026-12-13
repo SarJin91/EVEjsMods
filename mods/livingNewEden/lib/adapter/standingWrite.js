@@ -48,9 +48,8 @@ function standingOf(data, factionId) {
     : { previousStanding: null, standing: null };
 }
 
-function applyStandingGrantFrom(standingRuntime, grant, data) {
+function runStandingCall(standingRuntime, call, resultOf) {
   try {
-    const call = buildStandingGrantCall(grant, data);
     if (!call.ok) return { ok: false, reason: call.reason, permanent: true, detail: call.detail };
     const fn = standingRuntime && standingRuntime.applyStandingChanges;
     if (typeof fn !== "function") return { ok: false, reason: "SEAM_UNAVAILABLE", permanent: false };
@@ -64,7 +63,7 @@ function applyStandingGrantFrom(standingRuntime, grant, data) {
       return { ok: false, reason: "STANDING_WRITE_FAILED", permanent: false, detail: "no result" };
     }
     if (r.success === true) {
-      return { ok: true, outcome: r.duplicate === true ? "DUPLICATE" : "APPLIED", ...standingOf(r.data, grant.factionId) };
+      return { ok: true, outcome: r.duplicate === true ? "DUPLICATE" : "APPLIED", ...resultOf(r.data) };
     }
     const errorMsg = typeof r.errorMsg === "string" ? r.errorMsg : "";
     if (Object.prototype.hasOwnProperty.call(PERMANENT_ERRORS, errorMsg)) {
@@ -75,6 +74,41 @@ function applyStandingGrantFrom(standingRuntime, grant, data) {
   } catch (err) {
     return { ok: false, reason: "STANDING_THREW", permanent: false, detail: messageOf(err) };
   }
+}
+
+function applyStandingGrantFrom(standingRuntime, grant, data) {
+  return runStandingCall(standingRuntime, buildStandingGrantCall(grant, data),
+    (written) => standingOf(written, grant.factionId));
+}
+
+function buildStandingBatchCall(batch, data) {
+  const bad = (detail) => ({ ok: false, reason: "GRANT_INVALID", detail });
+  if (!batch || typeof batch !== "object" || !Array.isArray(batch.grants) || batch.grants.length === 0) {
+    return bad("batch");
+  }
+  const changes = [];
+  for (const g of batch.grants) {
+    const one = buildStandingGrantCall({ key: batch.key, characterId: batch.characterId, factionId: g && g.factionId,
+      rawChange: g && g.rawChange, reason: g && g.reason },
+    { eventTypeId: g && g.eventTypeId, msgByReason: data && data.msgByReason });
+    if (!one.ok) return one;
+    changes.push(one.changes[0]);
+  }
+  return { ok: true, characterId: batch.characterId, changes,
+    options: { idempotencyKey: batch.key, disableDerived: true, preservePrecision: true } };
+}
+
+function standingsOfBatch(data, grants) {
+  const list = data && Array.isArray(data.appliedChanges) ? data.appliedChanges : [];
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const aligned = list.length === grants.length && grants.every((g, i) => list[i] && list[i].fromID === g.factionId);
+  return grants.map((_g, i) => (aligned ? { previousStanding: num(list[i].previousStanding),
+    standing: num(list[i].standing) } : { previousStanding: null, standing: null }));
+}
+
+function applyStandingBatchFrom(standingRuntime, batch, data) {
+  return runStandingCall(standingRuntime, buildStandingBatchCall(batch, data),
+    (written) => ({ standings: standingsOfBatch(written, batch.grants) }));
 }
 
 function readPirateFactionIdsFrom(policy) {
@@ -89,4 +123,5 @@ function readPirateFactionIdsFrom(policy) {
   }
 }
 
-module.exports = { buildStandingGrantCall, applyStandingGrantFrom, readPirateFactionIdsFrom, PERMANENT_ERRORS };
+module.exports = { buildStandingGrantCall, applyStandingGrantFrom, buildStandingBatchCall, applyStandingBatchFrom,
+  readPirateFactionIdsFrom, PERMANENT_ERRORS };

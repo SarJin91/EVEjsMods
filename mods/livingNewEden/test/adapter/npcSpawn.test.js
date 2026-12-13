@@ -320,6 +320,33 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(makeVendor({ gates: [] }).seam.pickAnchor(SYSTEM), { ok: false, reason: "NO_ANCHOR" });
   });
 
+  test("LK spawnShip: a profile with a hull look adds runtimeEntityMetadata.slimGraphicID on the plain and the "
+    + "situation path, without a look no metadata; vendor facts: options reach the runtime entity and the slim", () => {
+    const v = makeVendor();
+    const looks = { lne_faction_500029_destroyer: 27875 };
+    const seam = ns.createNpcSpawn({ requireGame: v.requireGame, navyProfiles: NAVY_PROFILES_BY_FACTION_ID,
+      data: liveProfiles, slimGraphicOf: (id) => looks[id] || 0 });
+    const anchorDescriptor = { kind: "stargate", itemID: 50000100 };
+    const optionsOf = (spec) => {
+      const at = v.calls.length;
+      assert.strictEqual(seam.spawnShip(SYSTEM, { anchorDescriptor, ...spec }).ok, true, JSON.stringify(spec));
+      return v.calls.slice(at).find((c) => c[0] === "spawnNativeNpcEntityInSystem")[2];
+    };
+    assert.deepStrictEqual(optionsOf({ profileId: "lne_faction_500029_destroyer" }).runtimeEntityMetadata,
+      { slimGraphicID: 27875 });
+    assert.deepStrictEqual(optionsOf({ profileId: "lne_faction_500029_destroyer", purpose: "situation",
+      role: "pirate" }).runtimeEntityMetadata, { slimGraphicID: 27875 });
+    assert.ok(!Object.prototype.hasOwnProperty.call(optionsOf({ profileId: "guristas_frigate_1" }),
+      "runtimeEntityMetadata"));
+
+    const native = readSource("space/npc/nativeNpcService.js");
+    assert.ok(functionBody(native, "spawnNativeNpcEntityInSystem").includes("...options,"), "options passed through");
+    assert.match(functionBody(native, "materializeNativeRuntimeEntity"),
+      /\.\.\.options\.runtimeEntityMetadata,[\s\S]*: options\.runtimeEntityMetadata,/);
+    assert.match(functionBody(readSource("space/destiny/index.js"), "buildSlimItemDict"),
+      /entity && entity\.slimGraphicID[\s\S]*entries\.push\(\["graphicID", slimGraphicID\]\)/);
+  });
+
   test("AS2b pickAnchor prefer station: station -> stargate -> belt; {} = default; bad prefer INVALID_INPUT", () => {
     const both = makeVendor({ stations: [{ stationID: 60000004 }, { stationID: 60000002 }], belts: [{ itemID: 40000007 }] });
     assert.deepStrictEqual(both.seam.pickAnchor(SYSTEM, { prefer: "station" }),
@@ -600,7 +627,7 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(consumersOf("space/runtime", "isSolarSystemSceneLoaded"),
       ["salvageAnomaly", MAT, "sentries", "sentryFaction", "ambientRats", "heavyEvents", "highsecTraffic",
         "shipAiWing", "officerSpawns", "bounty", "trigBridge", "situations", "fameConcord", "corpGrudgeAggro",
-        "siteReinforcements", "highsecLife.gankLive"]);
+        "siteReinforcements", "highsecLife.gankLive", "factionPos"]);
     for (const [p, name] of [["space/runtime", "ensureScene"], ["space/runtime", "warpDynamicEntityToPoint"],
       ["space/npc/npcService", "spawnNpcGroupInSystem"],
       ["space/npc/npcService", "noteNpcIncomingAggression"],
@@ -631,9 +658,9 @@ module.exports = ({ test }) => {
     const seam = blind.getNpcSpawn();
     assert.strictEqual(blind.getNpcSpawn(), seam);
     assert.deepStrictEqual(Object.keys(seam), [...ns.SEAM_METHODS, ...ns.IDENTITY_METHODS]);
-    assert.strictEqual(ns.SEAM_METHODS.length, 16, "orderAttack, listAlive: the entity read of gone; "
+    assert.strictEqual(ns.SEAM_METHODS.length, 17, "orderAttack, listAlive: the entity read of gone; "
       + "fleet colors: + setRelation; grid: + pickGridAnchor; + seedCargo; "
-      + "markConvoyShips, forgetConvoyShips: + admitScene");
+      + "markConvoyShips, forgetConvoyShips: + admitScene; + industryRoleOf");
     const check = blind.checkNpcSpawn();
     assert.strictEqual(check.ok, false);
     assert.strictEqual(check.reason, "SEAM_UNAVAILABLE");
@@ -922,6 +949,115 @@ module.exports = ({ test }) => {
       { ok: false, reason: "INVALID_INPUT" }, "pilot only without purpose");
     for (const mode of [liveProfiles.COMBAT_BEHAVIOR, liveProfiles.COMBAT_BEHAVIOR_MANUAL]) {
       assert.strictEqual(mode.useChasePropulsion, true, "combat overrides keep the real propulsion module active");
+    }
+  });
+
+  const ORE_CORP = 1000129;
+  const industryVendor = ({ withRecords = true } = {}) => {
+    const v = makeVendor();
+    const records = new Map();
+    const upserts = [];
+    const spawnNative = v.native.spawnNativeNpcEntityInSystem;
+    v.native.spawnNativeNpcEntityInSystem = (systemId, options) => {
+      const r = spawnNative(systemId, options);
+      Object.assign(r.data.entity, { corporationID: ORE_CORP, ownerID: ORE_CORP, warFactionID: 500014, bounty: 50 });
+      if (withRecords) {
+        records.set(r.data.entity.itemID, { entityID: r.data.entity.itemID, corporationID: ORE_CORP,
+          ownerID: ORE_CORP, warFactionID: 500014, factionID: 500014, bounty: 50, transient: true });
+      }
+      return r;
+    };
+    const store = {
+      getNativeEntity: (id) => records.get(id) || null,
+      upsertNativeEntity(record, options) {
+        upserts.push([record, options]);
+        records.set(record.entityID, record);
+        return { success: true, data: record };
+      },
+    };
+    const requireGame = (rel) => (rel === "space/npc/nativeNpcStore" ? { ok: true, exports: store } : v.requireGame(rel));
+    const seam = ns.createNpcSpawn({ requireGame, navyProfiles: NAVY_PROFILES_BY_FACTION_ID,
+      industryProfiles: INDUSTRY_LIVE_PROFILES, data: liveProfiles });
+    return { v, seam, records, upserts };
+  };
+
+  test("NS-IND1 spawnShip industryIdentity: miner entity and store record carry the faction corporation, "
+    + "warFactionID 0, the ship is a registered industry victim", () => {
+    const victims = require("../../lib/adapter/industryVictims");
+    victims.resetIndustryVictimsForTests();
+    try {
+      const t = industryVendor();
+      const anchor = { kind: "stargate", itemID: 1 };
+      assert.strictEqual(t.seam.industryRoleOf("ore_mining_venture"), "mining");
+      assert.strictEqual(t.seam.industryRoleOf("ore_mining_badger_hauler"), "logistics");
+      assert.strictEqual(t.seam.industryRoleOf("parity_guristas_transporter"), "logistics");
+      assert.strictEqual(t.seam.industryRoleOf("caldari_navy_cruiser"), null);
+
+      const r = t.seam.spawnShip(SYSTEM, { profileId: "ore_mining_venture", anchorDescriptor: anchor,
+        industryIdentity: { corporationId: 1000005, trackCap: 64 } });
+      assert.deepStrictEqual(Object.keys(r), ["ok", "entityId"]);
+      assert.strictEqual(r.ok, true);
+      const entity = t.v.entities.get(r.entityId);
+      assert.deepStrictEqual([entity.corporationID, entity.ownerID, entity.warFactionID, entity.bounty],
+        [1000005, 1000005, 0, 50]);
+      assert.ok(!("factionID" in entity), "no new field on the entity");
+      const record = t.records.get(r.entityId);
+      assert.deepStrictEqual([record.corporationID, record.ownerID, record.warFactionID, record.factionID,
+        record.bounty], [1000005, 1000005, 0, 0, 50]);
+      assert.deepStrictEqual(t.upserts[0][1], { transient: true });
+      assert.strictEqual(victims.isIndustryVictim(entity), true);
+
+      const owned = t.seam.spawnShip(SYSTEM, { profileId: "ore_mining_badger_hauler", anchorDescriptor: anchor,
+        ownerId: 98000011, industryIdentity: { corporationId: 98000011, trackCap: 64 } });
+      const hauler = t.v.entities.get(owned.entityId);
+      assert.deepStrictEqual([hauler.corporationID, hauler.ownerID, hauler.warFactionID], [98000011, 98000011, 0]);
+      assert.strictEqual(victims.industryVictimsStatus().industryIdentityApplied, 2);
+
+      for (const bad of [{ corporationId: 0, trackCap: 64 }, { corporationId: 1000005 }, "corp"]) {
+        assert.deepStrictEqual(t.seam.spawnShip(SYSTEM, { profileId: "ore_mining_venture", anchorDescriptor: anchor,
+          industryIdentity: bad }), { ok: false, reason: "INVALID_INPUT" }, JSON.stringify(bad));
+      }
+      assert.deepStrictEqual(t.seam.spawnShip(SYSTEM, { profileId: "ore_mining_venture", anchorDescriptor: anchor,
+        purpose: "traffic", industryIdentity: { corporationId: 1000005, trackCap: 64 } }),
+      { ok: false, reason: "INVALID_INPUT" }, "a purpose ship keeps its own identity");
+
+      t.seam.despawn(SYSTEM, [r.entityId, owned.entityId]);
+      assert.strictEqual(victims.isIndustryVictim(entity), false, "despawn forgets the ship");
+    } finally {
+      victims.resetIndustryVictimsForTests();
+    }
+  });
+
+  test("NS-IND2 spawnShip industryIdentity: a non-industry profile keeps its identity (ignored); a store "
+    + "without the record fails open (ok, ship unchanged, not registered)", () => {
+    const victims = require("../../lib/adapter/industryVictims");
+    victims.resetIndustryVictimsForTests();
+    try {
+      const anchor = { kind: "stargate", itemID: 1 };
+      const ident = { corporationId: 1000005, trackCap: 64 };
+      const t = industryVendor();
+      const navy = t.seam.spawnShip(SYSTEM, { profileId: "caldari_navy_cruiser", anchorDescriptor: anchor,
+        industryIdentity: ident });
+      assert.strictEqual(navy.ok, true);
+      const ship = t.v.entities.get(navy.entityId);
+      assert.deepStrictEqual([ship.corporationID, ship.ownerID, ship.warFactionID], [ORE_CORP, ORE_CORP, 500014]);
+      assert.strictEqual(t.upserts.length, 0);
+      assert.strictEqual(victims.industryVictimsStatus().industryIdentityIgnored, 1);
+
+      const empty = industryVendor({ withRecords: false });
+      const r = empty.seam.spawnShip(SYSTEM, { profileId: "ore_mining_venture", anchorDescriptor: anchor,
+        industryIdentity: ident });
+      assert.deepStrictEqual(Object.keys(r), ["ok", "entityId"]);
+      assert.strictEqual(r.ok, true);
+      const miner = empty.v.entities.get(r.entityId);
+      assert.deepStrictEqual([miner.corporationID, miner.ownerID, miner.warFactionID], [ORE_CORP, ORE_CORP, 500014]);
+      const status = victims.industryVictimsStatus();
+      assert.deepStrictEqual([status.industryIdentityFailed, status.industryIdentityApplied, status.size], [1, 0, 0]);
+      assert.strictEqual(victims.isIndustryVictim(miner), false);
+      t.seam.despawn(SYSTEM, [navy.entityId]);
+      empty.seam.despawn(SYSTEM, [r.entityId]);
+    } finally {
+      victims.resetIndustryVictimsForTests();
     }
   });
 };

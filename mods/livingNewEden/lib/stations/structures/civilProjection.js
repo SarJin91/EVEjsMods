@@ -62,8 +62,8 @@ function createCivilSeamView(seam, servicesFor = () => null) {
     const r = seam[CIVIL_METHODS.listTaggedStructures]();
     return r && r.ok === true ? { ok: true, rows: (r.rows || []).map(viewOf) } : r;
   };
-  view.getStructure = (id) => {
-    const r = seam[CIVIL_METHODS.getStructure](id);
+  view.getStructure = (id, options) => {
+    const r = seam[CIVIL_METHODS.getStructure](id, options);
     return r && r.ok === true ? { ok: true, row: viewOf(r.row) } : r;
   };
   view.createTaggedStructure = (input) => {

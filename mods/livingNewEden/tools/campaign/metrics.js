@@ -14,8 +14,9 @@ const REACTIVE_COUNTERS = Object.freeze(["runs", "idle", "reacted", "skipped", "
   "superseded", "fullReads"]);
 const REVIEW_ECON = Object.freeze(["launches", "mobilized", "produced", "mineDispatched"]);
 const OBSERVE_NAMES = Object.freeze(["strategy.reviewReadMs", "strategy.reactiveReadMs", "strategy.reactiveDecideMs",
-  "strategy.decideMs", "strategy.tributeReadMs"]);
-const OBSERVE_NULLABLE = new Set(["strategy.reactiveReadMs", "strategy.reactiveDecideMs", "strategy.tributeReadMs"]);
+  "strategy.decideMs", "strategy.tributeReadMs", "strategy.tributeStationReadMs"]);
+const OBSERVE_NULLABLE = new Set(["strategy.reactiveReadMs", "strategy.reactiveDecideMs", "strategy.tributeReadMs",
+  "strategy.tributeStationReadMs"]);
 const REACTIVE_KEY_PREFIX = "strategy:react:";
 const ROLL_CATEGORIES = Object.freeze(["free", "active", "other"]);
 const TRIBUTE_RECIPIENTS = Object.freeze([...new Set(FACTIONS_V1.map((f) => f.tributeTo)

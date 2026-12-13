@@ -34,6 +34,7 @@ const WAITING_CREATE_REASONS = Object.freeze([SEAM_REASONS.WRITE_FAILED]);
 const REDO_REMOVE_REASONS = Object.freeze([REMOVE_REASONS.RECREATE, REMOVE_REASONS.NOT_PROJECTED]);
 const OUTCOME = Object.freeze({ DONE: "done", FAILED: "failed", WAIT: "wait" });
 const CLEANUP_STATUS = Object.freeze({ RUNNING: "running", DONE: "done" });
+const NO_ACCESS = Object.freeze({ access: false });
 
 const detailOf = (err) => String((err && err.message) || err).slice(0, MAX_DETAIL);
 const reasonOf = (r) => String((r && r.reason) || "NO_RESULT");
@@ -68,6 +69,7 @@ function createStructuresService(deps) {
   const bindings = new Map();
   const removeHold = new Map();
   const rigStripLogged = new Set();
+  const accessPending = new Set();
   let needFull = true;
   let projected = 0;
   let poller = null;
@@ -184,6 +186,12 @@ function createStructuresService(deps) {
       tagged.get(view.tag.stationId).push(view);
       if (isLiveView(view)) live += 1;
     }
+    accessPending.clear();
+    for (const [id, views] of tagged) {
+      if (views.some((v) => isLiveView(v) && v.tag.world === worldSeed && v.accessApplied === false)) {
+        accessPending.add(id);
+      }
+    }
     const extraIds = new Set(applied.keys());
     for (const [id, views] of tagged) if (views.some(isLiveView)) extraIds.add(id);
     const read = readStations(repository, [...extraIds].sort());
@@ -205,6 +213,8 @@ function createStructuresService(deps) {
     }
     const byId = new Map(read.records.map((rec) => [rec.stationId, rec]));
     const tagged = new Map();
+    const held = [];
+    let accessChecks = 0;
     for (const id of scope) {
       const rec = byId.get(id);
       if (createWait.has(id) && rec && rec.state !== DESTROYED_STATION_STATE) {
@@ -214,7 +224,14 @@ function createStructuresService(deps) {
       const bound = bindings.get(id);
       const structureId = (bound && bound.structureId) || (rec && rec.evejsItemId) || null;
       if (!structureId) return { ok: true, unknown: true };
-      const g = seam.getStructure(structureId);
+      const checkAccess = accessPending.has(id);
+      if (checkAccess && rec && accessChecks >= settings.maxWritesPerPass) {
+        scope.delete(id);
+        held.push(id);
+        continue;
+      }
+      if (checkAccess) accessChecks += 1;
+      const g = seam.getStructure(structureId, checkAccess ? undefined : NO_ACCESS);
       if (!g.ok) return g;
       const view = g.row;
       if (!view || !view.tag || view.tag.stationId !== id || view.tag.world !== worldSeed) {
@@ -222,7 +239,7 @@ function createStructuresService(deps) {
       }
       tagged.set(id, [view]);
     }
-    return { ok: true, full: false, records: read.records, missing: read.missing, tagged, dirty: scope };
+    return { ok: true, full: false, records: read.records, missing: read.missing, tagged, dirty: scope, held };
   }
 
   function forgetGone(input) {
@@ -230,7 +247,7 @@ function createStructuresService(deps) {
     for (const map of [applied, placementCursor, bindings]) {
       for (const id of [...map.keys()]) if (!known.has(id)) map.delete(id);
     }
-    for (const set of [placementRetry, placementBlocked, createWait]) {
+    for (const set of [placementRetry, placementBlocked, createWait, accessPending]) {
       for (const id of [...set]) if (!known.has(id)) set.delete(id);
     }
   }
@@ -368,7 +385,7 @@ function createStructuresService(deps) {
     }
     const reason = reasonOf(r);
     if (reason === SEAM_REASONS.ALREADY_TAGGED && Number.isSafeInteger(r.structureId)) {
-      const g = seam.getStructure(r.structureId);
+      const g = seam.getStructure(r.structureId, NO_ACCESS);
       if (g.ok && g.row) {
         count("adopted");
         ctx.records.set(op.stationId, { structureId: r.structureId, position: g.row.position });
@@ -536,7 +553,8 @@ function createStructuresService(deps) {
     }
     const recordOf = new Map(input.records.map((rec) => [rec.stationId, rec]));
     const appliedView = new Map(applied);
-    for (const id of placementBlocked) {
+    const held = input.held || [];
+    for (const id of [...placementBlocked, ...held]) {
       const rec = recordOf.get(id);
       if (rec) appliedView.set(id, fingerprintOf(rec, now));
     }
@@ -569,6 +587,10 @@ function createStructuresService(deps) {
       mark(op.stationId, execOp(op, recordOf.get(op.stationId), now, ctx));
     }
     for (const id of plan.unknown) mark(id, OUTCOME.WAIT);
+    for (const id of held) {
+      mark(id, OUTCOME.WAIT);
+      dirty.add(id);
+    }
     if (input.full) adoptions(input, plan, recordOf, ctx);
     status.lastWrites = ctx.writes;
 
@@ -594,6 +616,7 @@ function createStructuresService(deps) {
       const id = rec.stationId;
       const o = outcome.get(id);
       if (o === OUTCOME.FAILED || o === OUTCOME.WAIT) continue;
+      accessPending.delete(id);
       if (rec.state === DESTROYED_STATION_STATE || rec.kind !== UPWELL_KIND) {
         applied.delete(id);
         forgetPlacement(id);
@@ -604,6 +627,7 @@ function createStructuresService(deps) {
       if (o === OUTCOME.FAILED || o === OUTCOME.WAIT) continue;
       applied.delete(id);
       bindings.delete(id);
+      accessPending.delete(id);
       forgetPlacement(id);
     }
   }

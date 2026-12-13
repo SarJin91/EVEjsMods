@@ -1,5 +1,8 @@
 "use strict";
 
+const { takeStep, admitStep } = require("./stepBudget");
+const { createHostCargoMemo } = require("./hostCargoMemo");
+
 const SALVAGE_SUB = Object.freeze(["SEEK", "APPROACH", "LOCK", "SALVAGING", "FULL"]);
 const ENGINE_ACTIVATE_REFUSAL = Object.freeze([
   "MODULE_NOT_ONLINE", "MODULE_ALREADY_ACTIVE", "MODULE_NOT_FOUND", "SHIP_NOT_FOUND", "TARGET_NOT_LOCKED",
@@ -11,6 +14,8 @@ const ENGINE_COUNTER_NAMES = Object.freeze([
   "salvage.drones.stalled",
   "salvage.engine.activated",
   "salvage.engine.effectLost",
+  "salvage.engine.stepDeferred",
+  "salvage.cargo.read", "salvage.cargo.cached",
   ...ENGINE_ACTIVATE_REFUSAL.map((code) => `salvage.engine.activateRefused.${code}`),
 ]);
 const REFUSED_ROUNDS_TO_SEEK = 2;
@@ -43,6 +48,9 @@ function createSalvageEngine(deps) {
     }
   }
   const counters = Object.fromEntries(ENGINE_COUNTER_NAMES.map((name) => [name, 0]));
+  const cargoMemo = deps.cargoMemo && typeof deps.cargoMemo.peek === "function"
+    && typeof deps.cargoMemo.remember === "function" ? deps.cargoMemo
+    : createHostCargoMemo({ ttlMs: config.salvageCargoCacheMs });
   const claims = new Map();
   let budgetNowMs = null;
   let seeksLeft = 0;
@@ -147,7 +155,7 @@ function createSalvageEngine(deps) {
 
   function seek(rt, s, ctx, nowMs) {
     const { scene, twin } = ctx;
-    if (nowMs < rt.nextActionAtMs || seeksLeft <= 0) return;
+    if (nowMs < rt.nextActionAtMs || seeksLeft <= 0 || !takeStep(ctx)) return;
     seeksLeft -= 1;
     bump("salvage.seek");
     s.modules = access.salvagerModules(twin).map((m) => ({ moduleId: m.moduleId, effectName: m.effectName }));
@@ -202,7 +210,8 @@ function createSalvageEngine(deps) {
     }
   }
 
-  function activateAll(rt, s, scene, twin, nowMs) {
+  function activateAll(rt, s, ctx, nowMs) {
+    const { scene, twin } = ctx;
     const out = { tried: 0, ok: 0 };
     const live = liveOf(s);
     for (const mod of access.salvagerModules(twin)) {
@@ -217,6 +226,10 @@ function createSalvageEngine(deps) {
         bump("salvage.engine.effectLost");
       }
       if ((s.retryAtByModule.get(id) || 0) > nowMs) continue;
+      if (!takeStep(ctx)) {
+        bump("salvage.engine.stepDeferred");
+        continue;
+      }
       if (effect) {
         ts.deactivate(scene, twin, id, "manual");
         live.delete(id);
@@ -246,9 +259,25 @@ function createSalvageEngine(deps) {
     s.orbitCheckAtMs = nowMs + (s.orbitIssued ? config.followRetuneMs : config.salvageSeekRetryMs);
   }
 
-  function cargoFull(rt, s, ctx, nowMs) {
-    const room = access.hostCargoFreeM3(s.ownerCharacterId, s.hostShipId);
-    const free = room && room.ok === true ? room.freeM3 : 0;
+  function cargoRoom(s, ctx, nowMs, charged) {
+    const cached = cargoMemo.peek(s.ownerCharacterId, s.hostShipId, nowMs);
+    if (cached) {
+      bump("salvage.cargo.cached");
+      return cached;
+    }
+    if (!charged && !admitStep(ctx)) {
+      bump("salvage.engine.stepDeferred");
+      return null;
+    }
+    bump("salvage.cargo.read");
+    const room = access.hostCargoFreeM3(s.ownerCharacterId, s.hostShipId) || { ok: false, reason: "ERROR" };
+    return cargoMemo.remember(s.ownerCharacterId, s.hostShipId, nowMs, room);
+  }
+
+  function cargoFull(rt, s, ctx, nowMs, charged = false) {
+    const room = cargoRoom(s, ctx, nowMs, charged);
+    if (room === null) return null;
+    const free = room.ok === true ? room.freeM3 : 0;
     if (free >= config.salvageMinFreeCargoM3 && !isBlocked(s.hostShipId)) return false;
     toFull(rt, s, ctx, nowMs);
     return true;
@@ -294,11 +323,12 @@ function createSalvageEngine(deps) {
   function lockStep(rt, s, ctx, nowMs) {
     const { scene, twin } = ctx;
     if (s.modules.length === 0) {
-      if (cargoFull(rt, s, ctx, nowMs)) return;
+      if (cargoFull(rt, s, ctx, nowMs) !== false) return;
       rt.sub = "SALVAGING";
       orbitWreck(s, scene, twin, nowMs);
       return;
     }
+    if (!takeStep(ctx)) return;
     const wreck = ts.entity(scene, s.wreckId);
     const locked = wreck ? ts.lock(scene, twin, wreck, { keepIds: [s.wreckId] })
       : { ok: false, reason: "TARGET_NOT_FOUND" };
@@ -308,19 +338,19 @@ function createSalvageEngine(deps) {
       toSeek(rt, s, scene, twin, nowMs + config.salvageSeekRetryMs);
       return;
     }
-    if (cargoFull(rt, s, ctx, nowMs)) return;
+    if (cargoFull(rt, s, ctx, nowMs, true)) return;
     rt.sub = "SALVAGING";
     orbitWreck(s, scene, twin, nowMs);
-    const round = activateAll(rt, s, scene, twin, nowMs);
+    const round = activateAll(rt, s, ctx, nowMs);
     s.refusedRounds = round.tried > 0 && round.ok === 0 ? 1 : 0;
   }
 
   function salvagingStep(rt, s, ctx, nowMs) {
     const { scene, twin } = ctx;
-    if (cargoFull(rt, s, ctx, nowMs)) return;
+    if (cargoFull(rt, s, ctx, nowMs) !== false) return;
     if (s.modules.length === 0 && dronesStalled(rt, s, ctx, nowMs)) return;
     orbitWreck(s, scene, twin, nowMs);
-    const round = activateAll(rt, s, scene, twin, nowMs);
+    const round = activateAll(rt, s, ctx, nowMs);
     if (round.ok > 0) s.refusedRounds = 0;
     else if (round.tried > 0) s.refusedRounds += 1;
     if (s.refusedRounds >= REFUSED_ROUNDS_TO_SEEK) toSeek(rt, s, scene, twin, nowMs + config.salvageSeekRetryMs);
@@ -328,8 +358,8 @@ function createSalvageEngine(deps) {
 
   function fullStep(rt, s, ctx, nowMs) {
     if (nowMs < rt.nextActionAtMs) return;
-    const room = access.hostCargoFreeM3(s.ownerCharacterId, s.hostShipId);
-    if (room && room.ok === true && room.freeM3 >= config.salvageMinFreeCargoM3 && !isBlocked(s.hostShipId)) {
+    const room = cargoRoom(s, ctx, nowMs, true);
+    if (room.ok === true && room.freeM3 >= config.salvageMinFreeCargoM3 && !isBlocked(s.hostShipId)) {
       rt.sub = "SEEK";
       rt.nextActionAtMs = nowMs;
       return;

@@ -337,7 +337,7 @@ module.exports = ({ test, skip }) => {
     const s = DEFAULTS.structures;
     assert.deepStrictEqual([DEFAULTS.modules.structures.enabled, s.mode, s.passMs, s.fullReconcileMs,
       s.maxWritesPerPass, s.maxProjected, s.placementAttempts, s.placementChecksPerPass, s.placementClearanceM,
-      s.dockingAccess, s.quantumCore], [false, "project", 10000, 300000, 4, 64, 8, 4, 2500000, "public", false]);
+      s.dockingAccess, s.quantumCore], [false, "project", 10000, 300000, 4, 96, 8, 4, 2500000, "public", true]);
     const warned = config.resolveConfig({ modDir: MOD_DIR, env: { EVEJS_LNE_STRUCTURES_ENABLED: "1",
       EVEJS_LNE_STRUCTURES_FULL_RECONCILE_MS: "10000", EVEJS_LNE_STRUCTURES_PASS_MS: "20000",
       EVEJS_LNE_STRUCTURES_DOCKING_ACCESS: "corp", EVEJS_LNE_STRUCTURES_MODE: "wipe" } });
@@ -450,7 +450,7 @@ module.exports = ({ test, skip }) => {
       assert.deepStrictEqual([fake.calls.createTaggedStructure, fake.calls.flushStructures], [1, 1]);
       const [row] = liveOf(fake, "s1");
       assert.deepStrictEqual([row.tag, row.ownerCorpId, row.state, row.stateEndsAt, row.docking, row.hasQuantumCore],
-        [{ stationId: "s1", world: env.world }, CORP, 110, null, "public", false]);
+        [{ stationId: "s1", world: env.world }, CORP, 110, null, "public", true]);
       const rec = stationOf(env, "s1");
       assert.deepStrictEqual([rec.evejsItemId, rec.position, rec.version, rec.state],
         [row.structureId, row.position, 2, "ONLINE"]);

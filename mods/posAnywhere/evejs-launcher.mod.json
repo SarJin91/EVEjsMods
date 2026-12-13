@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 3,
+  "id": "posAnywhere",
+  "displayName": "POS Anywhere",
+  "version": "1.0.1",
+  "description": "A control tower anchors where it was dropped: away from moons and next to another tower at the same moon. A tower dropped at a free moon keeps that moon for moon mining. Force fields of two towers may not overlap. Security, sovereignty and charter rules stay as in EveJS.",
+  "kind": "loader",
+  "supportedBackends": [
+    "native",
+    "docker"
+  ],
+  "activation": {
+    "strategy": "loader_rename"
+  },
+  "restart": "game_server",
+  "compatibility": {
+    "evejsVersions": [
+      "261130.2"
+    ]
+  },
+  "settings": {
+    "schemaVersion": 1,
+    "files": [
+      {
+        "id": "settings",
+        "base": "mod",
+        "path": "settings.json",
+        "format": "json"
+      }
+    ],
+    "fields": [
+      {
+        "id": "enabled",
+        "label": {
+          "en": "POS anywhere",
+          "pl": "POS wszędzie"
+        },
+        "description": {
+          "en": "Control towers anchor at the drop point instead of only at a free moon. Off = EveJS rules (a free moon within range is required). Env: EVEJS_POSANYWHERE_ENABLED. Default: on.",
+          "pl": "Wieże kontrolne kotwiczą się w miejscu wyrzucenia, a nie tylko przy wolnym księżycu. Wyłączone = reguły EveJS (wymagany wolny księżyc w zasięgu). Env: EVEJS_POSANYWHERE_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "POS anywhere",
+          "pl": "POS wszędzie"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "enabled"
+        ]
+      },
+      {
+        "id": "snapToMoon",
+        "label": {
+          "en": "Snap to moon",
+          "pl": "Przyciągaj do księżyca"
+        },
+        "description": {
+          "en": "A tower that gets a free moon moves to the EveJS anchor point at that moon instead of staying where it was dropped. Env: EVEJS_POSANYWHERE_SNAP_TO_MOON. Default: off.",
+          "pl": "Wieża, która dostaje wolny księżyc, przesuwa się do punktu kotwiczenia EveJS przy księżycu zamiast zostać w miejscu wyrzucenia. Env: EVEJS_POSANYWHERE_SNAP_TO_MOON. Domyślnie: wyłączone."
+        },
+        "group": {
+          "en": "POS anywhere",
+          "pl": "POS wszędzie"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "snapToMoon"
+        ]
+      },
+      {
+        "id": "allowFieldOverlap",
+        "label": {
+          "en": "Allow overlapping force fields",
+          "pl": "Pozwól na nachodzące pola siłowe"
+        },
+        "description": {
+          "en": "Skips the spacing check, so force fields of two towers may overlap. Env: EVEJS_POSANYWHERE_ALLOW_FIELD_OVERLAP. Default: off.",
+          "pl": "Pomija sprawdzenie odstępu, więc pola siłowe dwóch wież mogą na siebie nachodzić. Env: EVEJS_POSANYWHERE_ALLOW_FIELD_OVERLAP. Domyślnie: wyłączone."
+        },
+        "group": {
+          "en": "POS anywhere",
+          "pl": "POS wszędzie"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "allowFieldOverlap"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "minFieldGapMeters",
+        "label": {
+          "en": "Gap between force fields (m)",
+          "pl": "Odstęp między polami siłowymi (m)"
+        },
+        "description": {
+          "en": "Extra distance in meters required between the force fields of two towers (0 to 1000000). Env: EVEJS_POSANYWHERE_MIN_FIELD_GAP_M. Default: 0.",
+          "pl": "Dodatkowa odległość w metrach wymagana między polami siłowymi dwóch wież (0 do 1000000). Env: EVEJS_POSANYWHERE_MIN_FIELD_GAP_M. Domyślnie: 0."
+        },
+        "group": {
+          "en": "POS anywhere",
+          "pl": "POS wszędzie"
+        },
+        "type": "integer",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 1000000,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "minFieldGapMeters"
+        ],
+        "advanced": true
+      }
+    ]
+  },
+  "updates": {
+    "provider": "github",
+    "repository": "SarJin91/EVEjsMods",
+    "asset": "posAnywhere-{version}.zip",
+    "channel": "stable",
+    "tagPrefix": "posAnywhere-v",
+    "preserveFiles": [
+      ".env"
+    ]
+  }
+}

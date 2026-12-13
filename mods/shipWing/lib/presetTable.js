@@ -25,6 +25,7 @@ const PRESETS = Object.freeze({
     combatAreaEnabled: true,
     combatBreacherEnabled: true,
     combatBombsEnabled: true,
+    combatReloadEnabled: true,
     logiCapTransferEnabled: true,
     ewarEnabled: true,
     burstEnabled: true,

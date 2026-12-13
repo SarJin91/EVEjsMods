@@ -44,10 +44,14 @@ function mapVendorResult(result) {
 }
 
 function createVirtualIdentitiesAdapter(deps) {
-  const { requireGame, config } = deps;
-  const CHARACTER_SCAN_CACHE_TTL = (config && config.virtualCorps && typeof config.virtualCorps.characterScanCacheTtlMs === "number")
-    ? config.virtualCorps.characterScanCacheTtlMs
-    : 5000;
+  const { requireGame } = deps;
+  const configOf = typeof deps.getConfig === "function" ? deps.getConfig : () => deps.config;
+  const scanCacheTtl = () => {
+    const config = configOf();
+    return config && config.virtualCorps && typeof config.virtualCorps.characterScanCacheTtlMs === "number"
+      ? config.virtualCorps.characterScanCacheTtlMs
+      : 5000;
+  };
   let characterScanCache = null;
   let characterScanCacheTime = 0;
   let nameKeysCache = null;
@@ -116,7 +120,7 @@ function createVirtualIdentitiesAdapter(deps) {
   function characterNameKeys() {
     try {
       const now = Date.now();
-      if (nameKeysCache && now - nameKeysCacheTime <= CHARACTER_SCAN_CACHE_TTL) return { ok: true, keys: nameKeysCache };
+      if (nameKeysCache && now - nameKeysCacheTime <= scanCacheTtl()) return { ok: true, keys: nameKeysCache };
       const mod = loadModule(requireGame, CHARACTER_NAME_RUNTIME);
       if (!mod.ok) return { ok: false, reason: mod.reason };
       const fn = mod.exports.getExistingCharacterNameKeys;
@@ -414,7 +418,7 @@ function createVirtualIdentitiesAdapter(deps) {
         return findAllianceByFoundingOp(foundingOp);
       }
       const now = Date.now();
-      if (!characterScanCache || now - characterScanCacheTime > CHARACTER_SCAN_CACHE_TTL) {
+      if (!characterScanCache || now - characterScanCacheTime > scanCacheTtl()) {
         const store = loadModule(requireGame, GAMESTORE);
         if (!store.ok) return { ok: false, reason: store.reason };
         const result = store.exports.read("characters", "/");

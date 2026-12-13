@@ -19,6 +19,7 @@ const DRONE_MODULES = Object.freeze({
 });
 const TESTING_FUNCTIONS = Object.freeze(["recallDronesToShipBay", "serializePlayerCompanionScopeMetadata"]);
 const WING_DRONE_COMMAND = "shipWing";
+const ORBIT_TARGET = Symbol.for("shipWing.droneOrbitTarget");
 const ATTRIBUTE_DRONE_BANDWIDTH = 1271;
 const ATTRIBUTE_MAX_ACTIVE_DRONES = 352;
 const ATTRIBUTE_DRONE_CAPACITY = 283;
@@ -612,8 +613,23 @@ function createDroneAccess(input) {
     try {
       const profile = deps.resolveDroneMovementProfile(drone) || {};
       const fraction = opts.fast === true ? toNum(profile.fastSpeedFraction, 1) : toNum(profile.cruiseFraction, 1);
-      return scene.orbitShipEntity(drone, toInt(targetId, 0), Math.max(0, toNum(rangeM, 0)),
+      const accepted = scene.orbitShipEntity(drone, toInt(targetId, 0), Math.max(0, toNum(rangeM, 0)),
         { broadcast: true, speedFraction: Math.max(0, Math.min(1, fraction)) }) === true;
+      if (accepted) drone[ORBIT_TARGET] = toInt(targetId, 0);
+      return accepted;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function lostOrbit(scene, drone, targetId) {
+    try {
+      if (String(drone.mode || "ORBIT").toUpperCase() === "ORBIT" && toInt(drone.targetEntityID, 0) === toInt(targetId, 0)) {
+        return false;
+      }
+      const target = scene.getEntityByID(toInt(targetId, 0));
+      return Boolean(drone.mode) && isObj(target) && String(target.mode || "").toUpperCase() !== "WARP"
+        && !scene.hasQueuedMovementChange(drone);
     } catch (_err) {
       return false;
     }
@@ -736,7 +752,7 @@ function createDroneAccess(input) {
   }
 
   return Object.freeze({
-    makeProxy, bayDrones, limits, launch, recall, combatSnapshot, ranges, orbit, fireCombat, repairSnapshot,
+    makeProxy, bayDrones, limits, launch, recall, combatSnapshot, ranges, orbit, lostOrbit, fireCombat, repairSnapshot,
     fireRepair, canInteract, reclaim,
     miningSnapshot, miningFx,
     salvageSnapshot, salvageCycle,
@@ -833,7 +849,7 @@ function salvageModulesOf(gameAdapter, config) {
 }
 
 module.exports = {
-  DRONE_MODULES, TESTING_FUNCTIONS, WING_DRONE_COMMAND, LAUNCH_REFUSAL, RECLAIM_REFUSAL, DRONE_ACCESS_COUNTER_NAMES,
+  DRONE_MODULES, TESTING_FUNCTIONS, WING_DRONE_COMMAND, ORBIT_TARGET, LAUNCH_REFUSAL, RECLAIM_REFUSAL, DRONE_ACCESS_COUNTER_NAMES,
   DRONE_SALVAGE_MODULES, SALVAGE_REFUSAL, DRONE_LIMITS_CACHE_MODULES,
   ranges, pseudoModuleItem, droneYieldKind,
   createDroneAccess, createDroneAccessFromGame,

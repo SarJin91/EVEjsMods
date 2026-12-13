@@ -115,4 +115,14 @@ module.exports = ({ test }) => {
     const none = plan({ npcs, tracked, ordersLeft: 0 });
     assert.deepStrictEqual([none.releases, none.yields, none.skipped.budget], [[], [], 2]);
   });
+
+  test("CPM27 planScene: a noncombat NPC gets no attack and loses an old grudge order; an armed hunt NPC still "
+    + "attacks", () => {
+    const p = plan({ npcs: [npc(1, { noncombat: true }), npc(2, { operatorKind: "lneHunt" })] });
+    assert.deepStrictEqual([p.attacks, p.skipped.excluded], [[attack(2)], 1]);
+
+    const tracked = new Map([[1, { targetShipId: SHIP }]]);
+    const held = plan({ npcs: [npc(1, { noncombat: true, grudgeTargetId: SHIP })], tracked });
+    assert.deepStrictEqual([held.attacks, held.releases], [[], [{ entityId: 1, targetShipId: SHIP }]]);
+  });
 };

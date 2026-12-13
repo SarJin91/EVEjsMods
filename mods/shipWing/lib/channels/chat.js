@@ -469,7 +469,8 @@ function runLaunch(core, charId, filter, commandId, lang) {
   const extra = [];
   for (let i = 0; i < targets.length; i += 1) {
     const ship = targets[i];
-    const result = core.orderCopy(charId, ship.shipItemId, "launch", { commandId });
+    const result = core.orderCopy(charId, ship.shipItemId, "launch",
+      core.launchQueueOn === true ? { commandId, queue: true } : { commandId });
     if (result && result.ok) {
       outcome.done.push(label(ship, lang));
       continue;

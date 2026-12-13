@@ -119,6 +119,12 @@ function createShipWingServiceClass(BaseService, channel, deps = {}) {
     return converted.ok ? converted.value : fallback;
   }
 
+  function commandDetail(args) {
+    const ids = value(arg(args, 0), null);
+    const verb = value(arg(args, 1), null);
+    return `verb=${typeof verb === "string" ? verb : "?"} n=${Array.isArray(ids) ? ids.length : 0}`;
+  }
+
   class ShipWingService extends BaseService {
     constructor() {
       super(SERVICE_NAME);
@@ -297,9 +303,17 @@ function createShipWingServiceClass(BaseService, channel, deps = {}) {
       if (!key.startsWith("Handle_") || typeof proto[key] !== "function") continue;
       const original = proto[key];
       const name = `rpc.${key.slice("Handle_".length)}`;
+      const detailed = key === "Handle_Command" && typeof perf.start === "function"
+        && typeof perf.record === "function";
       const timed = {
         [key]: function (...args) {
-          return perf.time(name, () => original.apply(this, args));
+          if (!detailed) return perf.time(name, () => original.apply(this, args));
+          const startedAt = perf.start();
+          try {
+            return original.apply(this, args);
+          } finally {
+            perf.record(name, startedAt, () => commandDetail(args[0]));
+          }
         },
       }[key];
       Object.defineProperty(proto, key, { configurable: true, writable: true, value: timed });

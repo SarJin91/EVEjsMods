@@ -111,7 +111,7 @@ function setup(opts = {}) {
   const store = createWingStore({ filePath: file });
   store.load();
   const clock = opts.clock || { t: 1000000, now() { return this.t; } };
-  const svc = createWingService({ adapter: world.adapter, store, config: config(opts.config), clock,
+  const svc = createWingService({ adapter: world.adapter, store, config: config(opts.config), clock, hrNow: () => 0,
     guardsReady: () => true, lossReady: () => opts.loss !== false, derivedReady: () => true, tickReady: () => true,
     log: opts.log });
   const changes = [];

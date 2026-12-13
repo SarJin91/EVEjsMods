@@ -76,6 +76,7 @@ function candidatesOf(npc, eligible, grudges, rangeMeters) {
 
 function exclusionOf(npc, settings) {
   if (npc.npcEntityType === CONCORD) return "concord";
+  if (npc.noncombat === true) return "excluded";
   if (npc.operatorKind !== null && settings.excludeOperatorKinds.has(npc.operatorKind)) return "excluded";
   if (npc.paused === true) return "paused";
   return null;

@@ -140,6 +140,7 @@ function buildStaticKey(input) {
     tables,
     sources: hashSources(input.srcRoot),
     compatibility: input.compatibility,
+    ...input.keyPart,
   };
   return { key, hash: sha256(JSON.stringify(key)) };
 }
@@ -368,6 +369,7 @@ function createAuthorityCache(options = {}) {
   const store = options.store || createStore(options.dir, { tmpMaxAgeMs });
   const mainThread = options.isMainThread !== false;
   const onBoundary = typeof options.onBoundary === "function" ? options.onBoundary : null;
+  const keyPartOf = typeof options.keyPartOf === "function" ? options.keyPartOf : () => null;
   const modVersion = String(options.modVersion || "");
   const nodeVersion = options.nodeVersion || process.version;
   const verify = config.authorityCacheVerify === true;
@@ -423,7 +425,7 @@ function createAuthorityCache(options = {}) {
     } catch (error) {
       compatibility = `unavailable:${reasonOf(error)}`;
     }
-    return buildStaticKey({ tablePathOf, hashMode, modVersion, nodeVersion, srcRoot, compatibility });
+    return buildStaticKey({ tablePathOf, hashMode, modVersion, nodeVersion, srcRoot, compatibility, keyPart: keyPartOf() });
   }
 
   function persist(result, info, loadedPacks, reason, keyMs) {

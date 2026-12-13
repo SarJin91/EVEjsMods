@@ -3,7 +3,7 @@
 const Module = require("module");
 const { isMainThread } = require("worker_threads");
 
-const MOD_VERSION = "0.33.0";
+const MOD_VERSION = "0.35.0";
 const LOG_PREFIX = "[hotPathPerf]";
 const INSTALL_FLAG = "__hotPathPerfLoaderInstalled";
 const NO_INSTALL_ENV = "HOTPATH_NO_INSTALL";
@@ -196,6 +196,11 @@ const TICKSTRUCT_POINTS = Object.freeze([
 ]);
 const TICKSTRUCT_SYMBOLS = new Set(TICKSTRUCT_POINTS.map((p) => p.symbol));
 const TICKSTRUCT_REQUIRED = Object.freeze(TICKSTRUCT_POINTS.map((p) => p.symbol));
+
+const SLOW_TICK_POINTS = Object.freeze([
+  { symbol: "SpaceRuntime.tick#slowTick", target: "spaceRuntime", property: "tick", holder: "exportsPrototype", kind: "report" },
+]);
+const SLOW_TICK_SYMBOLS = new Set(SLOW_TICK_POINTS.map((p) => p.symbol));
 
 const BPREAD_LIST_SYMBOL = "industryRuntimeState.listBlueprintInstancesByOwner#bpOwnerRead";
 const BPREAD_POINTS = Object.freeze([
@@ -424,6 +429,13 @@ function createState(config, recorder, options = {}) {
     tickStruct = createTickStructuresThrottle({ config, log: options.log || log });
   }
   const tickStructPoints = tickStruct ? TICKSTRUCT_POINTS : [];
+  let slowTick = null;
+  if (config.slowTickLog === true) {
+    const { createSlowTickReport } = require("./lib/slowTickReport");
+    slowTick = createSlowTickReport({ config, log: options.log || log, apis: options.slowTickApis,
+      setTimer: options.slowTickSetTimer, setImmediate: options.slowTickSetImmediate });
+  }
+  const slowTickPoints = slowTick ? SLOW_TICK_POINTS : [];
   if (structures && tickStruct) {
     structures.setFreshnessSource(() => {
       const s = tickStruct.status();
@@ -493,13 +505,16 @@ function createState(config, recorder, options = {}) {
   }
   const instanceRefPoints = instanceRef ? DUNGEON_REF_POINTS : [];
   const all = [...bountyPoints,...prewarmPoints, ...anomalyPrewarmPoints, ...indexPoints, ...retentionPoints, ...careerPoints, ...combatPoints, ...templatePoints,
-    ...rockPoints, ...structPoints, ...dronePoints, ...tickStructPoints, ...bpReadPoints, ...wreckPoints, ...configMemoPoints,
+    ...rockPoints, ...structPoints, ...dronePoints, ...tickStructPoints, ...slowTickPoints, ...bpReadPoints, ...wreckPoints, ...configMemoPoints,
     ...sovEchoPoints, ...cynoPoints, ...incursionPoints,
     ...careerStandingPoints, ...receiptRetirePoints, ...points];
   all.unshift(...instanceRefPoints);
   const expected = new Set(all.map((p) => p.symbol));
   const symbolsByTarget = new Map();
+  const pointsByTarget = new Map();
   for (const point of all) {
+    if (pointsByTarget.has(point.target)) pointsByTarget.get(point.target).push(point);
+    else pointsByTarget.set(point.target, [point]);
     const symbols = symbolsByTarget.get(point.target);
     if (symbols === undefined) symbolsByTarget.set(point.target, [point.symbol]);
     else if (!symbols.includes(point.symbol)) symbols.push(point.symbol);
@@ -520,6 +535,7 @@ function createState(config, recorder, options = {}) {
     structures,
     drone,
     tickStruct,
+    slowTick,
     bpRead,
     wreck,
     configMemo,
@@ -549,6 +565,8 @@ function createState(config, recorder, options = {}) {
     expected,
     patched: new Set(),
     symbolsByTarget,
+    pointsByTarget,
+    patchedExports: new Map(),
     settledExports: new Map(),
     cacheTargets: null,
     pendingCacheTargets: new Set(all.map((p) => p.target)),
@@ -620,6 +638,10 @@ function droneDisabledReason(state) {
 
 function tickStructDisabledReason(state) {
   return state.tickStruct ? state.tickStruct.status().disabledReason : null;
+}
+
+function slowTickDisabledReason(state) {
+  return state.slowTick ? state.slowTick.status().disabledReason : null;
 }
 
 function bpReadDisabledReason(state) {
@@ -710,6 +732,8 @@ function missingSymbols(state, options = {}) {
   const skipDrone = Boolean(droneReason) && !(options.keepDroneDrift === true && droneReason === "drift");
   const tickStructReason = tickStructDisabledReason(state);
   const skipTickStruct = Boolean(tickStructReason) && !(options.keepTickStructDrift === true && tickStructReason === "drift");
+  const slowTickReason = slowTickDisabledReason(state);
+  const skipSlowTick = Boolean(slowTickReason) && !(options.keepSlowTickDrift === true && slowTickReason === "drift");
   const bpReadReason = bpReadDisabledReason(state);
   const skipBpRead = Boolean(bpReadReason) && !(options.keepBpReadDrift === true && bpReadReason === "drift");
   const wreckReason = wreckDisabledReason(state);
@@ -733,7 +757,7 @@ function missingSymbols(state, options = {}) {
     !(skipBpRead && BPREAD_SYMBOLS.has(symbol)) && !(skipWreck && WRECK_SYMBOLS.has(symbol)) &&
     !(skipConfigMemo && CONFIG_MEMO_SYMBOLS.has(symbol)) && !(skipSovEcho && SOV_ECHO_SYMBOLS.has(symbol)) &&
     !(skipStruct && STRUCT_SYMBOLS.has(symbol)) && !(skipDrone && DRONE_SYMBOLS.has(symbol)) &&
-    !(skipTickStruct && TICKSTRUCT_SYMBOLS.has(symbol)) &&
+    !(skipTickStruct && TICKSTRUCT_SYMBOLS.has(symbol)) && !(skipSlowTick && SLOW_TICK_SYMBOLS.has(symbol)) &&
     !(skipIndex && INDEX_SYMBOLS.has(symbol)) && !(skipRetention && RETENTION_SYMBOLS.has(symbol)) &&
     !(skipCareer && CAREER_SYMBOLS.has(symbol)) && !(skipLazyCareer && CAREER_LAZY.has(symbol)) &&
     !(skipCombat && COMBAT_SYMBOLS.has(symbol)) &&
@@ -744,7 +768,7 @@ function missingSymbols(state, options = {}) {
 function allPatched(state) {
   if (state.patched.size >= state.expected.size) return true;
   return state.index || state.retention || state.career || state.combat || state.template || state.rock || state.structures ||
-    state.drone || state.tickStruct || state.bpRead || state.wreck || state.configMemo || state.sovEcho || state.cyno ||
+    state.drone || state.tickStruct || state.slowTick || state.bpRead || state.wreck || state.configMemo || state.sovEcho || state.cyno ||
     state.incursion || state.bounty ||
     state.instanceRef ||
     state.careerStandingMemo || state.receiptRetire
@@ -1276,6 +1300,25 @@ function patchTickStructTarget(key, exportsValue, state) {
       }
     } catch (error) {
       state.tickStruct.disable("error", String(error && error.message || error));
+    }
+  }
+  return count;
+}
+
+function patchSlowTickTarget(key, exportsValue, state) {
+  let count = 0;
+  for (const point of SLOW_TICK_POINTS) {
+    if (point.target !== key || state.patched.has(point.symbol) || slowTickDisabledReason(state)) continue;
+    try {
+      const holder = holderOf(point, exportsValue);
+      if (!holder || !Object.prototype.hasOwnProperty.call(holder, point.property)) continue;
+      const current = holder[point.property];
+      if (typeof current !== "function") continue;
+      if (!current.__hotPathPerfSlowTick) holder[point.property] = state.slowTick.wrapRuntimeTick(current);
+      state.patched.add(point.symbol);
+      count += 1;
+    } catch (error) {
+      state.slowTick.disable("error", String(error && error.message || error));
     }
   }
   return count;
@@ -1878,6 +1921,7 @@ function patchTarget(key, exportsValue, state, filename, via) {
   if (state.structures) count += patchStructuresTarget(key, exportsValue, state);
   if (state.drone) count += patchDroneTarget(key, exportsValue, state, filename);
   if (state.tickStruct) count += patchTickStructTarget(key, exportsValue, state);
+  if (state.slowTick) count += patchSlowTickTarget(key, exportsValue, state);
   if (state.bpRead) count += patchBpReadTarget(key, exportsValue, state, filename);
   if (state.wreck) count += patchWreckTarget(key, exportsValue, state, filename);
   if (state.configMemo) count += patchConfigMemoTarget(key, exportsValue, state, filename);
@@ -1897,6 +1941,7 @@ function patchTarget(key, exportsValue, state, filename, via) {
       count += 1;
     }
   }
+  if (count > 0) rememberPatchedExports(state, key, exportsValue);
   return count;
 }
 
@@ -1927,6 +1972,36 @@ function targetComplete(state, key) {
   return true;
 }
 
+function targetSettled(state, key) {
+  if (targetComplete(state, key)) return true;
+  const own = state.symbolsByTarget.get(key) || [];
+  return !missingSymbols(state).some((symbol) => own.includes(symbol));
+}
+
+function isExportsObject(value) {
+  return value !== null && (typeof value === "object" || typeof value === "function");
+}
+
+function rememberPatchedExports(state, key, exportsValue) {
+  if (!isExportsObject(exportsValue)) return;
+  const entry = state.patchedExports.get(key) || { latest: null, seen: new WeakSet() };
+  entry.latest = exportsValue;
+  entry.seen.add(exportsValue);
+  state.patchedExports.set(key, entry);
+}
+
+function reopenReplacedTarget(state, key, exportsValue) {
+  const entry = state.patchedExports.get(key);
+  if (entry === undefined || !isExportsObject(exportsValue) || entry.seen.has(exportsValue)) return;
+  entry.seen.add(exportsValue);
+  for (const point of state.pointsByTarget.get(key) || []) {
+    const before = point.property ? holderOf(point, entry.latest) : null;
+    const after = point.property ? holderOf(point, exportsValue) : null;
+    const kept = before !== null && after !== null && before[point.property] === after[point.property];
+    if (!kept) state.patched.delete(point.symbol);
+  }
+}
+
 function installHook(state) {
   const previousLoad = Module._load;
   const memo = createRequestMemo();
@@ -1939,8 +2014,7 @@ function installHook(state) {
       const known = memoOk ? memo.get(parent, request) : undefined;
       if (known === null) return result;
       if (known && state.settledExports.get(known.key) === result) return result;
-      if (allPatched(state)) return result;
-      patchFromCache(state, parent);
+      if (!allPatched(state)) patchFromCache(state, parent);
       if (typeof request !== "string" || Module.isBuiltin(request) || !state.requestPattern.test(request)) {
         if (memoOk) memo.set(parent, request, null);
         return result;
@@ -1960,8 +2034,9 @@ function installHook(state) {
       }
       if (memoOk && !known) memo.set(parent, request, { key, filename });
       if (marksGame(key)) state.gameSeen = true;
-      patchTarget(key, result, state, filename);
-      if (targetComplete(state, key)) state.settledExports.set(key, result);
+      reopenReplacedTarget(state, key, result);
+      if (!allPatched(state)) patchTarget(key, result, state, filename);
+      if (targetSettled(state, key)) state.settledExports.set(key, result);
     } catch (error) {
       console.error(`${LOG_PREFIX} hook error: ${error && error.stack || error}`);
     }
@@ -1990,7 +2065,7 @@ function probeMessage(state) {
     keepIncursionDrift: true, lazyIncursion: true,
     keepBountyDrift: true,
     keepCareerReprocessingDrift: true, lazyCareerReprocessing: true,
-    keepInstanceRefDrift: true,
+    keepInstanceRefDrift: true, keepSlowTickDrift: true,
   });
   const careerReprocessingNote = careerReprocessingProbeNote(state);
   const instanceRefReason = instanceRefDisabledReason(state);
@@ -2006,6 +2081,7 @@ function probeMessage(state) {
   const structReason = structuresDisabledReason(state);
   const droneReason = droneDisabledReason(state);
   const tickStructReason = tickStructDisabledReason(state);
+  const slowTickReason = slowTickDisabledReason(state);
   const rockReason = rockDisabledReason(state);
   const rockWaiting = Boolean(state.rock) && !rockReason && [...ROCK_LAZY.keys()].some((symbol) => rockLazyWaiting(state, symbol));
   const reason = indexDisabled(state) ? state.index.status().disabledReason : null;
@@ -2024,6 +2100,7 @@ function probeMessage(state) {
     (structReason ? `; structuresSystemFilter disabled: ${structReason}` : "") +
     (droneReason ? `; dronePersistCoalesce disabled: ${droneReason}` : "") +
     (tickStructReason ? `; tickStructuresThrottle disabled: ${tickStructReason}` : "") +
+    (slowTickReason ? `; slowTickLog disabled: ${slowTickReason}` : "") +
     (bpReadReason ? `; blueprintOwnerRead disabled: ${bpReadReason}` : "") +
     (wreckReason ? `; nativeWreckList disabled: ${wreckReason}` : "") +
     (configMemoReason ? `; configSnapshotMemo disabled: ${configMemoReason}` : "") +
@@ -2109,6 +2186,14 @@ function checkTickStructDrift(state) {
   const missing = TICKSTRUCT_REQUIRED.filter((symbol) => !state.patched.has(symbol));
   if (missing.length === 0) return false;
   state.tickStruct.disable("drift", missing.join(", "));
+  return true;
+}
+
+function checkSlowTickDrift(state) {
+  if (!state.slowTick || !state.gameSeen || slowTickDisabledReason(state)) return false;
+  const missing = SLOW_TICK_POINTS.map((p) => p.symbol).filter((symbol) => !state.patched.has(symbol));
+  if (missing.length === 0) return false;
+  state.slowTick.disable("drift", missing.join(", "));
   return true;
 }
 
@@ -2256,6 +2341,7 @@ function startStatsLog(state) {
       if (state.structures) for (const line of state.structures.drainStatsLines()) log(line);
       if (state.drone) for (const line of state.drone.drainStatsLines()) log(line);
       if (state.tickStruct) for (const line of state.tickStruct.drainStatsLines()) log(line);
+      if (state.slowTick) for (const line of state.slowTick.drainStatsLines()) log(line);
       if (state.bpRead) for (const line of state.bpRead.drainStatsLines()) log(line);
       if (state.wreck) for (const line of state.wreck.drainStatsLines()) log(line);
       if (state.configMemo) for (const line of state.configMemo.drainStatsLines()) log(line);
@@ -2269,6 +2355,10 @@ function startStatsLog(state) {
       if (state.receiptRetire) for (const line of state.receiptRetire.drainStatsLines()) log(line);
       if (state.instanceRef) for (const line of state.instanceRef.drainStatsLines()) log(line);
       if (state.sovStoreSingleCopy) for (const line of state.sovStoreSingleCopy.drainStatsLines()) log(line);
+      if (state.fitGraphCache) for (const line of state.fitGraphCache.drainStatsLines()) log(line);
+      if (state.bountyListCache) for (const line of state.bountyListCache.drainStatsLines()) log(line);
+      if (state.droneAttributeReuse) for (const line of state.droneAttributeReuse.drainStatsLines()) log(line);
+      if (state.receiptOnlyWrite) for (const line of state.receiptOnlyWrite.drainStatsLines()) log(line);
       if (state.stallWatch) {
         const s = state.stallWatch.stats();
         log(`stallWatch stalls=${s.stalls} maxGapMs=${s.maxGapMs} samples=${s.samples}`);
@@ -2294,6 +2384,7 @@ function startDriftProbe(state) {
       checkStructuresDrift(state);
       checkDroneDrift(state);
       checkTickStructDrift(state);
+      checkSlowTickDrift(state);
       checkBpReadDrift(state);
       checkWreckDrift(state);
       checkConfigMemoDrift(state);
@@ -2305,6 +2396,9 @@ function startDriftProbe(state) {
       checkInstanceRefDrift(state);
       checkSovBootSkipDrift(state);
       checkSovStoreSingleCopyDrift(state);
+      checkBountyListCacheDrift(state);
+      checkDroneAttributeReuseDrift(state);
+      checkReceiptOnlyWriteDrift(state);
       const message = probeMessage(state);
       if (message) log(message);
     } catch (error) {
@@ -2552,6 +2646,268 @@ function installSovStoreSingleCopyHook(config, options = {}) {
   return single;
 }
 
+const FIT_GRAPH_TARGET = "/services/dogma/evaluator/fitGraph.js";
+const FIT_GRAPH_LATE_TARGETS = Object.freeze([FIT_GRAPH_TARGET, "/space/modules/liveModuleAttributes.js"]);
+const FIT_GRAPH_REQUEST = /fitGraph/;
+
+function serverSrcRelOf(filename) {
+  const normalized = String(filename || "").replace(/\\/g, "/");
+  const at = normalized.lastIndexOf("/server/src/");
+  return at < 0 ? null : normalized.slice(at + "/server/src".length);
+}
+
+function fitGraphCacheStateText(install) {
+  if (!install) return "off";
+  const s = install.status();
+  if (s.disabledReason) return `disabled:${s.disabledReason}`;
+  if (!s.patched) return "waiting";
+  return s.mode;
+}
+
+function installFitGraphCacheHook(config, options = {}) {
+  if (config.fitGraphCache !== true) return null;
+  const path = require("path");
+  const logFn = options.log || log;
+  const cacheTable = options.cache || Module._cache;
+  const readSource = options.readSource || ((file) => require("fs").readFileSync(file, "utf8"));
+  const { createFitGraphCache, censusFitGraphSource } = require("./lib/fitGraphCache");
+  const mode = config.fitGraphCacheDryRun === true ? "dry-run" : config.fitGraphCacheVerify === true ? "verify" : "armed";
+  let fittingPath = null;
+  let fittingModule = null;
+  const fittingOf = () => {
+    if (!fittingModule) fittingModule = require(fittingPath);
+    return fittingModule;
+  };
+  const cache = createFitGraphCache({
+    fitting: {
+      isEffectivelyOnlineModule: (item) => fittingOf().isEffectivelyOnlineModule(item),
+      isShipFittingFlag: (flagID) => fittingOf().isShipFittingFlag(flagID),
+      isFittedModuleItem: (item) => fittingOf().isFittedModuleItem(item),
+    },
+    config: {
+      maxEntries: config.fitGraphCacheMaxEntries,
+      perHostMax: config.fitGraphCachePerHost,
+      dryRun: config.fitGraphCacheDryRun === true,
+      verify: config.fitGraphCacheVerify === true,
+      verifySample: config.fitGraphCacheVerifySample,
+    },
+    log: logFn,
+  });
+  let patched = false;
+  const install = {
+    cache,
+    status: () => ({ ...cache.status(), patched, mode }),
+    drainStatsLines: () => (patched || cache.status().disabledReason ? cache.drainStatsLines() : ["fitGraphCache: state=waiting"]),
+  };
+  const late = Object.keys(cacheTable).map(serverSrcRelOf).filter((rel) => FIT_GRAPH_LATE_TARGETS.includes(rel));
+  if (late.length > 0) {
+    cache.disable("late_wrap", `already loaded: ${late.join(", ")}`);
+    return install;
+  }
+  const previousLoad = Module._load;
+  const resolved = new Map();
+  let done = false;
+  Module._load = function hotPathPerfFitGraphCacheLoad(request, parent, isMain) {
+    const result = previousLoad.apply(this, arguments);
+    if (done) return result;
+    try {
+      if (typeof request !== "string" || !FIT_GRAPH_REQUEST.test(request)) return result;
+      const cacheKey = request + "\u0000" + (parent && parent.filename);
+      let filename = resolved.get(cacheKey);
+      if (filename === undefined) {
+        try {
+          filename = Module._resolveFilename(request, parent, isMain);
+        } catch (_error) {
+          filename = null;
+        }
+        resolved.set(cacheKey, filename);
+      }
+      if (serverSrcRelOf(filename) !== FIT_GRAPH_TARGET) return result;
+      done = true;
+      const original = result && result.buildFitGraphFromContext;
+      if (typeof original !== "function") {
+        cache.disable("seam", "buildFitGraphFromContext is not a function");
+        return result;
+      }
+      const dir = path.dirname(filename);
+      const census = censusFitGraphSource({
+        fitGraphText: readSource(filename),
+        graphText: readSource(path.join(dir, "graph.js")),
+      });
+      if (!census.ok) {
+        cache.disable("drift", census.problems.join("; "));
+        return result;
+      }
+      fittingPath = path.join(dir, "..", "..", "fitting", "liveFittingState.js");
+      result.buildFitGraphFromContext = cache.wrap(original);
+      patched = true;
+      logFn(`fitGraphCache: ${mode} maxEntries=${config.fitGraphCacheMaxEntries} perHost=${config.fitGraphCachePerHost}` +
+        `${mode === "verify" ? ` verifySample=${config.fitGraphCacheVerifySample}` : ""}`);
+    } catch (error) {
+      cache.disable("error", error && error.message || String(error));
+      done = true;
+    }
+    return result;
+  };
+  return install;
+}
+
+const BOUNTY_LIST_TARGET = "/services/bounty/bountyProxyService.js";
+const BOUNTY_LIST_REQUEST = /bountyProxyService/;
+
+function bountyListCacheStateText(cache) {
+  return cache ? cache.stateText() : "off";
+}
+
+function checkBountyListCacheDrift(state) {
+  const cache = state.bountyListCache;
+  if (!cache || !state.gameSeen) return false;
+  const s = cache.status();
+  if (s.disabledReason || s.armed) return false;
+  cache.disable("drift", "not hooked: bountyProxyService");
+  return true;
+}
+
+function installBountyListCacheHook(config, options = {}) {
+  if (config.bountyListCache !== true) return null;
+  const path = require("path");
+  const logFn = options.log || log;
+  const cacheTable = options.cache || Module._cache;
+  const readSource = options.readSource || ((file) => require("fs").readFileSync(file, "utf8"));
+  const { createBountyListCache, censusBountySources } = require("./lib/bountyListCache");
+  const cache = createBountyListCache({ config, log: logFn, now: options.now, loadStore: options.loadStore });
+  const patch = (exportsValue, filename) => {
+    const dir = path.dirname(filename);
+    const census = censusBountySources({
+      proxyText: readSource(filename),
+      stateText: readSource(path.join(dir, "playerBountyState.js")),
+      charText: readSource(path.join(dir, "..", "character", "characterState.js")),
+    });
+    if (!census.ok) {
+      cache.disable("drift", census.problems.join("; "));
+      return;
+    }
+    if (cache.patchService(exportsValue, path.join(dir, "..", "..", "gameStore", "index.js"))) {
+      logFn(`bountyListCache: on maxEntries=${config.bountyListCacheMaxEntries} parity=${config.bountyListCacheParityCheck === true}`);
+    }
+  };
+  const loaded = Object.keys(cacheTable).find((file) =>
+    serverSrcRelOf(file) === BOUNTY_LIST_TARGET && cacheTable[file] && cacheTable[file].loaded);
+  if (loaded) {
+    try {
+      patch(cacheTable[loaded].exports, loaded);
+    } catch (error) {
+      cache.disable("error", error && error.message || String(error));
+    }
+    return cache;
+  }
+  const previousLoad = Module._load;
+  const resolved = new Map();
+  let done = false;
+  Module._load = function hotPathPerfBountyListCacheLoad(request, parent, isMain) {
+    const result = previousLoad.apply(this, arguments);
+    if (done) return result;
+    try {
+      if (typeof request !== "string" || !BOUNTY_LIST_REQUEST.test(request)) return result;
+      const cacheKey = request + "\u0000" + (parent && parent.filename);
+      let filename = resolved.get(cacheKey);
+      if (filename === undefined) {
+        try {
+          filename = Module._resolveFilename(request, parent, isMain);
+        } catch (_error) {
+          filename = null;
+        }
+        resolved.set(cacheKey, filename);
+      }
+      if (serverSrcRelOf(filename) !== BOUNTY_LIST_TARGET) return result;
+      const entry = Module._cache[filename];
+      if (entry && !entry.loaded) return result;
+      done = true;
+      patch(result, filename);
+    } catch (error) {
+      cache.disable("error", error && error.message || String(error));
+      done = true;
+    }
+    return result;
+  };
+  return cache;
+}
+
+function droneAttributeReuseStateText(reuse) {
+  return reuse ? reuse.stateText() : "off";
+}
+
+function cachedDroneReuseTarget(cacheTable) {
+  const { targetOfFile } = require("./lib/droneAttributeReuse");
+  return Object.keys(cacheTable).find((file) => targetOfFile(file) !== null);
+}
+
+function checkDroneAttributeReuseDrift(state, cacheTable = Module._cache) {
+  const reuse = state.droneAttributeReuse;
+  if (!reuse || !state.gameSeen || reuse.stateText() !== "waiting") return false;
+  const { TARGETS: files, targetOfFile } = require("./lib/droneAttributeReuse");
+  if (!Object.keys(cacheTable).some((file) => targetOfFile(file) === "runtime")) return false;
+  reuse.disable("drift", `not transformed: ${files.runtime}`);
+  return true;
+}
+
+function installDroneAttributeReuseHook(config, options = {}) {
+  if (config.droneAttributeReuse !== true) return null;
+  const { API_SYMBOL, createDroneAttributeReuse, targetOfFile } = require("./lib/droneAttributeReuse");
+  const moduleClass = options.moduleClass || Module;
+  const reuse = createDroneAttributeReuse({
+    log: options.log || log,
+    readSource: options.readSource || ((file) => require("fs").readFileSync(file, "utf8")),
+  });
+  const loaded = cachedDroneReuseTarget(options.cache || Module._cache);
+  if (loaded) {
+    reuse.disable("late_load", loaded);
+    return reuse;
+  }
+  (options.globalObject || globalThis)[API_SYMBOL] = reuse;
+  const previousCompile = moduleClass.prototype._compile;
+  moduleClass.prototype._compile = function hotPathPerfDroneCompile(content, filename, ...rest) {
+    const source = targetOfFile(filename) === null ? content : reuse.transform(filename, content);
+    return previousCompile.call(this, source, filename, ...rest);
+  };
+  return reuse;
+}
+
+function receiptOnlyWriteStateText(guard) {
+  return guard ? guard.stateText() : "off";
+}
+
+function checkReceiptOnlyWriteDrift(state, cacheTable = Module._cache) {
+  const guard = state.receiptOnlyWrite;
+  if (!guard || !state.gameSeen || guard.stateText() !== "waiting") return false;
+  const { TARGET, isTargetFile } = require("./lib/receiptOnlyWrite");
+  if (!Object.keys(cacheTable).some(isTargetFile)) return false;
+  guard.disable("drift", `not transformed: ${TARGET}`);
+  return true;
+}
+
+function installReceiptOnlyWriteHook(config, options = {}) {
+  if (config.receiptOnlyWrite !== true) return null;
+  const { API_SYMBOL, createReceiptOnlyWrite, isTargetFile } = require("./lib/receiptOnlyWrite");
+  const moduleClass = options.moduleClass || Module;
+  const guard = createReceiptOnlyWrite({
+    log: options.log || log,
+    readSource: options.readSource || ((file) => require("fs").readFileSync(file, "utf8")),
+  });
+  const loaded = Object.keys(options.cache || Module._cache).find(isTargetFile);
+  if (loaded) {
+    guard.disable("late_load", loaded);
+    return guard;
+  }
+  (options.globalObject || globalThis)[API_SYMBOL] = guard;
+  const previousCompile = moduleClass.prototype._compile;
+  moduleClass.prototype._compile = function hotPathPerfReceiptCompile(content, filename, ...rest) {
+    const source = isTargetFile(filename) ? guard.transform(filename, content) : content;
+    return previousCompile.call(this, source, filename, ...rest);
+  };
+  return guard;
+}
+
 const AUTHORITY_CACHE_TARGETS = Object.freeze({
   payload: "/services/dungeon/dungeonAuthorityPayload.js",
   manager: "/contentPacks/contentPackManager.js",
@@ -2576,6 +2932,42 @@ function authorityCacheStateText(cache) {
   return s.verify ? "verify" : "on";
 }
 
+function packFactsDropStateText(drop) {
+  return drop ? drop.stateText() : "off";
+}
+
+function installPackFactsDropHook(config, options = {}) {
+  if (config.packFactsDrop !== true) return null;
+  const { createPackFactsDrop } = require("./lib/packFactsDrop");
+  const logFn = options.log || log;
+  const drop = createPackFactsDrop({
+    log: logFn,
+    readSource: options.readSource || ((file) => require("fs").readFileSync(file, "utf8")),
+  });
+  const loaded = Object.keys(options.cache || Module._cache).filter((file) => authorityCacheTargetOf(file) === "manager");
+  if (loaded.length > 0) {
+    drop.disable("late_wrap", `already loaded: ${loaded.join(", ")}`);
+    return drop;
+  }
+  const previousLoad = Module._load;
+  let done = false;
+  Module._load = function hotPathPerfPackFactsDropLoad(request, parent, isMain) {
+    const result = previousLoad.apply(this, arguments);
+    if (done || typeof request !== "string" || !request.includes("contentPackManager")) return result;
+    try {
+      const filename = Module._resolveFilename(request, parent, isMain);
+      if (authorityCacheTargetOf(filename) !== "manager") return result;
+      done = true;
+      if (drop.patchManager(result, filename)) logFn("packFactsDrop: armed");
+    } catch (error) {
+      done = true;
+      drop.disable("error", error && error.message || error);
+    }
+    return result;
+  };
+  return drop;
+}
+
 function installAuthorityCacheHook(config, options = {}) {
   if (config.authorityCache !== true) return null;
   const path = require("path");
@@ -2587,6 +2979,7 @@ function installAuthorityCacheHook(config, options = {}) {
   const authority = createAuthorityCache({
     config, log: logFn, clock: options.clock, dir, store: options.store, modVersion: MOD_VERSION,
     isMainThread: options.isMainThread !== undefined ? options.isMainThread : isMainThread, onBoundary: options.onBoundary,
+    keyPartOf: options.keyPartOf,
   });
   const loaded = Object.keys(cache).map(authorityCacheTargetOf).filter(Boolean);
   if (loaded.length > 0) {
@@ -2924,7 +3317,14 @@ function install(options = {}) {
     const onBoundary = (name) => { if (state.bootTimeline) state.bootTimeline.mark(name); };
     state.sovBootSkip = installSovBootSkipHook(config);
     state.sovStoreSingleCopy = installSovStoreSingleCopyHook(config);
-    state.authorityCache = installAuthorityCacheHook(config, { env, onBoundary });
+    state.fitGraphCache = installFitGraphCacheHook(config);
+    state.bountyListCache = installBountyListCacheHook(config);
+    state.droneAttributeReuse = installDroneAttributeReuseHook(config);
+    state.receiptOnlyWrite = installReceiptOnlyWriteHook(config);
+    state.packFactsDrop = installPackFactsDropHook(config);
+    state.authorityCache = installAuthorityCacheHook(config, {
+      env, onBoundary, keyPartOf: () => state.packFactsDrop && state.packFactsDrop.cacheKeyPart(),
+    });
     state.preloadDiet = installPreloadDietHook(config, { env });
     state.bootTimeline = installBootTimelineHook(config);
     const dueGate = config.schedulerDueGate === true ? createDueGateOf(config, log, state) : null;
@@ -2959,6 +3359,9 @@ function install(options = {}) {
       `${state.drone ? `, dronePersistCoalesce=on ms=${config.dronePersistCoalesceMs}` +
         ` maxItems=${config.dronePersistCoalesceMaxItems}` : ""}` +
       `${state.tickStruct ? `, tickStructuresThrottle=on minIntervalMs=${config.tickStructuresMinIntervalMs}` : ""}` +
+      `${state.slowTick ? `, slowTickLog=on ms=${config.slowTickMs}` +
+        ` maxLinesPerMinute=${config.slowTickMaxLinesPerMinute}` +
+        `${state.slowTick.status().hostWaitHidden ? " hostWait=hidden" : ""}` : ""}` +
       `${state.bpRead ? `, blueprintOwnerRead=on parity=${config.blueprintOwnerReadParityCheck}` : ""}` +
       `${state.wreck ? `, nativeWreckList=on parity=${config.nativeWreckListParityCheck}` : ""}` +
       `${state.bounty ? `, bountyPoolRead=${bountyStateText(state)} parity=${config.bountyPoolReadParityCheck}` : ""}` +
@@ -2980,6 +3383,11 @@ function install(options = {}) {
       `, incursionTalesMemo=${incursionStateText(state)}, sovBootSkip=${sovBootSkipStateText(state.sovBootSkip)}` +
       `, sovStoreSingleCopy=${sovStoreSingleCopyStateText(state.sovStoreSingleCopy)}` +
       `, sovStateWriteNoCopy=${sovStateWriteNoCopyStateText(state.sovStoreSingleCopy)}` +
+      `, fitGraphCache=${fitGraphCacheStateText(state.fitGraphCache)}` +
+      `, bountyListCache=${bountyListCacheStateText(state.bountyListCache)}` +
+      `, droneAttributeReuse=${droneAttributeReuseStateText(state.droneAttributeReuse)}` +
+      `, receiptOnlyWrite=${receiptOnlyWriteStateText(state.receiptOnlyWrite)}` +
+      `, packFactsDrop=${packFactsDropStateText(state.packFactsDrop)}` +
       `, authorityCache=${authorityCacheStateText(state.authorityCache)}` +
       `, dungeonReadCache=${preloadDietStateText(state.preloadDiet && state.preloadDiet.readCache)}` +
       `, preloadSkip=${preloadDietStateText(state.preloadDiet && state.preloadDiet.preloadSkip)}` +
@@ -3007,6 +3415,7 @@ module.exports = {
   STRUCT_POINTS, STRUCT_REQUIRED, checkStructuresDrift,
   DRONE_POINTS, DRONE_REQUIRED, checkDroneDrift,
   TICKSTRUCT_POINTS, TICKSTRUCT_REQUIRED, checkTickStructDrift,
+  SLOW_TICK_POINTS, checkSlowTickDrift,
   BPREAD_POINTS, BPREAD_REQUIRED, checkBpReadDrift,
   WRECK_POINTS, WRECK_REQUIRED, checkWreckDrift,
   CONFIG_MEMO_POINTS, CONFIG_MEMO_REQUIRED, checkConfigMemoDrift,
@@ -3022,7 +3431,12 @@ module.exports = {
   SOV_BOOT_SKIP_TARGETS, sovBootSkipTargetOf, installSovBootSkipHook, sovBootSkipStateText, checkSovBootSkipDrift,
   SOV_STORE_TARGET, isSovStoreFile, installSovStoreSingleCopyHook, sovStoreSingleCopyStateText, checkSovStoreSingleCopyDrift,
   sovStateWriteNoCopyStateText,
+  FIT_GRAPH_TARGET, FIT_GRAPH_LATE_TARGETS, installFitGraphCacheHook, fitGraphCacheStateText,
+  BOUNTY_LIST_TARGET, installBountyListCacheHook, bountyListCacheStateText, checkBountyListCacheDrift,
+  installDroneAttributeReuseHook, droneAttributeReuseStateText, checkDroneAttributeReuseDrift,
+  installReceiptOnlyWriteHook, receiptOnlyWriteStateText, checkReceiptOnlyWriteDrift,
   BOOT_TIMELINE_TARGETS, BOOT_TIMELINE_SPANS, bootTimelineTargetOf, installBootTimelineHook,
   AUTHORITY_CACHE_TARGETS, authorityCacheTargetOf, authorityCacheStateText, installAuthorityCacheHook,
+  installPackFactsDropHook, packFactsDropStateText,
   PRELOAD_DIET_TARGETS, preloadDietTargetOf, preloadDietStateText, installPreloadDietHook,
 };

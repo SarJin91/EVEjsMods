@@ -10,7 +10,7 @@ const {
 
 const NAME_ATTEMPTS = 8;
 const CONTRACT_LIMIT_ERROR = "ConTooManyContractsMax";
-const ISSUER_TABLES = Object.freeze(["characters", "skills"]);
+const FUNDS_SHORT_PATTERN = /^Contract reward escrow and broker fee requires .* the wallet does not have enough funds\.$/u;
 
 const TAG_PREFIX = "[customTypes:shop:v1:";
 const TAG_PATTERN = /\[customTypes:shop:v1:(o|c[1-9]\d*)\]/u;
@@ -46,7 +46,10 @@ function userErrorOf(error) {
   try {
     const payload = error && error.machoErrorResponse && error.machoErrorResponse.payload;
     const args = payload && Array.isArray(payload.header) ? payload.header[1] : null;
-    return Array.isArray(args) && typeof args[0] === "string" ? args[0] : null;
+    if (!Array.isArray(args) || typeof args[0] !== "string") return null;
+    const entries = args[1] && Array.isArray(args[1].entries) ? args[1].entries : [];
+    const info = entries.find((entry) => Array.isArray(entry) && entry[0] === "info");
+    return { name: args[0], info: info && typeof info[1] === "string" ? info[1].slice(0, 300) : "" };
   } catch (_error) {
     return null;
   }
@@ -310,8 +313,9 @@ function createShopVendor(options = {}) {
     } catch (error) {
       const userError = userErrorOf(error);
       if (userError) {
-        return { ok: false, reason: "CONTRACT_CREATE_FAILED", limitReached: userError === CONTRACT_LIMIT_ERROR,
-          detail: userError };
+        return { ok: false, reason: "CONTRACT_CREATE_FAILED", limitReached: userError.name === CONTRACT_LIMIT_ERROR,
+          fundsShort: FUNDS_SHORT_PATTERN.test(userError.info),
+          detail: userError.info ? `${userError.name}: ${userError.info}` : userError.name };
       }
       return { ok: false, reason: "CONTRACT_CREATE_FAILED", detail: messageOf(error) };
     }
@@ -462,23 +466,12 @@ function createShopVendor(options = {}) {
     }
   }
 
-  function flushIssuers() {
-    try {
-      const result = mod("store").flushTablesSync([...ISSUER_TABLES]);
-      if (result && result.success === true) return { ok: true };
-      return { ok: false, detail: String((result && result.errorMsg) || "flush_failed") };
-    } catch (error) {
-      return { ok: false, detail: messageOf(error) };
-    }
-  }
-
   return {
     countOutstandingHolding,
     createListing,
     createShopIssuer,
     deleteListing,
     ensureAuthority,
-    flushIssuers,
     grantBlueprint,
     grantIssuerSkills,
     isShopIssuer,

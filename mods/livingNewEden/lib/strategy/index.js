@@ -338,6 +338,8 @@ function startStrategy(deps) {
         getTreasury: deps.getTreasury || null,
         getPrices: deps.getPrices || null,
         getSentries: deps.getSentries || null,
+        getFactionPos: deps.getFactionPos || null,
+        getGuardPosts: deps.getGuardPosts || null,
         getHunt: deps.getHunt || null,
         getBlockade: deps.getBlockade || null,
         getCivilStructures: deps.getCivilStructures || null,

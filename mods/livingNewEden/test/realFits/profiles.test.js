@@ -6,11 +6,15 @@ const path = require("node:path");
 
 const { buildFitRows } = require("../../lib/realFits/profiles");
 const doctrines = require("../../lib/realFits/data/doctrines");
+const { createFitCatalog } = require("../../lib/realFits/catalog");
+const { createFitReference } = require("../../lib/realFits/reference");
+const { resolveConfig } = require("../../config");
 const fitProfiles = require("../../lib/adapter/fitProfiles");
 const loader = require("../../loader");
 const { npcSetupTables } = require("../_support/setupTables");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..", "..");
+const MOD_DIR = path.resolve(__dirname, "..", "..");
 const SERVER_SRC = path.join(REPO_ROOT, "server", "src");
 const GURISTAS = 500010;
 const ANGEL = 500011;
@@ -90,6 +94,32 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(rows.rows.npcProfiles.map((p) => p.profileID), ["lne_fit_500010_102-a"]);
     assert.strictEqual(rows.rows.npcLoadouts.length, 1);
     assert.strictEqual(rows.skipped, 2);
+  });
+
+  test("RP2b every hull gives one fit before a second one, and every faction gets its share of the rows", () => {
+    const many = [fit("100-a", 100, "frigate", 1, 0, 1), fit("100-b", 100, "frigate", 1, 0, 1),
+      fit("100-c", 100, "frigate", 1, 0, 1), fit("101-a", 101, "frigate", 2, 0, 1), fit("104-a", 104, "frigate", 1, 0, 1)];
+    const turns = buildFitRows(input({ catalog: catalogOf(many), factions: [GURISTAS], maxFitsPerGroup: 3 }));
+    assert.deepStrictEqual(turns.rows.npcProfiles.map((p) => p.shipTypeID), [100, 104, 100]);
+    const shared = buildFitRows(input({ catalog: catalogOf(many), maxRows: 4 }));
+    assert.deepStrictEqual(shared.rows.npcProfiles.map((p) => p.factionID), [GURISTAS, ANGEL]);
+  });
+
+  test("RP2c shipped catalog and default limits: every faction has frigates, cruisers and battleships of many hulls", () => {
+    const catalog = createFitCatalog().catalog;
+    const reference = createFitReference({ catalog }).reference;
+    const p = resolveConfig({ modDir: MOD_DIR, env: {} }).config.realFits.profiles;
+    const factions = Object.keys(doctrines.FACTIONS).map(Number);
+    const r = buildFitRows({ catalog, reference, doctrines, factions, maxFitsPerGroup: p.maxFitsPerGroup,
+      maxRows: p.maxRows, maxChargesPerModule: p.maxChargesPerModule, minDpsPermille: p.minDpsPermille });
+    assert.strictEqual(r.ok, true, JSON.stringify(r));
+    const hullOf = new Map(r.rows.npcProfiles.map((row) => [row.profileID, row.shipTypeID]));
+    for (const factionId of factions) {
+      for (const group of ["frigate", "cruiser", "battleship"]) {
+        const hulls = new Set((r.index.get(`${factionId}:${group}`) || []).map((id) => hullOf.get(id)));
+        assert.ok(hulls.size >= 3, `${factionId}:${group} has ${hulls.size} hulls`);
+      }
+    }
   });
 
   test("RP3 wrap: vendor rows plus ours for npcProfiles and npcLoadouts, same array on the second call, second install"

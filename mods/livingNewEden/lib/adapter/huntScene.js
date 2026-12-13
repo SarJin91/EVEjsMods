@@ -22,6 +22,7 @@ const FACTION_KILL_PATH = "services/character/factionKillStandingRuntime";
 const SIGNATURE_RUNTIME_PATH = "services/exploration/signatures/signatureRuntime";
 
 const ITEM_STORE_PATH = "services/inventory/itemStore";
+const KILLMAIL_TRACKER_PATH = "space/combat/killmailTracker";
 const SHIP_CATEGORY_ID = 6;
 
 const ANOMALY_READ_OPTIONS = Object.freeze({ allowTemplateDiscovery: false });
@@ -35,7 +36,8 @@ const REQUIRED_FUNCTIONS = Object.freeze({
 });
 
 const SEAM_METHODS = Object.freeze(["listSystemObjects", "readPlayerShips", "readShips", "warpShips", "setSearch",
-  "attackTargets", "readAggressors", "explainShips", "armNpcCombat", "presentMiningBeams", "readStoredShips"]);
+  "attackTargets", "readAggressors", "explainShips", "armNpcCombat", "presentMiningBeams", "readStoredShips",
+  "orbitAnchor", "readAnchorPresence", "readAnchorAttackers"]);
 
 const NOT_IN_SCENE = "ENTITY_NOT_IN_SCENE";
 const ALIGN_ORDER = "align";
@@ -175,6 +177,19 @@ function sceneLoadedIn(runtime, systemId) {
 function sceneOf(runtime, systemId) {
   const scene = runtime.scenes.get(systemId);
   return scene && typeof scene.getEntityByID === "function" ? scene : null;
+}
+
+function aggressedAgoOf(controller, simNow) {
+  const at = Number(controller && controller.lastAggressedAtMs);
+  return Number.isFinite(at) && at > 0 && Number.isFinite(simNow) ? Math.max(0, simNow - at) : null;
+}
+
+function simNowOf(scene) {
+  try {
+    return typeof scene.getCurrentSimTimeMs === "function" ? Number(scene.getCurrentSimTimeMs()) : NaN;
+  } catch (_err) {
+    return NaN;
+  }
 }
 
 function splitInScene(runtime, systemId, entityIds) {
@@ -524,8 +539,11 @@ function createHuntScene({ requireGame, data, attackLock }) {
     }
   };
 
-  const readAggressors = (systemId, entityIds) => {
-    if (!isPositiveInt(systemId) || !isIdList(entityIds)) return { ok: false, reason: "INVALID_INPUT" };
+  const readAggressors = (systemId, entityIds, opts) => {
+    if (!isPositiveInt(systemId) || !isIdList(entityIds)
+      || (opts !== undefined && (!opts || typeof opts !== "object"))) {
+      return { ok: false, reason: "INVALID_INPUT" };
+    }
     try {
       const loaded = load(["runtime", "npc"]);
       if (!loaded.ok) return loaded;
@@ -533,6 +551,8 @@ function createHuntScene({ requireGame, data, attackLock }) {
       const inScene = splitInScene(loaded.mods.runtime, systemId, entityIds);
       if (!inScene.ok) return inScene;
       const scene = sceneOf(loaded.mods.runtime, systemId);
+      const withAge = Boolean(opts) && opts.age === true;
+      const simNow = withAge ? simNowOf(scene) : NaN;
       let factionOf;
       const aggressors = [];
       for (const entityId of entityIds) {
@@ -540,10 +560,11 @@ function createHuntScene({ requireGame, data, attackLock }) {
         const controller = loaded.mods.npc.getControllerByEntityID(entityId);
         const aggressorId = toPositiveInt(controller && controller.lastAggressorID);
         if (aggressorId <= 0) continue;
+        const age = withAge ? { aggressedAgoMs: aggressedAgoOf(controller, simNow) } : {};
         const entity = scene.getEntityByID(aggressorId);
         if (!entity) {
           aggressors.push({ entityId, aggressorId, aggressorKind: "gone", aggressorFactionId: null,
-            aggressorPosition: null, aggressorInWarp: false });
+            aggressorPosition: null, aggressorInWarp: false, ...age });
           continue;
         }
         let kind = "other";
@@ -555,7 +576,7 @@ function createHuntScene({ requireGame, data, attackLock }) {
           factionId = factionOf(entity);
         }
         aggressors.push({ entityId, aggressorId, aggressorKind: kind, aggressorFactionId: factionId,
-          aggressorPosition: pointOf(entity.position), aggressorInWarp: isInActiveWarp(entity) });
+          aggressorPosition: pointOf(entity.position), aggressorInWarp: isInActiveWarp(entity), ...age });
       }
       return { ok: true, aggressors };
     } catch (err) {
@@ -691,9 +712,80 @@ function createHuntScene({ requireGame, data, attackLock }) {
     }
   };
 
+  const orbitAnchor = (systemId, entityIds, anchorId, orbitMeters) => {
+    if (!isPositiveInt(systemId) || !isIdList(entityIds) || !isPositiveInt(anchorId)
+      || !(Number.isFinite(orbitMeters) && orbitMeters >= 0)) return { ok: false, reason: "INVALID_INPUT" };
+    try {
+      const loaded = load(["runtime"]);
+      if (!loaded.ok) return loaded;
+      if (!sceneLoadedIn(loaded.mods.runtime, systemId)) return { ok: false, reason: "SCENE_NOT_LOADED" };
+      const anchor = splitInScene(loaded.mods.runtime, systemId, [anchorId]);
+      if (!anchor.ok || anchor.missing.length > 0) return { ok: false, reason: "ANCHOR_NOT_IN_SCENE" };
+      return orderEach(systemId, entityIds, () => ({ ...data.HUNT_SEARCH_BEHAVIOR }),
+        () => ({ type: "orbit", targetID: anchorId, orbitDistanceMeters: Math.round(orbitMeters) }));
+    } catch (err) {
+      return { ok: false, reason: "ORDER_FAILED", detail: messageOf(err) };
+    }
+  };
+
+  const anchorIn = (systemId, anchorId) => {
+    if (!isPositiveInt(systemId) || !isPositiveInt(anchorId)) return { ok: false, reason: "INVALID_INPUT" };
+    const loaded = load(["runtime"]);
+    if (!loaded.ok) return loaded;
+    const scene = sceneLoadedIn(loaded.mods.runtime, systemId) ? sceneOf(loaded.mods.runtime, systemId) : null;
+    if (!scene) return { ok: false, reason: "SCENE_NOT_LOADED" };
+    const entity = scene.getEntityByID(anchorId);
+    return { ok: true, scene, entity: entity && entity.destroyed !== true ? entity : null };
+  };
+
+  const readAnchorPresence = (systemId, anchorId) => {
+    try {
+      const found = anchorIn(systemId, anchorId);
+      return found.ok ? { ok: true, present: found.entity !== null } : found;
+    } catch (err) {
+      return { ok: false, reason: "READ_FAILED", detail: messageOf(err) };
+    }
+  };
+
+  const readAnchorAttackers = (systemId, anchorId) => {
+    try {
+      const found = anchorIn(systemId, anchorId);
+      if (!found.ok) return found;
+      if (found.entity === null) return { ok: false, reason: "ANCHOR_NOT_IN_SCENE" };
+      const loaded = requireGame(KILLMAIL_TRACKER_PATH);
+      const tracker = loaded && loaded.ok === true ? loaded.exports : null;
+      if (!tracker || typeof tracker.resolveHighestDamageAttacker !== "function"
+        || typeof tracker.snapshotDamageLedger !== "function") return { ok: false, reason: "SEAM_UNAVAILABLE" };
+      const simNow = simNowOf(found.scene);
+      if (!Number.isFinite(simNow)) return { ok: false, reason: "NO_SCENE_CLOCK" };
+      const at = { whenMs: simNow };
+      // The snapshot creates a ledger for a victim that has none; the first read does not.
+      if (!tracker.resolveHighestDamageAttacker(found.entity, at)) {
+        return { ok: true, lastHitAgoMs: null, attackers: [] };
+      }
+      const ledger = tracker.snapshotDamageLedger(found.entity, null, 0, at);
+      const hitAt = ledger ? Number(ledger.lastUpdatedAtMs) : NaN;
+      if (!Number.isFinite(hitAt) || !ledger.attackers || typeof ledger.attackers !== "object") {
+        return { ok: false, reason: "LEDGER_INVALID" };
+      }
+      const damageOf = new Map();
+      for (const row of Object.values(ledger.attackers)) {
+        const characterId = toPositiveInt(row && row.characterID);
+        const damage = Number(row && row.damageDone);
+        if (characterId === 0 || !(damage > 0)) continue;
+        damageOf.set(characterId, (damageOf.get(characterId) || 0) + damage);
+      }
+      return { ok: true, lastHitAgoMs: Math.max(0, simNow - hitAt),
+        attackers: [...damageOf].map(([characterId, damage]) => ({ characterId, damage })) };
+    } catch (err) {
+      return { ok: false, reason: "READ_FAILED", detail: messageOf(err) };
+    }
+  };
+
   return { listSystemObjects, readPlayerShips, readShips, warpShips, setSearch, attackTargets, readAggressors,
-    explainShips, armNpcCombat, presentMiningBeams, readStoredShips };
+    explainShips, armNpcCombat, presentMiningBeams, readStoredShips, orbitAnchor, readAnchorPresence,
+    readAnchorAttackers };
 }
 
-module.exports = { MODULE_PATHS, FACTION_KILL_PATH, SIGNATURE_RUNTIME_PATH, ITEM_STORE_PATH, REQUIRED_FUNCTIONS, SEAM_METHODS, createHuntScene, checkHuntSceneFrom,
-  factionResolverOf };
+module.exports = { MODULE_PATHS, FACTION_KILL_PATH, SIGNATURE_RUNTIME_PATH, ITEM_STORE_PATH, KILLMAIL_TRACKER_PATH,
+  REQUIRED_FUNCTIONS, SEAM_METHODS, createHuntScene, checkHuntSceneFrom, factionResolverOf };

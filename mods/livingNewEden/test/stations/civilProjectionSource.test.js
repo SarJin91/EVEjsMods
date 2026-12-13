@@ -208,7 +208,7 @@ module.exports = ({ test, skip }) => {
     assert.strictEqual(seamCalls, 0);
 
     const d = projectionSettingsOf(base);
-    assert.deepStrictEqual(d.settings, { enabled: false, quantumCore: false, mode: "project", maxProjected: 48,
+    assert.deepStrictEqual(d.settings, { enabled: false, quantumCore: true, mode: "project", maxProjected: 48,
       passMs: 30000, fullReconcileMs: 600000, maxWritesPerPass: 2, placementChecksPerPass: 2, placementAttempts: 8,
       placementClearanceM: 2500000, dockingEmpire: "public", dockingPirate: "none" });
     for (const [key, bad] of [["maxProjected", 1001], ["passMs", 4999], ["mode", "off"], ["dockingPirate", "x"]]) {

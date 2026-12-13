@@ -40,9 +40,15 @@ const SCHEMA = Object.freeze([
   row("recallTimeoutMs", "int", 60000, { min: 1000, max: 3600000 }),
   row("tickIntervalMs", "int", 500, { min: 50, max: 10000 }),
   row("tickBudgetMs", "int", 2, { min: 1, max: 1000 }),
+  row("tickWorkBudgetMs", "int", 25, { min: 1, max: 1000 }),
+  row("tickWorkMinCopies", "int", 1, { min: 1, max: 100 }),
+  row("tickWorkRestAfterOverrun", "bool", true),
+  row("tickStepBudgetMs", "int", 10, { min: 1, max: 1000 }),
+  row("storeWriteBehind", "bool", true),
   row("commandCooldownMs", "int", 2000, { min: 0, max: 60000 }),
   row("guardMaxScannedIds", "int", 4096, { min: 1, max: 100000 }),
   row("guardErrorLogIntervalMs", "int", 60000, { min: 1000, max: 3600000 }),
+  row("guardLocationDepth", "int", 4, { min: 1, max: 16 }),
   row("guardCargoMovesEnabled", "bool", false),
   row("telemetryIntervalMs", "int", 600000, { min: 10000, max: 86400000 }),
   row("perfStatsEnabled", "bool", false),
@@ -122,6 +128,7 @@ const SCHEMA = Object.freeze([
   row("miningRangeBufferMeters", "int", 500, { min: 0, max: 10000 }),
   row("miningClaimPenaltyMeters", "int", 2000, { min: 0, max: 50000 }),
   row("miningMaxSeeksPerTick", "int", 2, { min: 1, max: 50 }),
+  row("miningMaxActivationsPerTick", "int", 6, { min: 1, max: 200 }),
   row("miningUnloadAtPercent", "int", 95, { min: 10, max: 100 }),
   row("miningTransferRangeMeters", "int", 2500, { min: 500, max: 20000 }),
   row("miningSeekRetryMs", "int", 10000, { min: 1000, max: 600000 }),
@@ -161,12 +168,19 @@ const SCHEMA = Object.freeze([
   row("combatMaxVolleysPerTick", "int", 32, { min: 1, max: 500 }),
   row("combatFxEnabled", "bool", true),
   row("combatAmmoWriteBack", "bool", true),
+  row("combatReloadEnabled", "bool", false),
+  row("combatReloadFromCopyCargo", "bool", true),
+  row("combatReloadHostRangeMeters", "int", 0, { min: 0, max: 250000 }),
+  row("combatReloadFallbackMs", "int", 10000, { min: 0, max: 120000 }),
+  row("combatReloadRetryMs", "int", 10000, { min: 1000, max: 600000 }),
+  row("combatReloadMaxPerTick", "int", 8, { min: 1, max: 200 }),
   row("combatApproachRetuneMs", "int", 2000, { min: 500, max: 60000 }),
   row("combatApproachTimeoutMs", "int", 30000, { min: 1000, max: 600000 }),
   row("combatAutoTargetEnabled", "bool", true),
   row("combatAutoTargetRangeMeters", "int", 30000, { min: 1000, max: 250000 }),
   row("combatAutoScansPerTick", "int", 4, { min: 1, max: 50 }),
   row("combatAutoScanMaxEntities", "int", 2000, { min: 100, max: 20000 }),
+  row("combatAutoSkipPassiveNpcs", "bool", true),
   row("combatMissilesEnabled", "bool", false),
   row("combatPrecursorEnabled", "bool", false),
   row("combatPrecursorSpoolKeepCycles", "int", 1, { min: 0, max: 10 }),
@@ -225,6 +239,7 @@ const SCHEMA = Object.freeze([
   row("droneRepairEnabled", "bool", false),
   row("droneMiningEnabled", "bool", false),
   row("droneReclaimOnBoot", "bool", true),
+  row("droneHomeOnTargetLoss", "bool", true),
   row("npcAggroEnabled", "bool", false),
   row("formationEnabled", "bool", true),
   row("formationSpacingMeters", "int", 1000, { min: 100, max: 20000 }),
@@ -239,6 +254,9 @@ const SCHEMA = Object.freeze([
   row("formationRelaunchEnabled", "bool", true),
   row("formationRelaunchTimeoutMs", "int", 120000, { min: 10000, max: 600000 }),
   row("formationRelaunchPerTick", "int", 4, { min: 1, max: 20 }),
+  row("launchQueueEnabled", "bool", true),
+  row("launchesPerTick", "int", 2, { min: 1, max: 50 }),
+  row("launchQueueTimeoutMs", "int", 60000, { min: 1000, max: 600000 }),
   row("wingWarpEnabled", "bool", true),
   row("wingWarpJoinRangeMeters", "int", 20000, { min: 1000, max: 250000 }),
   row("wingWarpSpeedMode", "enum", "host", { values: Object.freeze(["host", "own"]) }),
@@ -257,6 +275,7 @@ const SCHEMA = Object.freeze([
   row("salvageFullRetryMs", "int", 30000, { min: 1000, max: 600000 }),
   row("salvageMinFreeCargoM3", "int", 1, { min: 0, max: 1000 }),
   row("salvageMaxSeeksPerTick", "int", 2, { min: 1, max: 50 }),
+  row("salvageCargoCacheMs", "int", 0, { min: 0, max: 60000 }),
   row("droneSalvageEnabled", "bool", false),
   row("salvageDroneWorkRangeMeters", "int", 5000, { min: 500, max: 50000 }),
   row("boardEnabled", "bool", false),
@@ -564,6 +583,13 @@ function resolveConfig(input) {
   }
   if (values.combatMissilesEnabled === true && values.combatEnabled !== true && !fromPreset("combatMissilesEnabled")) {
     warnings.push("combatMissilesEnabled has no effect while combatEnabled is off - twins fire no missiles");
+  }
+  if (values.combatReloadEnabled === true && values.combatEnabled !== true && !fromPreset("combatReloadEnabled")) {
+    warnings.push("combatReloadEnabled has no effect while combatEnabled is off - twins do not reload");
+  }
+  if (values.combatReloadEnabled === true && values.combatAmmoWriteBack !== true
+    && !fromPreset("combatReloadEnabled")) {
+    warnings.push("combatReloadEnabled has no effect while combatAmmoWriteBack is off - twins do not reload");
   }
   if (values.combatPrecursorEnabled === true && values.combatEnabled !== true
     && !fromPreset("combatPrecursorEnabled")) {

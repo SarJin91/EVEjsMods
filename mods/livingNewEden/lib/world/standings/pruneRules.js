@@ -22,9 +22,34 @@ function planCharacterPrune(input) {
   for (const row of rows) if (row && typeof row.key === "string") rowByKey.set(row.key, row);
   const isGrant = (row) => row.kind === GRANT_KIND && row.eventType === S.EVENT_TYPE;
 
+  const memberVerdict = (key) => {
+    const row = rowByKey.get(key);
+    if (row) {
+      if (!isGrant(row)) return "foreign";
+      if (!TERMINAL.includes(row.state)) return "pending";
+      const at = row.appliedAt === null || row.appliedAt === undefined ? row.createdAt : row.appliedAt;
+      return at <= graceBefore ? "done" : "fresh";
+    }
+    if (!scanned(key)) return "undecided";
+    const parsed = S.parseGrantKey(key);
+    if (!parsed) return "unparsed";
+    return dayClosed(parsed) ? "done" : "openDay";
+  };
+
   const receiptsToDelete = [];
+  const keptMembers = new Set();
   let orphans = 0;
   for (const key of receiptKeys) {
+    const members = S.batchMembersOf(key);
+    if (members !== null) {
+      const held = members.map(memberVerdict).find((v) => v !== "done");
+      if (held === undefined) receiptsToDelete.push(key);
+      else {
+        kept[held] += 1;
+        for (const m of members) keptMembers.add(m);
+      }
+      continue;
+    }
     const row = rowByKey.get(key);
     if (row) {
       if (!isGrant(row)) kept.foreign += 1;
@@ -60,6 +85,7 @@ function planCharacterPrune(input) {
     const parsed = S.parseGrantKey(row.key);
     if (!parsed || !dayClosed(parsed)) continue;
     if (present.has(row.key) && !deleting.has(row.key)) continue;
+    if (keptMembers.has(row.key)) continue;
     rowsIfReceiptGone.push({ journalId: row.journalId, key: row.key });
   }
   return { receiptsToDelete, rowsIfReceiptGone, kept, orphans };

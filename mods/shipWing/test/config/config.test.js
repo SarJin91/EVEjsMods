@@ -45,6 +45,12 @@ module.exports = ({ test }) => {
       assert.strictEqual(none.config[r.key], installed, r.key);
     }
     assert.deepStrictEqual([none.config.enabled, none.config.clientWindowEnabled], [true, true]);
+    const rowOf = (key) => SCHEMA.find((s) => s.key === key);
+    assert.deepStrictEqual(["tickWorkBudgetMs", "tickWorkMinCopies", "miningMaxActivationsPerTick", "storeWriteBehind",
+      "launchQueueEnabled", "launchesPerTick", "launchQueueTimeoutMs"]
+      .map((k) => [none.config[k], rowOf(k).min, rowOf(k).max]),
+    [[25, 1, 1000], [1, 1, 100], [6, 1, 200], [true, undefined, undefined], [true, undefined, undefined],
+      [2, 1, 50], [60000, 1000, 600000]]);
     const dotEnvOff = loadConfig({ env: {}, modDir: MOD_DIR, readFile: files({ ".env": "EVEJS_SHIPWING_ENABLED=0\n" }) });
     assert.deepStrictEqual([dotEnvOff.config.enabled, dotEnvOff.sources.enabled, dotEnvOff.warnings], [false, ".env", []]);
     assert.strictEqual(none.config.dataDir, path.join(path.resolve(MOD_DIR, "..", ".."), "_local", "mods", "shipWing"));
@@ -449,6 +455,37 @@ module.exports = ({ test }) => {
     const on = load({ EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_COMBAT_ENABLED: "1",
       EVEJS_SHIPWING_COMBAT_ALLOW_NPC_STRUCTURE_TARGETS: "1" });
     assert.deepStrictEqual(on.warnings, []);
+  });
+
+  test("CFG-R1 reload keys: defaults, range clamps; reload on without combatEnabled or combatAmmoWriteBack -> warning, "
+    + "from the preset -> no warning", () => {
+    const load = (env) => loadConfig({ env: { ...NO_PRESET, ...env }, modDir: MOD_DIR, readFile: files({}) });
+    const keys = ["combatReloadEnabled", "combatReloadFromCopyCargo", "combatReloadHostRangeMeters",
+      "combatReloadFallbackMs", "combatReloadRetryMs", "combatReloadMaxPerTick"];
+    const def = load({});
+    assert.deepStrictEqual([keys.map((k) => def.config[k]), def.warnings], [[false, true, 0, 10000, 10000, 8], []]);
+    assert.strictEqual(SCHEMA.find((s) => s.key === "combatReloadEnabled").env, "EVEJS_SHIPWING_COMBAT_RELOAD_ENABLED");
+    const bad = load({ EVEJS_SHIPWING_COMBAT_RELOAD_HOST_RANGE_METERS: "250001", EVEJS_SHIPWING_COMBAT_RELOAD_FALLBACK_MS:
+      "120001", EVEJS_SHIPWING_COMBAT_RELOAD_RETRY_MS: "999", EVEJS_SHIPWING_COMBAT_RELOAD_MAX_PER_TICK: "201" });
+    assert.deepStrictEqual(keys.slice(2).map((k) => bad.config[k]), [0, 10000, 10000, 8]);
+    assert.strictEqual(bad.warnings.length, 4, bad.warnings.join("\n"));
+    const edge = load({ EVEJS_SHIPWING_COMBAT_RELOAD_HOST_RANGE_METERS: "250000", EVEJS_SHIPWING_COMBAT_RELOAD_FALLBACK_MS:
+      "0", EVEJS_SHIPWING_COMBAT_RELOAD_RETRY_MS: "1000", EVEJS_SHIPWING_COMBAT_RELOAD_MAX_PER_TICK: "200" });
+    assert.deepStrictEqual([keys.slice(2).map((k) => edge.config[k]), edge.warnings], [[250000, 0, 1000, 200], []]);
+    const noCombat = load({ EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_COMBAT_RELOAD_ENABLED: "1" });
+    assert.deepStrictEqual(noCombat.warnings,
+      ["combatReloadEnabled has no effect while combatEnabled is off - twins do not reload"]);
+    const noWriteBack = load({ EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_COMBAT_ENABLED: "1",
+      EVEJS_SHIPWING_COMBAT_AMMO_WRITE_BACK: "0", EVEJS_SHIPWING_COMBAT_RELOAD_ENABLED: "1" });
+    assert.deepStrictEqual(noWriteBack.warnings,
+      ["combatReloadEnabled has no effect while combatAmmoWriteBack is off - twins do not reload"]);
+    const on = load({ EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_COMBAT_ENABLED: "1",
+      EVEJS_SHIPWING_COMBAT_RELOAD_ENABLED: "1" });
+    assert.deepStrictEqual([on.config.combatReloadEnabled, on.warnings], [true, []]);
+    const preset = loadConfig({ env: { EVEJS_SHIPWING_PRESET: "recommended", EVEJS_SHIPWING_COMBAT_ENABLED: "0",
+      EVEJS_SHIPWING_COMBAT_AMMO_WRITE_BACK: "0" }, modDir: MOD_DIR, readFile: files({}) });
+    assert.strictEqual(preset.config.combatReloadEnabled, true);
+    assert.ok(!preset.warnings.some((w) => w.startsWith("combatReloadEnabled")), preset.warnings.join("\n"));
   });
 
   test("CFG-CC collect keys: defaults, env names; collect on without cargoPanelEnabled -> warning", () => {

@@ -16,6 +16,8 @@ const MAX_REPORT_LINE_CHARS = 2048;
 const REPORT_ITEM_RE = /^[A-Za-z0-9_.:=-]+$/;
 const EVENT_PREFIX = "ui.";
 const INTRO_PREFIX = "ix.";
+const PERF_PREFIX = "pf.";
+const PERF_ITEM_RE = /^pf\.(?:periodS=\d+|[a-z.]+=n\d+:max\d+\.\d:sum\d+\.\d)$/;
 const MAX_INTRO_LINES = 4;
 const INTRO_SEPARATOR = ";";
 const ORIGINS = Object.freeze(["window", "card", "space"]);
@@ -307,6 +309,7 @@ function createClientWindowChannel(deps) {
   const rate = new Map();
   const lastReportAtMs = new Map();
   const lastIntroAtMs = new Map();
+  const lastPerfAtMs = new Map();
   const lastOpenAtMs = new Map();
   const lastEventAtMs = new Map();
   const counters = {};
@@ -339,7 +342,7 @@ function createClientWindowChannel(deps) {
     for (const [charId, entry] of rate) {
       if (now - entry.windowStartMs >= RATE_WINDOW_MS * SWEEP_WINDOWS) rate.delete(charId);
     }
-    for (const map of [lastReportAtMs, lastIntroAtMs]) {
+    for (const map of [lastReportAtMs, lastIntroAtMs, lastPerfAtMs]) {
       for (const [charId, at] of map) {
         if (now - at >= config.clientWindowReportMinIntervalMs) map.delete(charId);
       }
@@ -587,7 +590,9 @@ function createClientWindowChannel(deps) {
       }
       let out;
       try {
-        out = core.orderCopy(charId, id, args.verb, { commandId, targetId, source: "window", origin });
+        const opts = { commandId, targetId, source: "window", origin };
+        if (args.verb === "launch" && core.launchQueueOn === true) opts.queue = true;
+        out = core.orderCopy(charId, id, args.verb, opts);
       } catch (err) {
         debug(`client window: orderCopy failed - ${(err && err.message) || err}`);
         out = null;
@@ -871,6 +876,24 @@ function createClientWindowChannel(deps) {
     return kept.map((chunk, i) => `${head} part=${i + 1}/${kept.length} items=${chunk.join(INTRO_SEPARATOR)}`);
   }
 
+  function perfReport(charId, args, now) {
+    const last = lastPerfAtMs.get(charId);
+    if (last !== undefined && now - last < config.clientWindowReportMinIntervalMs) {
+      bump("report.perfSuppressed");
+      return { ok: true };
+    }
+    const items = args.items.slice(0, MAX_REPORT_ITEMS)
+      .filter((item) => item.length <= MAX_REPORT_ITEM_CHARS && PERF_ITEM_RE.test(item))
+      .map((item) => item.slice(PERF_PREFIX.length));
+    if (items.length === 0) return refuse("BAD_ARGS");
+    const build = Number.isSafeInteger(args.clientBuild) && args.clientBuild >= 0 ? args.clientBuild : 0;
+    lastPerfAtMs.set(charId, now);
+    bump("report.perf");
+    logLine(`SHIPWING_UI:PERF char=${charId} build=${build} proto=${REPORT_PROTO} items=${items.join(INTRO_SEPARATOR)}`
+      .slice(0, MAX_REPORT_LINE_CHARS));
+    return { ok: true };
+  }
+
   function introReport(charId, args, now) {
     const last = lastIntroAtMs.get(charId);
     if (last !== undefined && now - last < config.clientWindowReportMinIntervalMs) {
@@ -898,6 +921,9 @@ function createClientWindowChannel(deps) {
     const now = clock.now();
     if (args.items.length > 0 && args.items.every((item) => typeof item === "string" && item.startsWith(INTRO_PREFIX))) {
       return introReport(charId, args, now);
+    }
+    if (args.items.length > 0 && args.items.every((item) => typeof item === "string" && item.startsWith(PERF_PREFIX))) {
+      return perfReport(charId, args, now);
     }
     const ok = [];
     const missing = [];
@@ -975,6 +1001,7 @@ function createClientWindowChannel(deps) {
     rate.clear();
     lastReportAtMs.clear();
     lastIntroAtMs.clear();
+    lastPerfAtMs.clear();
     lastOpenAtMs.clear();
     lastEventAtMs.clear();
   }
@@ -989,6 +1016,6 @@ function createClientWindowChannel(deps) {
 
 module.exports = {
   WIRE_VERSION, REPORT_PROTO, RATE_WINDOW_MS, MAX_NAME_CHARS, MAX_VERB_CHARS, MAX_REPORT_ITEMS, MAX_REPORT_ITEM_CHARS,
-  MAX_REPORT_LINE_CHARS, EVENT_PREFIX, INTRO_PREFIX, MAX_INTRO_LINES, ORIGINS, ARC_MODES, HP_MAX,
+  MAX_REPORT_LINE_CHARS, EVENT_PREFIX, INTRO_PREFIX, PERF_ITEM_RE, MAX_INTRO_LINES, ORIGINS, ARC_MODES, HP_MAX,
   toSnapshot, rowVerbs, rowDrones, rowEngage, rowActive, rowHold, uiOf, parseReportItem, createClientWindowChannel,
 };

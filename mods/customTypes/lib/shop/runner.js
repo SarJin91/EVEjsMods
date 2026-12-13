@@ -30,6 +30,7 @@ function createShopRunner(options) {
   const logError = options.logError || log;
   const now = options.now || Date.now;
   const setTimer = options.setTimer || defaultSetTimer;
+  const yieldTurn = options.yieldTurn || (() => new Promise((resolve) => setImmediate(resolve)));
   const baseIntervalMs = cfg.passSeconds * 1000;
   const maxIntervalMs = cfg.backoffMaxMinutes * 60 * 1000;
 
@@ -112,10 +113,8 @@ function createShopRunner(options) {
     for (let slot = 0; slot < need; slot += 1) if (!taken.has(slot)) missing.push(slot);
     const hub = issuer.stationID && vendor.validateStation(issuer.stationID).ok ? issuer.stationID : 0;
     let created = 0;
-    let touched = false;
     for (const slot of missing.slice(0, cfg.issuerCreatesPerStart)) {
       const result = vendor.createShopIssuer({ corporationID, slot, stationID: hub, nowMs: now() });
-      if (result.step !== "reserve" && result.step !== "name") touched = true;
       if (result.ok) {
         members.push({ slot, characterID: result.characterID });
         created += 1;
@@ -128,11 +127,6 @@ function createShopRunner(options) {
     for (const member of members) {
       const granted = vendor.grantIssuerSkills(member.characterID, MAX_SKILL_LEVEL);
       if (!granted.ok) logError(`shop: issuer ${member.characterID} skills - ${granted.detail}`);
-      else if (granted.changed > 0) touched = true;
-    }
-    if (touched) {
-      const flushed = vendor.flushIssuers();
-      if (!flushed.ok) logError(`shop: issuer flush failed - ${flushed.detail}`);
     }
     const issuers = [];
     let capacity = 0;
@@ -177,6 +171,7 @@ function createShopRunner(options) {
     for (const action of plan.deletes) {
       const result = await vendor.deleteListing({ issuer: cfg.issuerCorporationID, ceoID: state.ceoID,
         contractID: action.contractID });
+      await yieldTurn();
       if (result.ok) {
         const issuerID = issuerByContract.get(action.contractID);
         if (counts.has(issuerID)) counts.set(issuerID, Math.max(0, counts.get(issuerID) - 1));
@@ -191,14 +186,23 @@ function createShopRunner(options) {
     }
     const limitOf = new Map(state.issuers.map((issuer) => [issuer.characterID, issuer.limit]));
     let remaining = plan.creates;
+    let unaffordablePrice = Infinity;
     while (remaining.length > 0) {
       const round = remaining;
       const { assigned, noCapacity } = assignIssuers(round, state.issuers, counts);
       remaining = [];
       for (let index = 0; index < assigned.length; index += 1) {
         const { action, characterID } = assigned[index];
+        // The broker fee only grows with the price, and a refused create leaves the wallet unchanged.
+        if (action.price >= unaffordablePrice) {
+          report.noFunds += 1;
+          continue;
+        }
         const outcome = await createOne(action, characterID, catalogByType, report, noteError);
-        if (outcome === "created") {
+        await yieldTurn();
+        if (outcome === "funds") {
+          unaffordablePrice = action.price;
+        } else if (outcome === "created") {
           counts.set(characterID, (counts.get(characterID) || 0) + 1);
         } else if (outcome === "limit") {
           counts.set(characterID, limitOf.get(characterID));
@@ -250,13 +254,15 @@ function createShopRunner(options) {
       return "created";
     }
     report.failed += 1;
-    noteError(`create:${created.detail}`, `shop: create failed at ${where}: ${created.detail}`);
+    noteError(created.fundsShort === true ? "create:funds" : `create:${created.detail}`,
+      `shop: create failed at ${where}: ${created.detail}`);
+    if (created.fundsShort === true) return "funds";
     return created.limitReached === true ? "limit" : "failed";
   }
 
   async function runPass() {
     const report = { ok: false, created: 0, deleted: 0, granted: 0, failed: 0, live: 0, target: 0, ms: 0, stockStale: 0,
-      noCapacity: 0 };
+      noCapacity: 0, noFunds: 0 };
     if (!state.active || state.running) return { ...report, reason: state.running ? "RUNNING" : "INACTIVE" };
     state.running = true;
     const startedAt = now();
@@ -316,7 +322,8 @@ function createShopRunner(options) {
         + `stale ${causes.STALE}, excess ${causes.EXCESS}${cfg.delist ? `, delist ${causes.DELIST}` : ""}), `
         + `granted ${report.granted}, failed ${report.failed}, live ${report.live}/${report.target}, `
         + `stock-stale ${report.stockStale}, busy ${busy}`
-        + `${report.noCapacity > 0 ? `, no-capacity ${report.noCapacity}` : ""}, ${report.ms} ms`);
+        + `${report.noCapacity > 0 ? `, no-capacity ${report.noCapacity}` : ""}`
+        + `${report.noFunds > 0 ? `, no-funds ${report.noFunds}` : ""}, ${report.ms} ms`);
     }
     return report;
   }

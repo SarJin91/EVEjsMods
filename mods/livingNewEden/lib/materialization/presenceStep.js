@@ -13,6 +13,7 @@ const { parseNeutralPolicy, parseSecClassList } = require("../playerHunt/schema"
 const { createSpawnBackoff, failureReasonOf } = require("./spawnBackoff");
 const { isSceneRefusal } = require("./sceneBudget");
 const { NO_FIT_PILOTS } = require("./fitPilots");
+const { NO_INDUSTRY_IDENTITY } = require("./industryIdentity");
 
 const COUNTER_NAMES = Object.freeze(["presenceScans", "presenceScanRefused", "presenceScanTruncated",
   "presenceStarted", "presenceShips", "presenceTrimmed", "presenceRefusedGovernor", "presenceRefusedBudget",
@@ -83,6 +84,8 @@ function cursorAfterCut(window, systems, i, whole) {
 function createPresenceStep(deps) {
   const { store, clock, npcSpawn, budget, lossTracker } = deps;
   const fitPilots = deps.fitPilots || NO_FIT_PILOTS;
+  const industryIdentity = deps.industryIdentity && typeof deps.industryIdentity.withIndustryIdentity === "function"
+    ? deps.industryIdentity : NO_INDUSTRY_IDENTITY;
   const S = deps.settings;
   const H = deps.heldSettings || {};
   const capital = deps.capital && typeof deps.capital.slotsOf === "function" ? deps.capital : null;
@@ -1101,8 +1104,9 @@ function createPresenceStep(deps) {
       if (Number.isSafeInteger(ownerId) && ownerId > 0) spec.ownerId = ownerId;
       let r;
       try {
-        r = npcSpawn.spawnShip(e.systemId, fitPilots.specFor(spec, { factionId: e.factionId,
-          seedKey: `${e.fleetId}:${m.memberKey}`, corporationId: e.corporationId }));
+        r = npcSpawn.spawnShip(e.systemId, industryIdentity.withIndustryIdentity(fitPilots.specFor(spec,
+          { factionId: e.factionId, seedKey: `${e.fleetId}:${m.memberKey}`, corporationId: e.corporationId }),
+        e.factionId));
       } catch (err) {
         r = { ok: false, reason: "SPAWN_THREW", detail: messageOf(err) };
       }

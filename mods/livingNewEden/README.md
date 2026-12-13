@@ -17,10 +17,20 @@ database (a fleet far from players is a row, not a ship in space), and battles
 far from players are settled by the mod's own resolver. Some effects are
 visible in the game.
 
-Version 0.7.0, for EveJS 261130.2. Runs on Node 24 and newer.
+Version 0.8.0, for EveJS 261130.2. Runs on Node 24 and newer.
 
 ## Changes
 
+- 0.8.0: factions build many more stations: the old low caps no longer stop
+  them, a build starts with half of the materials in stock, and a faction with
+  no other site builds in its own quiet systems (`construction.fillEnabled`,
+  on). The Recommended preset also plans civil structures of the empires and
+  pirates. Public structures let every pilot dock, fit and repair. New and off
+  by default: faction control towers (`factionPos.enabled`), guard fleets of
+  those towers (`guardPosts.enabled`) and live battles with the roles of the
+  Dangerous NPC mod (`materialization.dangerNpc.enabled`). The mod now ships
+  2046 ship fits from public killmails, and pirate NPCs can fly about 900 of them
+  (`realFits.enabled`, off by default) and drop about half of the fit.
 - 0.7.0: Recommended is now the default preset: after the update a server
   without an explicit preset turns on the Recommended features. To keep the
   old behavior set Preset to None. The preset also turns on the empowered
@@ -75,11 +85,13 @@ Network: by default the server reads Jita prices over HTTPS from
 
 The launcher field **Preset** (group **Start here**; `preset` in
 `settings.json`, or `EVEJS_LNE_PRESET` in `.env`) is **Recommended** by
-default. It turns on 17 tested switches you can see in the game: faction
+default. It turns on 19 tested switches you can see in the game: faction
 fleets as ships in space (live fleets, convoys and miners, fleets at rest,
 garrison patrols, pursuit of players, standing colours), events and salvage
 sites, war mail, news and `!front`, NPC buy orders, war contracts, a faster
-start after a long downtime and the empowered Deathless Circle
+start after a long downtime, civil structures of the empires and pirates
+(mod data; their projection into the game is a separate switch) and the
+empowered Deathless Circle
 (`invaderEconomy.deathlessEmpowered`: raids and defense from its Zarzakh HQ;
 it acts only once `invaderEconomy.enabled` and the invasion home base switches
 are on, and stays quiet until then). The list with the reason for each switch is in
@@ -202,9 +214,12 @@ Run with the server stopped, from the EveJS folder:
 - `node mods/livingNewEden/tools/account/setGm.js on|off <account> [--dry-run]`
   removes or restores GM rights of an account; `setGm.js status [<account>]`
   shows them.
-- Real NPC fits data (offline, in this order after an SDE or strength catalogue
-  update): `tools/buildRealFitCatalog.js`, `tools/buildRealFitReference.js`,
-  then `tools/buildRealFitStrength.js`. Each takes `--check` (exit 0 = the
+- Real NPC fits data ships with the mod; players build nothing. To refresh it
+  (offline, in this order after an SDE or strength catalogue update):
+  `tools/buildKillmailLibrary.js --killmails <folder> --out <file>` with daily
+  archives from https://data.everef.net/killmails/ (needs `bzip2`),
+  `tools/buildRealFitCatalog.js --library <file>`, `tools/buildRealFitReference.js`,
+  then `tools/buildRealFitStrength.js`. The last three take `--check` (exit 0 = the
   committed file is up to date). The battle strength overlay is used only with
   `EVEJS_LNE_REAL_FITS_ENABLED=1` and `EVEJS_LNE_REAL_FITS_STRENGTH_ENABLED=1`.
 

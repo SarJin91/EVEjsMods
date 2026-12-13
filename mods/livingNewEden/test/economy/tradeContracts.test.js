@@ -1191,6 +1191,243 @@ module.exports = ({ test, skip, bench, benchEnabled }) => {
     restore();
     ex.stop();
   }));
+
+  const takenContractScene = (opened, label, opts = {}) => {
+    insertStation(opened.store, CLOCK);
+    const adapter = createFakeTradeAdapter();
+    const repos = createRepos();
+    const { journal, budgets, offers } = repos;
+    const tx = (fn) => { const r = opened.store.transaction("test", fn); assert.ok(r.ok, JSON.stringify(r)); return r.value; };
+    fundBudget(tx, budgets);
+    const X = opts.contractId || 424242;
+    const owner = createOffer(tx, offers, `${label}own`, STATION, "type:35", 35);
+    tx((db) => offers.transitionOfferInTx(db, { offerId: owner.offerId, expectedVersion: 1, from: S.PLANNED, to: S.ISSUING, reason: "", at: AT + 500,
+      patch: { expiresAt: AT + 500 + makeConfig().trade.contractTtlMs } }, S.transitionKey(owner.offerId, 1, S.ISSUING)));
+    const ownerOpen = tx((db) => offers.transitionOfferInTx(db, { offerId: owner.offerId, expectedVersion: 2, from: S.ISSUING, to: S.OPEN, reason: "", at: AT + 600,
+      patch: { contractId: X } }, S.transitionKey(owner.offerId, 2, S.OPEN)));
+    assert.ok(ownerOpen.ok, JSON.stringify(ownerOpen));
+    const offer = issueOffer(tx, offers, journal, label, AT + 1000);
+    if (opts.record !== false) {
+      adapter._state.contracts.set(X, { contractId: X, offerId: offer.offerId, corporationId: CORP, status: "OUTSTANDING",
+        payload: { info: { description: `[LNE:${offer.offerId}]` } }, createdAt: Date.now(),
+        escrowIsk: offer.iskTotal, walletRef: { kind: "corporation", ownerId: CORP, accountKey: 1006 } });
+    }
+    return { adapter, ...repos, tx, X, owner, offer };
+  };
+
+  const walletKeysOf = (adapter, offerId) => [...adapter._state.receipts].filter((k) => k === `lne:trade:${offerId}:fund` || k === `lne:trade:${offerId}:defund`);
+
+  needsDriver("issue cancels an offer whose found contract id is bound to another offer", () => H.withStore(driver, async (reopen) => {
+    const opened = reopen();
+    const { adapter, journal, budgets, offers, priceCache, tx, X, owner, offer } = takenContractScene(opened, "cit1");
+    const ownerBefore = getOffer(tx, offers, owner.offerId);
+    const budgetBefore = getBudget(tx, budgets);
+    const telemetry = countingTelemetry();
+    const ex = createExecutor({ store: opened.store, journal, offers, budgets, adapter, priceCache, telemetry });
+    ex.start();
+    const pass = await ex.runPass();
+    ex.stop();
+    assert.deepStrictEqual([pass.aborted, pass.errors, pass.opened], [1, 0, 0], "aborted, errors, opened");
+
+    const c = getOffer(tx, offers, offer.offerId);
+    assert.deepStrictEqual([c.state, c.endReason, c.contractId], ["CANCELLED", "ISSUE_FAILED", null]);
+    const outbox = tx((db) => journal.findByKey(db, S.issueOutboxKey(offer.offerId)));
+    assert.strictEqual(outbox.entry.state, "FAILED", "outbox failed");
+    const budgetAfter = getBudget(tx, budgets);
+    assert.strictEqual(budgetAfter.availableIsk - budgetBefore.availableIsk, offer.iskTotal, "reservation released to available");
+    assert.strictEqual(budgetBefore.reservedIsk - budgetAfter.reservedIsk, offer.iskTotal, "reservation released");
+    const ownerAfter = getOffer(tx, offers, owner.offerId);
+    assert.deepStrictEqual([ownerAfter.state, ownerAfter.contractId, ownerAfter.version], ["OPEN", X, ownerBefore.version]);
+    assert.strictEqual(telemetry.counts["trade.contractIdTaken"], 1);
+    assert.strictEqual(telemetry.counts["trade.issueAborted"], 1);
+    assert.deepStrictEqual(walletKeysOf(adapter, offer.offerId), [`lne:trade:${offer.offerId}:defund`], "only the orphan scan defund");
+    assert.strictEqual(telemetry.counts["trade.orphans"], 1, "orphan scan deleted the abandoned contract");
+    assert.strictEqual(telemetry.counts["trade.defundShort"] || 0, 0, "escrow returned before defund");
+    assert.strictEqual(adapter._state.contracts.has(X), false);
+    assert.strictEqual(adapter._balance(CORP, 1006), 0, "escrow returned and defunded once");
+  }));
+
+  needsDriver("a second pass after a taken contract id does not repeat the error", () => H.withStore(driver, async (reopen) => {
+    const opened = reopen();
+    const { adapter, journal, budgets, offers, priceCache, tx, offer } = takenContractScene(opened, "cit2");
+    const telemetry = countingTelemetry();
+    const ex = createExecutor({ store: opened.store, journal, offers, budgets, adapter, priceCache, telemetry });
+    ex.start();
+    const pass1 = await ex.runPass();
+    const afterFirst = getOffer(tx, offers, offer.offerId);
+    const pass2 = await ex.runPass();
+    ex.stop();
+    assert.strictEqual(pass1.errors, 0, "first pass without error");
+    assert.strictEqual(pass2.errors, 0, "second pass without error");
+    const afterSecond = getOffer(tx, offers, offer.offerId);
+    assert.deepStrictEqual([afterSecond.state, afterSecond.version], ["CANCELLED", afterFirst.version]);
+    assert.strictEqual(telemetry.counts["trade.contractIdTaken"], 1);
+    assert.strictEqual(telemetry.counts["trade.seamError"] || 0, 0);
+  }));
+
+  needsDriver("other open refusals keep the offer issuing", () => H.withStore(driver, async (reopen) => {
+    const opened = reopen();
+    const scene = takenContractScene(opened, "cit3");
+    const { adapter, journal, budgets, offers, priceCache, tx, offer } = scene;
+    const refusing = { ...offers, transitionOfferInTx: (db, spec, key) => (spec.to === S.OPEN
+      ? { ok: false, reason: "VERSION_CONFLICT" } : offers.transitionOfferInTx(db, spec, key)) };
+    const before = getOffer(tx, offers, offer.offerId);
+    const budgetBefore = getBudget(tx, budgets);
+    const receiptsBefore = adapter._state.receipts.size;
+    const telemetry = countingTelemetry();
+    const ex = createExecutor({ store: opened.store, journal, offers: refusing, budgets, adapter, priceCache, telemetry });
+    ex.start();
+    const pass = await ex.runPass();
+    ex.stop();
+    assert.deepStrictEqual([pass.aborted, pass.errors, pass.opened], [0, 1, 0], "aborted, errors, opened");
+    const after = getOffer(tx, offers, offer.offerId);
+    assert.deepStrictEqual([after.state, after.version], ["ISSUING", before.version]);
+    const budgetAfter = getBudget(tx, budgets);
+    assert.deepStrictEqual([budgetAfter.availableIsk, budgetAfter.reservedIsk], [budgetBefore.availableIsk, budgetBefore.reservedIsk]);
+    assert.strictEqual(adapter._state.receipts.size, receiptsBefore, "wallet untouched");
+    assert.strictEqual(telemetry.counts["trade.contractIdTaken"], undefined);
+  }));
+
+  needsDriver("a taken contract id returned by create cancels the offer", () => H.withStore(driver, async (reopen) => {
+    const opened = reopen();
+    const { adapter, journal, budgets, offers, priceCache, tx, offer } = takenContractScene(opened, "cit4", { contractId: 1000001, record: false });
+    adapter._setWalletBalance(CORP, 1006, 5000);
+    const telemetry = countingTelemetry();
+    const ex = createExecutor({ store: opened.store, journal, offers, budgets, adapter, priceCache, telemetry });
+    ex.start();
+    const pass = await ex.runPass();
+    ex.stop();
+    assert.ok(adapter._state.contracts.has(1000001), "vendor reused the contract id");
+    assert.deepStrictEqual([pass.aborted, pass.errors, pass.opened], [1, 0, 0], "aborted, errors, opened");
+    const c = getOffer(tx, offers, offer.offerId);
+    assert.deepStrictEqual([c.state, c.endReason], ["CANCELLED", "ISSUE_FAILED"]);
+    assert.strictEqual(telemetry.counts["trade.contractIdTaken"], 1);
+  }));
+
+  const permanentFundRefusal = (adapter) => {
+    const real = adapter.tradeAdjustWallet;
+    adapter.tradeAdjustWallet = (spec) => (String(spec.commandId).endsWith(":fund")
+      ? { ok: false, reason: "WALLET_REFUSED", permanent: true } : real.call(adapter, spec));
+  };
+  const issueScene = (opened, label) => {
+    insertStation(opened.store, CLOCK);
+    const adapter = createFakeTradeAdapter();
+    const repos = createRepos();
+    const tx = (fn) => { const r = opened.store.transaction("test", fn); assert.ok(r.ok, JSON.stringify(r)); return r.value; };
+    fundBudget(tx, repos.budgets);
+    const offer = issueOffer(tx, repos.offers, repos.journal, label, AT + 1000);
+    return { adapter, ...repos, tx, offer };
+  };
+  const refusedMarkCases = [
+    { name: "taken contract id", scene: (opened) => takenContractScene(opened, "mfr1") },
+    { name: "permanent create rejection", scene: (opened) => {
+      const s = issueScene(opened, "mfr2");
+      s.adapter.tradeCreateContract = async () => ({ ok: false, reason: "CONTRACT_CREATE_FAILED", permanent: true, detail: "Start location is not a station" });
+      return s;
+    } },
+    { name: "permanent fund refusal", scene: (opened) => {
+      const s = issueScene(opened, "mfr3");
+      permanentFundRefusal(s.adapter);
+      return s;
+    } },
+    { name: "issue timeout", late: true, scene: (opened) => issueScene(opened, "mfr4") },
+    { name: "issue timeout with permanent fund refusal", late: true, scene: (opened) => {
+      const s = issueScene(opened, "mfr5");
+      permanentFundRefusal(s.adapter);
+      return s;
+    } },
+  ];
+  for (const c of refusedMarkCases) {
+    needsDriver(`issue abort rolls back when the outbox mark is refused: ${c.name}`, () => H.withStore(driver, async (reopen) => {
+      const opened = reopen();
+      const { adapter, journal, budgets, offers, priceCache, tx, offer } = c.scene(opened);
+      const refusingJournal = { ...journal, markFailed: () => ({ ok: false, reason: "JOURNAL_REFUSED" }) };
+      const before = getOffer(tx, offers, offer.offerId);
+      const budgetBefore = getBudget(tx, budgets);
+      const telemetry = countingTelemetry();
+      const ex = createExecutor({ store: opened.store, journal: refusingJournal, offers, budgets, adapter, priceCache, telemetry });
+      const restoreClock = c.late ? advanceClock(makeConfig().trade.issueTimeoutMs + 1000) : () => {};
+      let pass;
+      try {
+        ex.start();
+        pass = await ex.runPass();
+        ex.stop();
+      } finally {
+        restoreClock();
+      }
+      assert.deepStrictEqual([pass.aborted, pass.errors, pass.opened], [0, 1, 0], "aborted, errors, opened");
+      const after = getOffer(tx, offers, offer.offerId);
+      assert.deepStrictEqual([after.state, after.version], ["ISSUING", before.version]);
+      const outbox = tx((db) => journal.findByKey(db, S.issueOutboxKey(offer.offerId)));
+      assert.strictEqual(outbox.entry.state, "PENDING");
+      const budgetAfter = getBudget(tx, budgets);
+      assert.deepStrictEqual([budgetAfter.availableIsk, budgetAfter.reservedIsk], [budgetBefore.availableIsk, budgetBefore.reservedIsk]);
+      assert.strictEqual(telemetry.counts["trade.contractIdTaken"], undefined);
+    }));
+  }
+
+  for (const c of refusedMarkCases) {
+    needsDriver(`issue abort reports an error when the cancel transition is refused: ${c.name}`, () => H.withStore(driver, async (reopen) => {
+      const opened = reopen();
+      const { adapter, journal, budgets, offers, priceCache, tx, offer } = c.scene(opened);
+      const refusing = { ...offers, transitionOfferInTx: (db, spec, key) => (spec.to === S.CANCELLED
+        ? { ok: false, reason: "VERSION_CONFLICT" } : offers.transitionOfferInTx(db, spec, key)) };
+      const before = getOffer(tx, offers, offer.offerId);
+      const telemetry = countingTelemetry();
+      const ex = createExecutor({ store: opened.store, journal, offers: refusing, budgets, adapter, priceCache, telemetry });
+      const restoreClock = c.late ? advanceClock(makeConfig().trade.issueTimeoutMs + 1000) : () => {};
+      let pass;
+      try {
+        ex.start();
+        pass = await ex.runPass();
+        ex.stop();
+      } finally {
+        restoreClock();
+      }
+      assert.deepStrictEqual([pass.aborted, pass.errors, pass.opened], [0, 1, 0], "aborted, errors, opened");
+      const after = getOffer(tx, offers, offer.offerId);
+      assert.deepStrictEqual([after.state, after.version], ["ISSUING", before.version]);
+      assert.strictEqual(tx((db) => journal.findByKey(db, S.issueOutboxKey(offer.offerId))).entry.state, "PENDING");
+      assert.strictEqual(telemetry.counts["trade.issueAborted"], undefined);
+      assert.strictEqual(telemetry.counts["trade.contractIdTaken"], undefined);
+    }));
+  }
+
+  const refusedOpenCases = [
+    { name: "found contract record", scene: (opened) => {
+      const s = issueScene(opened, "mar1");
+      const X = 515151;
+      s.adapter._state.contracts.set(X, { contractId: X, offerId: s.offer.offerId, corporationId: CORP, status: "OUTSTANDING",
+        payload: { info: { description: `[LNE:${s.offer.offerId}]` } }, createdAt: Date.now(),
+        escrowIsk: s.offer.iskTotal, walletRef: { kind: "corporation", ownerId: CORP, accountKey: 1006 } });
+      return s;
+    } },
+    { name: "created contract", scene: (opened) => {
+      const s = issueScene(opened, "mar2");
+      s.adapter._setWalletBalance(CORP, 1006, 5000);
+      return s;
+    } },
+  ];
+  for (const c of refusedOpenCases) {
+    needsDriver(`issue open rolls back when the outbox mark is refused: ${c.name}`, () => H.withStore(driver, async (reopen) => {
+      const opened = reopen();
+      const { adapter, journal, budgets, offers, priceCache, tx, offer } = c.scene(opened);
+      const refusingJournal = { ...journal, markApplied: () => ({ ok: false, reason: "JOURNAL_REFUSED" }) };
+      const before = getOffer(tx, offers, offer.offerId);
+      const budgetBefore = getBudget(tx, budgets);
+      const ex = createExecutor({ store: opened.store, journal: refusingJournal, offers, budgets, adapter, priceCache });
+      ex.start();
+      const pass = await ex.runPass();
+      ex.stop();
+      assert.deepStrictEqual([pass.aborted, pass.errors, pass.opened], [0, 1, 0], "aborted, errors, opened");
+      const after = getOffer(tx, offers, offer.offerId);
+      assert.deepStrictEqual([after.state, after.version, after.contractId], ["ISSUING", before.version, null]);
+      const outbox = tx((db) => journal.findByKey(db, S.issueOutboxKey(offer.offerId)));
+      assert.strictEqual(outbox.entry.state, "PENDING");
+      const budgetAfter = getBudget(tx, budgets);
+      assert.deepStrictEqual([budgetAfter.availableIsk, budgetAfter.reservedIsk], [budgetBefore.availableIsk, budgetBefore.reservedIsk]);
+    }));
+  }
 };
 
 const CHAR = 90000123;

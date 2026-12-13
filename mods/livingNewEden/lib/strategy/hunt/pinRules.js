@@ -1,5 +1,7 @@
 "use strict";
 
+const { isPosted } = require("../../guardPosts/posted");
+
 function pinDurationMs(hunterFleet, targetFleet, cfg) {
   const hunterGroups = hunterFleet.strengthGroups;
   const targetGroups = targetFleet.strengthGroups;
@@ -151,7 +153,7 @@ function decideScan(input) {
     const hunterStrength = input.strengthOf(hunter.composition);
     const candidates = (input.candidates.get(hunter.factionId) || []).filter((c) => c.fleet.state === "IDLE"
       && c.fleet.operationId === null && c.fleet.refitPending === false && c.jumps >= 1
-      && c.fleet.fleetId !== hunter.fleetId && Number.isSafeInteger(c.etaEstimateMs))
+      && c.fleet.fleetId !== hunter.fleetId && !isPosted(c.fleet.fleetId) && Number.isSafeInteger(c.etaEstimateMs))
       .sort((a, b) => a.jumps - b.jumps || byId(a.fleet, b.fleet));
     const picked = pickStrike({ candidateFleets: candidates.map((c) => ({ fleetId: c.fleet.fleetId,
       fleetRole: c.fleet.fleetRole, refitPending: c.fleet.refitPending, jumps: c.jumps,

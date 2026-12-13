@@ -62,4 +62,28 @@ module.exports = ({ test, skip }) => {
     assert.ok(off.w.ids().length > 0);
     assert.deepStrictEqual([off.beams.length, off.counters().minerBeamFx], [0, 0]);
   }));
+
+  needsDriver("XMB2 an old hit and a gone aggressor keep the beams on; a hit inside the hold window stops them", () =>
+    H.withStore(driver, async (reopen) => {
+      const t = beamRig(reopen, { minerBeamsEnabled: true });
+      const hold = t.settings.minerBeamAggressionHoldMs;
+      const m = stagedMiner(t, "xmb2");
+      const belt = R.pickMinerAnchor(BELTS, t.opened.worldSeed, m.fleetId);
+      t.w.players = [{ characterId: CHAR, entityId: PLAYER_SHIP, systemId: S.N0, position: belt.position }];
+      t.pass();
+      const ids = t.w.ids();
+      assert.ok(ids.length >= 2);
+      t.w.aggressors.set(ids[0], { aggressorKind: "npc", aggressorId: 4241, aggressedAgoMs: hold });
+      t.w.aggressors.set(ids[1], { aggressorKind: "gone", aggressorId: 4242, aggressedAgoMs: null });
+      t.pass(1000);
+      assert.strictEqual(t.beams.length, 1);
+      assert.deepStrictEqual([t.beams[0][1].start.map((s) => s.entityId), t.beams[0][1].aggressionHoldMs],
+        [ids, hold]);
+
+      t.w.aggressors.set(ids[0], { aggressorKind: "npc", aggressorId: 4243, aggressedAgoMs: hold - 1 });
+      t.pass(1000);
+      assert.strictEqual(t.beams.length, 2);
+      assert.deepStrictEqual([t.beams[1][1].start, t.beams[1][1].stop.map((s) => s.entityId).sort()],
+        [[], [...ids].sort()]);
+    }));
 };

@@ -1,15 +1,20 @@
 "use strict";
 
 const { REFUSAL, TASK_DROP_REASON } = require("./reasons");
+const { stepSpent, openStep, stepDeferred } = require("./stepBudget");
 
 const VERB_TASK = Object.freeze({ mine: "MINE", hold: "HOLD", attack: "ATTACK", salvage: "SALVAGE" });
 const TASK_ENGINE = Object.freeze({ MINE: "mine", ATTACK: "attack", SALVAGE: "salvage" });
 const TASK_VERBS = Object.freeze(Object.keys(VERB_TASK));
 const TASK_VERB = Object.freeze(Object.fromEntries(Object.entries(VERB_TASK).map(([verb, task]) => [task, verb])));
 const RESUME_SOURCE = "warpLanding";
+const PERF_STEP_NAMES = Object.freeze({
+  "tick.step": Object.freeze(["mine", "attack", "salvage"]),
+  "tick.side": Object.freeze(["active", "ewar", "burst", "drones"]),
+});
 
 const COUNTER_NAMES = Object.freeze([
-  "task.error", "wingWarp.resume.ok", "wingWarp.resume.refused",
+  "task.error", "task.step.cut", "wingWarp.resume.ok", "wingWarp.resume.refused",
   ...TASK_VERBS.map((verb) => `task.order.ok.${verb}`),
   ...REFUSAL.map((reason) => `task.order.refused.${reason}`),
   ...TASK_DROP_REASON.map((reason) => `task.drop.${reason}`),
@@ -49,8 +54,24 @@ function createWingTasks(deps = {}) {
   const clock = deps.clock && typeof deps.clock.now === "function" ? deps.clock : { now: () => Date.now() };
   const log = deps.log || { debug() {} };
   const config = deps.config && typeof deps.config === "object" ? deps.config : {};
+  const perf = deps.perf && typeof deps.perf.start === "function" && typeof deps.perf.record === "function"
+    ? deps.perf : null;
   const counters = Object.fromEntries(COUNTER_NAMES.map((name) => [name, 0]));
   const tasks = new Map();
+
+  function timedStep(target, perfName, args, fallback) {
+    if (!perf || perfName === null) return guarded(target, "step", args, fallback);
+    const startedAt = perf.start();
+    try {
+      return guarded(target, "step", args, fallback);
+    } finally {
+      perf.record(perfName, startedAt);
+    }
+  }
+
+  function stepPerfName(prefix, name) {
+    return PERF_STEP_NAMES[prefix].includes(name) ? `${prefix}.${name}` : null;
+  }
 
   function bump(name) {
     if (Object.prototype.hasOwnProperty.call(counters, name)) counters[name] += 1;
@@ -83,6 +104,11 @@ function createWingTasks(deps = {}) {
     const map = launch && launch.syntheticToReal;
     const active = launch && launch.active && typeof launch.active === "object" ? launch.active : null;
     return { syntheticToReal: map instanceof Map ? map : new Map(), active };
+  }
+
+  function clearStep(rt) {
+    rt.stepMemo = null;
+    rt.stepCursor = null;
   }
 
   function disposeSidecars(rt, reason, shipItemId, scene = null) {
@@ -167,6 +193,7 @@ function createWingTasks(deps = {}) {
     rt.targetId = targetId;
     rt.sub = null;
     rt.mode = null;
+    clearStep(rt);
     rt.sinceMs = clock.now();
     rt.lastRefusal = null;
     guarded(engine, "start", [rt, { ...opts, targetId, record }], undefined);
@@ -178,14 +205,39 @@ function createWingTasks(deps = {}) {
   function step(record, _runtime, ctx) {
     const rt = record ? tasks.get(record.shipItemId) : undefined;
     if (!rt || rt.suspended === true || rt.paused === true) return { controlsMovement: false };
-    const engine = engineOf(rt.task);
+    const task = rt.task;
+    const engine = engineOf(task);
     const stepCtx = { ...ctx, record };
-    const out = engine ? guarded(engine, "step", [rt, stepCtx], null) : null;
+    const count = sidecars.length + 1;
+    const memo = Array.isArray(rt.stepMemo) && rt.stepMemo.length === count ? rt.stepMemo : new Array(count).fill(null);
+    rt.stepMemo = memo;
+    const from = Number.isSafeInteger(rt.stepCursor) && rt.stepCursor > 0 && rt.stepCursor < count ? rt.stepCursor : 0;
+    rt.stepCursor = null;
+    for (let k = 0; k < count; k += 1) {
+      const at = (from + k) % count;
+      if (k > 0 && tasks.get(record.shipItemId) !== rt) break;
+      if (k > 0) openStep(stepCtx);
+      if (k > 0 && stepSpent(stepCtx)) {
+        if (rt.stepCursor === null) rt.stepCursor = at;
+        bump("task.step.cut");
+        break;
+      }
+      const deferredBefore = stepDeferred(stepCtx);
+      if (at === 0) {
+        const out = engine ? timedStep(engine, stepPerfName("tick.step", TASK_ENGINE[task]), [rt, stepCtx], null)
+          : null;
+        memo[0] = { task, out };
+      } else {
+        const sidecar = sidecars[at - 1];
+        memo[at] = timedStep(sidecar, stepPerfName("tick.side", sidecar.name), [rt, stepCtx], undefined) || null;
+      }
+      // The unit at k = 0 always gets work done; letting it keep the cursor would starve the others.
+      if (k > 0 && rt.stepCursor === null && stepDeferred(stepCtx) > deferredBefore) rt.stepCursor = at;
+    }
+    const out = memo[0] && memo[0].task === task ? memo[0].out : null;
     let moves = Boolean(out && out.controlsMovement === true);
-    for (const sidecar of sidecars) {
-      if (tasks.get(record.shipItemId) !== rt) break;
-      const side = guarded(sidecar, "step", [rt, stepCtx], undefined);
-      if (side && side.controlsMovement === true) moves = true;
+    for (let at = 1; at < count; at += 1) {
+      if (memo[at] && memo[at].controlsMovement === true) moves = true;
     }
     const anchor = out && Number(out.leashAnchorId);
     if (Number.isSafeInteger(anchor) && anchor > 0) return { controlsMovement: moves, leashAnchorId: anchor };
@@ -196,6 +248,7 @@ function createWingTasks(deps = {}) {
     const rt = tasks.get(shipItemId);
     if (!rt || rt.suspended === true) return;
     rt.suspended = true;
+    clearStep(rt);
     guarded(engineOf(rt.task), "stop", [rt, reason, ctx || {}], undefined);
     for (const sidecar of sidecars) guarded(sidecar, "suspend", [rt, reason, ctx || {}], undefined);
   }
@@ -219,6 +272,7 @@ function createWingTasks(deps = {}) {
       guarded(sidecar, typeof sidecar.pause === "function" ? "pause" : "suspend", [rt, reason, extra], undefined);
     }
     rt.paused = true;
+    clearStep(rt);
     return { ok: true, paused: true, verb };
   }
 

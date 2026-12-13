@@ -1535,6 +1535,42 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual(missing, []);
   });
 
+  test("F-DH1 the droneHome rows are exactly what the hook uses and each is defined in the file the scene or the "
+    + "drone runtime takes it from; a removal goes through this.unregisterDynamicEntity", () => {
+    const rows = GAME_MODULES.flatMap((m) => m.symbols.filter((s) => s.consumer === "droneHome")
+      .map((s) => `${m.path}.${s.name}:${s.kind}${s.wrap === true ? ":wrap" : ""}`)).sort();
+    const scene = "space/runtime/solarSystemScene";
+    assert.deepStrictEqual(rows, [
+      "services/drone/droneRuntime.resolveDroneMovementProfile:export",
+      "services/drone/droneRuntime.resolveDroneOrbitDistance:export",
+      `${scene}.droneEntityIDs:exportClassInstanceField`,
+      `${scene}.dynamicEntities:exportClassInstanceField`,
+      `${scene}.getEntityByID:exportClassPrototypeMethod`,
+      `${scene}.getGridBubbleIDForEntity:exportClassPrototypeMethod`,
+      `${scene}.hasQueuedMovementChange:exportClassPrototypeMethod`,
+      `${scene}.orbitShipEntity:exportClassPrototypeMethod`,
+      `${scene}.unregisterDynamicEntity:exportClassPrototypeMethod:wrap`,
+    ]);
+    const mixins = src("space/runtime.js");
+    for (const [file, head] of [["dynamicEntities", "getEntityByID(entityID) {"],
+      ["dynamicEntities", "unregisterDynamicEntity(entity, options = {}) {"],
+      ["movementQueue", "hasQueuedMovementChange(entity) {"],
+      ["spatialTopology", "getGridBubbleIDForEntity(entity) {"],
+      ["pilotCommands", "orbitShipEntity(entityOrID, targetEntityID, distanceValue = 0, options = {}) {"]]) {
+      has(src(`space/runtime/scene/${file}.js`), `\n${head}`, "F-DH1");
+      has(mixins, `  require("./runtime/scene/${file}"),`, "F-DH1 mixin");
+    }
+    const sceneText = src(`${scene}.js`);
+    for (const field of ["dynamicEntities", "droneEntityIDs"]) has(sceneText, `\n    this.${field} = new `, "F-DH1");
+    const drone = src("services/drone/droneRuntime.js");
+    has(drone, "\nfunction resolveDroneMovementProfile(droneEntity, controllerEntity = null) {", "F-DH1");
+    has(drone, "\nfunction resolveDroneOrbitDistance(entity) {", "F-DH1");
+    for (const name of ["resolveDroneMovementProfile", "resolveDroneOrbitDistance"]) has(drone, `\n  ${name},`, "F-DH1");
+    has(block(src("space/runtime/scene/dynamicEntities.js"), "\nremoveDynamicEntity(entityID, options = {}) {", "F-DH1"),
+      "this.unregisterDynamicEntity(", "F-DH1 call through this");
+    has(src("space/runtime/missileEntity.js"), "    kind: \"missile\",", "F-DH1 missile");
+  });
+
   test("CB-F1 (command burst) resolveBurstAffinityGroupID: the /rr field first, then "
     + "commandBurstAffinityExplicit === true -> commandBurstAffinityGroupID; isBurstRecipient: sharesFleet only "
     + "without sharesExplicitAffinity; BURST_AFFINITY_BASE above the /rr start and safe; serializeSpaceState keeps "
@@ -2161,5 +2197,56 @@ module.exports = ({ test, skip }) => {
     const key = block(src("services/inventory/itemStore.js"), "\nfunction dogmaAffectingRowKey(row) {", label);
     has(key, "  return [\n    row.typeID,\n    row.locationID,\n    row.flagID,\n"
       + "    row.moduleState && row.moduleState.online,\n  ].map(String).join(\":\");", label);
+  });
+
+  test("RL-F1 combatReload seams: resolveEffectiveModuleReloadTimeMs(moduleItem, entity = null), "
+    + "getModuleChargeCapacity(moduleTypeID, chargeTypeID), listContainerItems(ownerId, locationId, flagId = null, "
+    + "typeIds = null), findItemById, ITEM_FLAGS, consumeInventoryItemQuantityIdempotent and "
+    + "grantItemsToOwnerLocationIdempotent exported; the grant goes through grantItemsToOwnerLocation -> "
+    + "grantItemsToCharacterLocation -> applyStackableGrant -> findStackWithAvailableCapacity; the grant receipt has no operation field; GAME_MODULES rows", () => {
+    const label = "RL-F1";
+    const attrs = src("space/runtime/moduleAttributes.js");
+    has(attrs, "\nfunction resolveEffectiveModuleReloadTimeMs(moduleItem, entity = null) {", label);
+    has(block(attrs, "module.exports = {", label), "\n  resolveEffectiveModuleReloadTimeMs,", label);
+    const lfs = src("services/fitting/liveFittingState.js");
+    has(lfs, "\nfunction getModuleChargeCapacity(moduleTypeID, chargeTypeID) {", label);
+    has(block(lfs, "\nmodule.exports = {", label), "\n  getModuleChargeCapacity,", label);
+    const is = src("services/inventory/itemStore.js");
+    has(is, "\nfunction listContainerItems(ownerId, locationId, flagId = null, typeIds = null) {", label);
+    has(is, "\nfunction findItemById(itemId) {", label);
+    const exportsBlock = block(is, "\nmodule.exports = {", label);
+    for (const name of ["listContainerItems", "findItemById", "ITEM_FLAGS", "consumeInventoryItemQuantityIdempotent",
+      "grantItemsToOwnerLocationIdempotent"]) {
+      has(exportsBlock, `\n  ${name},`, `${label} export ${name}`);
+    }
+    const body = (name) => {
+      const at = is.indexOf(`\nfunction ${name}(`);
+      assert.ok(at >= 0, `${label}: missing function ${name}`);
+      return is.slice(at, is.indexOf("\nfunction ", at + 1));
+    };
+    const idem = body("grantItemsToOwnerLocationIdempotent");
+    has(idem, "function grantItemsToOwnerLocationIdempotent(\n  ownerId,\n  locationId,\n  flagId,\n"
+      + "  grantEntries = [],\n  options = {},\n) {", label);
+    has(idem, "grantResult = grantItemsToOwnerLocation(", label);
+    has(idem, "grantedAtMs,", label);
+    const receiptAt = idem.indexOf("  const receipt = {");
+    assert.ok(receiptAt >= 0, `${label}: grant receipt literal`);
+    const receiptLiteral = idem.slice(receiptAt, idem.indexOf("\n  };", receiptAt));
+    has(receiptLiteral, "schemaVersion: 2,", label);
+    assert.ok(!/\boperation\b/.test(receiptLiteral), `${label}: the grant receipt has no operation field`);
+    has(body("grantItemsToOwnerLocation"), "return grantItemsToCharacterLocation(", label);
+    has(body("grantItemsToCharacterLocation"), "applyStackableGrant({", label);
+    has(body("applyStackableGrant"), "findStackWithAvailableCapacity(", label);
+    const rows = GAME_MODULES.flatMap((m) => m.symbols.filter((s) => s.consumer === "combatReload")
+      .map((s) => [m.path, s.name, s.kind, s.optional === true, s.valueType || null])).sort();
+    assert.deepStrictEqual(rows, [
+      ["services/fitting/liveFittingState", "getModuleChargeCapacity", "export", false, null],
+      ["services/inventory/itemStore", "ITEM_FLAGS", "export", false, "object"],
+      ["services/inventory/itemStore", "consumeInventoryItemQuantityIdempotent", "export", false, null],
+      ["services/inventory/itemStore", "findItemById", "export", false, null],
+      ["services/inventory/itemStore", "grantItemsToOwnerLocationIdempotent", "export", false, null],
+      ["services/inventory/itemStore", "listContainerItems", "export", false, null],
+      ["space/runtime/moduleAttributes", "resolveEffectiveModuleReloadTimeMs", "export", true, null],
+    ]);
   });
 };

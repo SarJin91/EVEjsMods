@@ -14,7 +14,7 @@ EVE Online and all related names, marks and data belong to CCP hf.
 
 | Source | Licence | Used for |
 |---|---|---|
-| [EveJS](https://github.com/V0nCleef/evejs) server (versions 0.12.9 to 261126.2), distributed with the [EveJS Launcher](https://github.com/V0nCleef/evejs-launcher) | AGPL-3.0-only | Small helpers and predicates ported from EveJS so a mod reproduces EveJS behaviour exactly; data shapes and seams read from EveJS sources. Used by most mods. |
+| [EveJS](https://github.com/V0nCleef/evejs) server (versions 0.12.9 to 261130.2), distributed with the [EveJS Launcher](https://github.com/V0nCleef/evejs-launcher) | AGPL-3.0-only | Small helpers and predicates ported from EveJS so a mod reproduces EveJS behaviour exactly; data shapes and seams read from EveJS sources. Used by most mods. |
 | EVE Online Static Data Export (SDE) build 3396210, CCP Games ([developers.eveonline.com](https://developers.eveonline.com/static-data)) | CCP developer licence / EULA | Generated data tables (names, type, blueprint, dogma and map facts). No SDE file is shipped. |
 
 ## livingNewEden
@@ -56,6 +56,13 @@ EVE Online and all related names, marks and data belong to CCP hf.
 ## scenePerfFix, dailyGoalsPersist, marketAllRegions
 
 Own code. Seams read from EveJS sources (AGPL-3.0-only); no third-party code.
+
+## posAnywhere, npcWeaponDisruption, dangerNPC
+
+| Source | Licence | Used for |
+|---|---|---|
+| EveJS | AGPL-3.0-only | Shapes, ids and rules of control tower placement, NPC missile and range code and NPC assistance, mirrored so the mods match EveJS; the remote repair start and stop of an NPC in dangerNPC follows the EveJS code. |
+| skyhookOrphanFix, scenePerfFix, smbForEveryShip, livingNewEden (this repository) | AGPL-3.0 | Loader, configuration and hook patterns. |
 
 ## industryOrphanCleanup
 

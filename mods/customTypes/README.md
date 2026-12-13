@@ -474,7 +474,7 @@ a market group are also sold as market orders, with or without the contracts
 Log:
 `[customTypes] shop active - issuer Outer Ring Excavations (1000129), 5 hubs, <n> blueprints, 3 per type, <i> issuers (capacity C, target T)`
 (or `shop off - <reason>`, `shop: hub <id> skipped - <reason>`), then
-`[customTypes] shop pass: created C, deleted D (expiring E, stale S, excess X), granted G, failed F, live L/T, stock-stale K, busy B[, no-capacity Q], N ms`
+`[customTypes] shop pass: created C, deleted D (expiring E, stale S, excess X), granted G, failed F, live L/T, stock-stale K, busy B[, no-capacity Q][, no-funds W], N ms`
 on the first pass and on every pass with actions or failures; after the
 first fill `live T/T`. A failure: `shop: create failed at <station>/<type>: <detail>`
 (one line per reason per pass). Passes that only fail double the interval up
@@ -582,8 +582,9 @@ Contracting, Contracting and Advanced Contracting at 5 (EveJS
 
 - At start the pool is read from the `characters` table; slots
   `0 .. ceil(target / 60)` are filled (at most `MAX_ISSUERS`, at most
-  `ISSUER_CREATES_PER_START` new members per start), then one flush of
-  `characters` and `skills`. Missing skills are granted again at every start.
+  `ISSUER_CREATES_PER_START` new members per start); the EveJS store saves
+  `characters` and `skills` in its own group save. Missing skills are granted
+  again at every start.
   Two members with one slot: the lower ID is used, the other is logged as
   `orphan` and left alone.
 - Capacity = sum of the members' real limits read from EveJS. Capacity 0 =
@@ -875,6 +876,23 @@ changed).
   Run the market cleanup before removing the mod.
 
 ## Changes
+
+### 1.4.2
+
+- Blueprint shop: when the issuer's wallet cannot pay the broker fee, a pass
+  tries one create and skips the rest at the same or a higher price (cheaper
+  ones are still tried), instead of sending up to `MAX_ACTIONS_PER_PASS`
+  creates that EveJS refuses one by one. The skipped ones are the `no-funds`
+  count in the pass line, the error line now shows the text of the refusal,
+  and the next pass tries again. A pass also gives other work a turn after
+  every create or delete.
+
+### 1.4.1
+
+- Blueprint shop: the issuer pool no longer asks the EveJS store for a sync
+  save after creating members or granting skills. The world process refuses
+  such saves (`shop: issuer flush failed - ...` in the log); the store writes
+  both tables in its group save.
 
 ### 1.4.0
 

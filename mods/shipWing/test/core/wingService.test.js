@@ -119,6 +119,7 @@ function setup(opts = {}) {
     boardReady: opts.boardReady,
     cargo: opts.cargo,
     perf: opts.perf,
+    hrNow: opts.hrNow || (() => 0),
     wingRigs: opts.wingRigs,
     wingSets: opts.wingSets,
   });
@@ -1712,6 +1713,93 @@ module.exports = ({ test }) => {
         t.svc.tick(t.clock.t);
       }
       assert.deepStrictEqual([...got].sort(), [501, 502, 503], `order ${got.join(",")}`);
+    } finally {
+      cleanup(t.dir);
+    }
+  });
+
+  test("WSV-LQ1 launch queue: queued launches answer LAUNCHING without a plan or a spawn in the command and count "
+    + "toward the limit; one tick launches launchesPerTick of them; return on a queued ship puts it back in the bay",
+  () => {
+    let plans = 0;
+    const ids = [601, 602, 603, 604];
+    const t = setup({ hrNow: () => 0, planActive: () => {
+      plans += 1;
+      return null;
+    }, config: { maxWingPerPilot: 3, launchesPerTick: 2 },
+    adapterExtra: (w) => {
+      w.bay = ids.map((id) => ship(id));
+      return {};
+    } });
+    try {
+      const queued = (id) => t.svc.orderCopy(CHAR, id, "launch", { commandId: "c", source: "window", queue: true });
+      for (const id of [601, 602, 603]) {
+        assert.deepStrictEqual(queued(id), { ok: true, state: "LAUNCHING", queued: true }, `ship ${id}`);
+      }
+      assert.deepStrictEqual(queued(604), { ok: false, reason: "LIMIT" });
+      assert.deepStrictEqual(queued(601), { ok: false, reason: "ALREADY_DEPLOYED" });
+      assert.deepStrictEqual([plans, t.w.calls.filter((c) => c[0] === "spawn").length], [0, 0], "nothing in the command");
+      const rows = () => new Map(t.svc.listWing(CHAR).ships.map((s) => [s.shipItemId, [s.state, s.eligible, s.refusal]]));
+      assert.deepStrictEqual([...rows().values()], [["LAUNCHING", false, null], ["LAUNCHING", false, null],
+        ["LAUNCHING", false, null], ["IN_BAY", false, "LIMIT"]]);
+      t.clock.t += 500;
+      t.svc.tick(t.clock.t);
+      assert.deepStrictEqual([601, 602, 603].map((id) => (t.store.get(id) || { state: null }).state),
+        ["ACTIVE", "ACTIVE", null]);
+      assert.strictEqual(rows().get(603)[0], "LAUNCHING");
+      assert.deepStrictEqual(t.svc.orderCopy(CHAR, 603, "return"), { ok: true, state: "IN_BAY" });
+      t.w.calls.length = 0;
+      t.clock.t += 500;
+      t.svc.tick(t.clock.t);
+      assert.strictEqual(t.w.calls.filter((c) => c[0] === "spawn").length, 0, "the cancelled ship stays in the bay");
+      assert.deepStrictEqual(rows().get(603), ["IN_BAY", true, null]);
+      const c = t.svc.stats().counters;
+      assert.deepStrictEqual([c["launch.queue.queued"], c["launch.queue.launched"], c["launch.queue.cancelled"]],
+        [3, 2, 1]);
+    } finally {
+      cleanup(t.dir);
+    }
+  });
+
+  test("WSV-TB1 tick work budget: 16 copies, each task step costs 5 ms, tickWorkBudgetMs 25 -> tick 1 steps 5 copies "
+    + "and still ends a copy that flew out of range; the next ticks start at the first skipped copy until every copy "
+    + "worked", () => {
+    let hr = 0;
+    let stepped = [];
+    const tasks = {
+      start() {}, drop() {}, suspend() {}, beforeEnd() {}, dropAll() {}, view: () => null, context: () => null,
+      supports: () => false, stats: () => ({ tasks: 0, counters: {} }),
+      step(record) {
+        stepped.push(record.shipItemId);
+        hr += 5;
+        return { controlsMovement: false };
+      },
+    };
+    const ids = Array.from({ length: 16 }, (_v, i) => 601 + i);
+    const t = setup({ tasks, hrNow: () => hr,
+      config: { maxWingPerPilot: 16, tickWorkBudgetMs: 25, outOfRangeGraceMs: 0 },
+      adapterExtra: (w) => {
+        w.bay = ids.map((id) => ship(id));
+        return {};
+      } });
+    try {
+      for (const id of ids) assert.strictEqual(t.svc.orderCopy(CHAR, id, "launch", { commandId: "c" }).ok, true, id);
+      t.w.distance.set(twinOf(t, ids[11]), 1e9);
+      t.clock.t += 500;
+      assert.deepStrictEqual(t.svc.tick(t.clock.t), { processed: 16, ended: 1 });
+      assert.deepStrictEqual(stepped, ids.slice(0, 5), "tick 1");
+      assert.strictEqual(t.store.get(ids[11]), null, "control runs for a copy without work");
+      const counters = t.svc.stats().counters;
+      assert.deepStrictEqual([counters["tick.work.deferred"], counters["tick.work.cut"]], [10, 1]);
+      const all = new Set(stepped);
+      for (let k = 2; k <= 4; k += 1) {
+        stepped = [];
+        t.clock.t += 500;
+        t.svc.tick(t.clock.t);
+        if (k === 2) assert.deepStrictEqual(stepped, ids.slice(5, 10), "tick 2 starts at the first skipped copy");
+        for (const id of stepped) all.add(id);
+      }
+      assert.deepStrictEqual([...all].sort((a, b) => a - b), ids.filter((id) => id !== ids[11]));
     } finally {
       cleanup(t.dir);
     }
