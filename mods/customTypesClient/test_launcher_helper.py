@@ -256,6 +256,30 @@ class LauncherHelper(unittest.TestCase):
         self.assertIn("does not record the client build", result["message"])
         self.assertIn("ApplyClientData.bat status", result["message"])
 
+    def test_linux_hints_use_shell_script(self) -> None:
+        self.install()
+        legacy = self.setup.root / helper.STATE_DIR_RELATIVE
+        legacy.mkdir(parents=True)
+        (legacy / "state.json").write_text(json.dumps({"status": "applied",
+                                                       "client": str(self.setup.client.parent)}), "utf-8")
+        self.tool.seed(legacy, "applied", None)
+        result = helper.handle(self.setup.request("prepare_disable"), FEATURES, self.tool, platform="linux")
+        self.assertEqual((result["state"], result["success"]), ("failed", False))
+        self.assertIn("bash apply-client-data.sh status in mods/customTypes/client", result["message"])
+        self.assertIn("applied earlier with apply-client-data.sh", result["message"])
+        self.assertNotIn("ApplyClientData", result["message"])
+
+    def test_linux_refuses_old_tool(self) -> None:
+        tool_file = self.setup.root / "mods" / "customTypes" / "client" / "apply_client_data.py"
+        tool_file.write_text("", "utf-8")
+        for action in ("install", "verify"):
+            result = helper.handle(self.setup.request(action), FEATURES, self.tool, platform="linux")
+            self.assertEqual((result["state"], result["success"]), ("failed", False), action)
+            self.assertIn("Update Custom Types", result["message"])
+        self.assertNotIn("apply", [call[0] for call in self.tool.calls])
+        windows = helper.handle(self.setup.request("verify"), FEATURES, self.tool, platform="win32")
+        self.assertNotIn("Update Custom Types", windows["message"])
+
     def files(self) -> dict[Path, bytes]:
         return {path: path.read_bytes() for path in self.setup.client.parent.rglob("*") if path.is_file()}
 

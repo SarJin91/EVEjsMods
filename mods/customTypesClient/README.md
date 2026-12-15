@@ -5,7 +5,7 @@
 - **What you see:** the custom items of Custom Types get their names, icons and blueprints in your client, and with SMB Rigs (Ship Maintenance Bay) your ships show their Ship Maintenance Bay.
 - **Where:** in your EVE client, after the next game start.
 - **What to turn on:** close the EVE client, turn on **Custom Types**, then **Custom Types client data** in the launcher. The first time takes several minutes. Needs EVE Launcher 1.0.61 or newer.
-- **What you need first:** Windows and the internet the first time you turn it on. Without Python 3.11 or newer on the PC the package downloads its own portable Python 3.12 (nothing is installed in Windows).
+- **What you need first:** Windows and the internet the first time you turn it on. Without Python 3.11 or newer on the PC the package downloads its own portable Python 3.12 (nothing is installed in Windows). On Linux: Python 3.11 or newer (`python3`), see **Linux (Steam/Proton, Bazzite)** below.
 - **If the launcher says your client build is not supported yet:** turn **Custom Types client data** off to play without custom items.
 
 ## Overview
@@ -62,7 +62,23 @@ Turning the package off restores the original client files.
 If the launcher says your client build is not supported yet, turn **Custom Types client data** off to
 play without custom items, and wait for a mod update.
 
-Needs EVE Launcher 1.0.61 or newer, Windows, and the client folder set in the launcher.
+Needs EVE Launcher 1.0.61 or newer, Windows or Linux, and the client folder set in the launcher.
+
+### Linux (Steam/Proton, Bazzite)
+
+Linux support is experimental. Please tell us on Discord whether it worked for you.
+
+1. Check `python3 --version` in a terminal: it must be 3.11 or newer. Most systems already have it
+   (Fedora and Bazzite: `/usr/bin/python3`; Debian and Ubuntu: `sudo apt install python3`).
+2. Close the EVE client.
+3. In the launcher, turn on **Custom Types**, then **Custom Types client data**.
+4. Start the game. `!mods setup` in game shows the same code as the launcher message.
+
+Nothing is installed or downloaded on Linux: no Python 2.7, no Wine, no extra packages. On Windows the
+package also reads the built data back with the client's own loaders as an extra check; on Linux it
+skips that check and keeps all the other checks. The client data and its code are the same as on
+Windows. If something fails, the details are in `_local/customTypes-client/helper-*.log` in the client
+folder. If Custom Types is too old for Linux, the launcher asks you to update it first.
 
 ## What it changes
 
@@ -84,7 +100,8 @@ client build recorded, turning the package off fails with a hint: check the old 
 ## Docker and manual setups
 
 The package runs on the PC with the EVE client, also when the server runs in Docker. Without the
-launcher, use `mods/customTypes/client/ApplyClientData.bat` as before (double-click).
+launcher, use `mods/customTypes/client/ApplyClientData.bat` as before (double-click), or on Linux
+`bash apply-client-data.sh` in `mods/customTypes/client` (command line only).
 
 ## License
 
@@ -104,6 +121,9 @@ Without the package's own runtime, use `tools\.elysian-suite\venv\Scripts\python
 
 ## Changelog
 
+- **1.2.0:** the launcher starts the package through a Node helper (`helper.js`); on Windows it runs
+  the same PowerShell helper as before. Linux support (experimental): the system `python3` 3.11 or
+  newer builds the client data without Python 2.7 or Wine; hints name `bash apply-client-data.sh`.
 - **1.1.0:** the package installs its own Python tools (`python_tools.ps1`: a Python 2.7 runtime and
   Pillow in `_local\customTypes-client\python\` of EveJS) and no longer needs the separate Elysian Tools
   package. An existing Elysian Tools installation is still used. Without Python 3.11 or newer it

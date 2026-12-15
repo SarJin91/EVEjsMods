@@ -877,6 +877,16 @@ changed).
 
 ## Changes
 
+### 1.5.0
+
+- Client data on Linux (Steam/Proton): the client data tool runs with the
+  system `python3` (3.11 or newer), without Python 2.7 and without the client
+  loaders. New option `--check auto|native|offline`: `auto` keeps the native
+  check on Windows and uses the offline check elsewhere. On Linux run
+  `bash apply-client-data.sh` in `client/` instead of `ApplyClientData.bat`.
+  The `profile` command still needs Windows. Needs Custom Types client data
+  1.2.0 for the launcher on Linux. Nothing changes on Windows.
+
 ### 1.4.2
 
 - Blueprint shop: when the issuer's wallet cannot pay the broker fee, a pass

@@ -48,6 +48,7 @@ import struct
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 
@@ -164,6 +165,13 @@ OVERRIDE_IGNORE_ENV = "EVEJS_MOD_SETTINGS_OVERRIDES_IGNORE"
 OVERRIDE_SCHEMA_VERSION = 1
 SMB_RATIO_TEXT = re.compile(r"\s*\+?(\d+(\.\d*)?|\.\d+)\s*")
 SMB_NATIVE_PROBES = 40
+CHECK_MODES = ("auto", "native", "offline")
+OFFLINE_CHECK_TEXT = "offline: the client loaders run on Windows only; pure-Python checks done"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PNG_COLOUR_MODES = {0: "L", 2: "RGB", 3: "P", 4: "LA"}
+PNG_RGBA_COLOUR = 6
+PNG_RGBA_DEPTHS = (8, 16)
+PNG_IHDR_LENGTH = 13
 
 PACK_KEYS = frozenset({"packID", "version", "types", "blueprints", "icons", "source", "description"})
 TYPE_KEYS = frozenset({"typeID", "sourceTypeID", "overrides", "dogma"})
@@ -303,22 +311,68 @@ def load_icon(entry: dict[str, Any], base: Path = CLIENT_TOOL_DIR) -> bytes:
     digest = hashlib.sha256(payload).hexdigest()
     if digest != entry["sha256"]:
         raise ToolError(f"icon {icon_id}: sha256 of {path} is {digest}, the pack says {entry['sha256']}")
-    from PIL import Image
+    try:
+        from PIL import Image
+    except ImportError:
+        if not payload.startswith(PNG_SIGNATURE):
+            _check_icon_facts(icon_id, path, None, (0, 0), "")
+        facts = png_problem(payload)
+        if isinstance(facts, str):
+            raise ToolError(f"icon {icon_id}: {path} is not a valid PNG ({facts})")
+        _check_icon_facts(icon_id, path, "PNG", facts[1], facts[0])
+        return payload
 
     try:
         with Image.open(io.BytesIO(payload)) as image:
-            if image.format != "PNG":
-                raise ToolError(f"icon {icon_id}: {path} is not a PNG")
-            if image.size != ICON_SIZE:
-                raise ToolError(f"icon {icon_id}: must be 64x64, got {image.size[0]}x{image.size[1]}")
-            if image.mode != "RGBA":
-                raise ToolError(f"icon {icon_id}: must be RGBA (with alpha), got {image.mode}")
+            _check_icon_facts(icon_id, path, image.format, image.size, image.mode)
             image.verify()
     except ToolError:
         raise
     except Exception as error:
         raise ToolError(f"icon {icon_id}: {path} is not a valid PNG ({error})") from error
     return payload
+
+
+def _check_icon_facts(icon_id: int, path: Path, image_format: str | None, size: tuple[int, int], mode: str) -> None:
+    if image_format != "PNG":
+        raise ToolError(f"icon {icon_id}: {path} is not a PNG")
+    if size != ICON_SIZE:
+        raise ToolError(f"icon {icon_id}: must be 64x64, got {size[0]}x{size[1]}")
+    if mode != "RGBA":
+        raise ToolError(f"icon {icon_id}: must be RGBA (with alpha), got {mode}")
+
+
+def png_problem(payload: bytes) -> tuple[str, tuple[int, int]] | str:
+    """Stdlib PNG facts for load_icon when Pillow is missing: (mode, size) or a problem text."""
+    if not payload.startswith(PNG_SIGNATURE):
+        return "no PNG signature"
+    offset = len(PNG_SIGNATURE)
+    header: tuple[int, int, int, int] | None = None
+    while True:
+        if offset + 8 > len(payload):
+            return "missing IEND chunk"
+        length, kind = struct.unpack_from(">I4s", payload, offset)
+        name = kind.decode("ascii", "replace")
+        data_end = offset + 8 + length
+        if data_end + 4 > len(payload):
+            return f"chunk {name} runs past the end of the file"
+        data = payload[offset + 8:data_end]
+        if zlib.crc32(kind + data) & 0xFFFFFFFF != struct.unpack_from(">I", payload, data_end)[0]:
+            return f"CRC mismatch in chunk {name}"
+        if header is None:
+            if kind != b"IHDR" or length != PNG_IHDR_LENGTH:
+                return "the first chunk is not a 13-byte IHDR"
+            width, height, depth, colour = struct.unpack_from(">IIBB", data)
+            header = (width, height, depth, colour)
+        if kind == b"IEND":
+            break
+        offset = data_end + 4
+    width, height, depth, colour = header
+    if colour == PNG_RGBA_COLOUR:
+        if depth not in PNG_RGBA_DEPTHS:
+            return f"bit depth {depth} with colour type {colour}"
+        return "RGBA", (width, height)
+    return PNG_COLOUR_MODES.get(colour, f"colour type {colour}"), (width, height)
 
 
 def default_pack_paths(data_dir: Path = DATA_DIR) -> list[Path]:
@@ -1081,24 +1135,43 @@ def native_read(host: NativeLoaderHost, profile: ClientProfile, table: str, payl
 def verify_smb_natively(host: NativeLoaderHost, profile: ClientProfile, payload: bytes, report: dict[str, Any],
                         staging: Path) -> None:
     """Reads changed ship records back with the client's own FSD loader (as verify_types_natively)."""
-    changed = report.get("changedTypeIDs") or []
-    if not changed:
+    sample = smb_sample(report)
+    if not sample:
         return
-    sample = sorted({*changed[:SMB_NATIVE_PROBES], *(key for key in (24700, 28606) if key in changed)})
     native = native_read(host, profile, "typedogma", payload, sample, staging)
     if not native.success:
         raise ToolError(f"native loader could not read the overlaid typedogma table: {native.error}")
+    check_smb_records(
+        [(int(probe.get("key")), {int(entry["attributeID"]): entry["value"]
+                                  for entry in ((probe.get("value") or {}).get("dogmaAttributes") or [])})
+         for probe in native.probes],
+        report, "native read of typedogma")
+    report["nativeCheck"] = f"{len(sample)} ship records read back by the client loader"
+
+
+def verify_smb_offline(payload: bytes, report: dict[str, Any]) -> None:
+    """Same sample and ToolError messages as verify_smb_natively, read with read_dogma_attributes."""
+    sample = smb_sample(report)
+    if not sample:
+        return
+    body = payload[32:]
+    check_smb_records([(key, read_dogma_attributes(body, key) or {}) for key in sample], report, "read of typedogma")
+    report["nativeCheck"] = f"{len(sample)} ship records read back in Python"
+
+
+def smb_sample(report: dict[str, Any]) -> list[int]:
+    changed = report.get("changedTypeIDs") or []
+    return sorted({*changed[:SMB_NATIVE_PROBES], *(key for key in (24700, 28606) if key in changed)})
+
+
+def check_smb_records(records: list[tuple[int, dict[int, float]]], report: dict[str, Any], label: str) -> None:
     expected = {int(key): value for key, value in report["examples"].items()}
-    for probe in native.probes:
-        values = {int(entry["attributeID"]): entry["value"]
-                  for entry in ((probe.get("value") or {}).get("dogmaAttributes") or [])}
-        key = int(probe.get("key"))
+    for key, values in records:
         if values.get(ATTRIBUTE_HAS_SMB) != 1.0 or values.get(ATTRIBUTE_SMB_CAPACITY) is None:
-            raise ToolError(f"native read of typedogma {key}: 907={values.get(ATTRIBUTE_HAS_SMB)} "
+            raise ToolError(f"{label} {key}: 907={values.get(ATTRIBUTE_HAS_SMB)} "
                             f"908={values.get(ATTRIBUTE_SMB_CAPACITY)}")
         if key in expected and values[ATTRIBUTE_SMB_CAPACITY] != expected[key]:
-            raise ToolError(f"native read of typedogma {key}: 908={values[ATTRIBUTE_SMB_CAPACITY]} != {expected[key]}")
-    report["nativeCheck"] = f"{len(sample)} ship records read back by the client loader"
+            raise ToolError(f"{label} {key}: 908={values[ATTRIBUTE_SMB_CAPACITY]} != {expected[key]}")
 
 
 def allocate_messages(index: ResourceIndex, count: int) -> list[int]:
@@ -1296,6 +1369,15 @@ def python27_path(explicit: Path | None = None) -> Path:
     return Path(configured) if configured else DEFAULT_PYTHON27
 
 
+def native_check_mode(requested: str = "auto", os_name: str = os.name) -> str:
+    """'native' or 'offline'; 'auto' is native only on Windows."""
+    if requested not in CHECK_MODES:
+        raise ToolError(f"check mode {requested!r} is not one of {', '.join(CHECK_MODES)}")
+    if requested == "auto":
+        return "native" if os_name == "nt" else "offline"
+    return requested
+
+
 def supported_profile(index: ResourceIndex, profiles_dir: Path = PROFILES_DIR) -> ClientProfile:
     """The discovered item-table profile of the client; refuses a build without a matching stored profile."""
     profile = discover(index.client_root, index)
@@ -1315,12 +1397,14 @@ def build_plan(
     sde_dir: Path | None = None,
     python27: Path | None = None,
     profiles_dir: Path = PROFILES_DIR,
+    check: str = "native",
 ) -> dict[str, Any]:
     started = time.perf_counter()
     timings: dict[str, float] = {}
+    native = native_check_mode(check) == "native" and not skip_proof
     index = ResourceIndex.load(client)
     profile = supported_profile(index, profiles_dir)
-    host = NativeLoaderHost(profile.bin_root, python27_path(python27))
+    host = NativeLoaderHost(profile.bin_root, python27_path(python27)) if native else None
     sde_dir = sde_dir or default_sde_dir(profile.build)
     packs = load_packs(pack_paths)
     pack_label = "+".join(packs["packIDs"] + [entry["packID"] for entry in overlay_pack_entries(overlay)])
@@ -1384,8 +1468,8 @@ def build_plan(
 
     staging.mkdir(parents=True, exist_ok=False)
     phase = time.perf_counter()
-    warnings = [] if skip_proof else verify_types_natively(host, profile, compiled.resources["types"], requests, staging)
-    if not skip_proof and "iconids" in compiled.resources:
+    warnings = verify_types_natively(host, profile, compiled.resources["types"], requests, staging) if native else []
+    if native and "iconids" in compiled.resources:
         verify_icons_natively(host, profile, compiled.resources["iconids"], requests, staging)
     timings["nativeCheck"] = time.perf_counter() - phase
 
@@ -1398,8 +1482,10 @@ def build_plan(
             compiled.resources["typedogma"] = dogma_payload
             if skip_proof:
                 overlay_report["nativeCheck"] = "skipped (--skip-proof)"
-            else:
+            elif native:
                 verify_smb_natively(host, profile, dogma_payload, overlay_report, staging)
+            else:
+                verify_smb_offline(dogma_payload, overlay_report)
     warnings.extend(smb_overlay_warnings(overlay["config"] if overlay else None))
     timings["dogmaOverlays"] = time.perf_counter() - phase
 
@@ -1454,7 +1540,8 @@ def build_plan(
         "sde": str(sde_dir) if overlay else None,
         "messageIDs": messages,
         "encoderSkippedTables": compiled.skipped_tables,
-        "nativeCheck": "skipped (--skip-proof)" if skip_proof else "types read back by the client loader",
+        "nativeCheck": ("skipped (--skip-proof)" if skip_proof
+                        else "types read back by the client loader" if native else OFFLINE_CHECK_TEXT),
         "warnings": warnings,
         "replacements": {
             logical: {
@@ -1473,14 +1560,32 @@ def build_plan(
     return {"summary": summary, "replacements": replacements, "index": index, "indexOutputs": index_outputs}
 
 
-def client_running() -> bool:
-    if os.name != "nt":
+def client_running(os_name: str = os.name, proc_root: Path = Path("/proc"), run=subprocess.run) -> bool:
+    """Windows: tasklist. Elsewhere: any /proc/<pid>/cmdline argument whose last path part (split on '/' and
+    '\\') casefolds to exefile.exe, which covers the client under Wine or Proton."""
+    if os_name == "nt":
+        result = run(
+            ["tasklist", "/FI", f"IMAGENAME eq {CLIENT_PROCESS}", "/NH"],
+            capture_output=True, text=True, check=False,
+        )
+        return CLIENT_PROCESS.casefold() in result.stdout.casefold()
+    try:
+        entries = list(Path(proc_root).iterdir())
+    except OSError:
         return False
-    result = subprocess.run(
-        ["tasklist", "/FI", f"IMAGENAME eq {CLIENT_PROCESS}", "/NH"],
-        capture_output=True, text=True, check=False,
-    )
-    return CLIENT_PROCESS.casefold() in result.stdout.casefold()
+    target = CLIENT_PROCESS.casefold()
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            arguments = (entry / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        for argument in arguments:
+            text = argument.decode("utf-8", errors="replace")
+            if re.split(r"[\\/]", text)[-1].casefold() == target:
+                return True
+    return False
 
 
 def read_state(state_dir: Path) -> dict[str, Any] | None:
@@ -1603,7 +1708,8 @@ def command_plan(args: argparse.Namespace) -> int:
         print("Note: a previous apply is active. `plan` reads the CURRENT client index, so it refuses the "
               "types applied already; `apply` rolls the previous apply back first (README, Re-apply).")
     plan = build_plan(args.client, args.pack, staging, args.skip_proof,
-                      load_dogma_overlays(args.dogma_overlays, print), args.sde, args.python27, args.profiles_dir)
+                      load_dogma_overlays(args.dogma_overlays, print), args.sde, args.python27, args.profiles_dir,
+                      native_check_mode(args.check))
     printed = {key: value for key, value in plan["summary"].items() if key != "blueprintRows"}
     printed["dogmaOverlays"] = {
         name: {key: value for key, value in report.items() if key != "changedTypeIDs"}
@@ -1680,7 +1786,8 @@ def apply_fresh(args: argparse.Namespace) -> int:
         raise ToolError(f"close the EVE client ({CLIENT_PROCESS}) first")
     stamp = now_stamp()
     plan = build_plan(args.client, args.pack, args.state_dir / f"apply-{stamp}", args.skip_proof,
-                      load_dogma_overlays(args.dogma_overlays, print), args.sde, args.python27, args.profiles_dir)
+                      load_dogma_overlays(args.dogma_overlays, print), args.sde, args.python27, args.profiles_dir,
+                      native_check_mode(args.check))
     index: ResourceIndex = plan["index"]
     for path, digest in plan["summary"]["indexSha256Before"].items():
         if sha256_file(index.tq_root / path) != digest:
@@ -1951,11 +2058,15 @@ def _stale_parts(report: dict[str, Any]) -> list[str]:
     return parts
 
 
-def verdict_text(report: dict[str, Any]) -> str:
+def verdict_text(report: dict[str, Any], os_name: str = os.name) -> str:
     """One English sentence for a player: what the client data is and what to do."""
     verdict = report.get("verdict") or verdict_of(report)
     code = report.get("packsCode") or "unknown"
-    rerun = "Open cmd in this folder and run: ApplyClientData.bat rollback --force, then double-click again."
+    if os_name == "nt":
+        rerun = "Open cmd in this folder and run: ApplyClientData.bat rollback --force, then double-click again."
+    else:
+        rerun = ("Open a terminal in this folder and run: bash apply-client-data.sh rollback --force, then "
+                 "bash apply-client-data.sh apply --client <EVE folder>.")
     if verdict == "managedByLauncher":
         launcher = report.get("launcher") or {}
         freshness = "up to date" if launcher.get("upToDate") else "updated before the next Play"
@@ -2019,6 +2130,9 @@ def command_status(args: argparse.Namespace) -> int:
 
 def command_profile(args: argparse.Namespace) -> int:
     """Derives the stored profile of the client's build from its files; writes only to the profiles folder."""
+    if native_check_mode(args.check) == "offline":
+        raise ToolError("the profile of a client build needs the client loaders: run `profile` on Windows, or pass "
+                        "--check native --python27 <Python 2.7 that can load the client's bin64 modules>")
     profile = discover(args.client)
     started = time.perf_counter()
     try:
@@ -2054,6 +2168,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--python27", type=Path, default=None,
                         help=f"Python 2.7 for the client loaders (or {PYTHON27_ENV}; default: {DEFAULT_PYTHON27})")
     parser.add_argument("--profiles-dir", type=Path, default=PROFILES_DIR, help="per-build item-table profiles")
+    parser.add_argument("--check", choices=CHECK_MODES, default="auto",
+                        help="read the compiled tables back: native = with the client loaders (Python 2.7, Windows), "
+                             "offline = pure-Python checks only; auto = native on Windows, offline elsewhere")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true", help="status: one JSON object on stdout")
     output.add_argument("--verdict", action="store_true",

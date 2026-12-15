@@ -2975,6 +2975,16 @@ test("CD4 loadPackFiles: sha256 of the file bytes in every entry; a BOM still fa
   }
 });
 
+test("CD5 apply-client-data.sh: bash shebang, LF, ASCII, runs the tool with Python 3.11 or newer", () => {
+  const script = fs.readFileSync(path.join(modDir, "client", "apply-client-data.sh"));
+  const text = script.toString("latin1");
+  assert.ok(text.startsWith("#!/usr/bin/env bash\n"));
+  assert.ok(!text.includes("\r"));
+  assert.ok(script.every((byte) => byte < 0x80));
+  assert.ok(text.includes("apply_client_data.py"));
+  assert.ok(text.includes("3, 11"));
+});
+
 require("./market.test.js")(test);
 
 async function main() {

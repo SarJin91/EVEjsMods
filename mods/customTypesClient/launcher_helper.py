@@ -52,7 +52,27 @@ FALLBACK_OVERLAY = {"markerCapacityM3": 1, "excludedGroupIds": [29]}
 SDE_REFUSAL = "SDE not found"
 CLOSE_CLIENT = "Close the EVE client before applying custom item data."
 PLAY_WITHOUT = f"Disable '{DISPLAY_NAME}' in the launcher to play without custom items"
-LEGACY_HINT = "Run ApplyClientData.bat status in mods\\customTypes\\client and follow its advice, then try again."
+OLD_TOOL = (f"This Custom Types version cannot build the client data on Linux. Update Custom Types in the launcher, "
+            f"then enable '{DISPLAY_NAME}' again.")
+OFFLINE_CHECK_ATTRIBUTE = "native_check_mode"
+
+
+def manual_tool(platform: str) -> str:
+    """The command a player runs by hand in the client tool folder."""
+    return "ApplyClientData.bat" if platform == "win32" else "bash apply-client-data.sh"
+
+
+def manual_tool_name(platform: str) -> str:
+    return manual_tool(platform).removeprefix("bash ")
+
+
+def manual_tool_folder(platform: str) -> str:
+    return "mods\\customTypes\\client" if platform == "win32" else "mods/customTypes/client"
+
+
+def legacy_hint(platform: str) -> str:
+    return (f"Run {manual_tool(platform)} status in {manual_tool_folder(platform)} and follow its advice, "
+            f"then try again.")
 
 
 class HelperFailure(Exception):
@@ -274,14 +294,13 @@ def build_unknown(status: dict[str, Any]) -> bool:
     return status.get("status") in ACTIVE_TOOL_STATES and (not status.get("build") or not status.get("stateBuild"))
 
 
-def build_unknown_message(status: dict[str, Any]) -> str:
+def build_unknown_message(status: dict[str, Any], platform: str) -> str:
     if not status.get("build"):
         return (f"The EVE client build cannot be read ({status.get('problem') or 'unknown problem'}), so the custom "
                 f"item data on this client cannot be removed safely. Close the EVE client, check the client folder "
                 f"in the launcher and try again.")
     return (f"The custom item data recorded in {status.get('stateDir')} names no client build, so it cannot be "
-            f"removed safely. Run ApplyClientData.bat status in mods\\customTypes\\client and follow its advice, "
-            f"then try again.")
+            f"removed safely. {legacy_hint(platform)}")
 
 
 def receipt_state(status: dict[str, Any]) -> str:
@@ -297,10 +316,11 @@ def receipt_state(status: dict[str, Any]) -> str:
 
 
 class Context:
-    def __init__(self, request: dict[str, Any], env: dict[str, str], run: Run) -> None:
+    def __init__(self, request: dict[str, Any], env: dict[str, str], run: Run, platform: str) -> None:
         self.request = request
         self.env = env
         self.run = run
+        self.platform = platform
         mod = request.get("mod") if isinstance(request.get("mod"), dict) else {}
         runtime = request.get("runtime") if isinstance(request.get("runtime"), dict) else {}
         self.identity = str(mod.get("identity") or "")
@@ -336,6 +356,11 @@ class Context:
         if self._tool_module is None:
             self._tool_module = load_tool(self.require_tool().parent.parent)
         return self._tool_module
+
+    def require_platform_tool(self) -> None:
+        """Off Windows the tool must be able to check the data without the client's own loaders."""
+        if self.platform != "win32" and not hasattr(self.tool_module(), OFFLINE_CHECK_ATTRIBUTE):
+            raise HelperFailure(OLD_TOOL)
 
     def overlay_bytes(self) -> bytes:
         overlay = smb_overlay(self.evejs_root or Path(), overlay_defaults(self.customtypes), self.tool_module(),
@@ -467,6 +492,7 @@ def applied_message(context: Context, status: dict[str, Any]) -> str:
 
 def action_verify(context: Context, request_id: str) -> dict[str, Any]:
     context.require_tool()
+    context.require_platform_tool()
     status = context.status()
     state, message = assess(status, context.overlay_fresh())
     if state == "ready":
@@ -478,7 +504,7 @@ def action_verify(context: Context, request_id: str) -> dict[str, Any]:
 
 
 def migrate_legacy(context: Context, build: Any) -> None:
-    """Removes data applied earlier by ApplyClientData.bat with its default state folder, for this client."""
+    """Removes data applied earlier by the command-line tool with its default state folder, for this client."""
     if not context.evejs_root or not build:
         return
     legacy_dir = context.evejs_root / STATE_DIR_RELATIVE
@@ -489,27 +515,31 @@ def migrate_legacy(context: Context, build: Any) -> None:
         return
     if client_key(state["client"]) != client_key(context.client):
         return
+    platform = context.platform
+    name, hint = manual_tool_name(platform), legacy_hint(platform)
     legacy = context.status(legacy_dir)
     if not legacy.get("stateBuild"):
-        raise HelperFailure(f"The data applied earlier with ApplyClientData.bat does not record the client build it "
-                            f"was made for, so it is not removed automatically. {LEGACY_HINT}")
+        raise HelperFailure(f"The data applied earlier with {name} does not record the client build it "
+                            f"was made for, so it is not removed automatically. {hint}")
     if legacy["stateBuild"] != build:
         return
     applied = legacy.get("status") == "applied"
     if applied and not legacy.get("indexMatches") and not legacy.get("indexOriginal"):
-        raise HelperFailure("Custom item data applied earlier with ApplyClientData.bat cannot be removed safely: the "
-                            "client files changed after it was applied. Repair the client in the EVE launcher, or run "
-                            "ApplyClientData.bat rollback --force in mods\\customTypes\\client, then try again.")
+        raise HelperFailure(f"Custom item data applied earlier with {name} cannot be removed safely: the "
+                            f"client files changed after it was applied. Repair the client in the EVE launcher, or run "
+                            f"{manual_tool(platform)} rollback --force in {manual_tool_folder(platform)}, then try "
+                            f"again.")
     context.write_receipt("recoverable", build)
     force = [] if applied and legacy.get("indexMatches") else ["--force"]
     result = context.call("rollback", *force, "--state-dir", str(legacy_dir))
     if result.returncode != 0:
-        raise HelperFailure(f"Custom item data applied earlier with ApplyClientData.bat could not be removed first "
-                            f"({tool_reason(result)}). {LEGACY_HINT} Details: {context.log}")
+        raise HelperFailure(f"Custom item data applied earlier with {name} could not be removed first "
+                            f"({tool_reason(result)}). {hint} Details: {context.log}")
 
 
 def action_install(context: Context, request_id: str) -> dict[str, Any]:
     context.require_tool()
+    context.require_platform_tool()
     context.open_log()
     context.write_overlay()
     status = context.status()
@@ -546,7 +576,7 @@ def restore(context: Context, status: dict[str, Any]) -> None:
     """Rolls the applied data back when the tool's state says it is on this client."""
     if build_unknown(status):
         context.write_receipt("recoverable", status.get("build"))
-        raise HelperFailure(build_unknown_message(status))
+        raise HelperFailure(build_unknown_message(status, context.platform))
     same_build = status.get("stateBuild") == status.get("build")
     if status.get("status") == "applying" and same_build:
         context.write_receipt("recoverable", status.get("build"))
@@ -581,8 +611,8 @@ def action_disable(context: Context, request_id: str) -> dict[str, Any]:
     except HelperFailure as error:
         context.settle()
         raise HelperFailure(f"This package's custom item data is off, but the EVE client still has custom item data "
-                            f"applied earlier with ApplyClientData.bat, which the package does not remove by itself. "
-                            f"{error}") from error
+                            f"applied earlier with {manual_tool_name(context.platform)}, which the package does not "
+                            f"remove by itself. {error}") from error
     return reply(request_id, "ready", "The custom item data was removed from the EVE client.",
                  context.write_receipt("restored", status.get("build")))
 
@@ -616,7 +646,8 @@ ACTIONS = {
 }
 
 
-def handle(request: dict[str, Any], env: dict[str, str], run: Run = run_tool) -> dict[str, Any]:
+def handle(request: dict[str, Any], env: dict[str, str], run: Run = run_tool,
+           platform: str = sys.platform) -> dict[str, Any]:
     """The protocol reply of one launcher request; every refusal and error becomes a failed reply."""
     request_id = str(request.get("requestId") or "invalid-request") if isinstance(request, dict) else "invalid-request"
     try:
@@ -625,7 +656,7 @@ def handle(request: dict[str, Any], env: dict[str, str], run: Run = run_tool) ->
         action = ACTIONS.get(str(request.get("action")))
         if action is None:
             raise HelperFailure(f"Unsupported helper action {request.get('action')!r}.")
-        return action(Context(request, env, run), request_id)
+        return action(Context(request, env, run, platform), request_id)
     except HelperFailure as error:
         return reply(request_id, "failed", str(error))
     except Exception as error:  # noqa: BLE001 - the launcher needs a reply for every error

@@ -21,6 +21,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1154,6 +1155,112 @@ class ClientBuild3724492(unittest.TestCase):
                              lambda payload, context: _patch_types(payload, context, request))
         self.assertTrue(tool.body_contains_root_key(types_body, 349999, tool.TYPES_STRIDE))
         self.assertFalse(tool.body_contains_root_key(types[32:], 349999, tool.TYPES_STRIDE))
+
+
+def png_chunk(kind: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+
+def stdlib_png(colour: int, channels: int, size: tuple[int, int] = (64, 64)) -> bytes:
+    width, height = size
+    rows = b"".join(b"\0" + bytes(width * channels) for _ in range(height))
+    return (tool.PNG_SIGNATURE + png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, colour, 0, 0, 0))
+            + png_chunk(b"IDAT", zlib.compress(rows)) + png_chunk(b"IEND", b""))
+
+
+class OfflineCheck(unittest.TestCase):
+    def test_offline_plan_matches_native_plan(self) -> None:
+        tables = {"types": dogma_table(SOURCES, tool.TYPES_STRIDE), "typedogma": dogma_table(SOURCES),
+                  "requiredskillsfortypes": dogma_table({24700: [(1.0, 3)]}),
+                  "typematerials": dogma_table(SOURCES, 32), "iconids": dogma_table({21: [(0.0, 1)]}, 32)}
+        name_id = tool.MESSAGE_RANGE.start
+        native_record = {"typeID": 342000, "typeNameID": name_id, "iconID": 21}
+
+        def native_verify(host, loader_module, resource_path, probes, timeout=180):
+            return NativeReport(True, probes=[{"key": probe["key"], "present": True, "value": native_record}
+                                              for probe in probes])
+
+        def refuse_verify(*args, **kwargs):
+            raise AssertionError("offline mode called the native loader")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            client = fake_client(directory, 3724492)
+            pack = write_pack(directory, "linux.json", {
+                "packID": "linux-test", "version": 1,
+                "types": [{"typeID": 342000, "sourceTypeID": 24700, "overrides": {"name": "Test", "iconID": 21}}],
+            })
+            summaries = {}
+            for check, verify in (("native", native_verify), ("offline", refuse_verify)):
+                with unittest.mock.patch.object(tool, "compile_items",
+                                                lambda profile, requests: tool.compile_tables(tables.__getitem__, requests)), \
+                        unittest.mock.patch.object(tool.NativeLoaderHost, "verify_table", verify):
+                    plan = tool.build_plan(client, [pack], directory / f"staging-{check}", False, check=check)
+                summaries[check] = plan["summary"]
+        self.assertEqual(summaries["offline"]["replacements"], summaries["native"]["replacements"])
+        self.assertTrue(summaries["native"]["replacements"])
+        self.assertEqual(summaries["native"]["nativeCheck"], "types read back by the client loader")
+        self.assertEqual(summaries["offline"]["nativeCheck"], tool.OFFLINE_CHECK_TEXT)
+
+    def test_native_check_mode(self) -> None:
+        self.assertEqual(tool.native_check_mode("auto", "nt"), "native")
+        self.assertEqual(tool.native_check_mode("auto", "posix"), "offline")
+        self.assertEqual(tool.native_check_mode("native", "posix"), "native")
+        self.assertEqual(tool.native_check_mode("offline", "nt"), "offline")
+
+    def test_client_running_reads_proc(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            proc = Path(temporary) / "proc"
+            for name, cmdline in (("123", b"tq\\bin64\\ExeFile.exe\0-x\0"), ("self", b"exefile.exe\0"),
+                                  ("456", b"/usr/bin/steam\0-silent\0")):
+                (proc / name).mkdir(parents=True)
+                (proc / name / "cmdline").write_bytes(cmdline)
+            self.assertTrue(tool.client_running("posix", proc))
+            (proc / "123" / "cmdline").unlink()
+            self.assertFalse(tool.client_running("posix", proc))
+            self.assertFalse(tool.client_running("posix", Path(temporary) / "missing"))
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, stdout="exefile.exe  4242 Console\n")
+
+        self.assertTrue(tool.client_running("nt", Path("unused"), run))
+        self.assertEqual(calls[0][0], "tasklist")
+
+    def test_load_icon_without_pillow(self) -> None:
+        rgba = stdlib_png(6, 4)
+        broken = bytearray(rgba)
+        broken[-1] ^= 0xFF
+        with tempfile.TemporaryDirectory() as temporary, unittest.mock.patch.dict(sys.modules, {"PIL": None}):
+            directory = Path(temporary)
+            (directory / "icons").mkdir()
+
+            def load(payload: bytes) -> bytes:
+                (directory / "icons" / "950000.png").write_bytes(payload)
+                entry = {"iconID": 950000, "file": "icons/950000.png", "sha256": hashlib.sha256(payload).hexdigest()}
+                return tool.load_icon(entry, directory)
+
+            self.assertEqual(load(rgba), rgba)
+            with self.assertRaisesRegex(tool.ToolError, r"must be RGBA \(with alpha\), got RGB$"):
+                load(stdlib_png(2, 3))
+            with self.assertRaisesRegex(tool.ToolError, "is not a valid PNG"):
+                load(bytes(broken))
+
+    def test_profile_refused_offline(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            client = fake_client(directory, 3724492)
+            profiles = directory / "profiles"
+            profiles.mkdir()
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors):
+                code = tool.main(["profile", "--client", str(client), "--check", "offline",
+                                  "--profiles-dir", str(profiles)])
+            self.assertEqual(code, 2)
+            self.assertIn("Windows", errors.getvalue())
+            self.assertIn("--check native --python27", errors.getvalue())
+            self.assertEqual(list(profiles.iterdir()), [])
 
 
 FAKE_TOOL = """import sys

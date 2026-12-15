@@ -83,6 +83,10 @@ dogma overrides, effects, skills, materials, icon file). A changed schema
 fingerprint is refused: that build needs a code change in `fsd/`, not only a
 profile.
 
+`profile` runs on Windows only: it needs the client's own loaders and Python
+2.7. On Linux the tool uses the shipped profiles and refuses a client build
+without one.
+
 ## Before you start
 
 - Close the EVE client (and the launcher). The tool refuses while
@@ -152,7 +156,29 @@ Options: `--client <dir>` (default: env `EVEJS_CLIENT_PATH`), `--pack <file>`
 next to the tool), `--sde <dir>` (SDE folder for the dogma overlay, see
 below), `--skip-proof` (skip the native read of the compiled tables; not
 recommended), `--force` (rollback, and the rollback step of a re-apply, even
-when the index changed after apply), `--python27 <exe>`, `--profiles-dir <dir>`.
+when the index changed after apply), `--python27 <exe>`, `--profiles-dir <dir>`,
+`--check auto|native|offline` (how the compiled tables are checked: `native`
+reads them back with the client's own loaders and Python 2.7, `offline` keeps
+only the checks in Python 3; `auto`, the default, is `native` on Windows and
+`offline` elsewhere).
+
+### Linux
+
+`apply-client-data.sh` is the Linux counterpart of `ApplyClientData.bat`, for
+the command line only (no double-click mode). It needs Python 3.11 or newer
+(`CUSTOMTYPES_PYTHON`, else `python3.14` ... `python3.11`, else `python3`);
+no Pillow, Python 2.7 or Wine. Close the EVE client and the launcher first,
+then run from `mods/customTypes/client/` (paths are examples):
+
+```bash
+bash apply-client-data.sh plan  --client "$HOME/Games/eve-online/drive_c/EVE"
+bash apply-client-data.sh apply --client "$HOME/Games/eve-online/drive_c/EVE"
+bash apply-client-data.sh status
+bash apply-client-data.sh rollback
+```
+
+The data is checked with `--check offline` (see above); the client data and
+its code are the same as on Windows.
 
 Two packs that declare the same typeID, packID or blueprint product are refused
 together before anything is built (the server would refuse the later one).
