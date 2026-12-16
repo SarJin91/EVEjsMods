@@ -44,7 +44,7 @@ function enabledVerbs(config, taskReady, tasks) {
 
 const FIXED_COUNTERS = Object.freeze([
   "lost", "badTransition", "tick.maxMs", "tick.overBudget", "tick.error", "tick.work.deferred", "tick.work.cut",
-  "tick.work.debt", "tick.step.deferred",
+  "tick.work.debt", "tick.step.deferred", "tick.fire.copies", "tick.fire.error",
   "launch.queue.queued", "launch.queue.launched", "launch.queue.cancelled", "launch.queue.timeout",
   "end.removeRetry",
   "end.storeWriteFailed", "listener.error", "notify.task",
@@ -179,6 +179,7 @@ function createWingService(deps) {
     && typeof deps.perf.observe === "function" ? deps.perf : null;
   const tasks = deps.tasks || createWingTasks({ engines: deps.taskEngines, sidecars: deps.taskSidecars, config, clock,
     log, perf: perf || undefined });
+  const FIRE_PASS_ON = config.firePassEnabled === true && typeof tasks.fire === "function";
   const planActive = typeof deps.planActive === "function" ? deps.planActive : null;
   const taskReady = typeof deps.taskReady === "function" ? deps.taskReady : () => false;
   const onOrderAccepted = typeof deps.onOrderAccepted === "function" ? deps.onOrderAccepted : null;
@@ -2134,6 +2135,7 @@ function createWingService(deps) {
       }
     }
     if (mode) {
+      if (FIRE_PASS_ON && record.state === "ACTIVE") mode.fire = checked;
       if (mode.work === false) {
         mode.deferred = true;
         return false;
@@ -2152,6 +2154,22 @@ function createWingService(deps) {
       runtime.lastFollowAtMs = nowMs;
     }
     return false;
+  }
+
+  function fireCopies(list, nowMs) {
+    for (const { shipItemId, runtime, checked } of list) {
+      const record = store.get(shipItemId);
+      if (!record || record.state !== "ACTIVE" || live.get(shipItemId) !== runtime || runtime.pendingEnd) continue;
+      if (twinLookup(runtime.scene, record.twinEntityId).entity !== checked.twin) continue;
+      try {
+        if (tasks.fire(record, runtime, { twin: checked.twin, host: checked.host, nowMs, scene: runtime.scene,
+          record }) === true) bump("tick.fire.copies");
+      } catch (err) {
+        bump("tick.error");
+        bump("tick.fire.error");
+        log.debug(`fire pass of wing ${shipItemId} threw - ${(err && err.message) || err}`);
+      }
+    }
   }
 
   function noteRelaunch(record, reason, nowMs) {
@@ -2369,15 +2387,18 @@ function createWingService(deps) {
     let worked = 0;
     let deferred = 0;
     let firstDeferred = null;
+    const armed = [];
     for (const [shipItemId, runtime] of rotate(entries, startAt)) {
       processed += 1;
-      const mode = { work: worked < minCopies || hrNow() - started < workBudgetMs, worked: false, deferred: false };
+      const mode = { work: worked < minCopies || hrNow() - started < workBudgetMs, worked: false, deferred: false,
+        fire: null };
       try {
         if (tickRecord(shipItemId, runtime, now, mode)) ended += 1;
       } catch (err) {
         bump("tick.error");
         log.debug(`tick of wing ${shipItemId} threw - ${(err && err.message) || err}`);
       }
+      if (mode.fire) armed.push({ shipItemId, runtime, checked: mode.fire });
       if (mode.worked) worked += 1;
       if (mode.deferred) {
         deferred += 1;
@@ -2398,6 +2419,16 @@ function createWingService(deps) {
     if (perf) {
       perf.record("tick.twins", phase, detail);
       phase = perf.start();
+    }
+    let fireMs = 0;
+    if (armed.length > 0) {
+      const fireAt = hrNow();
+      fireCopies(armed, now);
+      fireMs = hrNow() - fireAt;
+      if (perf) {
+        perf.record("tick.fire", phase, detail);
+        phase = perf.start();
+      }
     }
     tickStartedAt = started;
     launchSlots = config.launchesPerTick;
@@ -2434,7 +2465,7 @@ function createWingService(deps) {
     if (perf) perf.record("tick.flush", phase, detail);
     const tookMs = hrNow() - started;
     workDebtMs = config.tickWorkRestAfterOverrun === true && debtMs === 0
-      ? Math.max(0, tookMs - config.tickWorkBudgetMs) : 0;
+      ? Math.max(0, tookMs - fireMs - config.tickWorkBudgetMs) : 0;
     if (tookMs > counters["tick.maxMs"]) counters["tick.maxMs"] = tookMs;
     if (tookMs > config.tickBudgetMs) bump("tick.overBudget");
     if (perf) perf.observe("tick.total", tookMs, detail);

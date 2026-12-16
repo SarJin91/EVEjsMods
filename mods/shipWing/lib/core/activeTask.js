@@ -2,6 +2,7 @@
 
 const { createEntry, isDue, pause, applyCycleResult, createTickBudget } = require("./cycleSchedule");
 const { FAMILY_LAYER, CYCLE_REASON, layerPct: layerPctOf, candidates, pick, allowedIds } = require("./logiPolicy");
+const { takeStep } = require("./stepBudget");
 const { distance: centerDistance } = require("../util/vec");
 
 const STOP_REASON = Object.freeze(["FULL", "DISPOSED", "WARP"]);
@@ -71,6 +72,16 @@ function createActiveSidecar(deps) {
   const counters = Object.fromEntries([...SIDECAR_COUNTER_NAMES, ...LOGI_COUNTER_NAMES, ...PROP_COUNTER_NAMES]
     .map((name) => [name, 0]));
   const budget = createTickBudget(config.activeMaxCyclesPerTick);
+  const perf = deps.perf && typeof deps.perf.start === "function" && typeof deps.perf.record === "function"
+    ? deps.perf : null;
+
+  function timed(name, fn) {
+    if (!perf) return fn();
+    const startedAt = perf.start();
+    const out = fn();
+    perf.record(name, startedAt);
+    return out;
+  }
 
   function bump(name, by = 1) {
     if (Object.prototype.hasOwnProperty.call(counters, name)) counters[name] += by;
@@ -224,7 +235,12 @@ function createActiveSidecar(deps) {
     const { scene, twin, owner, simMs, nowMs } = c;
     if (e.entry.applyAtSimMs !== null) {
       if (simMs < e.entry.applyAtSimMs) return true;
-      const done = logi.finishCycle(scene, twin, e.effectState, simMs, ruleOf(c).isAllowed);
+      if (!takeStep(c)) {
+        bump("active.cycles.deferred");
+        return true;
+      }
+      const { isAllowed } = ruleOf(c);
+      const done = timed("tick.active.logiFinish", () => logi.finishCycle(scene, twin, e.effectState, simMs, isAllowed));
       e.entry.applyAtSimMs = null;
       e.effectState = null;
       if (done && done.ok === true) {
@@ -294,11 +310,12 @@ function createActiveSidecar(deps) {
     }
     release(rt, e);
     e.stuck = null;
-    if (!budget.take(nowMs)) {
+    if (!takeStep(c) || !budget.take(nowMs)) {
       bump("active.cycles.deferred");
       return true;
     }
-    const result = logi.startCycle(scene, twin, e.rep, target.itemID, owner, simMs, rule.isAllowed);
+    const result = timed("tick.active.logiStart",
+      () => logi.startCycle(scene, twin, e.rep, target.itemID, owner, simMs, rule.isAllowed));
     applyCycleResult(e.entry, result, simMs, config.logiRetargetMs);
     if (result && result.ok === true) {
       bump("logi.cycle.start");
@@ -371,7 +388,7 @@ function createActiveSidecar(deps) {
     const formation = ctx.formation === true;
     if (formation && rt.moveLease && rt.moveLease.by === "logi") rt.moveLease = null;
     const c = { scene, twin, host: ctx.host || null, owner: record.ownerCharacterId, simMs,
-      nowMs: Number(ctx.nowMs) || 0, rule: null, formation,
+      nowMs: Number(ctx.nowMs) || 0, budget: ctx.budget, rule: null, formation,
       mining: selfSteering(rt) && AT_WORK_SUBS[rt.task].includes(rt.sub),
       alive: () => !a.disposed && isTwin(twin) && !access.isGone(scene, twin) };
     for (const e of a.localRep) {

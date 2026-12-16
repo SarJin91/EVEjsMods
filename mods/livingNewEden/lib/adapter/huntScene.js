@@ -4,6 +4,7 @@
 
 const dormancyGuard = require("./dormancyGuard");
 const { attackLockFields } = require("./attackLock");
+const { isEngagedEntity, withoutDistanceKeys } = require("./engagementMark");
 const { presentBeams, motionOf } = require("./miningBeams");
 const { queueWarpingFx } = require("./ballUpdates");
 const { scrambledOf } = require("./warpScramble");
@@ -487,7 +488,9 @@ function createHuntScene({ requireGame, data, attackLock }) {
       const entityId = entityIds[i];
       if (inScene.missing.includes(entityId)) continue;
       try {
-        const set = npc.setBehaviorOverrides(entityId, overridesOf(entityId));
+        const overrides = overridesOf(entityId);
+        const set = npc.setBehaviorOverrides(entityId, isEngagedEntity(npc, entityId) ? withoutDistanceKeys(overrides)
+          : overrides);
         const order = set && set.success === true ? npc.issueManualOrder(entityId, orderOf(i)) : set;
         const wake = order && order.success === true ? npc.wakeNpcController(entityId, 0) : order;
         if (wake && wake.success === true) continue;

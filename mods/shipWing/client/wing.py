@@ -2941,7 +2941,7 @@ try:
                 return False
             neo = self.sm.GetService('neocom')
             made = self.neocom_extension()
-            if old is not None:
+            if old is not None and old in getattr(neo, '_fixedButtonExtensions', (old,)):
                 try:
                     neo.UnregisterFixedButtonExtension(old)
                 except Exception as error:
@@ -2973,6 +2973,15 @@ try:
                 def OnClickCommand(self, *args):
                     owner.neocom_click(self, button)
 
+            class ShipWingNode(node):
+                def RemoveChildWindow(self, *args):
+                    try:
+                        for child in list(self.children):
+                            child.Remove()
+                        self.SetClosed()
+                    except Exception as error:
+                        owner.report([_sw_item('ui.neocom.close', _sw_error_name(error))])
+
             class ShipWingExtension(ext):
                 sort_priority = _SW_NEO_SORT
 
@@ -2985,8 +2994,8 @@ try:
                     return signal
 
                 def create_button_data(self, parent):
-                    return node(btnType=kind, wndCls=wnd, btnID=_SW_NEO_ID, label=CAPTION, iconPath=_SW_NEO_ICON,
-                                isRemovable=False, isDraggable=False, parent=parent)
+                    return ShipWingNode(btnType=kind, wndCls=wnd, btnID=_SW_NEO_ID, label=CAPTION,
+                                        iconPath=_SW_NEO_ICON, isRemovable=False, isDraggable=False, parent=parent)
             table[_SW_NEO_ID] = ShipWingButton
             return ShipWingExtension()
 

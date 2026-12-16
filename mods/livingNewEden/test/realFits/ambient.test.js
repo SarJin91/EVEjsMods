@@ -174,7 +174,7 @@ module.exports = ({ test }) => {
     assert.strictEqual(typeof input.fitPick, "function");
     input.fitPick({ factionId: GURISTAS, hullGroup: "frigate", index: 1 });
     assert.deepStrictEqual(seen, [{ factionId: GURISTAS, hullGroup: "frigate", band: "nullsec",
-      seedKey: `ambient:${input.groupKey}:1` }]);
+      seedKey: `ambient:${input.groupKey}:1`, systemId: SYS_A }]);
 
     const none = harness({}, { shipsPerSpawn: 2, deps: { getFitPilots: () => null } });
     none.space.set(SYS_A, 1);

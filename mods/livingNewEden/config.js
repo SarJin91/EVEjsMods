@@ -8236,7 +8236,43 @@ const SCHEMA = deepFreeze([
   {
     key: "realFits.skills.maxCheckLogs", type: "integer", default: 20, min: 0, max: 1000, outOfRange: "clamp",
     env: `${ENV_PREFIX}REAL_FITS_SKILLS_MAX_CHECK_LOGS`,
-    origin: "dps check log lines per process (the counters count every check)",
+    origin: "dps check log lines per process (the counters count every check); same limit for engagement lines",
+  },
+  {
+    key: "realFits.engagement.enabled", type: "boolean", default: true,
+    env: `${ENV_PREFIX}REAL_FITS_ENGAGEMENT_ENABLED`,
+    origin: "real fit pilots fight at a distance their main weapon reaches and fly there with chase speed "
+      + "(needs realFits.skills.enabled); off = orbit and speed of the vendor behaviour profile",
+  },
+  {
+    key: "realFits.engagement.rangePermille", type: "integer", default: 700, min: 100, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_ENGAGEMENT_RANGE_PERMILLE`,
+    origin: "share of the main weapon range a real fit pilot orbits at",
+  },
+  {
+    key: "realFits.engagement.lockPermille", type: "integer", default: 900, min: 100, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_ENGAGEMENT_LOCK_PERMILLE`,
+    origin: "share of the lock range of the ship used when its weapon reaches further than it can lock",
+  },
+  {
+    key: "realFits.engagement.minMeters", type: "integer", default: 500, min: 0, max: 50000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_ENGAGEMENT_MIN_METERS`,
+    origin: "shortest orbit of a real fit pilot, unless its weapon reaches less",
+  },
+  {
+    key: "realFits.engagement.maxMeters", type: "integer", default: 40000, min: 500, max: 200000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_ENGAGEMENT_MAX_METERS`,
+    origin: "longest orbit of a real fit pilot",
+  },
+  {
+    key: "realFits.engagement.afterburnerSpeedPermille", type: "integer", default: 2500, min: 1000, max: 10000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}REAL_FITS_ENGAGEMENT_AFTERBURNER_SPEED_PERMILLE`,
+    origin: "chase speed of a fit with an afterburner or without propulsion, as a share of the hull speed",
+  },
+  {
+    key: "realFits.engagement.microwarpSpeedPermille", type: "integer", default: 5000, min: 1000, max: 10000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}REAL_FITS_ENGAGEMENT_MICROWARP_SPEED_PERMILLE`,
+    origin: "chase speed of a fit with a microwarpdrive, as a share of the hull speed",
   },
   {
     key: "realFits.loot.enabled", type: "boolean", default: false,
@@ -8285,6 +8321,42 @@ const SCHEMA = deepFreeze([
     origin: "a real fit ship also gets a pilot name and the fleet or faction corporation as owner",
   },
   {
+    key: "realFits.pilots.enabled", type: "boolean", default: true,
+    env: `${ENV_PREFIX}REAL_FITS_PILOTS_ENABLED`,
+    origin: "a real fit NPC is flown by a free character of its faction (needs realFits.identity.enabled and "
+      + "the switch of the spawn path)",
+  },
+  {
+    key: "realFits.pilots.maxLeases", type: "integer", default: 400, min: 0, max: 4096, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_PILOTS_MAX_LEASES`,
+    origin: "characters flying real fit NPC at the same time",
+  },
+  {
+    key: "realFits.pilots.maxProbe", type: "integer", default: 16, min: 1, max: 128, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_PILOTS_MAX_PROBE`,
+    origin: "characters checked for one ship before it keeps a generated name",
+  },
+  {
+    key: "realFits.pilots.cooldownMs", type: "integer", default: 900000, min: 0, max: 86400000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_PILOTS_COOLDOWN_MS`,
+    origin: "time before a killed character flies another ship",
+  },
+  {
+    key: "realFits.pilots.reserveTtlMs", type: "integer", default: 30000, min: 1000, max: 600000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_PILOTS_RESERVE_TTL_MS`,
+    origin: "time a character waits for its ship to spawn",
+  },
+  {
+    key: "realFits.pilots.sweepEveryMs", type: "integer", default: 15000, min: 1000, max: 600000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_PILOTS_SWEEP_EVERY_MS`,
+    origin: "interval of the check that frees characters of ships that are gone",
+  },
+  {
+    key: "realFits.pilots.sweepBatch", type: "integer", default: 64, min: 1, max: 1024, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_PILOTS_SWEEP_BATCH`,
+    origin: "ships checked in one pass",
+  },
+  {
     key: "realFits.ambient.enabled", type: "boolean", default: false,
     env: `${ENV_PREFIX}REAL_FITS_AMBIENT_ENABLED`,
     origin: "part of the ambient rats at gates, stations and planets fly a lne_fit_* profile with a pilot name "
@@ -8307,13 +8379,46 @@ const SCHEMA = deepFreeze([
     origin: `share of EveJS rat ships in ${band} that get a real fit (0 = none)`,
   })),
   {
-    key: "realFits.native.maxPerGroup", type: "integer", default: 3, min: 0, max: 12, outOfRange: "clamp",
+    key: "realFits.native.maxPerGroup", type: "integer", default: 3, min: 0, max: 64, outOfRange: "clamp",
     env: `${ENV_PREFIX}REAL_FITS_NATIVE_MAX_PER_GROUP`,
     origin: "most real fit pilots in one EveJS rat group (0 = none)",
   },
   {
     key: "realFits.native.sites", type: "boolean", default: false, env: `${ENV_PREFIX}REAL_FITS_NATIVE_SITES`,
     origin: "the same real fit share also in the waves of EveJS combat anomalies (needs realFits.native.enabled)",
+  },
+  {
+    key: "realFits.native.siteKinds", type: "string", default: "anomaly",
+    env: `${ENV_PREFIX}REAL_FITS_NATIVE_SITE_KINDS`, check: "realFitSiteKinds",
+    origin: "kinds of EveJS sites whose waves get real fits with realFits.native.sites; objective targets and "
+      + "NPC with their own name or behaviour stay EveJS",
+  },
+  {
+    key: "realFits.native.incursions", type: "boolean", default: false,
+    env: `${ENV_PREFIX}REAL_FITS_NATIVE_INCURSIONS`,
+    origin: "waves of EveJS incursion sites also get real fits (needs realFits.native.sites)",
+  },
+  {
+    key: "realFits.native.groupBudgetMs", type: "integer", default: 5, min: 1, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_NATIVE_GROUP_BUDGET_MS`,
+    origin: "time for choosing the real fits of one EveJS rat group; the rest of the group stays EveJS",
+  },
+  {
+    key: "realFits.native.bandAs", type: "string", default: "", env: `${ENV_PREFIX}REAL_FITS_NATIVE_BAND_AS`,
+    check: "realFitBandAs",
+    origin: "EveJS rats of a band take their real fit from another band, e.g. highsec:lowsec (share stays per band)",
+  },
+  {
+    key: "realFits.native.standInFactions", type: "string", default: "",
+    env: `${ENV_PREFIX}REAL_FITS_NATIVE_STAND_IN_FACTIONS`, check: "realFitStandInFactions",
+    origin: "EveJS rats of a faction without real fit doctrines fly the fits and pilots of another faction, "
+      + "e.g. 500025:500010; the rat keeps its own faction",
+  },
+  {
+    key: "realFits.demands.enabled", type: "boolean", default: true,
+    env: `${ENV_PREFIX}REAL_FITS_DEMANDS_ENABLED`,
+    origin: "other mods may raise the real fit settings (only upwards) before the first real fit spawn; "
+      + "off = only the settings of this mod",
   },
   ...realFitBandRows("highsec", { hullGroups: "frigate,tackle,ewar,destroyer,cruiser,logistics", maxTier: 2,
     factionHullPermille: 0, maxDpsBySize: "150,350,700" }),
@@ -14818,6 +14923,23 @@ const CHECKS = Object.freeze({
       const parts = value.split(",").map((p) => p.trim());
       return parts.length > 0 && parts.every((p) => Object.prototype.hasOwnProperty.call(known, p))
         && new Set(parts).size === parts.length;
+    },
+  }),
+  realFitBandAs: Object.freeze({
+    expected: "from:to band pairs separated by commas, from highsec/lowsec/nullsec, to highsec/lowsec/nullsec/wormhole",
+    test: (value) => require("./lib/realFits/demand").parseBandAs(value) !== null,
+  }),
+  realFitSiteKinds: Object.freeze({
+    expected: "comma list of distinct site kinds from anomaly, signature, escalation, mission (not empty)",
+    test: (value) => require("./lib/realFits/demand").parseSiteKinds(value) !== null,
+  }),
+  realFitStandInFactions: Object.freeze({
+    expected: "factionId:factionId pairs separated by commas, distinct sources, target a faction of the real fit "
+      + "doctrines (500010, 500011, 500012, 500019, 500020)",
+    test: (value) => {
+      const map = require("./lib/realFits/demand").parseStandIn(value);
+      const known = require("./lib/realFits/data/doctrines").FACTIONS;
+      return map !== null && [...map.values()].every((to) => Object.prototype.hasOwnProperty.call(known, String(to)));
     },
   }),
   factionIdListOrEmpty: Object.freeze({

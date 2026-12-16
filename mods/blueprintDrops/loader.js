@@ -78,8 +78,34 @@ function chanceFor(lootTable) {
   return settings.chanceOther;
 }
 
+const SUPPRESSORS = Symbol.for("evejs.blueprintDrops.randomPoolSuppressors");
+function suppressors() {
+  return globalThis[SUPPRESSORS] instanceof Set ? globalThis[SUPPRESSORS] : null;
+}
+
+function randomPoolOffReason() {
+  if (!settings.randomPoolEnabled) return "random pool off (setting)";
+  const set = suppressors();
+  if (set && set.size > 0) return `random pool suppressed by ${[...set].join(",")}`;
+  return null;
+}
+
+function randomPoolActive() {
+  return Boolean(settings.enabled && !dropsInert && randomPoolOffReason() === null);
+}
+
+let lastPoolOffLine = null;
 function rollBlueprint(lootTable) {
-  if (dropsInert || !lootTable || Math.random() >= chanceFor(lootTable)) return null;
+  if (dropsInert || !lootTable) return null;
+  const off = randomPoolOffReason();
+  if (off) {
+    if (off !== lastPoolOffLine) {
+      lastPoolOffLine = off;
+      log(off);
+    }
+    return null;
+  }
+  if (Math.random() >= chanceFor(lootTable)) return null;
   const p = getPool();
   if (!p) return null;
   const total = settings.copyShare + settings.t1OriginalShare + settings.t2OriginalShare;
@@ -407,6 +433,7 @@ const SALVAGE_PATCHER = [path.normalize(TARGETS.salvageCustody), { patch: patchS
 let patchers = new Map();
 let dropsInert = false;
 let rollMissing = false;
+let salvageHooked = false;
 
 function applyPatcher(filename, spec, exp) {
   const name = path.basename(filename);
@@ -422,6 +449,7 @@ function applyPatcher(filename, spec, exp) {
   }
   try {
     spec.patch(exp);
+    if (spec.kind === "salvage") salvageHooked = true;
     log(`hooked ${name}`);
   } catch (error) {
     if (spec.kind === "copy") dropsInert = true;
@@ -483,6 +511,7 @@ function install() {
   else if (!dropsOn) logProbeDrift(probe, "drops");
   else {
     log(`active - chance per wreck: small ${settings.chanceSmall * 100}%, medium ${settings.chanceMedium * 100}%, large ${settings.chanceLarge * 100}%, other ${settings.chanceOther * 100}%`);
+    log(`random pool: ${settings.randomPoolEnabled ? "on" : "off (setting)"}`);
     const sourceOk = probeOk(probe, "npcSource");
     if (!sourceOk && (settings.resonatorsEnabled || settings.factionLootEnabled)) {
       resonatorState = { on: false };
@@ -524,5 +553,18 @@ function install() {
   };
 }
 
+const API = Symbol.for("evejs.blueprintDrops.api");
+function publishApi() {
+  const existing = globalThis[API];
+  if (existing && typeof existing === "object" && Number(existing.version) >= 1) return existing;
+  globalThis[API] = Object.freeze({
+    version: 1,
+    isSalvageCopyFixActive: () => salvageHooked,
+    isRandomPoolActive: randomPoolActive,
+  });
+  return globalThis[API];
+}
+
 global.__blueprintDropsGetPool = getPool;
+if (isMainThread) publishApi();
 if (isMainThread && (settings.enabled || settings.salvageCopyFix)) install();

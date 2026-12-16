@@ -2639,6 +2639,60 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(out.late, [[], 4, false, 1]);
   });
 
+  test("CD35 Neocom node: closing the window keeps the fixed node; after a reset extension list the next connect "
+    + "registers a fresh button without unregistering the lost one; without an extension list the old one is "
+    + "unregistered", () => {
+    const out = cardsRun([
+      ...spaceFakes,
+      "class Kid(object):",
+      "    def __init__(self, parent):",
+      "        self.parent = parent; parent.children.append(self)",
+      "    def Remove(self):",
+      "        self.parent.children.remove(self); self.parent = None",
+      "class Root(object):",
+      "    def __init__(self):",
+      "        self.children = []",
+      "def node_remove(self):",
+      "    if self.kw['parent'] is not None:",
+      "        self.kw['parent'].children.remove(self)",
+      "    self.kw['parent'] = None",
+      "def node_window(self, wndInstanceID):",
+      "    for c in list(self.children):",
+      "        c.Remove()",
+      "    self.Remove()",
+      "Node.children = property(lambda self: self.__dict__.setdefault('kids', []))",
+      "Node.Remove = node_remove",
+      "Node.SetClosed = lambda self: setattr(self, 'closed', True)",
+      "Node.RemoveChildWindow = node_window",
+      "def reconnect():",
+      "    del calls[:]",
+      "    del NEOSVC.log[:]",
+      "    o.connected(o.generation)",
+      "    drain()",
+      "    return [list(NEOSVC.log), len(NEOSVC.ext), NEOSVC.ext[0] is _sw_state()['neocom'], NEOSVC.ext[0] is not old,",
+      "            [i for i in reported() if i.startswith('ui.neocom')]]",
+      "rows = [ship(1, ['return'])]",
+      "NEOSVC._fixedButtonExtensions = NEOSVC.ext",
+      "o = deliver(rows, neocom=True)",
+      "root = Root()",
+      "data = NEOSVC.ext[0].create_button_data(root)",
+      "root.children.append(data)",
+      "Kid(data)",
+      "data.RemoveChildWindow(7)",
+      "out['close'] = [data.kw['parent'] is root, data in root.children, len(data.children), data.closed]",
+      "old = NEOSVC.ext[0]",
+      "del NEOSVC.ext[:]",
+      "out['reset'] = reconnect()",
+      "old = NEOSVC.ext[0]",
+      "del NEOSVC._fixedButtonExtensions",
+      "out['bare'] = reconnect()",
+    ]);
+    if (!out) return;
+    assert.deepStrictEqual(out.close, [true, true, 0, true], "closing the window keeps the fixed node");
+    assert.deepStrictEqual(out.reset, [["reg"], 1, true, true, []], "a lost extension is not unregistered");
+    assert.deepStrictEqual(out.bare, [["unreg", "reg"], 1, true, true, []], "no extension list: old unregistered");
+  });
+
   test("CD29 card poll and session: a ship/system/dock change = one GetState, no change = none; the card loop "
     + "polls every cardsPollMs only with a shown row and a push resets the count", () => {
     const out = cardsRun([

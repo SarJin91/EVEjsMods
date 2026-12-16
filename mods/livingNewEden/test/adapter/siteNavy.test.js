@@ -4,7 +4,8 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { wrapSiteSpawnForNavy, checkTemplate, PIRATE_FACTION_KEYS } = require("../../lib/adapter/siteNavy");
+const { wrapSiteSpawnForNavy, checkTemplate, fitEligibleInstance, PIRATE_FACTION_KEYS } =
+  require("../../lib/adapter/siteNavy");
 const { NAVY_PROFILES_BY_FACTION_ID } = require("../../lib/adapter/empireNavyCatalog");
 const { NAVY_PASSIVE_BEHAVIOR } = require("../../lib/adapter/data/liveProfiles");
 const { createBeltNavyRoll } = require("../../lib/world/beltNavy");
@@ -143,7 +144,7 @@ function functionBody(source, name) {
   return source.slice(start, end < 0 ? source.length : end);
 }
 
-module.exports = ({ test }) => {
+module.exports = ({ test, skip }) => {
   test("SNV1 qualified wave rolled navy: rewarded navy definitions, passive, selectionID, same scope, site group", () => {
     const h = harness();
     h.site(11);
@@ -278,5 +279,50 @@ module.exports = ({ test }) => {
     world.now += 60001;
     service.runPass();
     assert.deepStrictEqual([service.getStatus().groups, world.despawned], [0, []], "expired without a despawn");
+  });
+
+  test("SNV6 fit eligibility: kind list, universe rule, incursions, excluded families, structured refusals", () => {
+    const universe = { universeSeeded: true };
+    const site = (over) => ({ siteFamily: "combat", siteKind: "anomaly", siteOrigin: "universe", templateID: "t1",
+      runtimeFlags: universe, ...over });
+    const all = { siteKinds: ["anomaly", "signature", "escalation", "mission"], incursions: false };
+    const check = (summary, policy) => {
+      const r = fitEligibleInstance(summary, policy);
+      return r.ok ? r.kind : r.reason;
+    };
+    assert.deepStrictEqual([check(site({})), check(site({ siteKind: "mission" }))], ["anomaly", "KIND_OFF"],
+      "default policy = anomaly only");
+    assert.deepStrictEqual([
+      check(site({ siteKind: "mission", siteFamily: "mission", runtimeFlags: {} }), all),
+      check(site({ siteKind: "escalation", runtimeFlags: {} }), all),
+      check(site({ siteKind: "signature" }), all),
+      check(site({ siteKind: "signature", runtimeFlags: {} }), all),
+      check(site({ siteFamily: "ore" }), all),
+      check(site({ siteOrigin: "sansha_incursion" }), all),
+      check(site({ runtimeFlags: { universeSeeded: true, incursionRuntime: true } }), { ...all, incursions: true }),
+      check(site({ siteFamily: "abyssal" }), { ...all, incursions: true }),
+      check(site({ siteFamily: "observatory_flashpoint", siteKind: "signature" }), all),
+      check(site({ siteOrigin: "lne_event" }), all),
+      check(site({ runtimeFlags: { universeSeeded: true, manualSpawn: true } }), all),
+      check(null, all),
+    ], ["mission", "escalation", "signature", "NOT_UNIVERSE", "NOT_COMBAT_ANOMALY", "INCURSION", "incursion",
+      "EXCLUDED_FAMILY", "EXCLUDED_FAMILY", "LNE_EVENT", "MANUAL", "NO_SUMMARY"]);
+  });
+
+  const src = findSrcDir();
+  if (!src) {
+    skip("SNV7 vendor facts of fitted site waves", "EveJS server/src not found above the mod");
+    return;
+  }
+  test("SNV7 vendor facts of fitted site waves: wave key, objective metadata keys, mission site kind", () => {
+    const read = (rel) => fs.readFileSync(path.join(src, rel), "utf8").replace(/\r\n/g, "\n");
+    const site = read("services/dungeon/dungeonUniverseSiteService.js");
+    assert.ok(site.includes("`instance:${instanceID}:"), "wave key prefix");
+    for (const key of ["dungeonObjectiveTargetKey", "objectiveTargetGroup", "dungeonSiteContentRole",
+      "dungeonSiteContentKey", "dungeonSpawnEntryKey"]) {
+      assert.ok(site.includes(`${key}:`), key);
+    }
+    assert.ok(read("space/npc/npcService.js").includes("nativeNpcService.spawnNativeDefinitionsInContext("));
+    assert.ok(read("services/agent/agentMissionRuntime.js").includes("siteKind: \"mission\""));
   });
 };

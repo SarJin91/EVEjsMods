@@ -3,6 +3,7 @@
 const assert = require("node:assert");
 const {
   createEntry, isDue, advance, pause, applyCycleResult, cycleOk, cycleFail, createTickBudget, rotate,
+  nextDue,
 } = require("../../lib/core/cycleSchedule");
 
 module.exports = ({ test }) => {
@@ -53,6 +54,45 @@ module.exports = ({ test }) => {
     assert.strictEqual(budget.used, 1);
     assert.strictEqual(budget.deferred, 0);
     assert.strictEqual(createTickBudget(0).take(1), false, "limit 0 lets nothing through");
+  });
+
+  test("CS-N1 nextDue: the first shot counts from now, a late one from its plan, a lag of two cycles or of maxLagMs "
+    + "(the greater) drops the backlog; a tracked entry is armed by a shot and disarmed by a pause, others keep their "
+    + "shape", () => {
+    assert.strictEqual(nextDue(1000, false, 4000, 1300, 4000), 5300);
+    assert.strictEqual(nextDue(1000, true, 4000, 1300, 4000), 5000);
+    assert.strictEqual(nextDue(1000, undefined, 4000, 1300, 4000), 5000);
+    assert.strictEqual(nextDue(1000, true, 4000, 8999, 4000), 5000);
+    assert.strictEqual(nextDue(1000, true, 4000, 9000, 4000), 13000);
+    assert.strictEqual(nextDue(1000, true, 1000, 4999, 4000), 2000);
+    assert.strictEqual(nextDue(1000, true, 1000, 5000, 4000), 6000);
+    assert.strictEqual(nextDue(1000, true, 1000, 3000, 0), 4000, "no maxLagMs: two cycles");
+
+    const e = { ...createEntry(1, "volley"), armed: false, nextAtSimMs: 1000 };
+    advance(e, 1000, 1700, 4000);
+    assert.deepStrictEqual([e.nextAtSimMs, e.armed], [2700, true]);
+    applyCycleResult(e, cycleOk(1000, {}), 5200, 2000, 4000);
+    assert.deepStrictEqual([e.nextAtSimMs, e.armed], [3700, true]);
+    pause(e, 500, 5200, "X");
+    assert.deepStrictEqual([e.nextAtSimMs, e.armed], [5700, false]);
+    const plain = createEntry(2, "remote");
+    advance(plain, 1000, 100);
+    pause(plain, 500, 100, null);
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(plain, "armed"), false);
+  });
+
+  test("CS-N2 at the shared limit a backlog waits a full cycle, a short delay keeps its plan; crowded covers this tick "
+    + "and the one before", () => {
+    assert.strictEqual(nextDue(1000, true, 1000, 2500, 4000, true), 3500);
+    assert.strictEqual(nextDue(1000, true, 1000, 2500, 4000, false), 2000);
+    assert.strictEqual(nextDue(1000, true, 1000, 1500, 4000, true), 2000);
+    const b = createTickBudget(1);
+    const seen = [];
+    for (const [nowMs, takes] of [[1, 2], [2, 1], [3, 1]]) {
+      for (let i = 0; i < takes; i += 1) b.take(nowMs);
+      seen.push(b.crowded);
+    }
+    assert.deepStrictEqual(seen, [true, true, false]);
   });
 
   test("CB-R1 rotate: a shifted copy by offset modulo the length; empty list, bad or negative offset are safe", () => {

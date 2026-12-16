@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "shipWing",
   "displayName": "Ship Wing",
-  "version": "0.8.3",
+  "version": "0.8.6",
   "description": "Launch copies of the fitted ships in your current ship's Ship Maintenance Bay (any hull) as a wing that follows you. Most hulls need SMB Rigs (Ship Maintenance Bay) with an SMB rig fitted and 'Custom Types client data' enabled in the launcher (it applies the client data and keeps it in sync). Type !wing launch, !wing return or !wing status in Local. The real ship stays locked in the bay while its copy is out. Copies mine, salvage and fight NPCs, and the wing window has cards, wing sets, boarding and a cargo panel by default (Recommended preset); features on trial are off. A destroyed copy is settled: the real ship is removed and leaves a wreck and a killmail. TEST BUILD: read the README before you offer it to players. On as soon as the mod is turned on in the launcher.",
   "kind": "loader",
   "supportedBackends": [

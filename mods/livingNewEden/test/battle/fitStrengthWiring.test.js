@@ -42,7 +42,7 @@ module.exports = ({ test, skip }) => {
 
       const applied = restart(env, { config: enabledConfig(env) });
       assert.strictEqual(applied.strengthMethod, "strength-v2+fits-v1");
-      const appliedLine = /^battle: fit strength overlay strength-v2\+fits-v1 on 0 types \(fields dps,alpha,ehp/;
+      const appliedLine = /^battle: fit strength overlay strength-v2\+fits-v1 on \d+ types \(fields dps,alpha,ehp/;
       assert.ok(env.lines.some((l) => appliedLine.test(l)), env.lines.join(" | "));
 
       const before = env.lines.length;

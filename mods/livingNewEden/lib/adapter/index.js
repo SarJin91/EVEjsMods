@@ -1096,6 +1096,24 @@ function createAdapter(deps = {}) {
   }
 
   let siteNavyOriginal = null;
+  let hintsFallbackLogged = false;
+
+  const readSitePopulationHints = (loaded, instanceId) => {
+    const instance = loaded.runtime.getInstanceRef(instanceId);
+    if (!instance) return null;
+    const template = loaded.authority.getTemplateByIDReadOnly(instance.templateID);
+    const service = requireGame("services/dungeon/dungeonUniverseSiteService");
+    const testing = service.ok && service.exports ? service.exports._testing : null;
+    if (testing && typeof testing.resolvePopulationHints === "function") {
+      return testing.resolvePopulationHints(instance, template);
+    }
+    if (!hintsFallbackLogged) {
+      hintsFallbackLogged = true;
+      logAdapter("site population hints: vendor resolver missing, using spawnState/template hints only");
+    }
+    const own = instance.spawnState && instance.spawnState.populationHints;
+    return own && typeof own === "object" ? own : (template && template.populationHints) || null;
+  };
 
   function getSiteNavyTools() {
     const paths = { native: "space/npc/nativeNpcService", runtime: "services/dungeon/dungeonRuntime",
@@ -1116,6 +1134,7 @@ function createAdapter(deps = {}) {
       readSummary: (instanceId) => loaded.runtime.getInstanceSummary(instanceId),
       readInstanceRef: (instanceId) => loaded.runtime.getInstanceRef(instanceId),
       readTemplate: (templateId) => loaded.authority.getTemplateByIDReadOnly(templateId),
+      readPopulationHints: (instanceId) => readSitePopulationHints(loaded, instanceId),
       resolveSecurityProfile: (systemId) => loaded.belt.resolveSecurityProfile(systemId),
       install: (makeWrap) => {
         if (siteNavyOriginal) return { ok: true, noop: true };

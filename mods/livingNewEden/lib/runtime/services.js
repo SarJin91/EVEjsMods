@@ -105,7 +105,7 @@ function corpGrudgeHostileDepOf(ctx) {
 function livePilotsOf(ctx) {
   const rf = ctx.state && ctx.state.realFitsRuntime;
   if (!rf || typeof rf.livePilots !== "function" || !ctx.persistence) return null;
-  return rf.livePilots({ worldSeed: ctx.persistence.worldSeed,
+  return rf.livePilots({ worldSeed: ctx.persistence.worldSeed, pilotBook: ctx.state.pilotBook || null,
     corporationForRole: (factionId, role) => {
       const vc = ctx.virtualCorps;
       return vc && typeof vc.corporationForRole === "function" ? vc.corporationForRole(factionId, role) : null;
@@ -115,7 +115,7 @@ function livePilotsOf(ctx) {
 function ambientFitPilotsOf(ctx) {
   const rf = ctx.state && ctx.state.realFitsRuntime;
   if (!rf || typeof rf.ambientPilots !== "function" || !ctx.persistence) return null;
-  return rf.ambientPilots({ worldSeed: ctx.persistence.worldSeed,
+  return rf.ambientPilots({ worldSeed: ctx.persistence.worldSeed, pilotBook: ctx.state.pilotBook || null,
     corporationForRole: (factionId, role) => {
       const vc = ctx.virtualCorps;
       return vc && typeof vc.corporationForRole === "function" ? vc.corporationForRole(factionId, role) : null;

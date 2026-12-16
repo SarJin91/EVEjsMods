@@ -1691,8 +1691,9 @@ function createGarrisonStep(deps) {
         ? capital.distanceMeters : G.landingSpreadMeters;
       const r = npcSpawn.spawnShip(e.systemId, fitPilots.specFor({ profileId: profiles[i], anchorDescriptor: anchor,
         spawnDistanceMeters: spread, behavior: "search", keepMaterialized: true,
-        ...(ownerId !== null ? { ownerId } : {}) }, { factionId: e.factionId,
-        seedKey: `${e.huntId}:${members[i].memberKey}`, corporationId: null }));
+        ...(ownerId !== null ? { ownerId } : {}) }, { factionId: e.factionId, systemId: e.systemId,
+        seedKey: `${e.huntId}:${members[i].memberKey}`, corporationId: null,
+        characterId: seat ? seat.characterId : null }));
       if (!r || r.ok !== true) throw new StepError((r && r.reason) || SPAWN_FAILED, r && r.detail);
       if (owned.has(r.entityId) || idsOf(e).includes(r.entityId)) {
         throw new StepError("ENTITY_REUSED", `entity ${r.entityId}`);

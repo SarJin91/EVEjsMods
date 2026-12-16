@@ -599,6 +599,50 @@ module.exports = ({ test }) => {
     }
   });
 
+  test("L-AF1 assistanceFastPathEnabled: on by default with the remote repair -> the crimewatch export is wrapped, stop "
+    + "restores it; 0, or no remote repair -> untouched and no line about it", async () => {
+    const adapterIndex = require("../../lib/adapter/index");
+    const assistance = require("../../lib/adapter/assistanceHook");
+    const originalCreate = adapterIndex.createAdapter;
+    const cases = [[{}, true], [{ EVEJS_SHIPWING_ASSISTANCE_FAST_PATH_ENABLED: "0" }, false],
+      [{ EVEJS_SHIPWING_LOGI_ENABLED: "0" }, false]];
+    try {
+      for (const [extra, on] of cases) {
+        const base = () => ({ success: true });
+        const runtime = { evaluateRemoteAssistance: base };
+        adapterIndex.createAdapter = (deps) => {
+          const adapter = originalCreate(deps);
+          const available = adapter.isConsumerAvailable;
+          const load = adapter.requireGame;
+          adapter.isConsumerAvailable = (name) => name === assistance.CONSUMER || available(name);
+          adapter.requireGame = (rel) => (rel === assistance.MODULE_PATH ? { ok: true, exports: runtime } : load(rel));
+          return adapter;
+        };
+        const dir = emptyModDir();
+        try {
+          const env = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED: "0",
+            EVEJS_SHIPWING_ACTIVE_MODULES_ENABLED: "1", EVEJS_SHIPWING_LOGI_ENABLED: "1",
+            EVEJS_GAMESTORE_OWNER_ROLE: "world", EVEJS_DATA_ROOT: dir, ...extra };
+          const moduleApi = fakeModuleApi({ [BOOTSTRAP]: bootstrapFixture([]).exports });
+          const logger = fakeLogger();
+          const result = loader.install({ env, moduleApi, globalObj: {}, isMainThread: true, logger,
+            timers: { setInterval: () => ({ unref() {} }), clearInterval() {} },
+            loadConfig: () => loadConfig({ env, modDir: dir }) });
+          await moduleApi._load(BOOTSTRAP, INDEX).bootWorld({});
+          await new Promise((resolve) => setImmediate(resolve));
+          assert.strictEqual(runtime.evaluateRemoteAssistance !== base, on);
+          assert.strictEqual(logger.lines.filter((l) => l.includes("assistance hook")).length, on ? 1 : 0);
+          assert.strictEqual(result.ctx.stop("test"), true);
+          assert.strictEqual(runtime.evaluateRemoteAssistance, base);
+        } finally {
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    } finally {
+      adapterIndex.createAdapter = originalCreate;
+    }
+  });
+
   test("L9 (command burst, review) a stop step that throws (chat) -> one ERR line and "
     + "burst.clearAll still runs (own try); a throwing clearAll -> its own ERR line", async () => {
     const vendor = require("../../lib/adapter/vendor");

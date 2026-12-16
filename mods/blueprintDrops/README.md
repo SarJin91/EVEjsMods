@@ -34,6 +34,10 @@ or a T2 original. Keys: `chanceSmall|Medium|Large|Other`, `copyShare`, `t1Origin
 The pool is every published blueprint (`lib/blueprintPool.js`); customTypes types (typeID 340000-349999)
 are never in the pool, whatever their `published` flag.
 
+Key `randomPoolEnabled` (default `true`): `false` turns off only this random blueprint pool. Resonators,
+faction loot and the salvage copy fix keep working. The startup log shows `random pool: on` or
+`random pool: off (setting)`.
+
 One blueprint roll per wreck: a caller that rolls one wreck several times (Living New Eden
 salvage anomaly wrecks) passes `{ extraRoll: true }` to `rollNpcLootEntries` for every roll after the
 first; such calls skip the blueprint roll (`lib/lootRoll.js`). Native NPC wrecks roll once, unchanged.
@@ -48,6 +52,24 @@ that the client cannot open, and a copy marked by this mod becomes an original. 
 gets them as copies (singleton 2 + blueprint state); any other wreck goes to EveJS unchanged.
 Key `salvageCopyFix` (default `true`) works also with `enabled: false`. Repair of already broken items:
 `tools/blueprintCopyRepair/fixBrokenBlueprintCopies.js` (server stopped, dry run by default).
+
+### For other mods
+
+Both objects live on `globalThis` under `Symbol.for(...)` keys, so the order of `--require` does not matter.
+
+- `Symbol.for("evejs.blueprintDrops.randomPoolSuppressors")`: a `Set<string>` of mod ids that took over
+  blueprint drops. Whoever needs it first creates it (`globalThis[key] ||= new Set()`) and adds its id.
+  While the set is not empty the random pool is off (checked on every roll, so an id added after startup
+  counts); the log shows `random pool suppressed by <id,...>` once. Missing or empty set = no change.
+- `Symbol.for("evejs.blueprintDrops.api")`: a frozen object, published on the main thread even when drops
+  and the salvage fix are off:
+  - `version`: `1`;
+  - `isSalvageCopyFixActive()`: `true` only after `transferNativeWreckLootToContainer` was really wrapped.
+    The hook runs when EveJS first loads `salvageItemCustody.js`, so ask at drop time, not at startup;
+    `false` with `salvageCopyFix: false` or on DRIFT;
+  - `isRandomPoolActive()`: `true` when `enabled`, `randomPoolEnabled`, no DRIFT and no suppressor.
+
+  A second copy of the mod in the same process keeps the object that is already there.
 
 ## 2. Pirate NET Resonators, off by default
 

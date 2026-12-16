@@ -759,4 +759,188 @@ module.exports = ({ test }) => {
       budget: createStepBudget({ hrNow: () => t, stepMs: 10 }) });
     assert.strictEqual(w.bayReads, reads + 1);
   });
+
+  function lone(durationMs, config = {}) {
+    const w = fakeWorld({ droneMaxPerCopy: 1, cycleCatchUpMaxMs: 4000, ...config });
+    w.access.combatSnapshot = () => ({ ok: true, snapshot: { durationMs, orbitDistanceMeters: 1000,
+      attackRangeMeters: 5000 } });
+    const a = deploy(w, 501);
+    const start = w.sim;
+    const shots = [];
+    const turn = (t) => {
+      w.sim = start + t;
+      const before = of(w.calls, "fire").length;
+      step(w, a, w.sim);
+      const made = of(w.calls, "fire").length - before;
+      for (let i = 0; i < made; i += 1) shots.push(t);
+      return made;
+    };
+    return { w, a, turn, shots };
+  }
+
+  test("DT-C1 a drone with a 4000 ms cycle whose copy gets an uneven turn (500 to 2500 ms apart) for 120 s: at least "
+    + "95 % of the cycles and never more than floor(time / cycle) + 1", () => {
+    const CYCLE = 4000;
+    const s = lone(CYCLE);
+    const gaps = [500, 1500, 2500, 1000, 2000];
+    let t = 0;
+    for (let i = 0; t <= 120000; i += 1) {
+      s.turn(t);
+      assert.ok(s.shots.length <= Math.floor(t / CYCLE) + 1, `t=${t}: ${s.shots.length} shots`);
+      t += gaps[i % gaps.length];
+    }
+    assert.ok(s.shots.length >= 0.95 * 120000 / CYCLE, `${s.shots.length} of ${120000 / CYCLE}`);
+  });
+
+  test("DT-C2 a pause of ten cycles drops the backlog: one shot, the next a full cycle later", () => {
+    const s = lone(2000);
+    s.turn(0);
+    s.turn(20000);
+    for (let t = 20500; t <= 24000; t += 500) s.turn(t);
+    assert.deepStrictEqual(s.shots, [0, 20000, 22000, 24000]);
+  });
+
+  test("DT-C3 a new target, an approach out of range or a way home give no backlog shot, and a quick switch of the "
+    + "target does not shorten the cycle", () => {
+    const RAT2 = RAT + 1;
+    const cases = {
+      "new target": (s) => {
+        s.w.scene.entities.set(RAT2, { itemID: RAT2 });
+        s.a.rt.combat = { targetId: RAT2 };
+      },
+      "out of range": (s) => {
+        s.w.droneTargetM = 50000;
+        s.a.rt.drones.out.forEach((info) => {
+          info.movedTo = null;
+        });
+        s.turn(3500);
+        s.w.droneTargetM = 1000;
+      },
+      home: (s) => {
+        s.a.rt.combat = { targetId: null };
+        s.turn(3500);
+        s.a.rt.combat = { targetId: RAT };
+      },
+    };
+    for (const [name, change] of Object.entries(cases)) {
+      const s = lone(2000);
+      s.w.ts.surfaceDistance = (_s, a, b) => (a.kind === "drone" && b.itemID !== s.a.twin.itemID ? s.w.droneTargetM
+        : s.w.droneTwinM);
+      s.turn(0);
+      change(s);
+      for (let t = 5000; t <= 9000; t += 500) s.turn(t);
+      assert.deepStrictEqual(s.shots, [0, 5000, 7000, 9000], name);
+    }
+    const q = lone(2000);
+    q.w.ts.surfaceDistance = () => 1000;
+    q.w.scene.entities.set(RAT2, { itemID: RAT2 });
+    for (let t = 0; t <= 4000; t += 500) {
+      q.a.rt.combat = { targetId: t % 1000 === 0 ? RAT : RAT2 };
+      q.turn(t);
+    }
+    assert.deepStrictEqual(q.shots, [0, 2000, 4000]);
+  });
+
+  test("DT-C4 repair, mining and salvage drones keep their rate too; a refused repair waits a full cycle from now", () => {
+    const CYCLE = 4000;
+    const gaps = [500, 1500, 2500, 1000, 2000];
+    const drive = (w, a, countOf) => {
+      const start = w.sim;
+      let t = 0;
+      for (let i = 0; t <= 120000; i += 1) {
+        w.sim = start + t;
+        step(w, a, w.sim);
+        assert.ok(countOf() <= Math.floor(t / CYCLE) + 1, `t=${t}`);
+        t += gaps[i % gaps.length];
+      }
+      assert.ok(countOf() >= 0.95 * 120000 / CYCLE - 1, `${countOf()}`);
+    };
+    const repairing = () => {
+      const w = fakeWorld({ droneMaxPerCopy: 1, droneRepairEnabled: true, logiRepairThresholdPct: 90,
+        logiRetargetMs: 1000, cycleCatchUpMaxMs: 4000 });
+      w.bays[501] = [{ itemId: 701, typeId: 23711, quantity: 1, bandwidth: 5, kind: "repair", family: "remoteArmor" }];
+      w.access.repairSnapshot = () => ({ ok: true, snapshot: { repairFamily: "remoteArmor", durationMs: CYCLE,
+        orbitDistanceMeters: 1000, attackRangeMeters: 6000 } });
+      w.host.kind = "ship";
+      w.host.characterID = OWNER;
+      w.host.session = { characterID: OWNER };
+      w.host.conditionState = { armorDamage: 0.5 };
+      const a = deploy(w, 501);
+      a.rt.combat = { targetId: null };
+      return { w, a };
+    };
+    const r = repairing();
+    drive(r.w, r.a, () => of(r.w.calls, "repair").length);
+
+    const m = fakeWorld({ droneMaxPerCopy: 1, droneMiningEnabled: true, miningEnabled: true, cycleCatchUpMaxMs: 4000 });
+    let mined = 0;
+    m.bays[501] = [{ itemId: 701, typeId: 10246, quantity: 1, bandwidth: 5, kind: "mining", yieldKind: "ore" }];
+    m.access.miningSnapshot = () => ({ ok: true, snapshot: { durationMs: CYCLE, maxRangeMeters: 5000 } });
+    m.access.miningFx = () => {};
+    m.sidecar = createDroneSidecar({ access: m.access, scene: m.ts, combat: m.combat, config: m.config,
+      mineRock: () => ({ ok: true, yieldKind: "ore" }), mineYield: () => {
+        mined += 1;
+        return { ok: true };
+      } });
+    m.tasks = createWingTasks({ sidecars: [m.sidecar], config: m.config });
+    m.scene.entities.set(777, { itemID: 777 });
+    m.ts.surfaceDistance = () => 1000;
+    const miner = deploy(m, 501);
+    miner.rt.task = "MINE";
+    miner.rt.mine = { claimed: true, rockId: 777 };
+    drive(m, miner, () => mined);
+
+    const v = fakeWorld({ droneMaxPerCopy: 1, droneSalvageEnabled: true, salvageEnabled: true, cycleCatchUpMaxMs: 4000 });
+    let salvaged = 0;
+    v.bays[501] = [{ itemId: 701, typeId: 32787, quantity: 1, bandwidth: 5, kind: "salvage" }];
+    v.access.salvageSnapshot = () => ({ ok: true, snapshot: { durationMs: CYCLE, maxRangeMeters: 5000 } });
+    v.access.salvageCycle = () => {
+      salvaged += 1;
+      return { ok: true, salvaged: false };
+    };
+    v.sidecar = createDroneSidecar({ access: v.access, scene: v.ts, combat: v.combat, config: v.config });
+    v.tasks = createWingTasks({ sidecars: [v.sidecar], config: v.config });
+    v.scene.entities.set(778, { itemID: 778 });
+    v.ts.surfaceDistance = () => 1000;
+    const salvager = deploy(v, 501);
+    salvager.rt.task = "SALVAGE";
+    salvager.rt.salvage = { claimed: true, wreckId: 778 };
+    drive(v, salvager, () => salvaged);
+
+    const f = repairing();
+    const start = f.w.sim;
+    let refused = 0;
+    f.w.access.fireRepair = () => {
+      refused += 1;
+      return { ok: false, reason: "ERROR" };
+    };
+    for (const [t, expected] of [[0, 1], [5000, 2], [8500, 2], [9000, 3]]) {
+      f.w.sim = start + t;
+      step(f.w, f.a, f.w.sim);
+      assert.strictEqual(refused, expected, `t=${t}`);
+    }
+  });
+
+  test("DT-F1 fire: repair drones work on the target of the last step, once per tick, without an orbit; nothing on a "
+    + "repaired target", () => {
+    const w = fakeWorld({ ...REPAIR_CONFIG, cycleCatchUpMaxMs: 4000 });
+    w.bays[501] = [repairStack(711, 2)];
+    w.host.kind = "ship";
+    w.host.conditionState = { armorDamage: 0.5 };
+    const a = deploy(w, 501);
+    a.rt.task = "FOLLOW";
+    a.rt.combat = null;
+    step(w, a, 1000);
+    const pass = (sim, nowMs) => {
+      w.sim = sim;
+      w.calls.length = 0;
+      const out = w.tasks.fire(a.rec, null, { twin: a.twin, host: w.host, nowMs, scene: w.scene });
+      return [out, w.calls.map((c) => c[0])];
+    };
+    assert.deepStrictEqual(pass(12000, 1000), [false, []], "the step already used this tick");
+    assert.deepStrictEqual(pass(12000, 1500), [true, ["repair", "repair"]]);
+    assert.deepStrictEqual(pass(13000, 2000), [false, []], "not due");
+    w.host.conditionState = { armorDamage: 0 };
+    assert.deepStrictEqual(pass(14000, 2500), [false, []]);
+  });
 };

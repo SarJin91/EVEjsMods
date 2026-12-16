@@ -5,7 +5,7 @@ const workerThreads = require("node:worker_threads");
 const defaultLogger = require("./lib/log");
 const { presetLine } = require("./lib/settingsPreset");
 
-const MOD_VERSION = "0.8.3";
+const MOD_VERSION = "0.8.6";
 const MOD_DIR = __dirname;
 
 const INSTALL_FLAG = "__shipWingLoaderInstalled";
@@ -72,6 +72,7 @@ function logTelemetry(ctx, final) {
     board: ctx.boardHook ? ctx.boardHook.stats() : null,
     cargo: ctx.cargoAccess && typeof ctx.cargoAccess.stats === "function" ? ctx.cargoAccess.stats() : null,
     droneHome: ctx.droneHomeHook ? ctx.droneHomeHook.stats() : null,
+    assistance: ctx.assistanceHook ? ctx.assistanceHook.stats() : null,
     start: ctx.state.startErrors || null,
     perf: ctx.perf ? ctx.perf.snapshot({ reset: true }) : null,
   });
@@ -94,6 +95,7 @@ function stopServices(ctx, reason) {
     if (ctx.driver) ctx.driver.stop();
     if (ctx.warpSyncHook) ctx.warpSyncHook.uninstall();
     if (ctx.droneHomeHook) ctx.droneHomeHook.uninstall();
+    if (ctx.assistanceHook) ctx.assistanceHook.uninstall();
     ctx.state.warpSyncReady = false;
     if (ctx.wing) ctx.wing.stop();
     ctx.logger.log(`stopped (${reason})`);
@@ -251,6 +253,18 @@ function startDroneHomeHook(ctx) {
   }
   ctx.droneHomeHook = installed.hook;
   ctx.logger.log("drone home hook installed (SolarSystemScene.prototype.unregisterDynamicEntity)");
+}
+
+function startAssistanceHook(ctx, wing) {
+  if (ctx.config.assistanceFastPathEnabled !== true || ctx.config.logiEnabled !== true) return;
+  const { installAssistanceHookFromGame } = require("./lib/adapter/assistanceHook");
+  const installed = installAssistanceHookFromGame(ctx.adapter, { isTwin: (entity) => wing.twinOf(entity) !== null });
+  if (!installed.ok) {
+    ctx.logger.log(`assistance hook NOT installed - ${installed.reason}; each repair cycle keeps the full check`);
+    return;
+  }
+  ctx.assistanceHook = installed.hook;
+  ctx.logger.log("assistance hook installed (crimewatchState.evaluateRemoteAssistance)");
 }
 
 function startMiningHook(ctx, wing) {
@@ -610,6 +624,7 @@ function createActiveModules(ctx, collectBurst = null) {
     isTwin: (twin) => Boolean(ctx.wing && ctx.wing.twinOf(twin)),
     logi: logiMade.access,
     prop: propMade.access,
+    perf: ctx.perf || undefined,
     wingTwins: (charId) => (ctx.wing && typeof ctx.wing.activeTwinsOf === "function"
       ? ctx.wing.activeTwinsOf(charId) : []) });
   let ewarSidecar = null;
@@ -1182,6 +1197,11 @@ function defaultStartServices(world, ctx) {
   } catch (err) {
     startStepFailed(ctx, "droneHome", "drone home hook failed - drones may fly on after a kill", err);
   }
+  try {
+    startAssistanceHook(ctx, wing);
+  } catch (err) {
+    startStepFailed(ctx, "assistance", "assistance hook failed - each repair cycle keeps the full check", err);
+  }
   let aggro;
   try {
     aggro = startNpcAggro(ctx, wing);
@@ -1639,6 +1659,7 @@ function install(deps = {}) {
     ammoReceipts: null,
     commandMirror: null,
     safeLogoffHook: null,
+    assistanceHook: null,
     burst: null,
     drones: null,
     npcAggro: null,

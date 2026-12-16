@@ -362,9 +362,9 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("space/npc/npcService", [
     sym("setBehaviorOverrides", "export", [MATERIALIZATION, AMBIENT_RATS, BOUNTY_REVENGE, POP_STANDING_AGGRO,
-      NPC_HOSTILITY, HS_GANK_LIVE, HIGHSEC_TRAFFIC], "ambient rats setAggro; bounty revenge search / attack;"
-        + " population standing aggro; npcHostility friendly-target flag; live gankers attack; highsec traffic pilot"
-        + " target arm and release"),
+      NPC_HOSTILITY, HS_GANK_LIVE, HIGHSEC_TRAFFIC, REAL_FITS], "ambient rats setAggro; bounty revenge search /"
+        + " attack; population standing aggro; npcHostility friendly-target flag; live gankers attack; highsec traffic"
+        + " pilot target arm and release; real fit ambient rats"),
     ...["issueManualOrder", "wakeNpcController"]
       .map((name) => sym(name, "export", [MATERIALIZATION, BELT_NAVY_AGGRO, MINING_ENCOUNTERS, BOUNTY,
         POP_STANDING_AGGRO, CORP_GRUDGE_AGGRO, NPC_HOSTILITY, HS_GANK_LIVE, HIGHSEC_TRAFFIC],
@@ -414,12 +414,12 @@ const GAME_MODULES = Object.freeze([
     sym("buildNativeCargoItems", "export", [HIGHSEC_TRAFFIC_CARGO, HIGHSEC_TRAFFIC_WRECK_ORE],
       "cargo scanner snapshot; barge ore lookup on hauler unload"),
     sym("removeNativeCargo", "export", [HIGHSEC_TRAFFIC_WRECK_ORE], "mining fleet barge ore cleared on hauler unload"),
-    sym("getNativeController", "export", [DORMANCY_PURGE, AMBIENT_RATS],
-      "Despawn purge; dormant ids"),
+    sym("getNativeController", "export", [DORMANCY_PURGE, AMBIENT_RATS, REAL_FITS],
+      "Despawn purge; dormant ids; pilot leases of gone fitted NPC"),
     sym("removeNativeEntityCascade", "export", [DORMANCY_PURGE],
       "Despawn purge"),
-    sym("listNativeControllersForSystem", "export", [AMBIENT_RATS, HIGHSEC_TRAFFIC, SITUATIONS],
-      "dormant lneAmbient ids; highsec traffic orphans; situation orphans"),
+    sym("listNativeControllersForSystem", "export", [AMBIENT_RATS, HIGHSEC_TRAFFIC, SITUATIONS, REAL_FITS],
+      "dormant lneAmbient ids; highsec traffic orphans; situation orphans; real fit ambient rats"),
     ...["allocateWreckID", "allocateWreckItemID", "upsertNativeWreck", "upsertNativeWreckItem", "listNativeWrecks",
       "listNativeWreckItemsForWreck", "removeNativeWreckCascade"]
       .map((name) => sym(name, "export", [SALVAGE], "native wreck store")),
@@ -448,8 +448,8 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("space/combat/killmailTracker", [
     ...["enqueueKillmailFromDestruction", "recordKillmailFromDestruction"]
-      .map((name) => sym(name, "export", ["materialization", CAPSULE_FX], "killmail of a live kill; capsule effect",
-        { firstLoad: true })),
+      .map((name) => sym(name, "export", ["materialization", CAPSULE_FX, REAL_FITS],
+        "killmail of a live kill; capsule effect; pilot lease of a killed fitted NPC", { firstLoad: true })),
     ...["resolveHighestDamageAttacker", "snapshotDamageLedger"]
       .map((name) => sym(name, "export", [GUARD_ANCHOR], "damage ledger of a guarded tower (optional read)")),
   ]),
@@ -479,6 +479,8 @@ const GAME_MODULES = Object.freeze([
     sym("isUniverseSiteTeardownParked", "export", ["sites"], "site teardown parked"),
     sym("ensureSiteContentsMaterialized", "export", [BOOKMARK_SITE_WARP],
       "gas site materialization after a bookmark warp"),
+    sym("_testing", "export", [REAL_FITS], "site population hints resolver for the fit guard",
+      { valueType: "object" }),
   ]),
   mod("services/exploration/signatures/signaturePlacement", [
     sym("buildAnchorRelativeSignaturePlacement", "export", ["sites"], "site signature placement"),
@@ -651,6 +653,7 @@ const GAME_MODULES = Object.freeze([
     sym("getNpcWeaponModules", "export", [REAL_FITS, CORP_GRUDGE_AGGRO],
       "real fit NPC dps check at spawn; unarmed NPCs get no grudge attack"),
     sym("getNpcLoadedChargeForModule", "export", [REAL_FITS], "real fit NPC dps check at spawn"),
+    sym("estimateNpcWeaponEffectiveRange", "export", [REAL_FITS], "real fit NPC fighting distance at spawn"),
   ]),
   mod("space/runtime/weaponSnapshot", [
     sym("buildWeaponSnapshotForEntity", "export", [REAL_FITS], "real fit NPC dps check at spawn"),
@@ -714,8 +717,8 @@ const GAME_MODULES = Object.freeze([
     sym("findNearestBeltForEntity", "export", [MINING_ENCOUNTERS], "belt of the miner"),
     sym("OPERATOR_KIND", "property", [MINING_ENCOUNTERS], "belt rat group marker"),
     sym("buildBeltRatSpawnPlan", "export", [AMBIENT_RATS, MINING_ENCOUNTERS, OFFICER_SPAWNS, BOUNTY,
-      SITE_REINFORCEMENTS], "group plan; anomaly wave plan; officer spawns plan"
-      + " bounty commander plan; site reinforcement group plan"),
+      SITE_REINFORCEMENTS, REAL_FITS], "group plan; anomaly wave plan; officer spawns plan"
+      + " bounty commander plan; site reinforcement group plan; real fit ambient rats"),
   ]),
   mod("space/npc/npcData", [
     sym("buildNpcDefinition", "export", ["empireBelts", AMBIENT_RATS, REAL_FITS],
@@ -759,8 +762,9 @@ const GAME_MODULES = Object.freeze([
   mod("space/npc/npcRegistry", [
     sym("listControllersBySystem", "export", [SHIP_AI_CALLOUT, CORP_GRUDGE_AGGRO],
       "ship-ai hostile-callout grid NPCs; corporation grudge aggro scene NPCs"),
-    sym("getControllerByEntityID", "export", [SHIP_AI_DSCAN, SENTRY_DEFEND, HS_CONCORD],
-      "ship-ai d-scan NPC / player; sentry defend-owner NPC aggressors; armed LNE civilian test"),
+    sym("getControllerByEntityID", "export", [SHIP_AI_DSCAN, SENTRY_DEFEND, HS_CONCORD, REAL_FITS],
+      "ship-ai d-scan NPC / player; sentry defend-owner NPC aggressors; armed LNE civilian test;"
+      + " real fit NPC fighting distance at spawn"),
   ]),
   mod("services/character/portraitImageStore", [
     sym("storeCharacterPortrait", "export", [SHIP_AI_PORTRAIT, BOUNTY_PORTRAITS],

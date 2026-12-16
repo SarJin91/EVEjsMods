@@ -244,6 +244,25 @@ function createWingTasks(deps = {}) {
     return { controlsMovement: moves };
   }
 
+  function fire(record, _runtime, ctx) {
+    const rt = record ? tasks.get(record.shipItemId) : undefined;
+    if (!rt || rt.suspended === true || rt.paused === true || rt.ending === true) return false;
+    const fireCtx = { ...ctx, record };
+    let fired = false;
+    let failure = null;
+    for (const part of [engineOf(rt.task), ...sidecars]) {
+      if (!part || typeof part.fire !== "function") continue;
+      if (tasks.get(record.shipItemId) !== rt) break;
+      try {
+        if (part.fire(rt, fireCtx) === true) fired = true;
+      } catch (err) {
+        failure = failure || err;
+      }
+    }
+    if (failure) throw failure;
+    return fired;
+  }
+
   function suspend(shipItemId, reason, ctx = {}) {
     const rt = tasks.get(shipItemId);
     if (!rt || rt.suspended === true) return;
@@ -422,6 +441,7 @@ function createWingTasks(deps = {}) {
     mirrorEngageOf,
     order,
     step,
+    fire,
     suspend,
     pause,
     resume,

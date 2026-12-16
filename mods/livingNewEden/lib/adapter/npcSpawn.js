@@ -4,10 +4,12 @@
 
 const dormancyGuard = require("./dormancyGuard");
 const { attackLockFields } = require("./attackLock");
+const { isEngagedEntity, withoutDistanceKeys } = require("./engagementMark");
 const { KIND_ORDER: GRID_KIND_ORDER } = require("./gridAnchors");
 const convoyVictims = require("./convoyVictims");
 const industryVictims = require("./industryVictims");
 const { admitOrPass } = require("./sceneNpcBudget");
+const { leaseIdOf, bindLease, releaseLease, markOptions } = require("./pilotLeases");
 
 const MAX_DETAIL = 120;
 
@@ -163,7 +165,7 @@ function pilotOptionsOf(raw) {
     || name.trim().length > BOUNTY_NAME_MAX || /[<>]/.test(name))) return null;
   const tier = raw.chaseTier === undefined || raw.chaseTier === null ? null : raw.chaseTier;
   if (tier !== null && !CHASE_TIERS.includes(tier)) return null;
-  return { slimName: name === null ? null : name.trim(), chaseTier: tier };
+  return { slimName: name === null ? null : name.trim(), chaseTier: tier, leaseId: leaseIdOf(raw.leaseId) };
 }
 
 function industryIdentityOf(raw) {
@@ -556,6 +558,19 @@ function createNpcSpawn({ requireGame, navyProfiles, invaderProfiles, industryPr
   };
 
   const spawnShip = (systemId, spec = {}) => {
+    const leaseId = spec && spec.pilot ? leaseIdOf(spec.pilot.leaseId) : null;
+    let entityId = 0;
+    try {
+      const r = spawnOneShip(systemId, spec);
+      entityId = r && r.ok === true ? r.entityId : 0;
+      return r;
+    } finally {
+      if (entityId > 0) bindLease(leaseId, entityId);
+      else releaseLease(leaseId);
+    }
+  };
+
+  const spawnOneShip = (systemId, spec) => {
     const profileId = spec && spec.profileId;
     const anchorDescriptor = spec && spec.anchorDescriptor;
     const ownerId = spec && spec.ownerId !== undefined && spec.ownerId !== null ? spec.ownerId : null;
@@ -596,6 +611,7 @@ function createNpcSpawn({ requireGame, navyProfiles, invaderProfiles, industryPr
       const gate = admit(systemId, 1, sourceOf(spec, purpose));
       if (!gate || gate.ok !== true) return gate;
       if (situation !== null) return spawnSituationShip(loaded.mods.native, systemId, spec, situation);
+      const look = lookOptionsOf(profileId);
       const result = loaded.mods.native.spawnNativeNpcEntityInSystem(systemId, bounty !== null ? {
         profileQuery: profileId,
         anchorDescriptor,
@@ -606,7 +622,7 @@ function createNpcSpawn({ requireGame, navyProfiles, invaderProfiles, industryPr
         skipInitialBehaviorTick: true,
         behaviorOverrides: bounty.behaviorOverrides,
         ...(bounty.slimName !== null ? { slimNameOverride: bounty.slimName } : {}),
-        ...lookOptionsOf(profileId),
+        ...look,
       } : {
         profileQuery: profileId,
         anchorDescriptor,
@@ -623,7 +639,8 @@ function createNpcSpawn({ requireGame, navyProfiles, invaderProfiles, industryPr
         ...(pilot !== null && pilot.slimName !== null ? { slimNameOverride: pilot.slimName } : {}),
         ...(trafficOpts && trafficOpts.spawnState !== null ? { spawnStateOverride: trafficOpts.spawnState } : {}),
         ...(trafficOpts && trafficOpts.slimName !== null ? { slimNameOverride: trafficOpts.slimName } : {}),
-        ...lookOptionsOf(profileId),
+        ...look,
+        ...(pilot !== null ? markOptions(pilot.leaseId, look.runtimeEntityMetadata) : {}),
       });
       if (!result || result.success !== true) {
         return { ok: false, reason: "SPAWN_FAILED", detail: detailOf(result && result.errorMsg, "SPAWN_FAILED") };
@@ -714,7 +731,8 @@ function createNpcSpawn({ requireGame, navyProfiles, invaderProfiles, industryPr
           const entityId = own[i];
           const targetID = opposite[i % opposite.length];
           currentId = entityId;
-          const shipOverrides = capitalIds !== null && capitalIds.has(entityId) ? capitalOverrides : overrides;
+          const base = capitalIds !== null && capitalIds.has(entityId) ? capitalOverrides : overrides;
+          const shipOverrides = isEngagedEntity(npc, entityId) ? withoutDistanceKeys(base) : base;
           const set = npc.setBehaviorOverrides(entityId, { ...shipOverrides,
             autoAggroTargetClasses: [...shipOverrides.autoAggroTargetClasses] });
           if (!set || set.success !== true) return fail(entityId, set, "OVERRIDES_FAILED");

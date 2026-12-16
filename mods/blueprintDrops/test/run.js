@@ -1093,6 +1093,109 @@ test("BD-S1 invalid base numbers in settings.json fall back with a warning", () 
   }
 });
 
+const SUPPRESSORS = Symbol.for("evejs.blueprintDrops.randomPoolSuppressors");
+const API = Symbol.for("evejs.blueprintDrops.api");
+
+function bootPoolLoader(overrideValues, extraFakes, fn) {
+  const os = require("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bpdrops-pool-"));
+  const realRoot = process.env.EVEJS_DATA_ROOT;
+  const rows = [{ typeID: 9001, name: "npc", groupID: 800 }, { typeID: 691, categoryID: 9, name: "Rifter Blueprint", published: true }];
+  for (const f of Object.values(flJson.factions)) {
+    for (const p of Object.values(f.pools)) for (const ids of Array.isArray(p) ? [p] : Object.values(p)) for (const id of ids) rows.push(flItemType(id));
+  }
+  for (const p of Object.values(flJson.common)) for (const ids of Array.isArray(p) ? [p] : Object.values(p)) for (const id of ids) rows.push(flItemType(id));
+  try {
+    fs.mkdirSync(path.join(dir, "industryBlueprints"));
+    fs.writeFileSync(path.join(dir, "industryBlueprints", "data.json"),
+      JSON.stringify({ blueprintDefinitions: [{ blueprintTypeID: 691, maxProductionLimit: 5 }] }));
+    fs.mkdirSync(path.join(dir, "mods", "blueprintDrops"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "mods", "blueprintDrops", "settings.override.json"),
+      JSON.stringify({ schemaVersion: 1, values: overrideValues || {} }));
+    process.env.EVEJS_DATA_ROOT = dir;
+    delete globalThis[API];
+    delete globalThis[SUPPRESSORS];
+    bootWithFakes({
+      "services/_shared/referenceData.js": { TABLE: { ITEM_TYPES: "itemTypes" }, readStaticRows: () => rows },
+      "gameStore/storeRoot.js": { resolveDataDir: () => dir },
+      "space/npc/npcLoot.js": { rollNpcLootEntries: () => [{ typeID: 34, quantity: 5 }] },
+      "space/npc/npcData.js": { getNpcProfile: () => null },
+      "space/npc/nativeNpcStore.js": { upsertNativeWreckItem: (record) => record, getNativeWreckItem: () => null },
+      ...extraFakes,
+    }, (ctx) => fn({ ...ctx, api: globalThis[API] }));
+  } finally {
+    delete globalThis[API];
+    delete globalThis[SUPPRESSORS];
+    if (realRoot === undefined) delete process.env.EVEJS_DATA_ROOT; else process.env.EVEJS_DATA_ROOT = realRoot;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const POOL_TABLE = { lootTableID: "loot_belt_normal_small" };
+const poolRoll = (npcLoot) => {
+  Math.random = () => 0;
+  return npcLoot.rollNpcLootEntries(POOL_TABLE, { random: () => 0, source: { npcTypeID: 9001, profileID: "p" } });
+};
+const poolEntries = (entries) => entries.filter((e) => e.typeID === 691 && e.copySpec);
+
+test("random pool switch", () => {
+  assert.strictEqual(S.DEFAULTS.randomPoolEnabled, true);
+  bootPoolLoader({ factionLootEnabled: true }, {}, ({ load, logs, api }) => {
+    const out = poolRoll(load("space/npc/npcLoot.js"));
+    assert.strictEqual(poolEntries(out).length, 1, JSON.stringify(out));
+    assert.ok(logs.includes("[blueprintDrops] random pool: on"), logs.join("\n"));
+    assert.strictEqual(api.isRandomPoolActive(), true);
+  });
+  bootPoolLoader({ randomPoolEnabled: false, factionLootEnabled: true }, {}, ({ load, logs, api }) => {
+    const npcLoot = load("space/npc/npcLoot.js");
+    const out = poolRoll(npcLoot);
+    assert.deepStrictEqual(poolEntries(out), [], JSON.stringify(out));
+    assert.ok(out.some((e) => e.singleton === 2 || e.singleton === false), "faction loot still rolls");
+    poolRoll(npcLoot);
+    assert.ok(logs.includes("[blueprintDrops] random pool: off (setting)"), logs.join("\n"));
+    assert.strictEqual(logs.filter((l) => l === "[blueprintDrops] random pool off (setting)").length, 1, logs.join("\n"));
+    assert.strictEqual(api.isRandomPoolActive(), false);
+  });
+});
+
+test("random pool suppressed by another mod", () => {
+  bootPoolLoader(null, {}, ({ load, logs, api }) => {
+    const npcLoot = load("space/npc/npcLoot.js");
+    globalThis[SUPPRESSORS] = new Set(["blueprintResearch"]);
+    assert.deepStrictEqual(poolEntries(poolRoll(npcLoot)), []);
+    assert.ok(logs.includes("[blueprintDrops] random pool suppressed by blueprintResearch"), logs.join("\n"));
+    assert.strictEqual(api.isRandomPoolActive(), false);
+    globalThis[SUPPRESSORS].clear();
+    assert.strictEqual(poolEntries(poolRoll(npcLoot)).length, 1);
+    assert.strictEqual(api.isRandomPoolActive(), true);
+  });
+});
+
+test("public api status", () => {
+  const custody = () => ({ transferNativeWreckLootToContainer: function transferNativeWreckLootToContainer() { return { success: true }; } });
+  const custodyRel = "services/inventory/salvageItemCustody.js";
+  bootPoolLoader(null, { [custodyRel]: custody() }, ({ load, api }) => {
+    assert.deepStrictEqual([api.version, Object.isFrozen(api)], [1, true]);
+    assert.strictEqual(api.isSalvageCopyFixActive(), false, "lazy hook not run yet");
+    load(custodyRel);
+    assert.strictEqual(api.isSalvageCopyFixActive(), true);
+  });
+  bootPoolLoader({ salvageCopyFix: false }, { [custodyRel]: custody() }, ({ load, api }) => {
+    load(custodyRel);
+    assert.strictEqual(api.isSalvageCopyFixActive(), false);
+  });
+  bootPoolLoader(null, { [custodyRel]: { transferNativeWreckLootToContainerV2: () => null } }, ({ load, logs, api }) => {
+    load(custodyRel);
+    assert.ok(logs.some((l) => l.includes("DRIFT salvageItemCustody.js.transferNativeWreckLootToContainer missing")), logs.join("\n"));
+    assert.strictEqual(api.isSalvageCopyFixActive(), false);
+  });
+  bootPoolLoader({ enabled: false, salvageCopyFix: false }, { [custodyRel]: custody() }, ({ load, api }) => {
+    assert.ok(api, "api published without install");
+    load(custodyRel);
+    assert.deepStrictEqual([api.isSalvageCopyFixActive(), api.isRandomPoolActive()], [false, false]);
+  });
+});
+
 let passed = 0;
 let failed = 0;
 const selected = tests.filter((t) => !only.length || only.some((o) => t.name.includes(o)));

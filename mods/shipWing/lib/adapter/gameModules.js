@@ -412,6 +412,9 @@ const GAME_MODULES = Object.freeze([
     sym("PROPULSION_EFFECT_MICROWARPDRIVE", "export", "prop", { valueType: "string" }),
     sym("PROPULSION_GUID_BY_EFFECT", "export", "prop", { valueType: "object" }),
   ]),
+  mod("services/security/crimewatchState", [
+    sym("evaluateRemoteAssistance", "export", "assistance", { wrap: true }),
+  ]),
   mod("services/ship/safeLogoffRuntime", [
     sym("prepareStart", "export", "safeLogoff", { wrap: true }),
     sym("abort", "export", "safeLogoff"),

@@ -1,6 +1,6 @@
 "use strict";
 
-const { createTickBudget } = require("./cycleSchedule");
+const { createTickBudget, nextDue, markFired, hasFired } = require("./cycleSchedule");
 const { takeStep, admitStep } = require("./stepBudget");
 const { FAMILY_LAYER, CYCLE_REASON, layerPct, candidates, pick } = require("./logiPolicy");
 
@@ -104,6 +104,7 @@ function createDroneSidecar(deps) {
   const launchBudget = createTickBudget(config.droneLaunchesPerTick);
   const cycleBudget = createTickBudget(config.droneMaxCyclesPerTick);
   const defaultMode = DRONE_MODE.includes(config.droneDefaultMode) ? config.droneDefaultMode : "auto";
+  const maxLagMs = toNum(config.cycleCatchUpMaxMs, 0);
   const repairOn = config.droneRepairEnabled === true && typeof access.fireRepair === "function"
     && typeof access.repairSnapshot === "function";
   const wingTwins = typeof deps.wingTwins === "function" ? deps.wingTwins : () => [];
@@ -203,6 +204,7 @@ function createDroneSidecar(deps) {
 
   function moveOnce(info, scene, drone, targetId, rangeM, fast) {
     const moved = info.movedTo;
+    if (targetId !== info.armedFor) info.armedFor = 0;
     if (moved && moved.targetId === targetId && moved.rangeM === rangeM
       && !(typeof access.lostOrbit === "function" && access.lostOrbit(scene, drone, targetId))) return;
     info.movedTo = access.orbit(scene, drone, targetId, rangeM, { fast }) === true ? { targetId, rangeM } : null;
@@ -293,7 +295,7 @@ function createDroneSidecar(deps) {
       entry.left -= 1;
       journalAdd(p, systemOf(scene, twin), out.droneId, nowMs);
       d.out.set(out.droneId, { kind: entry.kind, family: entry.family || null, bandwidth: entry.bandwidth,
-        nextCycleAtSimMs: 0, movedTo: null, returning: false,
+        nextCycleAtSimMs: 0, armedFor: 0, movedTo: null, returning: false,
         yieldKind: entry.yieldKind || null, mineEndAtSimMs: 0, mineRockId: 0,
         salvageEndAtSimMs: 0, salvageWreckId: 0 });
       note(p.owner, 1);
@@ -379,24 +381,47 @@ function createDroneSidecar(deps) {
       const chosen = first && layerPct(first.entity, layer) < threshold ? first : pick(list, family, threshold);
       r.targetId = chosen ? toInt(chosen.entity.itemID, 0) : null;
     }
-    if (r.targetId === null) return null;
-    const target = ts.entity(scene, r.targetId);
-    if (!target || target.destroyed === true || !(layerPct(target, layer) < threshold)) return null;
-    return target;
+    return damagedEntity(d, scene);
+  }
+
+  function damagedEntity(d, scene) {
+    const family = d.bay && d.bay.repairFamily;
+    if (!family || d.repair.targetId === null) return null;
+    const target = ts.entity(scene, d.repair.targetId);
+    const below = target && target.destroyed !== true
+      && layerPct(target, FAMILY_LAYER[family]) < toNum(config.logiRepairThresholdPct, 0);
+    return below ? target : null;
   }
 
   function waiting(info, targetId, simMs) {
     return simMs < info.nextCycleAtSimMs && Boolean(info.movedTo) && info.movedTo.targetId === targetId;
   }
 
+  function planNext(info, targetId, durationMs, simMs) {
+    info.nextCycleAtSimMs = nextDue(info.nextCycleAtSimMs, info.armedFor === targetId, durationMs, simMs, maxLagMs,
+      cycleBudget.crowded);
+    info.armedFor = targetId;
+  }
+
+  function missed(info, durationMs, simMs) {
+    info.nextCycleAtSimMs = simMs + durationMs;
+    info.armedFor = 0;
+  }
+
   function cycleFree(ctx, nowMs) {
     return takeStep(ctx) && cycleBudget.take(nowMs);
   }
 
-  function engageRepair(d, p, scene, target, simMs, nowMs, ctx) {
+  function readyFor(info, kind, targetId, simMs) {
+    return info.kind === kind && !info.returning && Boolean(info.movedTo) && info.movedTo.targetId === targetId
+      && simMs >= info.nextCycleAtSimMs;
+  }
+
+  function engageRepair(d, p, scene, target, simMs, nowMs, ctx, shotsOnly = false) {
     const targetId = toInt(target.itemID, 0);
     for (const [id, info] of d.out) {
       if (info.kind !== "repair" || info.returning || waiting(info, targetId, simMs)) continue;
+      if (shotsOnly && !readyFor(info, "repair", targetId, simMs)) continue;
       const drone = ts.entity(scene, id);
       if (!drone) continue;
       const snap = access.repairSnapshot(drone, p.proxy);
@@ -406,17 +431,20 @@ function createDroneSidecar(deps) {
       }
       const r = access.ranges(snap.snapshot);
       const far = ts.surfaceDistance(scene, drone, target) > r.engagementRange + 1;
-      moveOnce(info, scene, drone, targetId, r.movementRange, far);
+      if (!shotsOnly) moveOnce(info, scene, drone, targetId, r.movementRange, far);
+      if (far) info.armedFor = 0;
       if (far || simMs < info.nextCycleAtSimMs) continue;
       if (!cycleFree(ctx, nowMs)) {
         count("drone.cycle.deferred");
         continue;
       }
-      info.nextCycleAtSimMs = simMs + Math.max(1, toNum(snap.snapshot.durationMs, DEFAULT_DURATION_MS));
+      const durationMs = Math.max(1, toNum(snap.snapshot.durationMs, DEFAULT_DURATION_MS));
+      planNext(info, targetId, durationMs, simMs);
       const fired = access.fireRepair(scene, drone, target, snap.snapshot, simMs, p.owner);
       if (fired && fired.ok === true) {
         count("drone.repair.cycle");
       } else {
+        missed(info, durationMs, simMs);
         const reason = fired && fired.reason;
         count(CYCLE_REASON.includes(reason) ? `drone.repair.refused.${reason}` : "drone.error");
         d.repair.retargetAtSimMs = 0;
@@ -424,18 +452,20 @@ function createDroneSidecar(deps) {
     }
   }
 
-  function engage(d, p, ctx, target, simMs, nowMs) {
+  function engage(d, p, ctx, target, simMs, nowMs, shotsOnly = false) {
     const { scene, twin, host } = ctx;
     const targetId = toInt(target.itemID, 0);
     for (const [id, info] of d.out) {
       if (info.kind !== "combat" || info.returning || waiting(info, targetId, simMs)) continue;
+      if (shotsOnly && !readyFor(info, "combat", targetId, simMs)) continue;
       const drone = ts.entity(scene, id);
       if (!drone) continue;
       const snap = access.combatSnapshot(drone, p.proxy);
       if (!snap || snap.ok !== true) continue;
       const r = access.ranges(snap.snapshot);
       const far = ts.surfaceDistance(scene, drone, target) > r.engagementRange + 1;
-      moveOnce(info, scene, drone, targetId, r.movementRange, far);
+      if (!shotsOnly) moveOnce(info, scene, drone, targetId, r.movementRange, far);
+      if (far) info.armedFor = 0;
       if (far || simMs < info.nextCycleAtSimMs) continue;
       const checked = combat.checkTarget(scene, twin, host, target);
       if (!checked || checked.ok !== true) return;
@@ -443,10 +473,15 @@ function createDroneSidecar(deps) {
         count("drone.cycle.deferred");
         continue;
       }
-      info.nextCycleAtSimMs = simMs + Math.max(1, toNum(snap.snapshot.durationMs, DEFAULT_DURATION_MS));
+      const durationMs = Math.max(1, toNum(snap.snapshot.durationMs, DEFAULT_DURATION_MS));
+      planNext(info, targetId, durationMs, simMs);
       const fired = access.fireCombat(scene, drone, target, snap.snapshot, simMs, p.owner);
-      if (!fired || fired.ok !== true) count("drone.error");
-      else if (fired.destroyed === true) return;
+      if (!fired || fired.ok !== true) {
+        missed(info, durationMs, simMs);
+        count("drone.error");
+      } else if (fired.destroyed === true) {
+        return;
+      }
     }
   }
 
@@ -504,7 +539,7 @@ function createDroneSidecar(deps) {
       const out = access.salvageCycle(scene, twin, drone, wreckId, p.owner, hostShipId, simMs, s);
       if (out && out.ok === true) {
         count("drone.salvage.cycle");
-        info.salvageEndAtSimMs = simMs + durationMs;
+        info.salvageEndAtSimMs = nextDue(info.salvageEndAtSimMs, true, durationMs, simMs, maxLagMs);
         if (out.salvaged === true) {
           hostCargoChanged(hostShipId);
           count("drone.salvage.ok");
@@ -585,7 +620,7 @@ function createDroneSidecar(deps) {
           if (d.mineRock) d.mineRock.depleted = true;
           return;
         }
-        info.mineEndAtSimMs = simMs + durationMs;
+        info.mineEndAtSimMs = nextDue(info.mineEndAtSimMs, true, durationMs, simMs, maxLagMs);
         access.miningFx(scene, drone, rockId, s);
       } else {
         const reason = out && out.reason;
@@ -652,6 +687,7 @@ function createDroneSidecar(deps) {
       toReturning(d, scene, twin);
       return FREE;
     }
+    if (target || repairTo) markFired(rt, "drones", nowMs);
     if (target) engage(d, p, ctx, target, simMs, nowMs);
     if (repairTo) engageRepair(d, p, scene, repairTo, simMs, nowMs, ctx);
     if (mineTo) engageMining(d, p, scene, twin, mineTo, simMs, nowMs, ctx);
@@ -659,6 +695,26 @@ function createDroneSidecar(deps) {
     homeOrScoop(d, p, scene, twin, targets);
     settle(d);
     return FREE;
+  }
+
+  function fire(rt, ctx) {
+    const d = rt && rt.drones;
+    const p = rt ? priv.get(rt) : null;
+    if (!d || !p || !ctx || rt.ending === true || d.phase !== "OUT" || d.mode !== "auto") return false;
+    const { scene, twin, host } = ctx;
+    const nowMs = toNum(ctx.nowMs, 0);
+    if (!scene || !twin || hasFired(rt, "drones", nowMs)) return false;
+    const simMs = ts.simNow(scene);
+    const infos = [...d.out.values()];
+    const readyOn = (kind, id) => id !== null && infos.some((info) => readyFor(info, kind, id, simMs));
+    const combatId = wantCombat(rt);
+    const target = readyOn("combat", combatId) ? allowedTarget(scene, twin, host, combatId) : null;
+    const repairTo = repairOn && readyOn("repair", d.repair.targetId) ? damagedEntity(d, scene) : null;
+    if (!target && !repairTo) return false;
+    markFired(rt, "drones", nowMs);
+    if (target) engage(d, p, ctx, target, simMs, nowMs, true);
+    if (repairTo) engageRepair(d, p, scene, repairTo, simMs, nowMs, ctx, true);
+    return true;
   }
 
   function noCombatDrones(d, target) {
@@ -870,8 +926,8 @@ function createDroneSidecar(deps) {
       ...(fromJournal && fromJournal.counters ? fromJournal.counters : {}) }, pilots: perPilot.size };
   }
 
-  return { name: "drones", step, suspend, pause, beforeEnd, dispose, view, stats, hasCombatDrones, setMode, clearAll,
-    flush, reclaimBoot, hasSalvageDrones, salvageProgress };
+  return { name: "drones", step, fire, suspend, pause, beforeEnd, dispose, view, stats, hasCombatDrones, setMode,
+    clearAll, flush, reclaimBoot, hasSalvageDrones, salvageProgress };
 }
 
 module.exports = { DRONE_MODE, DRONE_PHASE, DRONE_COUNTER_NAMES, SCOOP_DISTANCE_M, SALVAGE_REFUSAL, createDroneSidecar,

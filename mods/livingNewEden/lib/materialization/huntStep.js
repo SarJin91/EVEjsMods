@@ -1672,7 +1672,7 @@ function createHuntStep(deps) {
         ? capital.distanceMeters : S.landingSpreadMeters;
       const r = npcSpawn.spawnShip(e.systemId, fitPilots.specFor({ profileId: profiles[i], anchorDescriptor: anchor,
         spawnDistanceMeters: spread, behavior: "search", keepMaterialized: true }, { factionId: e.factionId,
-        seedKey: `${e.huntId}:${members[i].memberKey}`, corporationId: e.corporationId }));
+        systemId: e.systemId, seedKey: `${e.huntId}:${members[i].memberKey}`, corporationId: e.corporationId }));
       if (!r || r.ok !== true) throw new StepError((r && r.reason) || SPAWN_FAILED, r && r.detail);
       if (owned.has(r.entityId) || idsOf(e).includes(r.entityId)) {
         throw new StepError("ENTITY_REUSED", `entity ${r.entityId}`);

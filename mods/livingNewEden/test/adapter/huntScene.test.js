@@ -238,7 +238,7 @@ module.exports = ({ test }) => {
     v.refuse.set("order:7002", { success: false, errorMsg: "NPC_NOT_FOUND" });
     assert.deepStrictEqual(v.seam.setSearch(SYSTEM, [7001, 7002, 7003]),
       { ok: true, failed: [7002], detail: "NPC_NOT_FOUND" });
-    const searchCalls = v.vendorCalls().filter((c) => c[1] === 7001);
+    const searchCalls = v.vendorCalls().filter((c) => c[1] === 7001 && c[0] !== "getControllerByEntityID");
     assert.deepStrictEqual(searchCalls, [["setBehaviorOverrides", 7001, { ...liveProfiles.HUNT_SEARCH_BEHAVIOR }],
       ["issueManualOrder", 7001, { type: "stop" }], ["wakeNpcController", 7001, 0]]);
     assert.ok(!v.calls.some((c) => c[0] === "wakeNpcController" && c[1] === 7002), "refused order: no wake");

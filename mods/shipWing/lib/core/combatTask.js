@@ -1,6 +1,7 @@
 "use strict";
 
-const { createEntry, isDue, pause, applyCycleResult, createTickBudget } = require("./cycleSchedule");
+const { createEntry, isDue, pause, applyCycleResult, createTickBudget, markFired,
+  hasFired } = require("./cycleSchedule");
 const { takeStep } = require("./stepBudget");
 
 const COMBAT_MODE = Object.freeze(["ASSIST", "ATTACK", "IDLE"]);
@@ -395,7 +396,7 @@ function createAttackEngine(deps) {
   function weaponsOf(c, twin) {
     if (c.weapons === null && twin) {
       c.weapons = access.listWeapons(twin, { countUnsupported: true })
-        .map((weapon) => ({ entry: createEntry(weapon.moduleId, "volley"), weapon }));
+        .map((weapon) => ({ entry: { ...createEntry(weapon.moduleId, "volley"), armed: false }, weapon }));
       for (const { weapon } of c.weapons) {
         const id = toInt(weapon.chargeItemId, 0);
         if (id > 0 && !c.initial.has(id)) c.initial.set(id, Math.max(0, toInt(weapon.chargeQuantity, 0)));
@@ -420,10 +421,16 @@ function createAttackEngine(deps) {
     c.autoSkipId = null;
   }
 
+  function dropBacklog(c) {
+    for (const { entry } of c.weapons || []) entry.armed = false;
+  }
+
   function dropTarget(c) {
+    dropBacklog(c);
     c.targetId = null;
     c.lockedTargetId = null;
     c.approach = null;
+    c.near = false;
   }
 
   function lose(rt, c, retryAtMs) {
@@ -639,7 +646,8 @@ function createAttackEngine(deps) {
         continue;
       }
       const result = access.fireVolley(scene, twin, weapon, target, simMs, { ammoLeft: ammoLeft(c, weapon), host });
-      applyCycleResult(entry, result, simMs, config.combatReacquireMs);
+      applyCycleResult(entry, result, simMs, config.combatReacquireMs, config.cycleCatchUpMaxMs,
+        budget.crowded);
       if (result && result.ok !== true && result.reason === "NO_AMMO") c.empty.add(weapon.moduleId);
       if (result && result.ok !== true && TARGET_INVALID_REASONS.includes(result.reason)) {
         c.invalidFor.set(weapon.moduleId, c.targetId);
@@ -768,6 +776,7 @@ function createAttackEngine(deps) {
         return outcome(rt, c);
       }
       const moved = move(rt, c, ctx, target, weapons, simMs);
+      c.near = moved === "NEAR";
       if (moved === "TIMEOUT") {
         if (c.auto === true) {
           c.autoSkipId = c.targetId;
@@ -778,8 +787,36 @@ function createAttackEngine(deps) {
       }
       const needsAnyLock = weapons.some(({ weapon }) => weapon.needsLock !== false);
       const locked = needsAnyLock ? ensureLock(c, ctx, target, weapons, simMs) : true;
-      if (moved !== "NEAR") return MOVES;
+      if (moved !== "NEAR") {
+        dropBacklog(c);
+        return MOVES;
+      }
+      markFired(rt, "engine", nowMs);
       return volleys(rt, c, ctx, target, weapons, simMs, nowMs, locked);
+    },
+
+    fire(rt, ctx = {}) {
+      const c = rt.combat;
+      const { scene, twin, host } = ctx;
+      const nowMs = Number(ctx.nowMs) || 0;
+      if (!c || !scene || !twin || c.active !== true || c.near !== true || c.targetId === null) return false;
+      if (rt.ending === true || rt.mode === "IDLE" || hasFired(rt, "engine", nowMs)) return false;
+      const simMs = ts.simNow(scene);
+      const hasLock = c.lockedTargetId === c.targetId && ts.targetsOf(scene, twin).includes(c.targetId);
+      // Volleys pause a weapon without ammo, which would push back the end of a reload.
+      const due = (c.weapons || []).filter(({ entry, weapon }) => isDue(entry, simMs)
+        && (hasLock || weapon.needsLock === false) && ammoLeft(c, weapon) > 0
+        && c.invalidFor.get(weapon.moduleId) !== c.targetId);
+      if (due.length === 0) return false;
+      const target = allowed(scene, twin, host, c.targetId);
+      if (!target) return false;
+      if (c.range && ts.surfaceDistance(scene, twin, target) > c.range.optimalM + c.range.falloffM) {
+        dropBacklog(c);
+        return false;
+      }
+      markFired(rt, "engine", nowMs);
+      volleys(rt, c, ctx, target, due, simMs, nowMs, hasLock);
+      return true;
     },
 
     stop(rt, _reason, _ctx) {

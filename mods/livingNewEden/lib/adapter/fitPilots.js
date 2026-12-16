@@ -1,6 +1,7 @@
 "use strict";
 
 const { checkLootTablesFrom } = require("./nativeWrecks");
+const { applyPlan } = require("./engagementMark");
 
 const CONSUMER = "realFits";
 const METHOD = "spawnDynamicShip";
@@ -13,14 +14,16 @@ const PATHS = Object.freeze({
   equipment: "space/npc/npcEquipment",
   snapshot: "space/runtime/weaponSnapshot",
   npcData: "space/npc/npcData",
+  registry: "space/npc/npcRegistry",
 });
 const FUNCTIONS = Object.freeze({
   runtime: Object.freeze([METHOD]),
   store: Object.freeze(["getNativeEntity"]),
   skills: Object.freeze(["buildSkillRecord", "getSkillTypeByID"]),
-  equipment: Object.freeze(["getNpcWeaponModules", "getNpcLoadedChargeForModule"]),
+  equipment: Object.freeze(["getNpcWeaponModules", "getNpcLoadedChargeForModule", "estimateNpcWeaponEffectiveRange"]),
   snapshot: Object.freeze(["buildWeaponSnapshotForEntity"]),
   npcData: Object.freeze(["getNpcBehaviorProfile", "getNpcLootTable"]),
+  registry: Object.freeze(["getControllerByEntityID"]),
 });
 const DAMAGE_KINDS = Object.freeze(["em", "thermal", "kinetic", "explosive"]);
 const MS_PER_SECOND = 1000;
@@ -152,6 +155,27 @@ function measureWeaponsWith(mods, entity) {
   return { ok: true, modules: list.length, alpha, dps };
 }
 
+function measureEngagementWith(mods, entity) {
+  const list = mods.equipment.getNpcWeaponModules(entity);
+  const weapons = new Map();
+  for (const moduleItem of Array.isArray(list) ? list : []) {
+    const charge = mods.equipment.getNpcLoadedChargeForModule(entity, moduleItem);
+    const key = `${moduleItem && moduleItem.typeID}:${(charge && charge.typeID) || 0}`;
+    const known = weapons.get(key);
+    if (known) {
+      known.dps += known.moduleDps;
+      continue;
+    }
+    const snapshot = mods.snapshot.buildWeaponSnapshotForEntity(entity, moduleItem, charge || null);
+    const durationMs = isObj(snapshot) ? Number(snapshot.durationMs) : NaN;
+    const moduleDps = durationMs > 0 ? (shotOf(snapshot) || 0) / (durationMs / MS_PER_SECOND) : 0;
+    weapons.set(key, { key, dps: moduleDps, moduleDps,
+      rangeMeters: Number(mods.equipment.estimateNpcWeaponEffectiveRange(entity, moduleItem)) || 0 });
+  }
+  return { weapons: [...weapons.values()], lockMeters: Number(entity.maxTargetRange) || 0,
+    speed: Number(entity.maxVelocity) || 0, mass: Number(entity.mass) || 0, inertia: Number(entity.inertia) || 0 };
+}
+
 function createFitPilotSeam(deps) {
   const requireGame = deps && deps.requireGame;
   const mod = (key) => readModule(requireGame, key);
@@ -192,6 +216,16 @@ function createFitPilotSeam(deps) {
       if (!mods) return { ok: false, reason: "SEAM_UNAVAILABLE" };
       return measureWeaponsWith(mods, entity);
     },
+    measureEngagement(entity) {
+      const mods = need("equipment", "snapshot");
+      if (!mods) return { ok: false, reason: "SEAM_UNAVAILABLE" };
+      return { ok: true, ship: measureEngagementWith(mods, entity) };
+    },
+    applyEngagement(entityId, plan) {
+      const registry = mod("registry");
+      if (!registry) return { ok: false, reason: "SEAM_UNAVAILABLE" };
+      return applyPlan(registry.getControllerByEntityID(entityId), plan);
+    },
     checkBehaviorProfiles(ids) {
       const npcData = mod("npcData");
       if (!npcData) return { ok: false, reason: "SEAM_UNAVAILABLE" };
@@ -211,5 +245,5 @@ function createFitPilotSeam(deps) {
 
 module.exports = {
   CONSUMER, METHOD, WRAPPED, PATHS, FUNCTIONS, wrapSpawnDynamicShip, checkFitPilotSeamFrom, measureWeaponsWith,
-  createFitPilotSeam,
+  measureEngagementWith, createFitPilotSeam,
 };

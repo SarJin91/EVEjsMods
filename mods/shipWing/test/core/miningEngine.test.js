@@ -387,6 +387,41 @@ module.exports = ({ test }) => {
       w.grants.reduce((n, g) => n + g.entries[0].quantity, 0), rt.hold.usedM3], [true, 4, 0]);
   });
 
+  test("ME-CH1 unload order: Ore Hold, Fleet Hangar, then the host's cargo hold (capacity = cargoCapacity minus "
+    + "the items there); host cargo full too -> the rest stays in the twin; no cargo capacity -> as before", () => {
+    const w = fakeWorld();
+    w.deps.CARGO_HOLD = 5;
+    const real = createMiningAccess({ deps: w.deps, scene: createTwinScene(), config: w.config });
+    w.hostRS = { oreHold: 20, fleetHangarCapacity: 30, cargoCapacity: 70 };
+    w.hostItems.push({ flagID: 5, typeID: 34, volume: 0.01, stacksize: 1000, singleton: 0 });
+    const rt = { hold: {} };
+    fillHold(rt, 10);
+    const out = real.unload(rt.hold, { ownerCharacterId: OWNER, hostShipId: HOST, systemId: SYSTEM });
+    assert.deepStrictEqual(w.grants.map((g) => [g.flagId, g.entries[0].quantity]),
+      [[ORE_HOLD, 2], [FLEET_HANGAR, 3], [5, 5]]);
+    assert.deepStrictEqual([out.ok, out.movedM3, out.leftM3, rt.hold.usedM3], [true, 100, 0, 0]);
+
+    const small = fakeWorld();
+    small.deps.CARGO_HOLD = 5;
+    const access = createMiningAccess({ deps: small.deps, scene: createTwinScene(), config: small.config });
+    small.hostRS = { oreHold: 0, fleetHangarCapacity: 0, cargoCapacity: 40 };
+    const rt2 = { hold: {} };
+    fillHold(rt2, 10);
+    const part = access.unload(rt2.hold, { ownerCharacterId: OWNER, hostShipId: HOST, systemId: SYSTEM });
+    assert.deepStrictEqual(small.grants.map((g) => [g.flagId, g.entries[0].quantity]), [[5, 4]]);
+    assert.deepStrictEqual([part.ok, part.movedM3, part.leftM3], [true, 40, 60], "the rest stays for FULL");
+
+    const none = fakeWorld();
+    none.deps.CARGO_HOLD = 5;
+    const plain = createMiningAccess({ deps: none.deps, scene: createTwinScene(), config: none.config });
+    none.hostRS = { oreHold: 30, fleetHangarCapacity: 50 };
+    const rt3 = { hold: {} };
+    fillHold(rt3, 10);
+    plain.unload(rt3.hold, { ownerCharacterId: OWNER, hostShipId: HOST, systemId: SYSTEM });
+    assert.deepStrictEqual(none.grants.map((g) => [g.flagId, g.entries[0].quantity]),
+      [[ORE_HOLD, 3], [FLEET_HANGAR, 5]], "no cargo capacity -> Ore Hold and Fleet Hangar as before");
+  });
+
   test("ME-OF1 host full + overflow on -> the rest into the pilot's jetcan, SEEK, mining.overflow.ok, no "
     + "mining.full; overflow off -> FULL as before", () => {
     for (const enabled of [true, false]) {

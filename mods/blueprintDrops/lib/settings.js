@@ -13,6 +13,7 @@ const DEFAULTS = Object.freeze({
   copyMaxMaterialEfficiency: 10,
   copyMaxTimeEfficiency: 20,
   log: true,
+  randomPoolEnabled: true,
   salvageCopyFix: true,
   resonatorsEnabled: false,
   resonatorChance: { frigate: 0.10, destroyer: 0.12, cruiser: 0.15, battlecruiser: 0.18, battleship: 0.25, capital: 0.50, hauler: 0 },
@@ -94,7 +95,7 @@ const BASE_RANGES = Object.freeze({
   copyMaxMaterialEfficiency: [0, 10, true],
   copyMaxTimeEfficiency: [0, 20, true],
 });
-const BASE_FLAGS = Object.freeze(["enabled", "log", "salvageCopyFix"]);
+const BASE_FLAGS = Object.freeze(["enabled", "log", "randomPoolEnabled", "salvageCopyFix"]);
 const SHARE_KEYS = Object.freeze(["copyShare", "t1OriginalShare", "t2OriginalShare"]);
 
 function validateBaseSettings(settings) {

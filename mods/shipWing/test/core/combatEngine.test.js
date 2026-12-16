@@ -1641,6 +1641,75 @@ module.exports = ({ test }) => {
       assert.strictEqual(counters(w)["combat.reload.notReloadable"], dead ? 1 : 0, name);
     }
   });
+
+  function rhythm(durationMs) {
+    const w = fakeWorld();
+    const fire = w.access.fireVolley;
+    w.access.fireVolley = (...args) => ({ ...fire(...args), durationMs });
+    const twin = twinEntity(4200000000000010);
+    w.add(rat());
+    w.add(rat(RAT2));
+    const { rec } = deploy(w, 501, twin, { order: { targetId: RAT } });
+    const start = w.sim;
+    return { w, twin, rec, shots: () => w.fired.map((f) => f[3] - start), turn: (t) => {
+      w.sim = start + t;
+      step(w, rec, twin, 1000 + t);
+    } };
+  }
+
+  test("CC1 a weapon with a 1000 ms cycle and a gap of 3000 ms: the missed volleys follow one per turn, never more "
+    + "than floor(time / cycle) + 1; after a gap over cycleCatchUpMaxMs there is no backlog", () => {
+    const s = rhythm(1000);
+    const turns = [];
+    for (let t = 0; t <= 5000; t += 500) turns.push(t);
+    for (let t = 8000; t <= 12000; t += 500) turns.push(t);
+    for (const t of turns) {
+      s.turn(t);
+      assert.ok(s.shots().length <= Math.floor(t / 1000) + 1, `t=${t}: ${s.shots().length}`);
+    }
+    assert.strictEqual(s.shots().length, 13, "every cycle of the 12 s");
+    s.turn(22000);
+    s.turn(22500);
+    s.turn(23000);
+    assert.deepStrictEqual(s.shots().slice(13), [22000, 23000]);
+  });
+
+  test("CC3 fire: a weapon without ammo keeps its entry untouched, so a reload ends on time; after the step of the same "
+    + "tick there is no second volley", () => {
+    const w = fakeWorld({ weapons: () => turrets(2) });
+    const twin = twinEntity(4200000000000010);
+    w.add(rat());
+    const { rec } = deploy(w, 501, twin, { order: { targetId: RAT } });
+    const fire = (nowMs) => w.tasks.fire(rec, null, { twin, host: w.host, nowMs, scene: w.scene });
+    step(w, rec, twin, 1000);
+    const c = w.tasks.context(501).combat;
+    c.empty.add(c.weapons[0].weapon.moduleId);
+    const before = { ...c.weapons[0].entry };
+    w.orders.length = 0;
+    w.sim += 2 * DURATION;
+    assert.strictEqual(fire(1000), false);
+    assert.strictEqual(fire(1500), true);
+    assert.strictEqual(fire(1500), false);
+    assert.deepStrictEqual(w.fired.map((f) => f[1]), [100, 101, 101]);
+    assert.deepStrictEqual([{ ...c.weapons[0].entry }, w.orders], [before, []]);
+  });
+
+  test("CC2 a new target after a silence of 3 s at a 2000 ms cycle: one volley, the next a full cycle later; the same "
+    + "after a way out of the range", () => {
+    const s = rhythm(2000);
+    s.turn(0);
+    assert.strictEqual(s.w.tasks.order(s.rec, null, "attack", { targetId: RAT2, twin: s.twin, scene: s.w.scene,
+      record: s.rec }).ok, true);
+    for (let t = 3500; t <= 7500; t += 500) s.turn(t);
+    assert.deepStrictEqual(s.shots(), [0, 3500, 5500, 7500]);
+    const far = rhythm(2000);
+    far.turn(0);
+    far.w.scene.entities.get(RAT).distToTwin = 30000;
+    far.turn(2500);
+    far.w.scene.entities.get(RAT).distToTwin = 4000;
+    for (let t = 3500; t <= 7500; t += 500) far.turn(t);
+    assert.deepStrictEqual(far.shots(), [0, 3500, 5500, 7500]);
+  });
 };
 
 module.exports.fixtures = { fakeWorld, twinEntity, record, rat, turrets, DURATION, HOST, OWNER };

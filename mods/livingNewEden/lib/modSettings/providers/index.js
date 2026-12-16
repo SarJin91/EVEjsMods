@@ -12,6 +12,7 @@ const smbForEveryShip = require("./smbForEveryShip");
 const blueprintDrops = require("./blueprintDrops");
 const droneClassBalance = require("./droneClassBalance");
 const sharedStorePerfFix = require("./sharedStorePerfFix");
+const specConfigReader = require("./specConfigReader");
 
 const simple = (modId) => Object.freeze({ need: simpleMods.SPECS[modId].need,
   create: (deps) => simpleMods.createSimpleModProvider(modId, deps) });
@@ -43,6 +44,9 @@ const PROVIDER_MODS = Object.freeze(["livingNewEden", "shipWing", ...Object.keys
 const READ_ONLY_PROVIDERS = Object.freeze({
   [sharedStorePerfFix.MOD_ID]: Object.freeze({ need: sharedStorePerfFix.NEED,
     create: sharedStorePerfFix.createSharedStorePerfFixReader }),
+  outlands: Object.freeze({ need: specConfigReader.NEED, create: specConfigReader.readerFor("outlands") }),
+  blueprintResearch: Object.freeze({ need: specConfigReader.NEED,
+    create: specConfigReader.readerFor("blueprintResearch") }),
 });
 const READ_ONLY_MODS = Object.freeze(Object.keys(READ_ONLY_PROVIDERS));
 const MAX_DETAIL = 120;

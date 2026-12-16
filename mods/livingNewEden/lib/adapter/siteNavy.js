@@ -2,6 +2,7 @@
 
 const { decideNavy, buildNavyDefinitions, SELECTION_PREFIX } = require("./empireBelts");
 const { NAVY_PASSIVE_BEHAVIOR } = require("./data/liveProfiles");
+const { spawnWithPilots } = require("./ambientRats");
 
 const WRAPPED_SITE_NAVY = Symbol.for("livingNewEden.siteNavyWrapped");
 const WRAPPED_SITE_NAVY_ORIGINAL = Symbol.for("livingNewEden.siteNavyOriginal");
@@ -14,6 +15,13 @@ const SITE_KIND = "anomaly";
 const LNE_EVENT_ORIGIN = "lne_event";
 const STRUCTURE_KINDS = Object.freeze(["killablestructure", "combatstructure", "dungeonstructure"]);
 const REASON_THREW = "THREW";
+const FIT_EXCLUDED_FAMILIES = Object.freeze(["abyssal", "observatory_flashpoint"]);
+const UNIVERSE_SITE_KINDS = Object.freeze(["anomaly", "signature"]);
+const INCURSION_ORIGIN = "sansha_incursion";
+const INCURSION_KIND = "incursion";
+const DEFAULT_FIT_POLICY = Object.freeze({ siteKinds: Object.freeze([SITE_KIND]), incursions: false });
+const OBJECTIVE_TARGET_KEYS = Object.freeze(["objectiveTargets", "objectiveTarget", "destroyTargets", "destroyTarget",
+  "targetObjects", "targetObject"]);
 
 function isObject(value) {
   return value !== null && typeof value === "object";
@@ -56,6 +64,34 @@ function eligibleInstance(summary) {
   return { ok: true, templateId };
 }
 
+/**
+ * @param {object|null} summary dungeon instance summary
+ * @param {{siteKinds:string[], incursions:boolean}} [policy]
+ * @returns {{ok:true, kind:string}|{ok:false, reason:string}}
+ */
+function fitEligibleInstance(summary, policy) {
+  if (!isObject(summary)) return { ok: false, reason: "NO_SUMMARY" };
+  const family = lower(summary.siteFamily);
+  if (FIT_EXCLUDED_FAMILIES.includes(family)) return { ok: false, reason: "EXCLUDED_FAMILY" };
+  const origin = lower(summary.siteOrigin);
+  if (origin === LNE_EVENT_ORIGIN) return { ok: false, reason: "LNE_EVENT" };
+  const flags = isObject(summary.runtimeFlags) ? summary.runtimeFlags : {};
+  if (flags.manualSpawn === true) return { ok: false, reason: "MANUAL" };
+  const p = isObject(policy) ? policy : DEFAULT_FIT_POLICY;
+  if (origin === INCURSION_ORIGIN || flags.incursionRuntime === true) {
+    return p.incursions === true ? { ok: true, kind: INCURSION_KIND } : { ok: false, reason: "INCURSION" };
+  }
+  const kind = lower(summary.siteKind);
+  if (!Array.isArray(p.siteKinds) || !p.siteKinds.includes(kind)) return { ok: false, reason: "KIND_OFF" };
+  if (kind === SITE_KIND && family !== SITE_FAMILY) return { ok: false, reason: "NOT_COMBAT_ANOMALY" };
+  if (UNIVERSE_SITE_KINDS.includes(kind)) {
+    const templateId = typeof summary.templateID === "string" || typeof summary.templateID === "number"
+      ? String(summary.templateID).trim() : "";
+    if (flags.universeSeeded !== true || templateId === "") return { ok: false, reason: "NOT_UNIVERSE" };
+  }
+  return { ok: true, kind };
+}
+
 function isStructureEntry(entry) {
   const kind = lower(entry.entityKind || entry.kind || entry.spawnKind || entry.role).replace(/[^a-z0-9]+/g, "");
   return entry.killableStructure === true || STRUCTURE_KINDS.includes(kind);
@@ -85,6 +121,28 @@ function checkTemplate(template, factionKeys) {
     }
   }
   return { ok: true };
+}
+
+function typeIdsOfTargets(value, into) {
+  for (const target of Array.isArray(value) ? value : [value]) {
+    const typeId = isObject(target) ? positiveInt(target.typeID) : 0;
+    if (typeId > 0) into.add(typeId);
+  }
+}
+
+/**
+ * @param {object|null} hints dungeon population hints of one site instance
+ * @returns {Set<number>} hull types EveJS matches by type for a fetch trigger, a wave trigger or an objective target
+ */
+function guardTypeIdsOf(hints) {
+  const typeIds = new Set();
+  if (!isObject(hints)) return typeIds;
+  if (isObject(hints.fetchObjective)) typeIdsOfTargets(hints.fetchObjective.triggerEntity, typeIds);
+  const encounters = [...(Array.isArray(hints.encounters) ? hints.encounters : []), hints.encounter];
+  for (const encounter of encounters) if (isObject(encounter)) typeIdsOfTargets(encounter.triggerEntity, typeIds);
+  const completion = isObject(hints.completion) ? hints.completion : {};
+  for (const key of OBJECTIVE_TARGET_KEYS) typeIdsOfTargets(completion[key], typeIds);
+  return typeIds;
 }
 
 function recoverDecision(instanceRef, navyTypeIds) {
@@ -130,15 +188,30 @@ function wrapSiteSpawnForNavy(originalFn, deps) {
   const templates = new Map();
   const passive = d.standingAggroEnabled === true;
   const fitSite = typeof d.fitSite === "function" ? d.fitSite : null;
+  const fitPolicy = typeof d.fitPolicy === "function" ? d.fitPolicy : () => DEFAULT_FIT_POLICY;
+  const readHints = typeof d.readPopulationHints === "function" ? d.readPopulationHints : null;
   const fitEligible = new Map();
 
+  function guardTypeIdsFor(instanceId) {
+    if (readHints === null) return new Set();
+    try {
+      return guardTypeIdsOf(readHints(instanceId));
+    } catch (_err) {
+      return null;
+    }
+  }
+
   function canFit(instanceId) {
-    if (fitSite === null) return false;
+    if (fitSite === null) return null;
     if (fitEligible.has(instanceId)) return fitEligible.get(instanceId);
+    const policy = fitPolicy();
+    if (!isObject(policy)) return null;
     if (fitEligible.size >= d.maxTrackedSites) fitEligible.delete(fitEligible.keys().next().value);
-    const ok = eligibleInstance(d.readSummary(instanceId)).ok === true;
-    fitEligible.set(instanceId, ok);
-    return ok;
+    const eligible = fitEligibleInstance(d.readSummary(instanceId), policy);
+    const guardTypeIds = eligible.ok === true ? guardTypeIdsFor(instanceId) : null;
+    const fit = guardTypeIds ? { kind: eligible.kind, guardTypeIds } : null;
+    fitEligible.set(instanceId, fit);
+    return fit;
   }
 
   function note(outcome, reason) {
@@ -236,9 +309,10 @@ function wrapSiteSpawnForNavy(originalFn, deps) {
       const decision = !navyOn ? null
         : decisions.has(site.instanceId) ? decisions.get(site.instanceId) : decide(site.instanceId, systemId);
       if (!decision || decision.navy !== true) {
-        const fitted = canFit(site.instanceId) ? fitSite(context, selectionResult, options) : null;
+        const fit = canFit(site.instanceId);
+        const fitted = fit ? fitSite(context, selectionResult, options, fit.kind, fit.guardTypeIds) : null;
         if (!fitted) return originalFn.apply(this, arguments);
-        call = { fits: true, args: [context, fitted.selection, options] };
+        call = { fitted };
       } else {
         const data = selectionResult && selectionResult.data;
         const rewards = { factionId: decision.factionId, bountyMultiplier: d.bountyMultiplier,
@@ -261,8 +335,11 @@ function wrapSiteSpawnForNavy(originalFn, deps) {
       note("failed", REASON_THREW);
       return originalFn.apply(this, arguments);
     }
+    if (call.fitted) {
+      return spawnWithPilots((...args) => originalFn.apply(this, args), context, call.fitted.selection,
+        call.fitted.pilots, options);
+    }
     const result = originalFn.call(this, call.args[0], call.args[1], call.args[2]);
-    if (call.fits === true) return result;
     try {
       if (result && result.success === true) {
         note("navy", "CONTROLLER_NAVY");
@@ -280,5 +357,6 @@ function wrapSiteSpawnForNavy(originalFn, deps) {
   return { ok: true, wrapped: livingNewEdenSiteNavySpawn, original: originalFn };
 }
 
-module.exports = { siteSpawnOf, eligibleInstance, checkTemplate, recoverDecision, wrapSiteSpawnForNavy,
+module.exports = { siteSpawnOf, eligibleInstance, fitEligibleInstance, checkTemplate, guardTypeIdsOf, recoverDecision,
+  wrapSiteSpawnForNavy,
   PIRATE_FACTION_KEYS, WRAPPED_SITE_NAVY };

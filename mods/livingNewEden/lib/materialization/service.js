@@ -689,7 +689,7 @@ function createMaterializationService(deps) {
       for (const side of ["A", "B"]) {
         for (const m of pick[side]) {
           const r = npcSpawn.spawnShip(e.systemId, spawnSpecOf(m, e.anchor, e.owners, e.anchorRadiusMeters,
-            e.battleId));
+            e.battleId, e.systemId));
           if (!r || r.ok !== true) throw new StepError((r && r.reason) || "SPAWN_FAILED", "spawnFailed", r && r.detail);
           if (registry.ownedEntityIds(e.battleId).has(r.entityId) || idsOf(e).includes(r.entityId)
             || newIds.includes(r.entityId)) {
@@ -1038,7 +1038,7 @@ function createMaterializationService(deps) {
     }
   }
 
-  function spawnSpecOf(m, anchor, owners, radiusMeters, battleId) {
+  function spawnSpecOf(m, anchor, owners, radiusMeters, battleId, systemId) {
     const radius = Number.isFinite(radiusMeters) && radiusMeters > 0 ? radiusMeters : 0;
     const isCapital = capital.isCapital(m.hullGroup) && capital.distanceMeters !== null;
     const base = isCapital ? capital.distanceMeters : S.anchorDistanceMeters;
@@ -1050,7 +1050,7 @@ function createMaterializationService(deps) {
       if (ownerId !== undefined) spec.ownerId = ownerId;
       else bump("ownerUnknown");
     }
-    return industryIdentity.withIndustryIdentity(fitPilots.specFor(spec, { factionId: m.factionId,
+    return industryIdentity.withIndustryIdentity(fitPilots.specFor(spec, { factionId: m.factionId, systemId,
       seedKey: `${battleId}:${m.memberKey}`, corporationId: null }), m.factionId);
   }
 
@@ -1069,7 +1069,7 @@ function createMaterializationService(deps) {
   function spawnAndGoLive(entry, members, anchor, owners, radiusMeters = 0, reserveKeys = undefined) {
     const capitalIds = new Set();
     for (const m of members) {
-      const spec = spawnSpecOf(m, anchor, owners, radiusMeters, entry.battleId);
+      const spec = spawnSpecOf(m, anchor, owners, radiusMeters, entry.battleId, entry.systemId);
       const r = npcSpawn.spawnShip(entry.systemId, spec);
       if (!r || r.ok !== true) throw new StepError((r && r.reason) || "SPAWN_FAILED", "spawnFailed", r && r.detail);
       if (registry.ownedEntityIds(entry.battleId).has(r.entityId) || idsOf(entry).includes(r.entityId)) {

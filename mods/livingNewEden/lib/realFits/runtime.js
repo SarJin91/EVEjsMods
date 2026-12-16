@@ -3,9 +3,11 @@
 const { buildFitRows } = require("./profiles");
 const { fitKeyOfLoadout, createSkillMaps } = require("./skills");
 const { withinTolerance } = require("./reference");
+const { planEngagement } = require("./engagement");
 const { rollFitDrops, parseMetaPermille } = require("./loot");
 const { createFitSelector, parseBands } = require("./doctrine");
 const { pilotIdentity } = require("./identity");
+const { parseBandAs, parseStandIn, siteKindsOf } = require("./demand");
 const { deriveSeed } = require("../util/rng");
 
 const PERMILLE = 1000;
@@ -16,12 +18,16 @@ const AMBIENT_BANDS = Object.freeze(["highsec", "lowsec", "nullsec"]);
 const AMBIENT_SHARE_STREAM = "realFitsAmbient";
 const NATIVE_BANDS = Object.freeze(["highsec", "lowsec", "nullsec", "wormhole"]);
 const NATIVE_SHARE_STREAM = "realFitsNative";
-const NATIVE_OUTCOMES = Object.freeze(["selected", "kept"]);
+const NATIVE_SITE_COUNTERS = Object.freeze(["sites.anomaly", "sites.signature", "sites.escalation", "sites.mission",
+  "sites.incursion"]);
+const NATIVE_OUTCOMES = Object.freeze(["selected", "kept", "guarded", "budget", ...NATIVE_SITE_COUNTERS]);
 const AMBIENT_OUTCOMES = Object.freeze(["selected", "rejected"]);
 const COUNTER_NAMES = Object.freeze(["buildFailed", "profileRefMissing", "skills.applied", "skills.unresolved",
   "skills.missingType", "skills.referenceRejected", "dps.ok", "dps.mismatch", "dps.skipped", "dps.errors",
   "live.selected", "live.fallback", "live.errors", "ambient.selected", "ambient.fallback", "ambient.skipped",
-  "ambient.errors", "ambient.rejected", "native.selected", "native.kept", "native.skipped",
+  "ambient.errors", "ambient.rejected", "native.selected", "native.kept", "native.skipped", "native.guarded",
+  "native.budget", ...NATIVE_SITE_COUNTERS.map((name) => `native.${name}`),
+  "engagement.set", "engagement.skipped", "engagement.errors",
   "rows", "rowsSkipped", "rowsSkippedNoRef", "rowsSkippedLowDps"]);
 const GAUGES = Object.freeze(COUNTER_NAMES.slice(-4));
 const COUNTERS = Object.freeze(COUNTER_NAMES.slice(0, -4));
@@ -37,6 +43,7 @@ function flagsOf(cfg) {
   const on = isObj(cfg) && cfg.enabled === true;
   const profiles = on && isObj(cfg.profiles) && cfg.profiles.enabled === true;
   const skills = profiles && isObj(cfg.skills) && cfg.skills.enabled === true;
+  const engagement = skills && isObj(cfg.engagement) && cfg.engagement.enabled === true;
   const loot = on && isObj(cfg.loot) && cfg.loot.enabled === true;
   const live = profiles && isObj(cfg.live) && cfg.live.enabled === true;
   const identity = live && isObj(cfg.identity) && cfg.identity.enabled === true;
@@ -45,7 +52,9 @@ function flagsOf(cfg) {
   const native = profiles && isObj(cfg.native) && cfg.native.enabled === true;
   const nativeSites = native && cfg.native.sites === true;
   const nativeIdentity = native && isObj(cfg.identity) && cfg.identity.enabled === true;
-  return { profiles, skills, loot, live, identity, ambient, ambientIdentity, native, nativeSites, nativeIdentity };
+  const pilots = (identity || ambientIdentity || nativeIdentity) && isObj(cfg.pilots) && cfg.pilots.enabled === true;
+  return { profiles, skills, engagement, loot, live, identity, ambient, ambientIdentity, native, nativeSites,
+    nativeIdentity, pilots };
 }
 
 function ambientSharesOf(raw, bands = AMBIENT_BANDS) {
@@ -100,9 +109,11 @@ function createRealFits(deps) {
   let doctrines = deps && deps.doctrines ? deps.doctrines : null;
   let data = null;
   let lastBuilt = null;
+  let builds = 0;
   let skillMaps = null;
   let pilots = null;
   let checkLogs = 0;
+  let engagementLogs = 0;
   let selector = null;
   let selectorRefused = false;
   const lootTotals = { wrecks: 0, modules: 0, cargoUnits: 0, capped: 0, missingTypes: 0 };
@@ -183,6 +194,7 @@ function createRealFits(deps) {
   }
 
   function build() {
+    builds += 1;
     const built = buildRows();
     lastBuilt = built && built.ok ? built : null;
     return built;
@@ -257,6 +269,37 @@ function createRealFits(deps) {
     return { ok: true, match: ok, dpsPermille: dps.ratioPermille, alphaPermille: alpha.ratioPermille };
   }
 
+  function engage(seam, entity, spec) {
+    if (!flags.engagement) return { ok: false, reason: "disabled_by_config" };
+    const skip = (reason) => {
+      bump("engagement.skipped");
+      return { ok: false, reason };
+    };
+    try {
+      const rec = seam.entityLoadout(spec.itemID);
+      const key = rec && rec.ok === true ? fitKeyOfLoadout(rec.loadoutId) : { ok: false };
+      const fit = key.ok && data && data.ok ? data.catalog.get(key.fitKey) : null;
+      if (!fit) return skip("NO_FIT");
+      const measured = seam.measureEngagement(entity);
+      if (!measured || measured.ok !== true) return skip((measured && measured.reason) || "NO_MEASURE");
+      const plan = planEngagement({ ...measured.ship, prop: fit.prop }, cfg.engagement);
+      if (!plan.ok) return skip(plan.reason);
+      const applied = seam.applyEngagement(spec.itemID, plan);
+      if (!applied || applied.ok !== true) return skip((applied && applied.reason) || "NOT_APPLIED");
+      bump("engagement.set");
+      if (engagementLogs < cfg.skills.maxCheckLogs) {
+        engagementLogs += 1;
+        log(`engagement fitKey=${key.fitKey} range=${plan.rangeMeters} orbit=${plan.orbitMeters} `
+          + `slowdown=${plan.slowdownMeters} speed=${Math.round(plan.cruiseSpeed)} chase=${Math.round(plan.chaseSpeed)}`);
+      }
+      return { ok: true, plan };
+    } catch (err) {
+      bump("engagement.errors");
+      if (counters["engagement.errors"] === 1) log(`engagement failed - ${messageOf(err)}`);
+      return { ok: false, reason: "ENGAGEMENT_THREW" };
+    }
+  }
+
   function startPilots(seamResult) {
     if (!flags.profiles) return { ok: false, reason: "disabled_by_config" };
     const seam = seamResult && seamResult.ok === true ? seamResult.seam : null;
@@ -275,7 +318,10 @@ function createRealFits(deps) {
     skillMaps = createSkillMaps({ reference: d.reference, buildRecord: (typeId) => seam.skillRecord(typeId) });
     const wrapped = seam.wrapSpawn({
       resolveSkillMap: (spec) => resolveSkillMap(seam, spec),
-      onSpawned: (entity, spec) => verify(seam, entity, spec),
+      onSpawned: (entity, spec) => {
+        engage(seam, entity, spec);
+        verify(seam, entity, spec);
+      },
     });
     if (!wrapped.ok) {
       log(`skills: spawn not wrapped - ${wrapped.reason}`);
@@ -365,7 +411,22 @@ function createRealFits(deps) {
     }
   }
 
-  function pilotFor(worldSeed, corporationForRole, p, identityOn = flags.identity) {
+  function bookOf(env) {
+    return flags.pilots && isObj(env.pilotBook) && typeof env.pilotBook.reserve === "function" ? env.pilotBook : null;
+  }
+
+  function leaseFor(ids, p) {
+    if (ids.book === null) return null;
+    try {
+      const r = ids.book.reserve({ factionId: p.factionId, seedKey: p.seedKey, systemId: p.systemId,
+        characterId: p.characterId, worldSeed: ids.worldSeed });
+      return r && r.ok === true ? r.lease : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function pilotFor(ids, p, identityOn = flags.identity) {
     if (!isObj(p) || typeof p.profileId !== "string" || !Number.isSafeInteger(p.factionId)) return null;
     const prefix = `${doctrinesOf().PROFILE_PREFIX}${p.factionId}_`;
     if (!p.profileId.startsWith(prefix) || !data || !data.ok) return null;
@@ -373,13 +434,19 @@ function createRealFits(deps) {
     if (!fit) return null;
     const chaseTier = fit.prop > 0 && Object.prototype.hasOwnProperty.call(CHASE_TIER_BY_SIZE, fit.sizeClass)
       ? CHASE_TIER_BY_SIZE[fit.sizeClass] : null;
-    const who = identityOn ? pilotIdentity({ factionId: p.factionId, seedKey: p.seedKey, worldSeed,
-      fleetCorporationId: p.fleetCorporationId, corporationForRole }) : { slimName: null, ownerId: null };
-    return { pilot: { slimName: who.slimName, chaseTier }, ownerId: who.ownerId };
+    if (!identityOn) return { pilot: { slimName: null, chaseTier }, ownerId: null };
+    const lease = leaseFor(ids, p);
+    if (lease !== null) {
+      return { pilot: { slimName: lease.name, chaseTier, leaseId: lease.leaseId }, ownerId: lease.corporationId };
+    }
+    const who = pilotIdentity({ factionId: p.factionId, seedKey: p.seedKey, worldSeed: ids.worldSeed,
+      fleetCorporationId: p.fleetCorporationId, corporationForRole: ids.corporationForRole });
+    return { pilot: { slimName: who.slimName, chaseTier, ...(ids.book === null ? {} : { leaseId: 0 }) },
+      ownerId: who.ownerId };
   }
 
   /**
-   * @param {{worldSeed:number, corporationForRole?:Function}} env
+   * @param {{worldSeed:number, corporationForRole?:Function, pilotBook?:object|null}} env
    * @returns {{select(q:object):string|null, pilotFor(p:object):{pilot:object, ownerId:number|null}|null}|null}
    */
   function livePilots(env) {
@@ -388,11 +455,12 @@ function createRealFits(deps) {
     if (select === null) return null;
     const { worldSeed } = env;
     const corporationForRole = typeof env.corporationForRole === "function" ? env.corporationForRole : null;
+    const book = bookOf(env);
     return {
       select: (q) => selectLive(select, worldSeed, q),
       pilotFor: (p) => {
         try {
-          return pilotFor(worldSeed, corporationForRole, p);
+          return pilotFor({ worldSeed, corporationForRole, book }, p);
         } catch (_err) {
           bump("live.errors");
           return null;
@@ -401,7 +469,14 @@ function createRealFits(deps) {
     };
   }
 
-  function pickAmbient(select, shares, worldSeed, corporationForRole, q) {
+  function pickedPilot(who) {
+    if (!who) return { slimName: null, ownerId: null };
+    const { slimName, leaseId } = who.pilot;
+    return { slimName, ownerId: who.ownerId, ...(leaseId === undefined ? {} : { leaseId }) };
+  }
+
+  function pickAmbient(select, shares, ids, q) {
+    const { worldSeed } = ids;
     if (!isObj(q) || typeof q.seedKey !== "string" || q.seedKey === ""
       || !Object.prototype.hasOwnProperty.call(shares, q.band) || shares[q.band] <= 0) return null;
     if (deriveSeed(worldSeed, AMBIENT_SHARE_STREAM, q.seedKey) % PERMILLE >= shares[q.band]) {
@@ -414,10 +489,9 @@ function createRealFits(deps) {
       bump("ambient.fallback");
       return null;
     }
-    const who = pilotFor(worldSeed, corporationForRole, { profileId: r.profileId, factionId: q.factionId,
-      seedKey: q.seedKey, fleetCorporationId: null }, flags.ambientIdentity);
-    return { profileId: r.profileId, slimName: who ? who.pilot.slimName : null, ownerId: who ? who.ownerId : null,
-      note: noteAmbient };
+    const who = pilotFor(ids, { profileId: r.profileId, factionId: q.factionId, seedKey: q.seedKey,
+      systemId: q.systemId, fleetCorporationId: null }, flags.ambientIdentity);
+    return { profileId: r.profileId, ...pickedPilot(who), note: noteAmbient };
   }
 
   function noteAmbient(outcome) {
@@ -425,9 +499,9 @@ function createRealFits(deps) {
   }
 
   /**
-   * @param {{worldSeed:number, corporationForRole?:Function}} env
-   * @returns {{pick(q:{factionId:number, hullGroup:string, band:string, seedKey:string}):
-   *   {profileId:string, slimName:string|null, ownerId:number|null,
+   * @param {{worldSeed:number, corporationForRole?:Function, pilotBook?:object|null}} env
+   * @returns {{pick(q:{factionId:number, hullGroup:string, band:string, seedKey:string, systemId?:number}):
+   *   {profileId:string, slimName:string|null, ownerId:number|null, leaseId?:number,
    *   note(outcome:"selected"|"rejected"):void}|null}|null}
    */
   function ambientPilots(env) {
@@ -437,10 +511,11 @@ function createRealFits(deps) {
     const { worldSeed } = env;
     const corporationForRole = typeof env.corporationForRole === "function" ? env.corporationForRole : null;
     const shares = ambientSharesOf(cfg.ambient.sharePermille);
+    const book = bookOf(env);
     return {
       pick: (q) => {
         try {
-          return pickAmbient(select, shares, worldSeed, corporationForRole, q);
+          return pickAmbient(select, shares, { worldSeed, corporationForRole, book }, q);
         } catch (_err) {
           bump("ambient.errors");
           return null;
@@ -449,30 +524,34 @@ function createRealFits(deps) {
     };
   }
 
-  function pickNative(select, shares, worldSeed, corporationForRole, q) {
+  function pickNative(select, shares, ids, q, remap) {
+    const { worldSeed } = ids;
     if (!isObj(q) || typeof q.seedKey !== "string" || q.seedKey === ""
       || !Object.prototype.hasOwnProperty.call(shares, q.band) || shares[q.band] <= 0) return null;
     if (deriveSeed(worldSeed, NATIVE_SHARE_STREAM, q.seedKey) % PERMILLE >= shares[q.band]) {
       bump("native.skipped");
       return null;
     }
-    const r = typeof q.hullGroup === "string" && Number.isSafeInteger(q.factionId) && q.factionId > 0
-      ? select({ factionId: q.factionId, hullGroup: q.hullGroup, typeId: null, band: q.band, seedKey: q.seedKey,
-        worldSeed }) : null;
+    const factionId = remap.standIn.get(q.factionId) || q.factionId;
+    const band = Object.prototype.hasOwnProperty.call(remap.bandAs, q.band) ? remap.bandAs[q.band] : q.band;
+    const r = typeof q.hullGroup === "string" && Number.isSafeInteger(factionId) && factionId > 0
+      ? select({ factionId, hullGroup: q.hullGroup, typeId: null, band, seedKey: q.seedKey, worldSeed }) : null;
     if (!r || r.ok !== true) {
       bump("native.kept");
       return null;
     }
-    const who = pilotFor(worldSeed, corporationForRole, { profileId: r.profileId, factionId: q.factionId,
-      seedKey: q.seedKey, fleetCorporationId: null }, flags.nativeIdentity);
-    return { profileId: r.profileId, slimName: who ? who.pilot.slimName : null, ownerId: who ? who.ownerId : null };
+    const who = pilotFor(ids, { profileId: r.profileId, factionId, seedKey: q.seedKey,
+      systemId: q.systemId, fleetCorporationId: null }, flags.nativeIdentity);
+    return { profileId: r.profileId, ...pickedPilot(who) };
   }
 
   /**
-   * @param {{worldSeed:number, corporationForRole?:Function}} env
-   * @returns {{maxPerGroup:number, sites:boolean, pick(q:{factionId:number|null, hullGroup:string|null, band:string,
-   *   seedKey:string}):{profileId:string, slimName:string|null, ownerId:number|null}|null,
-   *   note(outcome:"selected"|"kept"):void}|null}
+   * @param {{worldSeed:number, corporationForRole?:Function, pilotBook?:object|null}} env
+   * @returns {{maxPerGroup:number, sites:boolean, siteKinds:string[], incursions:boolean,
+   *   groupBudgetMs:number|null, pick(q:{factionId:number|null, hullGroup:string|null, band:string,
+   *   seedKey:string, systemId?:number}):{profileId:string, slimName:string|null, ownerId:number|null,
+   *   leaseId?:number}|null,
+   *   note(outcome:string):void}|null}
    */
   function nativePilots(env) {
     if (!flags.native || !isObj(env) || !Number.isInteger(env.worldSeed)) return null;
@@ -482,12 +561,19 @@ function createRealFits(deps) {
     const corporationForRole = typeof env.corporationForRole === "function" ? env.corporationForRole : null;
     const shares = ambientSharesOf(cfg.native.replacePermille, NATIVE_BANDS);
     const max = cfg.native.maxPerGroup;
+    const book = bookOf(env);
+    const remap = { bandAs: parseBandAs(cfg.native.bandAs) || {}, standIn: parseStandIn(cfg.native.standInFactions)
+      || new Map() };
+    const budget = cfg.native.groupBudgetMs;
     return {
       maxPerGroup: Number.isSafeInteger(max) && max > 0 ? max : 0,
       sites: flags.nativeSites,
+      siteKinds: flags.nativeSites ? siteKindsOf(cfg.native) : [],
+      incursions: flags.nativeSites && cfg.native.incursions === true,
+      groupBudgetMs: Number.isSafeInteger(budget) && budget > 0 ? budget : null,
       pick: (q) => {
         try {
-          return pickNative(select, shares, worldSeed, corporationForRole, q);
+          return pickNative(select, shares, { worldSeed, corporationForRole, book }, q, remap);
         } catch (_err) {
           bump("native.kept");
           return null;
@@ -520,6 +606,7 @@ function createRealFits(deps) {
     startPilots,
     resolveSkillMap: (seam, spec) => resolveSkillMap(seam, spec),
     verify: (seam, entity, spec) => verify(seam, entity, spec),
+    engage: (seam, entity, spec) => engage(seam, entity, spec),
     lootSetup,
     noteLoot,
     livePilots,
@@ -527,7 +614,7 @@ function createRealFits(deps) {
     nativePilots,
     publish,
     stop,
-    stats: () => ({ ...counters, pilots: pilots ? pilots.stats() : null, loot: { ...lootTotals } }),
+    stats: () => ({ ...counters, builds, pilots: pilots ? pilots.stats() : null, loot: { ...lootTotals } }),
   };
 }
 

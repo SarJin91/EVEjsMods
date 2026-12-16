@@ -6,6 +6,8 @@ const STATE = Object.freeze({ ON: "on", OFF: "off", NOT_LOADED: "notLoaded", NEE
 const LNE_ID = "livingNewEden";
 const CUSTOM_TYPES_ID = "customTypes";
 const SMB_ID = "smbForEveryShip";
+const BLUEPRINT_RESEARCH_ID = "blueprintResearch";
+const OUTLANDS_ID = "outlands";
 const PRESET_NONE = "none";
 const VISIBLE_MODULES = Object.freeze(["events", "sites", "materialization"]);
 
@@ -42,6 +44,8 @@ const MODS = Object.freeze([
   mod("industryOrphanCleanup", "Industry Orphan Cleanup", ENV_FILE_ONLY),
   mod("skyhookOrphanFix", "Skyhook Orphan Fix", ENV_FILE_ONLY),
   mod("missionStructureRestore", "Mission Structure Restore", ENV_FILE_ONLY),
+  mod(BLUEPRINT_RESEARCH_ID, "Blueprint Research"),
+  mod(OUTLANDS_ID, "Outlands"),
 ]);
 
 function isPlainObject(value) {
@@ -189,6 +193,14 @@ const RULES = Object.freeze([
     reasonKey: "chat.setup.reason.smbRigsNotSold",
     fixKey: "chat.setup.fix.customTypesMarket",
     fieldKey: "chat.setup.field.customTypesMarket",
+  }),
+  rule({
+    id: "outlands.blueprintResearch",
+    mod: OUTLANDS_ID,
+    when: (s) => isReady(s, OUTLANDS_ID) && !isReady(s, BLUEPRINT_RESEARCH_ID),
+    state: STATE.NEEDS_ACTION,
+    reasonKey: "chat.setup.reason.outlandsNeedsBlueprintResearch",
+    fixKey: "chat.setup.fix.blueprintResearch",
   }),
   rule({
     id: "smbForEveryShip.clientData",

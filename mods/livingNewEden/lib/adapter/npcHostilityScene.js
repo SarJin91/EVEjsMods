@@ -1,6 +1,7 @@
 "use strict";
 
 const { attackLockFields } = require("./attackLock");
+const { isEngaged } = require("./engagementMark");
 
 const MAX_DETAIL = 120;
 const ORDER_MARKER = "lneHostility";
@@ -428,7 +429,7 @@ function createNpcHostilityScene({ requireGame, attackLock, dormancyGuard }) {
         undo.push(() => guard.release(attackerId));
       }
       step = "ORDER_FAILED";
-      if (!issued(npc.issueManualOrder(attackerId, attackOrderOf(targetId, input.orbitMeters)))) {
+      if (!issued(npc.issueManualOrder(attackerId, attackOrderOf(targetId, isEngaged(ac) ? 0 : input.orbitMeters)))) {
         throw failure("ORDER_FAILED");
       }
       try {

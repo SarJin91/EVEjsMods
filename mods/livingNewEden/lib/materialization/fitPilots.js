@@ -36,7 +36,8 @@ function createFitPilots(deps) {
     const lp = live();
     if (lp === null || !spec || typeof spec !== "object" || !who || typeof who !== "object") return spec;
     const p = safeCall(() => lp.pilotFor({ profileId: spec.profileId, factionId: who.factionId,
-      seedKey: who.seedKey, fleetCorporationId: who.corporationId }));
+      seedKey: who.seedKey, fleetCorporationId: who.corporationId, systemId: who.systemId,
+      characterId: who.characterId }));
     if (!p || !p.pilot) return spec;
     const out = { ...spec, pilot: { ...p.pilot } };
     if (out.ownerId === undefined && Number.isSafeInteger(p.ownerId) && p.ownerId > 0) out.ownerId = p.ownerId;

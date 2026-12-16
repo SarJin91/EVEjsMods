@@ -4,6 +4,7 @@ const assert = require("node:assert");
 
 const { createNpcHostilityScene, checkNpcHostilitySceneFrom, readNpcStandingRowsFrom } =
   require("../../lib/adapter/npcHostilityScene");
+const { ENGAGED } = require("../../lib/adapter/engagementMark");
 
 const SYSTEM = 30000142;
 const NAVY = 101;
@@ -65,6 +66,17 @@ function fakeGuard() {
 }
 
 module.exports = ({ test }) => {
+  test("NH4b attack order: a real fit pilot with its own fighting distance gets no orbit distance", () => {
+    const v = fakeVendor();
+    const scene = createNpcHostilityScene({ requireGame: v.requireGame, attackLock: null, dormancyGuard: fakeGuard() });
+    v.add(RAT, { warFactionID: 500010 }, { operatorKind: "lneBounty", [ENGAGED]: true });
+    v.add(NAVY, { warFactionID: 500001 }, { operatorKind: "lneBounty" });
+    assert.strictEqual(scene.engage(SYSTEM, { attackerId: RAT, targetId: NAVY, engagementKind: "lneBounty",
+      targetEngaged: false, orbitMeters: 2500 }).ok, true);
+    const order = v.controllers.get(RAT).manualOrder;
+    assert.deepStrictEqual([order.type, order.targetID, order.orbitDistanceMeters], ["attack", NAVY, undefined]);
+  });
+
   test("NH4 adapter engage, rollback, foreign flag, candidate filters and release on a fake vendor", () => {
     const v = fakeVendor();
     const guard = fakeGuard();

@@ -4,6 +4,7 @@ const { NAVY_PROFILES_BY_FACTION_ID } = require("./empireNavyCatalog");
 const { buildNavyDefinitions, classifyHull } = require("./empireBelts");
 const { NAVY_PASSIVE_BEHAVIOR, AMBIENT_ARMED_TARGET_CLASSES } = require("./data/liveProfiles");
 const { admitOrPass } = require("./sceneNpcBudget");
+const { leaseIdOf, bindLease, releaseLease, releaseFrom, markOptions } = require("./pilotLeases");
 
 const OPERATOR_KIND = "lneAmbient";
 const SELECTION_PREFIX = "lne_ambient";
@@ -103,11 +104,43 @@ function withFitPilots(defs, buildNpcDefinition, input) {
     const definition = safePick(buildNpcDefinition, got.profileId);
     const built = Boolean(definition) && typeof definition === "object";
     if (typeof got.note === "function") safePick(got.note, built ? "selected" : "rejected");
-    if (!built) return;
+    if (!built) {
+      releaseLease(got.leaseId);
+      return;
+    }
     definitions[index] = definition;
-    pilots[index] = { slimName: pilotNameOf(got.slimName), ownerId: toPositiveInt(got.ownerId) };
+    pilots[index] = pilotOf(got);
   });
   return { definitions, pilots };
+}
+
+function pilotOf(got) {
+  return { slimName: pilotNameOf(got.slimName), ownerId: toPositiveInt(got.ownerId), leaseId: leaseIdOf(got.leaseId) };
+}
+
+function hasIdentity(pilots) {
+  return pilots.some((p) => p !== null && (p.slimName !== null || p.ownerId > 0 || p.leaseId !== null));
+}
+
+function pilotSpawnOptions(pilot, options) {
+  if (pilot === null) return {};
+  return {
+    ...(pilot.slimName !== null ? { slimNameOverride: pilot.slimName } : {}),
+    ...(pilot.ownerId > 0 ? { ownerIDOverride: pilot.ownerId } : {}),
+    ...markOptions(pilot.leaseId, options && options.runtimeEntityMetadata),
+  };
+}
+
+function firstSpawned(res) {
+  return res && res.success === true && res.data && Array.isArray(res.data.spawned) && res.data.spawned[0]
+    ? res.data.spawned[0] : null;
+}
+
+function settlePilot(pilot, one) {
+  if (pilot === null) return;
+  const entityId = toPositiveInt(one && one.entity && one.entity.itemID);
+  if (entityId > 0) bindLease(pilot.leaseId, entityId);
+  else releaseLease(pilot.leaseId);
 }
 
 function spawnEach(spawn, context, selection, pilots, options) {
@@ -115,26 +148,49 @@ function spawnEach(spawn, context, selection, pilots, options) {
   const spawned = [];
   let errorMsg = null;
   let partialFailure = null;
-  for (let i = 0; i < definitions.length; i += 1) {
-    const pilot = pilots[i];
-    const res = spawn(context, { ...selection, data: { ...selection.data, definitions: [definitions[i]] } }, {
-      ...options,
-      spawnDistanceMeters: options.spawnDistanceMeters
-        + Math.min(MAX_FORMATION_OFFSET_METERS, i * options.formationSpacingMeters),
-      ...(pilot !== null && pilot.slimName !== null ? { slimNameOverride: pilot.slimName } : {}),
-      ...(pilot !== null && pilot.ownerId > 0 ? { ownerIDOverride: pilot.ownerId } : {}),
-    });
-    const one = res && res.success === true && res.data && Array.isArray(res.data.spawned) ? res.data.spawned[0] : null;
-    if (!one) {
-      errorMsg = (res && res.errorMsg) || "NO_RESULT";
-      partialFailure = { failedAt: i + 1, errorMsg };
-      break;
+  try {
+    for (let i = 0; i < definitions.length; i += 1) {
+      const pilot = pilots[i];
+      const res = spawn(context, { ...selection, data: { ...selection.data, definitions: [definitions[i]] } }, {
+        ...options,
+        spawnDistanceMeters: options.spawnDistanceMeters
+          + Math.min(MAX_FORMATION_OFFSET_METERS, i * options.formationSpacingMeters),
+        ...pilotSpawnOptions(pilot, options),
+      });
+      const one = firstSpawned(res);
+      if (!one) {
+        errorMsg = (res && res.errorMsg) || "NO_RESULT";
+        partialFailure = { failedAt: i + 1, errorMsg };
+        break;
+      }
+      settlePilot(pilot, one);
+      spawned.push(one);
     }
-    spawned.push(one);
+  } finally {
+    releaseFrom(pilots, spawned.length);
   }
   return spawned.length > 0
     ? { success: true, data: { requestedAmount: definitions.length, spawned, partialFailure } }
     : { success: false, errorMsg };
+}
+
+function spawnWithPilots(spawn, context, selection, pilots, options) {
+  if (!Array.isArray(pilots) || !hasIdentity(pilots)) return spawn(context, selection, options);
+  if (options && Number.isFinite(options.spawnDistanceMeters) && Number.isFinite(options.formationSpacingMeters)) {
+    return spawnEach(spawn, context, selection, pilots, options);
+  }
+  if (pilots.length !== 1 || pilots[0].leaseId === null) {
+    releaseFrom(pilots);
+    return spawn(context, selection, options);
+  }
+  let one = null;
+  try {
+    const res = spawn(context, selection, { ...options, ...pilotSpawnOptions(pilots[0], options) });
+    one = firstSpawned(res);
+    return res;
+  } finally {
+    settlePilot(pilots[0], one);
+  }
 }
 
 function createAmbientRatSeam(deps) {
@@ -276,14 +332,17 @@ function createAmbientRatSeam(deps) {
       const selection = { success: true, data: { selectionKind: OPERATOR_KIND, selectionID, selectionName: selectionID,
         definitions: fits.definitions } };
       const gate = admit(systemId, fits.definitions.length, "ambientRats");
-      if (!gate || gate.ok !== true) return gate;
+      if (!gate || gate.ok !== true) {
+        releaseFrom(fits.pilots);
+        return gate;
+      }
       const options = {
         entityType: "npc", transient: true, operatorKind: OPERATOR_KIND, selectionID, preferredTargetID: 0,
         behaviorOverrides: { ...NAVY_PASSIVE_BEHAVIOR }, spawnDistanceMeters: GROUP_RADIUS_METERS,
         spreadMeters: GROUP_SPREAD_METERS, formationSpacingMeters: FORMATION_SPACING_METERS, anchorKind,
         anchorID: anchorId, anchorName, spawnSiteID: groupKey, deferGroupBehaviorTick: true,
       };
-      const res = fits.pilots.some((p) => p !== null && (p.slimName !== null || p.ownerId > 0))
+      const res = hasIdentity(fits.pilots)
         ? spawnEach(tools.spawnNativeDefinitionsInContext, context, selection, fits.pilots, options)
         : tools.spawnNativeDefinitionsInContext(context, selection, options);
       const spawned = res && res.success === true && res.data && Array.isArray(res.data.spawned) ? res.data.spawned : [];
@@ -415,4 +474,4 @@ function readConcordGateNpcAggroFrom(requireGame) {
 }
 
 module.exports = { PATHS, OPERATOR_KIND, SELECTION_PREFIX, NAVY_TEMPLATE_FACTION_KEY, CONCORD_GATE_AGGRO_KEY,
-  isAmbientVictim, createAmbientRatSeam, checkAmbientRatSeamsFrom, readConcordGateNpcAggroFrom, pilotNameOf, spawnEach };
+  isAmbientVictim, createAmbientRatSeam, checkAmbientRatSeamsFrom, readConcordGateNpcAggroFrom, pilotOf, spawnWithPilots };

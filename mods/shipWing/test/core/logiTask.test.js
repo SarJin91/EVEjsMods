@@ -4,6 +4,7 @@ const assert = require("node:assert");
 const { createWingTasks } = require("../../lib/core/wingTasks");
 const { createActiveSidecar } = require("../../lib/core/activeTask");
 const { createEwarSidecar } = require("../../lib/core/ewarTask");
+const { createStepBudget } = require("../../lib/core/stepBudget");
 const { createLogiAccess } = require("../../lib/adapter/logiAccess");
 const { createActiveAccess } = require("../../lib/adapter/activeAccess");
 const { formatStatus } = require("../../lib/channels/chat");
@@ -42,7 +43,8 @@ function world(opts = {}) {
   w.cfg = logiConfig(w, opts.config);
   w.v = logiFakes.fakeLogiVendor({ dist: (a, b) => w.ts.surfaceDistance(null, a, b) });
   w.logi = createLogiAccess({ deps: w.v.deps, config: w.cfg });
-  w.sidecar = createActiveSidecar({ access: w.access, scene: w.ts, config: w.cfg, logi: w.logi,
+  if (opts.wrapLogi) w.logi = opts.wrapLogi(w.logi);
+  w.sidecar = createActiveSidecar({ access: w.access, scene: w.ts, config: w.cfg, logi: w.logi, perf: opts.perf,
     wingTwins: () => w.own.map((twinEntityId) => ({ twinEntityId })) });
   const mine = { name: "mine", canRun: () => ({ ok: true }), start() {}, stop() {},
     step: () => ({ controlsMovement: true }) };
@@ -461,5 +463,56 @@ module.exports = ({ test }) => {
       "the Nos stays on the NPC");
     assert.ok(rt.moveLease === null || rt.moveLease === undefined || rt.moveLease.by === "logi",
       JSON.stringify(rt.moveLease));
+  });
+
+  test("LB1 four remote repairers, every start and end of a cycle takes 8 ms, step budget 10 ms: at most two of them "
+    + "per turn, each module ends its cycles with the repair, the start and the end are timed apart; without a budget "
+    + "all four start in one turn", () => {
+    const COST_MS = 8;
+    const MODULES = [21, 22, 23, 24];
+    const setup = () => {
+      const clock = { t: 0 };
+      const calls = [];
+      const paid = (kind, fn) => (...args) => {
+        clock.t += COST_MS;
+        const out = fn(...args);
+        calls.push({ kind, moduleId: kind === "start" ? args[2].moduleId : args[2].moduleID, ok: out.ok });
+        return out;
+      };
+      const times = [];
+      const w = world({ wrapLogi: (logi) => ({ ...logi, startCycle: paid("start", logi.startCycle),
+        finishCycle: paid("finish", logi.finishCycle) }),
+      perf: { start: () => clock.t, record: (name, at) => times.push([name, clock.t - at]) } });
+      w.host.conditionState = { armorDamage: 1 };
+      const twin = { ...rrTwin(TWIN), fittedItems: MODULES.map((itemID, i) => ({ itemID, typeID: 3530, flagID: 19 + i })) };
+      const plan = rrPlan();
+      plan.remote = MODULES.map((moduleId, i) => ({ ...plan.remote[0], moduleId, flagId: 19 + i }));
+      const rec = launch(w, 501, twin, plan);
+      const turn = (budget) => {
+        calls.length = 0;
+        w.tasks.step(rec, null, { twin, host: w.host, nowMs: w.sim, scene: w.scene, ...(budget ? { budget } : {}) });
+        w.sim += 500;
+        return [...calls];
+      };
+      return { w, clock, turn, times };
+    };
+    const s = setup();
+    const ended = new Map(MODULES.map((id) => [id, 0]));
+    for (let i = 0; i < 40; i += 1) {
+      const made = s.turn(createStepBudget({ hrNow: () => s.clock.t, stepMs: 10 }));
+      assert.ok(made.length <= 2, `turn ${i}: ${made.length} cycles`);
+      for (const c of made) {
+        assert.strictEqual(c.ok, true);
+        if (c.kind === "finish") ended.set(c.moduleId, ended.get(c.moduleId) + 1);
+      }
+    }
+    const total = [...ended.values()].reduce((sum, n) => sum + n, 0);
+    assert.ok([...ended.values()].every((n) => n >= 2), JSON.stringify([...ended]));
+    assert.strictEqual(counters(s.w)["logi.cycle.ok"], total);
+    assert.strictEqual(Math.round((1 - s.w.host.conditionState.armorDamage) * 10), Math.min(total, 10));
+    assert.ok(counters(s.w)["active.cycles.deferred"] > 0);
+    assert.deepStrictEqual([...new Set(s.times.map(([name, ms]) => `${name}:${ms}`))].sort(),
+      [`tick.active.logiFinish:${COST_MS}`, `tick.active.logiStart:${COST_MS}`]);
+    assert.strictEqual(setup().turn(null).length, 4, "no budget: no limit");
   });
 };

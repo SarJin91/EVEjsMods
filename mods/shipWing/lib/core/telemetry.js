@@ -34,6 +34,7 @@ function formatTelemetry(parts) {
   nonZero(all, p.board && p.board.counters);
   nonZero(all, p.cargo && p.cargo.counters);
   nonZero(all, p.droneHome, "droneHome.");
+  nonZero(all, p.assistance && p.assistance.counters);
   nonZero(all, p.start);
   nonZero(all, p.perf && p.perf.counters);
   const tail = [...all.keys()].sort().map((name) => `${name}=${show(all.get(name))}`);

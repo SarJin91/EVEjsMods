@@ -244,4 +244,63 @@ module.exports = ({ test }) => {
       fs.rmSync(dataRoot, { recursive: true, force: true });
     }
   });
+
+  test("PS9 outlands without blueprintResearch needs action with the launcher hint; with both it is on", () => {
+    const rule = [["outlands", "chat.setup.reason.outlandsNeedsBlueprintResearch", "chat.setup.fix.blueprintResearch"]];
+    const withoutBpr = MODS.map((m) => m.id).filter((id) => id !== "blueprintResearch");
+    assert.deepStrictEqual(needing(diagnose(snapshot({ loadedDirs: withoutBpr }))), rule);
+    assert.deepStrictEqual(needing(diagnose(snapshot({ values: { blueprintResearch: { enabled: false } } })))
+      .filter(([mod]) => mod === "outlands"), rule);
+    const both = diagnose(snapshot());
+    assert.deepStrictEqual(needing(both), []);
+    assert.ok(both.rows.some((r) => r.mod === "outlands" && r.state === "on"));
+    assert.ok(both.rows.some((r) => r.mod === "blueprintResearch" && r.state === "on"));
+    const noOutlands = MODS.map((m) => m.id).filter((id) => id !== "outlands" && id !== "blueprintResearch");
+    assert.deepStrictEqual(needing(diagnose(snapshot({ loadedDirs: noOutlands }))), []);
+    const line = formatSetupReply(diagnose(snapshot({ loadedDirs: withoutBpr })),
+      { tx: EN, lineBreak: "\n", maxReplyChars: 100000 }).split("\n")[1];
+    assert.strictEqual(line, "[Outlands] needs action - the starter blueprints and the Codex need Blueprint Research. "
+      + "How to turn it on: turn on Blueprint Research in the launcher (Mods) and restart the server");
+    for (const lang of ["de", "fr", "ja", "ko", "nl", "pl", "ru", "zh_CN"]) {
+      const tx = textsOfLang(null, lang);
+      for (const key of [rule[0][1], rule[0][2]]) {
+        const text = tx.t(key);
+        assert.ok(typeof text === "string" && text !== key && text !== EN.t(key), `${lang} ${key}`);
+      }
+    }
+  });
+
+  test("PS10 spec config reader: values of DEFAULTS keys from loadConfig, missing loadConfig is CONFIG_SHAPE, real "
+    + "outlands and blueprintResearch configs read", () => {
+    const { createSpecConfigReader } = require("../../lib/modSettings/providers/specConfigReader");
+    const seen = [];
+    const exportsOk = { DEFAULTS: { enabled: true, starterKitEnabled: true },
+      loadConfig: (opts) => { seen.push(opts); return { settings: { enabled: false, starterKitEnabled: true, extra: 1 },
+        warnings: ["ignored"] }; } };
+    const made = createSpecConfigReader("outlands", { loaded: { ok: true, exports: exportsOk, modDir: "/x" },
+      env: { A: "1" } });
+    assert.strictEqual(made.ok, true);
+    assert.deepStrictEqual(made.provider.current(), { enabled: false, starterKitEnabled: true });
+    assert.strictEqual(made.provider.readOnly, true);
+    assert.deepStrictEqual(seen, [{ env: { A: "1" }, modDir: "/x" }]);
+    assert.deepStrictEqual(createSpecConfigReader("outlands", { loaded: { ok: true, exports: { DEFAULTS: {} } } }),
+      { ok: false, reason: "CONFIG_SHAPE" });
+    const fakeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "lne-ps10-"));
+    try {
+      fs.mkdirSync(path.join(fakeRoot, "outlands"));
+      fs.writeFileSync(path.join(fakeRoot, "outlands", "config.js"),
+        "\"use strict\";\nmodule.exports = { DEFAULTS: { enabled: true } };\n");
+      const shapeAdapter = createAdapter({ moduleApi: { _cache: {} }, modsRoot: fakeRoot });
+      assert.deepStrictEqual(createReadOnlyProvider("outlands", { adapter: shapeAdapter, env: {} }),
+        { ok: false, reason: "CONFIG_SHAPE" });
+      const adapter = createAdapter({ moduleApi: { _cache: {} }, modsRoot: MODS_ROOT });
+      for (const modId of ["outlands", "blueprintResearch"]) {
+        const real = createReadOnlyProvider(modId, { adapter, env: { EVEJS_DATA_ROOT: fakeRoot } });
+        assert.strictEqual(real.ok, true, `${modId}: ${real.reason}`);
+        assert.strictEqual(typeof real.provider.current().enabled, "boolean", modId);
+      }
+    } finally {
+      fs.rmSync(fakeRoot, { recursive: true, force: true });
+    }
+  });
 };

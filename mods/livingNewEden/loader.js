@@ -5,7 +5,7 @@ const workerThreads = require("node:worker_threads");
 const defaultLogger = require("./lib/log");
 const { presetLine } = require("./lib/settingsPreset");
 
-const MOD_VERSION = "0.8.0";
+const MOD_VERSION = "0.8.1";
 const MOD_DIR = __dirname;
 
 const INSTALL_FLAG = "__livingNewEdenLoaderInstalled";
@@ -475,10 +475,12 @@ function noteFactionProfiles(ctx, outcome, detail) {
   }
 }
 
+function realFitsConfigOf(ctx) {
+  return require("./lib/runtime/realFitsDemand").effectiveRealFitsOf(ctx, getConfig(ctx)).config;
+}
+
 function realFitProfilesEnabled(ctx) {
-  const cfg = getConfig(ctx);
-  const c = cfg.ok ? cfg.config : null;
-  const r = Boolean(c) && c.enabled === true ? c.realFits : null;
+  const r = realFitsConfigOf(ctx);
   return Boolean(r) && r.enabled === true && Boolean(r.profiles) && r.profiles.enabled === true;
 }
 
@@ -495,9 +497,9 @@ function dangerNpcSettings(ctx) {
 
 function realFitsOf(ctx) {
   if (!ctx.state.realFitsRuntime) {
-    const cfg = getConfig(ctx);
+    const effective = require("./lib/runtime/realFitsDemand").startEffective(ctx, getConfig(ctx));
     ctx.state.realFitsRuntime = require("./lib/realFits/runtime").createRealFits({
-      config: cfg.ok && cfg.config.enabled === true ? cfg.config.realFits : null,
+      config: effective.config,
       logger: ctx.logger,
       getTelemetry: () => ctx.telemetry || null,
     });
@@ -505,17 +507,19 @@ function realFitsOf(ctx) {
   return ctx.state.realFitsRuntime;
 }
 
+function fitPilotBookEnabled(ctx) {
+  return realFitProfilesEnabled(ctx) && realFitsOf(ctx).flags.pilots === true;
+}
+
 function nativeFitsEnabled(ctx, sites = false) {
-  const cfg = getConfig(ctx);
-  const c = cfg.ok ? cfg.config : null;
-  const native = realFitProfilesEnabled(ctx) ? c.realFits.native : null;
+  const native = realFitProfilesEnabled(ctx) ? realFitsConfigOf(ctx).native : null;
   return Boolean(native) && native.enabled === true && (!sites || native.sites === true);
 }
 
 function nativeFitPilotsOf(ctx) {
   const rf = ctx.state.realFitsRuntime;
   if (!rf || typeof rf.nativePilots !== "function" || !ctx.persistence) return null;
-  return rf.nativePilots({ worldSeed: ctx.persistence.worldSeed,
+  return rf.nativePilots({ worldSeed: ctx.persistence.worldSeed, pilotBook: ctx.state.pilotBook || null,
     corporationForRole: (factionId, role) => {
       const vc = ctx.virtualCorps;
       return vc && typeof vc.corporationForRole === "function" ? vc.corporationForRole(factionId, role) : null;
@@ -523,9 +527,7 @@ function nativeFitPilotsOf(ctx) {
 }
 
 function realFitLootEnabled(ctx) {
-  const cfg = getConfig(ctx);
-  const c = cfg.ok ? cfg.config : null;
-  const r = Boolean(c) && c.enabled === true ? c.realFits : null;
+  const r = realFitsConfigOf(ctx);
   return Boolean(r) && r.enabled === true && Boolean(r.loot) && r.loot.enabled === true;
 }
 
@@ -573,6 +575,17 @@ function installRealFitPilots(ctx) {
   const r = rf.startPilots(seam);
   ctx.state.realFitPilots = r.ok ? r.skills : "refused";
   rf.publish();
+  installFitPilotBook(ctx);
+}
+
+function installFitPilotBook(ctx) {
+  if (ctx.state.pilotBook || !fitPilotBookEnabled(ctx)) return;
+  try {
+    ctx.state.pilotBook = require("./lib/runtime/fitPilotBook")
+      .startFitPilotBook(ctx, realFitsConfigOf(ctx).pilots).book;
+  } catch (err) {
+    ctx.logger.logError("realFits: pilot book not started - fitted NPC keep generated names", err);
+  }
 }
 
 function sentriesEnabled(ctx) {
@@ -1543,8 +1556,20 @@ function siteFitStepOf(ctx, tools, spawnTools) {
     resolveSecurityProfile: tools.resolveSecurityProfile,
     maxTrackedWaves: getConfig(ctx).config.world.siteNavy.maxTrackedSites,
   });
-  if (!step.ok) ctx.logger.log(`realFits: anomaly waves not fitted - ${step.reason}`);
+  if (!step.ok) ctx.logger.log(`realFits: site waves not fitted - ${step.reason}`);
   return step.ok ? step.fitSite : null;
+}
+
+function siteFitPolicyOf(ctx) {
+  const pilots = nativeFitPilotsOf(ctx);
+  return pilots && Array.isArray(pilots.siteKinds)
+    ? { siteKinds: pilots.siteKinds, incursions: pilots.incursions === true } : null;
+}
+
+function siteFitLine(ctx, state) {
+  const native = realFitsConfigOf(ctx).native;
+  return require("./lib/adapter/nativeFits").siteWavesLine(state,
+    require("./lib/realFits/demand").siteKindsOf(native), native.incursions === true);
 }
 
 function installSiteNavy(ctx) {
@@ -1585,6 +1610,7 @@ function installSiteNavy(ctx) {
     readSummary: tools.readSummary,
     readInstanceRef: tools.readInstanceRef,
     readTemplate: tools.readTemplate,
+    readPopulationHints: tools.readPopulationHints,
     navyProfiles,
     navyTypeIds,
     readController: readControllerVia(ctx),
@@ -1601,6 +1627,7 @@ function installSiteNavy(ctx) {
     nowMs: () => (ctx.clock ? ctx.clock.now() : 0),
     onOutcome: (outcome, reason) => noteSiteNavy(ctx, outcome, reason),
     fitSite,
+    fitPolicy: () => siteFitPolicyOf(ctx),
   }));
   if (!installed.ok) {
     ctx.state.siteNavy = "refused";
@@ -1611,7 +1638,7 @@ function installSiteNavy(ctx) {
   if (siteNavyEnabled(ctx)) {
     ctx.logger.log(`siteNavy: ${ctx.state.siteNavy} - empire navy in combat anomalies of empire nullsec`);
   }
-  if (fitSite) ctx.logger.log(`realFits: anomaly waves ${ctx.state.siteNavy} - part of the EveJS site rats fly real fits`);
+  if (fitSite) ctx.logger.log(siteFitLine(ctx, ctx.state.siteNavy));
 }
 
 function miningEncountersEnabled(ctx) {
@@ -2313,7 +2340,8 @@ function buildHooks(ctx) {
           && exportHas(exports, "enqueueKillmailFromDestruction", "function");
       },
       run(exports) {
-        if (!liveLossImportEnabled(ctx) && !shipAiLossEnabled(ctx) && !capsuleFxEnabled(ctx)) {
+        if (!liveLossImportEnabled(ctx) && !shipAiLossEnabled(ctx) && !capsuleFxEnabled(ctx)
+          && !fitPilotBookEnabled(ctx)) {
           ctx.state.liveLossImport = "disabled";
           ctx.logger.debug("liveLossImport: not wrapped - disabled by config");
           return;
@@ -2882,6 +2910,11 @@ function install(deps = {}) {
   };
   const pending = installModuleHook(moduleApi, buildHooks(ctx), logger);
   ctx.moduleHooks = pending;
+  try {
+    require("./lib/runtime/realFitsDemand").publishRealFitsApi(ctx, globalObj, () => getConfig(ctx));
+  } catch (err) {
+    logger.logError("realFits: state API not published", err);
+  }
   logger.debug(`armed v${MOD_VERSION} - ${pending.length} hook(s), loaded from ${MOD_DIR}`);
   return { ok: true, reason: null };
 }

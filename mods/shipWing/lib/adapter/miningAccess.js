@@ -51,6 +51,7 @@ function createMiningAccess(input) {
   const twinScene = input.scene;
   const config = input.config || {};
   const fleetHangar = deps.FLEET_HANGAR;
+  const cargoHold = Number.isInteger(deps.CARGO_HOLD) ? deps.CARGO_HOLD : 0;
   const overflow = isObj(deps.overflow) ? createOverflowCans({
     deps: { ...deps.overflow, grantItemsToCharacterLocation: deps.grantItemsToCharacterLocation },
     config,
@@ -230,11 +231,13 @@ function createMiningAccess(input) {
       const preferred = toInt(deps.getPreferredMiningHoldFlagForType(hostRS, typeID), 0);
       if (preferred > 0 && deps.isItemTypeAllowedInHoldFlag(typeID, preferred)) flags.push(preferred);
       flags.push(fleetHangar);
+      if (cargoHold > 0 && !flags.includes(cargoHold)) flags.push(cargoHold);
       for (const flag of flags) {
         const have = hold.items.get(typeID) || 0;
         if (have <= 0) break;
         const capacity = flag === fleetHangar ? toNum(deps.getFleetHangarCapacity(hostRS), 0)
-          : toNum(deps.getShipHoldCapacityByFlag(hostRS, flag), 0);
+          : flag === cargoHold ? toNum(hostRS && hostRS.cargoCapacity, 0)
+            : toNum(deps.getShipHoldCapacityByFlag(hostRS, flag), 0);
         const free = capacity - usedVolume(hostShipId, flag);
         const qty = Math.min(have, Math.floor(round6(free / unit)));
         if (!(qty > 0)) continue;

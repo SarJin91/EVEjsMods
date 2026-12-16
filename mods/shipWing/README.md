@@ -24,7 +24,7 @@ Most hulls have no Ship Maintenance Bay in the client's own data, so the client 
 
 Advanced / Docker: without the launcher package, close the client and run `mods/customTypes/client/ApplyClientData.bat apply` (see the smbForEveryShip README, section "Advanced / Docker").
 
-Version 0.8.3 is a test version. The mod is on as soon as it is turned on in the launcher (`enabled=true` by default), starts with the Recommended preset, and every feature has its own switch.
+Version 0.8.6 is a test version. The mod is on as soon as it is turned on in the launcher (`enabled=true` by default), starts with the Recommended preset, and every feature has its own switch.
 
 ## Warning: test servers first
 
@@ -257,6 +257,9 @@ Main keys:
 | `clientWindowMaxShipsPerCommand` | 100 | Ships in one window command (1..500). |
 | `clientWindowMaxRows` | 60 | Rows in the window (10..200); copies in space are always listed. |
 | `combatMaxVolleysPerTick` / `droneMaxCyclesPerTick` | 32 / 32 | Volleys and drone cycles of all copies per tick; the rest wait for the next tick, and the copies take turns being first. |
+| `cycleCatchUpMaxMs` | 4000 | Longest delay of a turn whose weapon and drone shots are made up, one per turn (0..30000 ms, never less than two cycles). After a longer gap the count starts over. |
+| `firePassEnabled` | `true` | Copies whose task waits for the next tick still fire the volleys and drone cycles that are due. |
+| `assistanceFastPathEnabled` | `true` | Repair cycles between ships of one pilot skip the game's crimewatch check, which always allows them. |
 | `wingWarpOrdersPerTick` | 64 | Align, warp and catch-up orders of all copies per tick (1..500). |
 | `clientWindowActiveChars` | 24 | Width of the active-modules column of a copy in space, in characters (0..60); `0` = no column. |
 | `clientWindowCargoPollMs` | 0 | `0` = the open Cargo window reloads with every window state. Above `0` (minimum 1000) it reloads on server pushes, after a move and every this many ms while the Ship Wing window is open. |
@@ -278,11 +281,26 @@ State: `${EVEJS_DATA_ROOT}/mods/shipWing/wings.json` (Docker: volume `/var/lib/e
 1. In `docker/entrypoint.sh`, in **both** `--require` blocks, add `--require /app/mods/shipWing/loader.js \` before `--require /app/mods/moonOreAnomalies/loader.js \`. Living New Eden stays last. The position relative to `smbForEveryShip` does not matter: the launcher loads smbForEveryShip first (`requires`), the Docker list loads shipWing first, and both orders work.
 2. In `compose.yaml`, service `server`, `environment:`, add `EVEJS_SHIPWING_ENABLED: ${EVEJS_SHIPWING_ENABLED:-0}` (and the feature flags you want, for example `EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED: ${EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED:-0}`), and `EVEJS_SHIPWING_PRESET: ${EVEJS_SHIPWING_PRESET:-none}` to keep the copy features off on that server unless the root `.env` sets `recommended`. Set them in the root `.env`. A compose default `:-0` keeps the switch off until the root `.env` turns it on; a key passed empty or not passed at all leaves the mod default (on).
 3. `docker compose build init`, then `docker compose up -d`.
-4. `docker compose logs server | grep ShipWing` should show `probe passed (...)`, `bootSweep cleared=0 keptLost=0`, `guards installed (...)`, `chat installed (!wing launch|return|status in Local)` and `ready v0.8.3 ...`.
+4. `docker compose logs server | grep ShipWing` should show `probe passed (...)`, `bootSweep cleared=0 keptLost=0`, `guards installed (...)`, `chat installed (!wing launch|return|status in Local)` and `ready v0.8.6 ...`.
 
 With `EVEJS_SHIPWING_ENABLED=0` the mod logs nothing and installs no hook.
 
 ## Changes
+
+### 0.8.6
+
+- The Ship Wing button stays in the Neocom after the window is closed. Before, closing the window removed the button and the game logged errors on hover.
+- After a session reset the client registers the button again without reporting an error for the button the game already dropped.
+
+### 0.8.5
+
+- Ore that does not fit into the ore hold and fleet hangar of your ship now goes into its ordinary cargo hold, so a mining copy with a full hold unloads into your ship instead of waiting as full.
+
+### 0.8.4
+
+- Copies in a large wing no longer lose shots of their weapons and drones when the server is busy. The next shot counts from the planned time, not from the late turn (`cycleCatchUpMaxMs`, 4000 ms), and copies whose task waits for the next tick still fire what is due (`firePassEnabled`, on). A weapon or drone never fires more often than its cycle allows.
+- Repair cycles of copies are cheaper: between ships of one pilot the game's crimewatch check is skipped, as it always allows them but reads the whole character record several times per cycle (`assistanceFastPathEnabled`, on). Remote repairs now also respect `tickStepBudgetMs`: a cycle past it waits for the next turn and keeps its effect.
+- The telemetry line shows the new numbers: `logi.assist.own`, `logi.assist.vendor`, `tick.fire.copies`, `tick.fire.error`, and the times of `tick.active.logiStart`, `tick.active.logiFinish` and `tick.fire`.
 
 ### 0.8.3
 

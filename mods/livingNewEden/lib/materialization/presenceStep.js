@@ -1105,8 +1105,8 @@ function createPresenceStep(deps) {
       let r;
       try {
         r = npcSpawn.spawnShip(e.systemId, industryIdentity.withIndustryIdentity(fitPilots.specFor(spec,
-          { factionId: e.factionId, seedKey: `${e.fleetId}:${m.memberKey}`, corporationId: e.corporationId }),
-        e.factionId));
+          { factionId: e.factionId, systemId: e.systemId, seedKey: `${e.fleetId}:${m.memberKey}`,
+            corporationId: e.corporationId }), e.factionId));
       } catch (err) {
         r = { ok: false, reason: "SPAWN_THREW", detail: messageOf(err) };
       }

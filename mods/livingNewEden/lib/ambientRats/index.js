@@ -587,7 +587,7 @@ function startAmbientRats(deps) {
 
   const kindOf = (anchor) => String((anchor && anchor.kind) || "").trim().toLowerCase();
 
-  function fitPickOf(groupKey, band) {
+  function fitPickOf(groupKey, band, systemId) {
     let pilots = null;
     try {
       pilots = getFitPilots();
@@ -596,7 +596,7 @@ function startAmbientRats(deps) {
     }
     if (!pilots || typeof pilots.pick !== "function") return null;
     return (q) => pilots.pick({ factionId: q.factionId, hullGroup: q.hullGroup, band,
-      seedKey: `ambient:${groupKey}:${q.index}` });
+      seedKey: `ambient:${groupKey}:${q.index}`, systemId });
   }
 
   function trySpawn(systemId, now, pass) {
@@ -648,7 +648,7 @@ function startAmbientRats(deps) {
     const groupKey = `amb:${bootSeq}:${groupSeq}`;
     const { factionId, source, band } = elig.result;
     st.lastSpawnAt = now;
-    const fitPick = fitPickOf(groupKey, band);
+    const fitPick = fitPickOf(groupKey, band, systemId);
     const res = call(() => seam.spawnGroup({ systemId, anchorId: picked.anchor.itemId, factionId, source,
       minCount: undefined, maxCount: S.maxShipsPerGroup, distanceFromSurfaceMeters: S.distanceFromSurfaceMeters,
       groupKey, random: rng, ...(fitPick === null ? {} : { fitPick }) }));
