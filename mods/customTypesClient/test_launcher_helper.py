@@ -243,28 +243,6 @@ class LauncherHelper(unittest.TestCase):
         overlay_file.write_text(json.dumps({"schema": 1, "smbForEveryShip": {"markerCapacityM3": 0}}), "utf-8")
         self.assertEqual(helper.overlay_defaults(self.setup.root / "mods" / "customTypes")["markerCapacityM3"], 1)
 
-    def test_lh13_outlands_fuel_bay_settings_change_the_overlay_and_force_an_apply(self) -> None:
-        overlay_path = self.setup.state_dir / helper.OVERLAY_FILE
-        self.install()
-        self.assertNotIn("outlandsFuelBay", json.loads(overlay_path.read_text("utf-8")), "no outlands, no section")
-        outlands = self.setup.root / "mods" / "outlands"
-        outlands.mkdir()
-        (outlands / "evejs-launcher.mod.json").write_text(json.dumps({"id": "outlands"}), "utf-8")
-        (outlands / "loader.js").write_text("", "utf-8")
-
-        def verify() -> str:
-            return helper.handle(self.setup.request("verify"), FEATURES, self.tool)["state"]
-
-        self.assertEqual(verify(), "pending", "outlands turned on")
-        self.install()
-        self.assertEqual(json.loads(overlay_path.read_text("utf-8"))["outlandsFuelBay"],
-                         {"enabled": True, "markerCapacityM3": 1, "excludedGroupIds": [29]})
-        self.assertEqual(verify(), "ready")
-        (outlands / "settings.json").write_text(json.dumps({"gateFuelBayEnabled": False}), "utf-8")
-        self.assertEqual(verify(), "pending", "the fuel bay turned off in the outlands settings")
-        self.install()
-        self.assertNotIn("outlandsFuelBay", json.loads(overlay_path.read_text("utf-8")))
-
     def test_lh8_disable_names_old_bat_data_without_a_build(self) -> None:
         self.install()
         legacy = self.setup.root / helper.STATE_DIR_RELATIVE

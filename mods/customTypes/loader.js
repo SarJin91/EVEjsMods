@@ -5,7 +5,7 @@ const Module = require("node:module");
 const path = require("node:path");
 const { isMainThread } = require("node:worker_threads");
 
-const MOD_VERSION = "1.7.1";
+const MOD_VERSION = "1.5.0";
 const MOD_DIR = __dirname;
 const DATA_DIR = path.join(MOD_DIR, "data");
 const RUNTIME_ROOT = path.resolve(MOD_DIR, "../..");
@@ -169,13 +169,6 @@ function createRuntime({
         const types = table && table.attributeTypesByID;
         const row = types && typeof types === "object" ? types[String(attributeID)] : null;
         return row && typeof row.name === "string" ? row.name : null;
-      },
-      effectOf: (effectID) => {
-        const table = read();
-        const effects = table && table.effectTypesByID;
-        if (!effects || typeof effects !== "object") return undefined;
-        const row = effects[String(effectID)];
-        return row && typeof row === "object" ? row : null;
       },
     };
   }

@@ -238,7 +238,7 @@ function createShopRunner(options) {
       report.granted += 1;
       itemID = granted.itemID;
     }
-    const listing = {
+    const created = await vendor.createListing({
       issuer: cfg.issuerCorporationID,
       issuerCharacterID: characterID,
       accountKey: cfg.issuerAccountKey,
@@ -248,19 +248,7 @@ function createShopRunner(options) {
       minutesExpire: cfg.contractDays * 1440,
       title: action.title,
       description: `Blueprint sold by ${state.issuerName}. ${tagOf(entry ? entry.kindTag : "o")}`,
-    };
-    let created = await vendor.createListing(listing);
-    if (!created.ok && created.fundsShort === true && created.requiredIsk > 0) {
-      const funded = await vendor.fundBrokerFee({ issuer: cfg.issuerCorporationID, accountKey: cfg.issuerAccountKey,
-        requiredIsk: created.requiredIsk,
-        commandID: `customTypes:shop:fee:${cfg.issuerCorporationID}:${itemID}:${now()}` });
-      if (funded.ok) {
-        report.feeFundedIsk += funded.fundedIsk;
-        created = await vendor.createListing(listing);
-      } else {
-        noteError(`fee:${funded.detail}`, `shop: broker fee not funded at ${where}: ${funded.reason} (${funded.detail})`);
-      }
-    }
+    });
     if (created.ok) {
       report.created += 1;
       return "created";
@@ -274,7 +262,7 @@ function createShopRunner(options) {
 
   async function runPass() {
     const report = { ok: false, created: 0, deleted: 0, granted: 0, failed: 0, live: 0, target: 0, ms: 0, stockStale: 0,
-      noCapacity: 0, noFunds: 0, feeFundedIsk: 0 };
+      noCapacity: 0, noFunds: 0 };
     if (!state.active || state.running) return { ...report, reason: state.running ? "RUNNING" : "INACTIVE" };
     state.running = true;
     const startedAt = now();
@@ -335,8 +323,7 @@ function createShopRunner(options) {
         + `granted ${report.granted}, failed ${report.failed}, live ${report.live}/${report.target}, `
         + `stock-stale ${report.stockStale}, busy ${busy}`
         + `${report.noCapacity > 0 ? `, no-capacity ${report.noCapacity}` : ""}`
-        + `${report.noFunds > 0 ? `, no-funds ${report.noFunds}` : ""}`
-        + `${report.feeFundedIsk > 0 ? `, fee-funded ${report.feeFundedIsk.toFixed(2)} ISK` : ""}, ${report.ms} ms`);
+        + `${report.noFunds > 0 ? `, no-funds ${report.noFunds}` : ""}, ${report.ms} ms`);
     }
     return report;
   }

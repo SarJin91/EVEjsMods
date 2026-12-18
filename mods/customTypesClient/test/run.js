@@ -25,7 +25,7 @@ function request(action, clientRoot) {
     protocol: "evejs_launcher_mod_v1",
     requestId: `req-${action}`,
     action,
-    mod: { identity: "customTypesClient@1.3.0", root: MOD_DIR },
+    mod: { identity: "customTypesClient@1.2.0", root: MOD_DIR },
     runtime: { clientRoot },
   };
 }
@@ -57,7 +57,7 @@ const tests = [
     assert.equal(manifest.updates.provider, "github");
     assert.ok(manifest.description.length > 0 && manifest.description.length <= 1000);
     assert.match(manifest.description, /Linux[^.]*python3/);
-    assert.equal(manifest.version, "1.3.0");
+    assert.equal(manifest.version, "1.2.0");
   }],
   ["windows delegates to helper.ps1", () => withTemp((dir) => {
     const systemRoot = path.join(dir, "Windows");

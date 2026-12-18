@@ -15,8 +15,6 @@ icons and blueprints of the packs in `mods/customTypes/data/`, and, when
 [SMB Rigs (Ship Maintenance Bay)](../smbForEveryShip/README.md) is on, the Ship Maintenance Bay. The client
 lists a small marker bay (1 m3) on every ship; the real size comes from the SMB rig on the server, so nothing
 fits without a rig. Show Info shows 1 m3.
-When the fuel bay of [Outlands](../outlands/README.md) is on, every ship also lists a Fuel Bay (a 1 m3 marker
-in the client data; the real size comes from the server).
 Without this data the server knows the items, but your client shows them as unknown.
 
 ## Turning it on
@@ -58,10 +56,6 @@ Whether SMB Rigs (Ship Maintenance Bay) is on, and its excluded ship groups, are
 server reads them: the in-game settings panel first, then the EveJS `.env` (when present), the mod's `.env`
 and the mod's `settings.json`. The marker size is `markerCapacityM3` in
 `mods/customTypes/client/dogma-overlays.json` (default 1).
-Whether the Outlands fuel bay is on is read from the in-game settings panel first, then the Outlands
-`settings.json` (`enabled`, `gateFuelEnabled`, `gateFuelBayEnabled`, all on by default); turning it on or off
-applies the data again before the next game start. The marker size and excluded groups are the
-`outlandsFuelBay` section of the same overlay file.
 
 Turning the package off restores the original client files.
 
@@ -127,12 +121,6 @@ Without the package's own runtime, use `tools\.elysian-suite\venv\Scripts\python
 
 ## Changelog
 
-- **1.3.0:** for Custom Types 1.7.0: with the Outlands fuel bay on, every ship lists a Fuel Bay in the client
-  (overlay `outlandsFuelBay`). Turning the fuel bay on or off in the Outlands settings applies the client data
-  again. Without Outlands the client data stays as before.
-- **1.2.1:** for Custom Types 1.6.0: the client data also gets the dogma effects that a pack adds to a
-  type (`dogma.effects`, written by the Custom Types client tool), so the client shows the same bonuses
-  as the server.
 - **1.2.0:** the launcher starts the package through a Node helper (`helper.js`); on Windows it runs
   the same PowerShell helper as before. Linux support (experimental): the system `python3` 3.11 or
   newer builds the client data without Python 2.7 or Wine; hints name `bash apply-client-data.sh`.

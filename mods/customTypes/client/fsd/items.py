@@ -13,8 +13,6 @@ from .cfsd import CfsdEncodingError, ShadowContext, append_vector, rewrite_integ
 TYPES_STRIDE = 152
 TYPEDOGMA_STRIDE = 24
 TYPEDOGMA_ATTRIBUTE_SIZE = 16
-TYPEDOGMA_EFFECT_SIZE = 8
-TYPEDOGMA_EFFECT_FORMAT = "<II"
 REQUIRED_SKILLS_STRIDE = 24
 TYPE_MATERIALS_STRIDE = 32
 ICONIDS_STRIDE = 32
@@ -49,7 +47,6 @@ class ItemCloneRequest:
     source_icon_id: int | None = None
     skills_source_type_id: int | None = None
     dogma_overrides: dict[int, float] = field(default_factory=dict)
-    dogma_effects: tuple[int, ...] = ()
     field_overrides: dict[str, Any] = field(default_factory=dict)
     custom_icon_file: str | None = None
 
@@ -99,34 +96,6 @@ def _patch_dogma(body: bytearray, context: ShadowContext, overrides: dict[int, f
     if missing:
         raise CfsdEncodingError("only inherited dogma attributes can be overridden; missing attribute IDs: "
                                 + ", ".join(map(str, missing)))
-
-
-def _append_dogma_effects(body: bytearray, context: ShadowContext, effects: tuple[int, ...]) -> None:
-    """Rewrites the effects vector of the cloned record with the added effect IDs, sorted by effect ID.
-
-    An effect is ``<I effectID><I isDefault>``; added effects are not default. An effect the record already
-    carries is refused."""
-    if not effects:
-        return
-    location = context.record_offset + 16
-    old_pointer = struct.unpack_from("<Q", body, location)[0]
-    if old_pointer < 8 or old_pointer > len(body):
-        raise CfsdEncodingError("typeDogma effects pointer is invalid")
-    count = struct.unpack_from("<Q", body, old_pointer - 8)[0]
-    if count >= 100_000 or old_pointer + count * TYPEDOGMA_EFFECT_SIZE > len(body):
-        raise CfsdEncodingError("typeDogma effects vector is invalid")
-    entries = [struct.unpack_from(TYPEDOGMA_EFFECT_FORMAT, body, old_pointer + index * TYPEDOGMA_EFFECT_SIZE)
-               for index in range(count)]
-    present = sorted(set(effects) & {entry[0] for entry in entries})
-    if present:
-        raise CfsdEncodingError("typeDogma record already carries effect IDs " + ", ".join(map(str, present)))
-    entries.extend((int(effect_id), 0) for effect_id in effects)
-    entries.sort(key=lambda entry: entry[0])
-    new_pointer = append_vector(
-        body, b"".join(struct.pack(TYPEDOGMA_EFFECT_FORMAT, *entry) for entry in entries), len(entries),
-        pointer_modulo=old_pointer % 8,
-    )
-    struct.pack_into("<Q", body, location, new_pointer)
 
 
 def _patch_icon_file(body: bytearray, context: ShadowContext, logical_path: str) -> None:

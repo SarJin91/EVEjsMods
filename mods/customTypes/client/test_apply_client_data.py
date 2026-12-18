@@ -55,35 +55,12 @@ class MultiPack(unittest.TestCase):
         paths = tool.default_pack_paths()
         self.assertEqual([path.name for path in paths],
                          ["archaeology-relics.json", "hangar-fleet-rigs.json", "heavy-sentries.json", "listening-post.json",
-                          "mobile-sentries.json", "officer-blueprints.json", "outlands-stations.json",
-                          "pi-blueprints.json", "planetary-drill.json", "research-blueprints-extra.json",
-                          "research-blueprints.json", "season-trophies.json", "trig-bridge.json"])
+                          "mobile-sentries.json", "officer-blueprints.json", "pi-blueprints.json", "planetary-drill.json",
+                          "season-trophies.json", "trig-bridge.json"])
         packs = tool.load_packs(paths)
         self.assertEqual(packs["packIDs"], ["archaeology-relics", "hangar-fleet-rigs", "heavy-sentries", "listening-post",
-                                            "mobile-sentries", "officer-blueprints", "outlands-stations",
-                                            "pi-blueprints", "planetary-drill", "research-blueprints-extra",
-                                            "research-blueprints", "season-trophies", "trig-bridge"])
-        research_packs = ("research-blueprints-extra", "research-blueprints")
-        research = [entry for pack_id, entry in packs["types"] if pack_id in research_packs]
-        research_ids = [entry["typeID"] for entry in research]
-        extra_count = len([pack_id for pack_id, _ in packs["types"] if pack_id == "research-blueprints-extra"])
-        self.assertEqual(research_ids, list(range(343000, 343000 + extra_count))
-                         + list(range(342000, 342000 + len(research_ids) - extra_count)))
-        self.assertTrue(all(entry["sourceTypeID"] == 33196 and entry["overrides"].get("iconID") for entry in research))
-        self.assertEqual([entry["blueprintTypeID"] for entry in packs["blueprints"]
-                          if entry["blueprintTypeID"] >= 342000], research_ids)
-        packs["types"] = [(pack_id, entry) for pack_id, entry in packs["types"] if pack_id not in research_packs]
-        packs["blueprints"] = [entry for entry in packs["blueprints"] if entry["blueprintTypeID"] < 342000]
-        stations = [entry["typeID"] for pack_id, entry in packs["types"] if pack_id == "outlands-stations"]
-        self.assertEqual(stations, list(range(341700, 341706)))
-        station_blueprints = [341701, 341703, 341705]
-        self.assertEqual([(entry["typeID"], entry["overrides"]["iconID"]) for pack_id, entry in packs["types"]
-                          if pack_id == "outlands-stations"],
-                         [(341700, None), (341701, 2185), (341702, None), (341703, 2185),
-                          (341704, None), (341705, 2185)])
-        packs["types"] = [(pack_id, entry) for pack_id, entry in packs["types"] if pack_id != "outlands-stations"]
-        packs["blueprints"] = [entry for entry in packs["blueprints"]
-                               if entry["blueprintTypeID"] not in station_blueprints]
+                                            "mobile-sentries", "officer-blueprints", "pi-blueprints", "planetary-drill",
+                                            "season-trophies", "trig-bridge"])
         all_type_ids = [entry["typeID"] for _, entry in packs["types"]]
         self.assertEqual(all_type_ids[:6], list(range(341600, 341606)))
         self.assertEqual(all_type_ids[6:54], list(range(341650, 341698)))
@@ -92,18 +69,14 @@ class MultiPack(unittest.TestCase):
         type_ids = all_type_ids[10:]
         sentries = [340500, 340501, 340502, 340503]
         sentry_blueprints = [340510, 340511, 340512, 340513]
-        officer_blueprints = [entry["typeID"] for pack_id, entry in packs["types"] if pack_id == "officer-blueprints"]
-        self.assertEqual(len(officer_blueprints), 595)
-        self.assertEqual(officer_blueprints, sorted(officer_blueprints))
-        self.assertTrue(all(341000 <= type_id <= 341999 for type_id in officer_blueprints))
-        officer_end = 8 + len(officer_blueprints)
+        officer_blueprints = list(range(341000, 341593))
         variants = list(range(340102, 340117))
         variant_blueprints = [type_id + 100 for type_id in variants]
         trophies = [341620, 341621, 341622, 341623]
-        self.assertEqual(len(type_ids), 108 + 595 + 4 + 2)
+        self.assertEqual(len(type_ids), 108 + 593 + 4 + 2)
         self.assertEqual(type_ids[:8], sentries + sentry_blueprints)
-        self.assertEqual(type_ids[8:officer_end], officer_blueprints)
-        self.assertEqual((type_ids[officer_end], type_ids[officer_end + 67:]),
+        self.assertEqual(type_ids[8:601], officer_blueprints)
+        self.assertEqual((type_ids[601], type_ids[668:]),
                          (340365, [340435, 340100, 340101] + variants + variant_blueprints + trophies
                           + [341640, 341641]))
         self.assertIn(340431, type_ids)
@@ -113,10 +86,9 @@ class MultiPack(unittest.TestCase):
         blueprint_ids = blueprint_ids[26:]
         self.assertEqual(blueprint_ids[:5], [340526, 340527, 340528, 340529, 340521])
         blueprint_ids = blueprint_ids[5:]
-        self.assertEqual(len(blueprint_ids), 88 + 595 + 1)
+        self.assertEqual(len(blueprint_ids), 88 + 593 + 1)
         self.assertEqual(blueprint_ids,
-                         sentry_blueprints + officer_blueprints + type_ids[officer_end:officer_end + 68] + [340101]
-                         + variant_blueprints + [341641])
+                         sentry_blueprints + officer_blueprints + type_ids[601:669] + [340101] + variant_blueprints + [341641])
         self.assertTrue(all(entry["overrides"].get("iconID") for _, entry in packs["types"]))
 
     def test_drill_blueprint_client_row(self) -> None:
@@ -257,11 +229,9 @@ SMB_CONFIG = {"markerCapacityM3": 1.0, "excludedGroupIds": frozenset({29})}
 DOGMA_BUCKETS = 4
 
 
-def dogma_table(records: dict[int, list[tuple[float, int]]], stride: int = tool.TYPEDOGMA_STRIDE,
-                effects: dict[int, list[tuple[int, int]]] | None = None) -> bytes:
+def dogma_table(records: dict[int, list[tuple[float, int]]], stride: int = tool.TYPEDOGMA_STRIDE) -> bytes:
     """Synthetic typedogma payload in the layout of tools/ElysianFSD/tests/test_dogma_attribute_append.py:
-    per bucket its count, the 24-byte records, then each record's attributes and effects vectors (empty
-    unless given as (effectID, isDefault)).
+    per bucket its count, the 24-byte records, then each record's attributes and (empty) effects vectors.
     stride > 24: the same record padded with zero bytes (CT1 stride-32 variant)."""
     body = bytearray(struct.pack("<QQQ", 24, len(records), DOGMA_BUCKETS))
     body.extend(bytes(8 * DOGMA_BUCKETS))
@@ -276,11 +246,9 @@ def dogma_table(records: dict[int, list[tuple[float, int]]], stride: int = tool.
             body.extend(struct.pack("<Q", len(records[key])))
             attributes = len(body)
             body.extend(b"".join(struct.pack("<dII", value, attribute_id, 0) for value, attribute_id in records[key]))
-            record_effects = (effects or {}).get(key, [])
-            body.extend(struct.pack("<Q", len(record_effects)))
-            effects_pointer = len(body)
-            body.extend(b"".join(struct.pack("<II", *effect) for effect in record_effects))
-            struct.pack_into("<IIQQ", body, first + position * stride, key, 0, attributes, effects_pointer)
+            body.extend(struct.pack("<Q", 0))
+            effects = len(body)
+            struct.pack_into("<IIQQ", body, first + position * stride, key, 0, attributes, effects)
     struct.pack_into(f"<{DOGMA_BUCKETS}Q", body, 24, *offsets)
     return bytes(bytes(range(16)) + bytes(8) + struct.pack("<Q", len(body)) + body)
 
@@ -554,93 +522,6 @@ class DogmaOverlays(unittest.TestCase):
             self.assertIsNotNone(load(), "removed settings in the override are ignored")
 
 
-def write_overlay_sections(directory: Path, sections: dict) -> Path:
-    path = directory / "dogma-overlays.json"
-    path.write_text(json.dumps({"schema": 1, **sections}), "utf-8")
-    return path
-
-
-FUEL_BAY_SECTION = {"enabled": True, "markerCapacityM3": 1, "excludedGroupIds": [29]}
-SMB_SECTION = {"enabled": True, "markerCapacityM3": 1, "excludedGroupIds": [29]}
-
-
-class FuelBayOverlay(unittest.TestCase):
-    def test_fb1_marker_fuel_bay_only_on_ships_without_their_own(self) -> None:
-        table = dogma_table({24700: [(400.0, 38)], 32880: [(500.0, 1549)], 670: [(5.0, 9)]})
-        ships = {24700: (419, 270000.0), 32880: (25, 2500.0), 670: (29, 1000.0)}
-        with tempfile.TemporaryDirectory() as temporary:
-            overlays = tool.load_overlay_list(write_overlay_sections(Path(temporary),
-                                                                     {"outlandsFuelBay": FUEL_BAY_SECTION}))
-        self.assertEqual([overlay["id"] for overlay in overlays], [tool.FUEL_BAY_OVERLAY_ID])
-        payload, reports = tool.apply_dogma_overlays(table, overlays, Path("missing"), lambda _path: ships)
-        self.assertEqual(vector(payload, 24700), [(400.0, 38), (1.0, 1549)])
-        self.assertEqual(vector(payload, 32880), [(500.0, 1549)], "a type with its own fuel bay stays")
-        self.assertEqual(vector(payload, 670), [(5.0, 9)], "capsule group excluded")
-        report = reports[tool.FUEL_BAY_OVERLAY_ID]
-        self.assertEqual({key: report[key] for key in ("changed", "notApplicable", "excluded", "changedTypeIDs")},
-                         {"changed": 1, "notApplicable": 1, "excluded": 1, "changedTypeIDs": [24700]})
-        self.assertEqual(payload, append_type_dogma_attributes(table, 24700, {1549: 1.0}))
-        self.assertEqual(tool.overlay_pack_entries(overlays)[0]["packID"], "overlay:outlandsFuelBay")
-
-    def test_fb2_both_overlays_in_one_record_whatever_the_section_order(self) -> None:
-        table = dogma_table({24700: [(400.0, 38)], 28606: [(1.0, 907), (400000.0, 908)]})
-        ships = {24700: (419, 270000.0), 28606: (941, 10250000.0)}
-        payloads = []
-        with tempfile.TemporaryDirectory() as temporary:
-            for sections in ({"smbForEveryShip": SMB_SECTION, "outlandsFuelBay": FUEL_BAY_SECTION},
-                             {"outlandsFuelBay": FUEL_BAY_SECTION, "smbForEveryShip": SMB_SECTION}):
-                overlays = tool.load_overlay_list(write_overlay_sections(Path(temporary), sections))
-                self.assertEqual([overlay["id"] for overlay in overlays], list(tool.OVERLAY_IDS))
-                payload, reports = tool.apply_dogma_overlays(table, overlays, Path("missing"), lambda _path: ships)
-                payloads.append(payload)
-            smb_only = write_overlay_sections(Path(temporary), {"smbForEveryShip": SMB_SECTION})
-            self.assertEqual(tool.overlay_pack_entries(tool.load_overlay_list(smb_only)),
-                             tool.overlay_pack_entries(tool.load_dogma_overlays(smb_only)),
-                             "without the fuel bay section the state entries stay as before")
-        self.assertEqual(payloads[0], payloads[1])
-        self.assertEqual(vector(payloads[0], 24700), [(400.0, 38), (1.0, 907), (1.0, 908), (1.0, 1549)])
-        self.assertEqual(vector(payloads[0], 28606), [(1.0, 907), (400000.0, 908), (1.0, 1549)])
-        self.assertEqual(payloads[0], append_type_dogma_attributes(
-            append_type_dogma_attributes(table, 24700, {907: 1.0, 908: 1.0, 1549: 1.0}), 28606, {1549: 1.0}))
-        self.assertEqual(reports[tool.SMB_OVERLAY_ID]["changedTypeIDs"], [24700])
-        self.assertEqual(reports[tool.FUEL_BAY_OVERLAY_ID]["changedTypeIDs"], [24700, 28606])
-        tool.verify_overlays_offline(payloads[0], reports)
-        self.assertEqual(reports[tool.FUEL_BAY_OVERLAY_ID]["nativeCheck"], "2 ship records read back in Python")
-
-    def test_fb3_auto_follows_the_outlands_fuel_bay_switches(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            mod_dir = root / "mods" / "outlands"
-            data_root = root / "data"
-            override_path = data_root / "mods" / "outlands" / tool.OVERRIDE_FILE_NAME
-            path = write_overlay_sections(root, {"outlandsFuelBay": {**FUEL_BAY_SECTION, "enabled": "auto"}})
-            lines: list[str] = []
-
-            def load() -> list:
-                layers = tool.outlands_server_layers(mod_dir, {tool.DATA_ROOT_ENV: str(data_root)})
-                return tool.load_overlay_list(path, lines.append, {tool.FUEL_BAY_OVERLAY_ID: (mod_dir, layers)})
-
-            self.assertEqual(load(), [], "outlands not installed")
-            self.assertIn("Fuel bay overlay: auto -> off", lines[-1])
-            mod_dir.mkdir(parents=True)
-            (mod_dir / "loader.js.disabled").write_text("", "utf-8")
-            self.assertEqual(load(), [], "turned off in the launcher")
-            (mod_dir / "loader.js").write_text("", "utf-8")
-            self.assertEqual([overlay["id"] for overlay in load()], [tool.FUEL_BAY_OVERLAY_ID], "on by default")
-            self.assertIn("auto -> on", lines[-1])
-            (mod_dir / "settings.json").write_text(json.dumps({"gateFuelBayEnabled": False}), "utf-8")
-            self.assertEqual(load(), [], "settings.json turns the fuel bay off")
-            self.assertIn("gateFuelBayEnabled=false", lines[-1])
-            (mod_dir / "settings.json").write_text(json.dumps({"gateFuelEnabled": "off"}), "utf-8")
-            self.assertEqual(load(), [], "no fuel for gates, no fuel bay")
-            override_path.parent.mkdir(parents=True)
-            override_path.write_text(json.dumps({"schemaVersion": 1, "values": {"gateFuelEnabled": True}}), "utf-8")
-            self.assertEqual(len(load()), 1, "the in-game panel is above settings.json")
-            override_path.write_text(json.dumps({"schemaVersion": 1, "values": {"gateFuelEnabled": "maybe",
-                                                                                "enabled": False}}), "utf-8")
-            self.assertEqual(load(), [], "an invalid panel value is ignored, enabled=false turns it off")
-
-
 SOURCES = {24700: [(0.0, 3), (400.0, 38)], 24702: [(1.0, 1000)], 5: [(25.0, 6), (2.0, 38)]}
 
 
@@ -733,7 +614,7 @@ class PackV2(unittest.TestCase):
                 with self.assertRaisesRegex(tool.ToolError, f"unknown key {key}"):
                     tool.load_pack(write_pack(directory, f"{key}.json", pack))
             tool.load_pack(write_pack(directory, "ok.json", base))
-        self.assertEqual(len(tool.load_packs(tool.default_pack_paths())["packIDs"]), 13)
+        self.assertEqual(len(tool.load_packs(tool.default_pack_paths())["packIDs"]), 10)
 
     def test_ct7_translations_reach_the_language_pickles(self) -> None:
         overrides = {"iconID": 1, "name": "Drill", "translations": {"de": {"name": "Bohrer"}}}
@@ -1275,24 +1156,6 @@ class ClientBuild3724492(unittest.TestCase):
         self.assertTrue(tool.body_contains_root_key(types_body, 349999, tool.TYPES_STRIDE))
         self.assertFalse(tool.body_contains_root_key(types[32:], 349999, tool.TYPES_STRIDE))
 
-    def test_cb2_effects_vector_layout_matches_the_sde(self) -> None:
-        sde = tool.default_sde_dir(3724492) / "typeDogma.jsonl"
-        if not sde.is_file():
-            self.skipTest(f"SDE not found at {sde}")
-        wanted = {47515, 202, 24700}
-        expected: dict[int, list[tuple[int, int]]] = {}
-        with sde.open(encoding="utf-8") as handle:
-            for line in handle:
-                row = json.loads(line)
-                if row["_key"] in wanted:
-                    expected[row["_key"]] = sorted((effect["effectID"], int(effect["isDefault"]))
-                                                   for effect in row.get("dogmaEffects", []))
-        index = tool.ResourceIndex.load(REAL_CLIENT)
-        body = tool.supported_profile(index).table("typedogma").resource_path.read_bytes()[32:]
-        self.assertEqual({key: tool.read_dogma_effects(body, key) for key in wanted}, expected)
-        self.assertIn((6759, 0), expected[47515])
-        self.assertIn((9, 1), expected[202])
-
 
 def png_chunk(kind: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
@@ -1303,91 +1166,6 @@ def stdlib_png(colour: int, channels: int, size: tuple[int, int] = (64, 64)) -> 
     rows = b"".join(b"\0" + bytes(width * channels) for _ in range(height))
     return (tool.PNG_SIGNATURE + png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, colour, 0, 0, 0))
             + png_chunk(b"IDAT", zlib.compress(rows)) + png_chunk(b"IEND", b""))
-
-
-EFFECT_SOURCES = {24700: [(6568, 0)], 5: [(6568, 0), (9, 1)]}
-
-
-def effect_tables() -> dict[str, bytes]:
-    return {"types": dogma_table(SOURCES, tool.TYPES_STRIDE), "typedogma": dogma_table(SOURCES, effects=EFFECT_SOURCES),
-            "requiredskillsfortypes": dogma_table({24700: [(1.0, 3)]}),
-            "typematerials": dogma_table(SOURCES, 32), "iconids": dogma_table({21: [(0.0, 1)]}, 32)}
-
-
-def effects_pack(directory: Path, effects: object) -> Path:
-    return write_pack(directory, "effects.json", {
-        "packID": "effects-test", "version": 1,
-        "types": [{"typeID": 342000, "sourceTypeID": 24700, "overrides": {"name": "Test", "iconID": 21},
-                   "dogma": {"attributes": {"38": 420}, "effects": effects}}],
-    })
-
-
-class DogmaEffects(unittest.TestCase):
-    def test_de1_effects_key_is_checked(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            directory = Path(temporary)
-            tool.load_pack(effects_pack(directory, [6988, 6759]))
-            for effects, message in ((6759, "dogma.effects must be a list"),
-                                     ([0], "dogma.effects 0 must be an effectID"),
-                                     ([True], "dogma.effects True must be an effectID"),
-                                     (["6759"], "dogma.effects '6759' must be an effectID"),
-                                     ([6759, 6759], "dogma.effects lists an effect twice")):
-                with self.subTest(effects=effects), self.assertRaisesRegex(tool.ToolError, message):
-                    tool.load_pack(effects_pack(directory, effects))
-
-    def test_de2_clone_gets_source_effects_plus_added_sorted_source_unchanged(self) -> None:
-        tables = effect_tables()
-        planned = request(24700, 340000, dogma_overrides={38: 420.0}, dogma_effects=(6759, 6988))
-        tool.require_new_dogma_effects(tables["typedogma"], [planned])
-        compiled = tool.compile_tables(tables.__getitem__, [planned, request(5, 340004)]).resources["typedogma"]
-        tool.check_dogma_overrides(compiled, [planned])
-        body = compiled[32:]
-        self.assertEqual(tool.read_dogma_effects(body, 340000), [(6568, 0), (6759, 0), (6988, 0)])
-        self.assertEqual(tool.read_dogma_effects(body, 24700), [(6568, 0)], "source unchanged")
-        self.assertEqual(tool.read_dogma_effects(body, 340004), [(6568, 0), (9, 1)])
-        self.assertEqual(tool.read_dogma_attributes(body, 340000), {3: 0.0, 38: 420.0})
-        plain = [request(24700, 340000, dogma_overrides={38: 420.0}), request(5, 340004)]
-        self.assertEqual(tool.compile_tables(tables.__getitem__, plain).resources["typedogma"],
-                         single_clone_sequence(tables, plain)[0]["typedogma"], "no effects: bytes as before")
-        with self.assertRaisesRegex(tool.ToolError, "type 340001: dogma.effects 6568 already on source 24700"):
-            tool.require_new_dogma_effects(tables["typedogma"], [request(24700, 340001, dogma_effects=(6568,))])
-        with self.assertRaisesRegex(tool.CfsdEncodingError, "already carries effect IDs 6568"):
-            tool.compile_tables(tables.__getitem__, [request(24700, 340001, dogma_effects=(6568,))])
-
-    def test_de3_plan_writes_effects_and_checks_them_natively(self) -> None:
-        tables = effect_tables()
-        native_effects = {24700: [6568], 342000: [6568, 6759, 6988]}
-
-        def native_verify(host, loader_module, resource_path, probes, timeout=180):
-            if loader_module == "typeDogmaLoader":
-                return NativeReport(True, probes=[
-                    {"key": probe["key"], "present": True,
-                     "value": {"dogmaEffects": [{"effectID": effect} for effect in native_effects[probe["key"]]]}}
-                    for probe in probes])
-            return NativeReport(True, probes=[{"key": probe["key"], "present": True,
-                                               "value": {"typeID": 342000, "typeNameID": name_id, "iconID": 21}}
-                                              for probe in probes])
-
-        with tempfile.TemporaryDirectory() as temporary:
-            directory = Path(temporary)
-            client = fake_client(directory, 3724492)
-            pack = effects_pack(directory, [6988, 6759])
-            name_id = tool.MESSAGE_RANGE.start
-            seen: list[tool.ItemCloneRequest] = []
-
-            def compile_items(profile, requests):
-                seen.extend(requests)
-                return tool.compile_tables(tables.__getitem__, requests)
-
-            with unittest.mock.patch.object(tool, "compile_items", compile_items), \
-                    unittest.mock.patch.object(tool.NativeLoaderHost, "verify_table", native_verify):
-                plan = tool.build_plan(client, [pack], directory / "staging", False, check="native")
-                self.assertEqual(seen[0].dogma_effects, (6759, 6988))
-                self.assertTrue(plan["summary"]["replacements"])
-                native_effects[342000] = [6568, 6759]
-                with self.assertRaisesRegex(tool.ToolError, r"native read of typedogma 342000: effects \[6568, 6759\] "
-                                                            r"!= \[6568, 6759, 6988\]"):
-                    tool.build_plan(client, [pack], directory / "staging-2", False, check="native")
 
 
 class OfflineCheck(unittest.TestCase):
