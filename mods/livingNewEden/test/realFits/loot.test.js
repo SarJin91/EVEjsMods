@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { rollFitDrops, parseMetaPermille } = require("../../lib/realFits/loot");
+const { rollFitDrops, parseMetaPermille, withFuelCargo } = require("../../lib/realFits/loot");
 const fitLoot = require("../../lib/adapter/fitLoot");
 const { createRealFits } = require("../../lib/realFits/runtime");
 const { createRng } = require("../../lib/util/rng");
@@ -233,5 +233,35 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual([s.firstLoad, s.wrap, s.consumers.includes("realFits")], [true, true, true]);
     const types = GAME_MODULES.find((e) => e.path === fitLoot.ITEM_TYPES_PATH);
     assert.ok(types.symbols.find((x) => x.name === "resolveItemByTypeID").consumers.includes("realFits"));
+  });
+
+  const fuelSurvival = (on) => ({ fuelOn: () => on, fuelTypeIds: () => (on ? [16274, 17888] : []),
+    unitsPerJumpForType: (typeId) => (on && typeId === 100 ? 7 : 0), bayJumps: () => (on ? 3 : 0) });
+
+  test("RL7 withFuelCargo: fuel on appends units x bayJumps of the first isotope to a copy; fuel off = same fit", () => {
+    const fueled = withFuelCargo(FIT, fuelSurvival(true), 100);
+    assert.notStrictEqual(fueled, FIT);
+    assert.deepStrictEqual(fueled.cargo, [...FIT.cargo, { typeId: 16274, qty: 21 }]);
+    assert.deepStrictEqual(fueled.modules, FIT.modules);
+    assert.strictEqual(FIT.cargo.length, 2);
+    assert.strictEqual(withFuelCargo(FIT, fuelSurvival(false), 100), FIT);
+    assert.strictEqual(withFuelCargo(FIT, null, 100), FIT);
+  });
+
+  test("RL8 rollFitDrops with cargoPermille 1000 drops the isotopes of a fueled fit from the loot setup", () => {
+    const fit = Object.freeze({ ...FIT, shipTypeId: 100 });
+    const cfg = { enabled: true, profiles: { enabled: false }, skills: { enabled: false },
+      loot: { enabled: true, modulePermille: 500, cargoPermille: 1000, metaPermille: DEFAULT_META,
+        maxItemsPerWreck: 20, maxUnitsPerStack: 1000, summaryEvery: 2 } };
+    const setupOf = (survival) => createRealFits({ config: cfg, getSurvival: () => survival,
+      loadCatalog: () => ({ ok: true, catalog: { get: (k) => (k === "a" ? fit : null), metaOf } }) }).lootSetup();
+    const setup = setupOf(fuelSurvival(true));
+    const r = setup.roll({ fit: setup.fitOf("a"), random: createRng(5).nextFloat, metaOf: setup.metaOf,
+      params: setup.params });
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.deepStrictEqual(r.items.filter((i) => i.typeId === 16274), [{ typeId: 16274, quantity: 21, kind: "cargo" }]);
+    const off = setupOf(fuelSurvival(false));
+    assert.strictEqual(off.fitOf("a"), fit);
+    assert.strictEqual(off.metaOf(16274), 0);
   });
 };

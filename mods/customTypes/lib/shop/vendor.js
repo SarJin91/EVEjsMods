@@ -10,7 +10,10 @@ const {
 
 const NAME_ATTEMPTS = 8;
 const CONTRACT_LIMIT_ERROR = "ConTooManyContractsMax";
-const FUNDS_SHORT_PATTERN = /^Contract reward escrow and broker fee requires .* the wallet does not have enough funds\.$/u;
+const FUNDS_SHORT_PATTERN =
+  /^Contract reward escrow and broker fee requires (\d+(?:\.\d+)?) ISK, but the wallet does not have enough funds\.$/u;
+const FUNDS_HINT_PATTERN = /\benough funds\b/iu;
+const FEE_FUND_DESCRIPTION = "customTypes shop broker fee";
 
 const TAG_PREFIX = "[customTypes:shop:v1:";
 const TAG_PATTERN = /\[customTypes:shop:v1:(o|c[1-9]\d*)\]/u;
@@ -32,7 +35,20 @@ const MODULES = Object.freeze({
   characters: "services/character/characterState",
   identity: "services/_shared/identityAllocator",
   names: "services/character/characterNameRuntime",
+  wallet: "services/corporation/corpWalletState",
 });
+
+function requiredIskOf(info) {
+  const match = FUNDS_SHORT_PATTERN.exec(info || "");
+  if (!match) return 0;
+  const amount = Number(match[1]);
+  return Number.isFinite(amount) && amount > 0 ? amount : 0;
+}
+
+function shortfallOf(requiredIsk, balance) {
+  const have = Number.isFinite(balance) && balance > 0 ? balance : 0;
+  return Math.max(0, Math.ceil(Math.round((requiredIsk - have) * 10000) / 100) / 100);
+}
 
 function tagOf(kindTag) {
   return `${TAG_PREFIX}${kindTag}]`;
@@ -313,11 +329,35 @@ function createShopVendor(options = {}) {
     } catch (error) {
       const userError = userErrorOf(error);
       if (userError) {
+        const requiredIsk = requiredIskOf(userError.info);
         return { ok: false, reason: "CONTRACT_CREATE_FAILED", limitReached: userError.name === CONTRACT_LIMIT_ERROR,
-          fundsShort: FUNDS_SHORT_PATTERN.test(userError.info),
+          fundsShort: requiredIsk > 0 || FUNDS_HINT_PATTERN.test(userError.info),
+          ...(requiredIsk > 0 ? { requiredIsk } : {}),
           detail: userError.info ? `${userError.name}: ${userError.info}` : userError.name };
       }
       return { ok: false, reason: "CONTRACT_CREATE_FAILED", detail: messageOf(error) };
+    }
+  }
+
+  async function fundBrokerFee({ issuer, accountKey, requiredIsk, commandID }) {
+    const fail = (detail) => ({ ok: false, reason: "FEE_FUND_FAILED", detail });
+    if (!(Number(requiredIsk) > 0)) return fail("no_amount");
+    if (typeof commandID !== "string" || commandID === "") return fail("no_command_id");
+    try {
+      const wallet = mod("wallet");
+      if (typeof wallet.getCorporationWalletBalance !== "function"
+          || typeof wallet.adjustCorporationWalletDivisionBalanceAsync !== "function") {
+        return { ok: false, reason: "SEAM_UNAVAILABLE", detail: "corpWalletState" };
+      }
+      const delta = shortfallOf(Number(requiredIsk), Number(wallet.getCorporationWalletBalance(issuer, accountKey)));
+      if (!(delta > 0)) return { ok: true, fundedIsk: 0 };
+      const result = await wallet.adjustCorporationWalletDivisionBalanceAsync(issuer, accountKey, delta,
+        { ownerID1: issuer, description: FEE_FUND_DESCRIPTION },
+        { commandID, source: "customTypes-shop" });
+      if (result && result.success === true) return { ok: true, fundedIsk: result.duplicate === true ? 0 : delta };
+      return fail(String((result && result.errorMsg) || "no_result"));
+    } catch (error) {
+      return fail(messageOf(error));
     }
   }
 
@@ -472,6 +512,7 @@ function createShopVendor(options = {}) {
     createShopIssuer,
     deleteListing,
     ensureAuthority,
+    fundBrokerFee,
     grantBlueprint,
     grantIssuerSkills,
     isShopIssuer,

@@ -23,6 +23,11 @@ const { canMineIn } = require("../../lib/strategy/ai/miningControl");
 const RECIPES = require("../../lib/economy/data/hullRecipes");
 const { createRecipeTable } = require("../../lib/economy/production/recipes");
 const { HULL_GROUPS } = require("../../lib/fleets/schema");
+const { dropKey } = require("../../lib/economy/schema");
+const { createFuelRepository } = require("../../lib/economy/fuel/fuelRepository");
+const { createFuelService } = require("../../lib/economy/fuel/fuelService");
+const { isotopesFromIce, withholdIce } = require("../../lib/economy/fuel/iceYield");
+const FS = require("../../lib/economy/fuel/schema");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const { S, FACTION_A, FACTION_B } = H;
@@ -30,6 +35,25 @@ const DEFAULTS = config.resolveConfig({ modDir: MOD_DIR, env: {} }).config;
 const MINER = Object.freeze([{ hullGroup: "industrial", count: 3 }]);
 const STATIONS = Object.freeze({ ...DEFAULTS.stations, refitSeekRecheckMs: 3600000 });
 const BELTS = new Map([[S.N0, 6], [S.N5, 4], [S.N6, 2], [S.H1, 3]]);
+const ICE_TYPE = 16264;
+const ICE_MATERIALS = Object.freeze([{ typeId: 16272, quantity: 50 }, { typeId: 16273, quantity: 25 },
+  { typeId: 17887, quantity: 300 }]);
+const FUEL_TYPES = Object.freeze([16274, 17887, 17888, 17889]);
+
+function iceFuelService(env, on, fuelOver) {
+  const survival = { fuelOn: () => on, fuelTypeIds: () => (on ? FUEL_TYPES : []), isotopeUnitIsk: () => (on ? 10 : null),
+    unitsPerJumpForComposition: () => 0 };
+  const adapter = {
+    readLocalResources: (ids) => ({ ok: true, systems: new Map(ids.map((id) => [id, { systemId: id,
+      ice: id === S.N5 ? { typeIds: [ICE_TYPE], names: ["Ice"] } : null }])) }),
+    readTypeMaterials: (ids) => ({ ok: true, materials: new Map(ids.map((id) => [id,
+      id === ICE_TYPE ? ICE_MATERIALS : []])) }),
+  };
+  return createFuelService({ survival, journal: env.journal, repository: createFuelRepository({ journal: env.journal }),
+    fleetRepository: env.fleets.repository, scheduler: null, adapter,
+    config: { survival: { ...DEFAULTS.survival, fuel: { ...DEFAULTS.survival.fuel, ...(fuelOver || {}) } },
+      fleets: DEFAULTS.fleets, graph: DEFAULTS.graph } });
+}
 
 function miningConfig(miningOver) {
   return { ...H.CONFIG, modules: { ...H.CONFIG.modules, strategy: { enabled: true } },
@@ -68,7 +92,7 @@ function withSdeFactions(shared, factions) {
   return { ...shared, graph };
 }
 
-async function boot(opened, shared, controllers, adapter, miningOver, ownSpaces) {
+async function boot(opened, shared, controllers, adapter, miningOver, ownSpaces, getFuel) {
   const cfg = miningConfig(miningOver);
   const journal = createJournal({ clock: shared.clock, maxPayloadBytes: 16384, maxRows: 500 });
   const sr = startScheduler({ config: cfg, persistence: { ok: true, store: opened.store }, clock: shared.clock,
@@ -96,7 +120,7 @@ async function boot(opened, shared, controllers, adapter, miningOver, ownSpaces)
     fleets: fr.fleets, world: fakeWorld(controllers), strategy: { registry }, graph: graphService(shared.graph),
     getStations: () => holder.stations, views, logger: { log: (l) => lines.push(l) },
     adapter: adapter || { readSystemBelts: (list) => ({ ok: true,
-      counts: new Map(list.map((id) => [id, BELTS.get(id) || 0])) }) } });
+      counts: new Map(list.map((id) => [id, BELTS.get(id) || 0])) }) }, getFuel });
   assert.ok(mr.ok, JSON.stringify(mr));
   await Promise.resolve();
   await Promise.resolve();
@@ -106,7 +130,7 @@ async function boot(opened, shared, controllers, adapter, miningOver, ownSpaces)
     return r.value;
   };
   return { store: opened.store, scheduler: sr.scheduler, fleets: fr.fleets, stations: st.stations,
-    mining: mr.mining, views, lines, tx };
+    mining: mr.mining, views, lines, tx, journal };
 }
 
 function addStation(env, id, systemId, factionId, at) {
@@ -609,4 +633,68 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual([trip.state, trip.deliveredStationId], ["DELIVERED", "st-c"]);
     assert.ok(stockOf(env, "st-c")["type:34"] > 0, "the LOAD step uses the same rule (no CONTROL_LOST)");
   }));
+
+  async function iceTrip(reopen, fuelOn, fuelOver) {
+    const shared = H.sharedOf();
+    const holder = { fuel: null };
+    const env = await boot(reopen(), shared, new Map([[S.N0, FACTION_A], [S.N5, FACTION_A]]), undefined, undefined,
+      undefined, () => holder.fuel);
+    holder.fuel = iceFuelService(env, fuelOn, fuelOver);
+    addStation(env, "st-a", S.N0, FACTION_A, shared.clock.now());
+    const fleetId = newMiner(env, `ice${fuelOn ? 1 : 0}`, S.N0);
+    const d = dispatch(env, shared, `ice${fuelOn ? 1 : 0}:d`, fleetId, S.N5);
+    await settleAt(env, shared, d.arriveAt);
+    await settleAt(env, shared, tripOf(env, d.tripId).miningEndsAt);
+    const cargo = tripOf(env, d.tripId).cargo;
+    await settleAt(env, shared, fleetOf(env, fleetId).nextActionAt);
+    return { env, shared, fuel: holder.fuel, tripId: d.tripId, cargo };
+  }
+
+  const reserveUnits = (env) => env.tx((db) => db.prepare(`SELECT units FROM ${FS.RESERVES_TABLE} WHERE faction_id = ?`)
+    .get(FACTION_A));
+
+  needsDriver("MF1 a trip back from an ice system feeds the fuel reserve once and stocks the rest", () => H.withStore(driver,
+    async (reopen) => {
+      const { env, shared, fuel, tripId, cargo } = await iceTrip(reopen, true);
+      const conv = isotopesFromIce({ iceTypeIds: [ICE_TYPE], materialsOf: () => ICE_MATERIALS, fuelTypeIds: FUEL_TYPES,
+        units: cargoUnits(cargo), yieldPermille: DEFAULTS.survival.fuel.iceYieldPermille });
+      assert.ok(conv.isotopes > 0 && conv.iceUnits > 0, JSON.stringify(conv));
+      const keep = withholdIce(cargo, conv.iceUnits);
+      assert.strictEqual(tripOf(env, tripId).state, "DELIVERED");
+      assert.deepStrictEqual(stockOf(env, "st-a"), keep);
+      assert.strictEqual(cargoUnits(keep), cargoUnits(cargo) - conv.iceUnits);
+      assert.strictEqual(totalsOf(env).mineralUnits, cargoUnits(keep));
+      const seeded = DEFAULTS.survival.fuel.seedMinUnits;
+      assert.strictEqual(reserveUnits(env).units, seeded + conv.isotopes);
+
+      const again = env.tx((db) => fuel.creditIceInTx(db, { factionId: FACTION_A, units: conv.isotopes,
+        at: shared.clock.now() }, `${dropKey(tripId)}:fuel`));
+      assert.deepStrictEqual([again.ok, again.duplicate], [true, true], JSON.stringify(again));
+      await settleAt(env, shared, shared.clock.now() + 1000);
+      assert.strictEqual(reserveUnits(env).units, seeded + conv.isotopes, "a repeated key adds nothing");
+      assert.deepStrictEqual(stockOf(env, "st-a"), keep);
+    }));
+
+  needsDriver("MF3 a full fuel reserve takes nothing: the whole ice haul goes to the station", () =>
+    H.withStore(driver, async (reopen) => {
+      const cap = DEFAULTS.survival.fuel.seedMinUnits;
+      const { env, cargo } = await iceTrip(reopen, true, { maxUnits: cap });
+      assert.ok(cargoUnits(cargo) > 0);
+      assert.deepStrictEqual(stockOf(env, "st-a"), cargo);
+      assert.strictEqual(totalsOf(env).mineralUnits, cargoUnits(cargo));
+      const row = reserveUnits(env);
+      assert.ok(row === undefined || row.units <= cap, JSON.stringify(row));
+    }));
+
+  needsDriver("MF2 without the Outlands fuel rule an ice trip stocks the whole haul and opens no isotope offer", () =>
+    H.withStore(driver, async (reopen) => {
+      const { env, fuel, cargo } = await iceTrip(reopen, false);
+      assert.deepStrictEqual(stockOf(env, "st-a"), cargo);
+      assert.strictEqual(reserveUnits(env), undefined);
+      assert.strictEqual(fuel.isFuelType(FUEL_TYPES[0]), false);
+      const ev = { eventType: FS.PURCHASE_EVENT, dueAt: 0, payload: { factionId: FACTION_A } };
+      const r = fuel.onPurchase(ev, { anchorAt: 0 });
+      assert.deepStrictEqual([r.ok, r.outcome, r.effect], [true, "FUEL_OFF", undefined]);
+      assert.strictEqual(env.tx((db) => db.prepare("SELECT count(*) AS n FROM world_trade_offers").get().n), 0);
+    }));
 };

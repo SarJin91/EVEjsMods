@@ -103,6 +103,8 @@ function createDroneSidecar(deps) {
   const counters = Object.fromEntries(DRONE_COUNTER_NAMES.map((name) => [name, 0]));
   const launchBudget = createTickBudget(config.droneLaunchesPerTick);
   const cycleBudget = createTickBudget(config.droneMaxCyclesPerTick);
+  let tickMs = null;
+  let prevTickMs = null;
   const defaultMode = DRONE_MODE.includes(config.droneDefaultMode) ? config.droneDefaultMode : "auto";
   const maxLagMs = toNum(config.cycleCatchUpMaxMs, 0);
   const repairOn = config.droneRepairEnabled === true && typeof access.fireRepair === "function"
@@ -398,8 +400,7 @@ function createDroneSidecar(deps) {
   }
 
   function planNext(info, targetId, durationMs, simMs) {
-    info.nextCycleAtSimMs = nextDue(info.nextCycleAtSimMs, info.armedFor === targetId, durationMs, simMs, maxLagMs,
-      cycleBudget.crowded);
+    info.nextCycleAtSimMs = nextDue(info.nextCycleAtSimMs, info.armedFor === targetId, durationMs, simMs, maxLagMs);
     info.armedFor = targetId;
   }
 
@@ -408,8 +409,22 @@ function createDroneSidecar(deps) {
     info.armedFor = 0;
   }
 
-  function cycleFree(ctx, nowMs) {
-    return takeStep(ctx) && cycleBudget.take(nowMs);
+  function seeTick(nowMs) {
+    if (nowMs === tickMs) return;
+    prevTickMs = tickMs;
+    tickMs = nowMs;
+  }
+
+  function cycleFree(ctx, nowMs, info) {
+    if (!takeStep(ctx)) return false;
+    seeTick(nowMs);
+    const owed = info.owedAtMs !== undefined && info.owedAtMs === prevTickMs;
+    if (cycleBudget.take(nowMs, owed)) {
+      if (info.owedAtMs !== undefined) delete info.owedAtMs;
+      return true;
+    }
+    info.owedAtMs = nowMs;
+    return false;
   }
 
   function readyFor(info, kind, targetId, simMs) {
@@ -434,7 +449,7 @@ function createDroneSidecar(deps) {
       if (!shotsOnly) moveOnce(info, scene, drone, targetId, r.movementRange, far);
       if (far) info.armedFor = 0;
       if (far || simMs < info.nextCycleAtSimMs) continue;
-      if (!cycleFree(ctx, nowMs)) {
+      if (!cycleFree(ctx, nowMs, info)) {
         count("drone.cycle.deferred");
         continue;
       }
@@ -469,7 +484,7 @@ function createDroneSidecar(deps) {
       if (far || simMs < info.nextCycleAtSimMs) continue;
       const checked = combat.checkTarget(scene, twin, host, target);
       if (!checked || checked.ok !== true) return;
-      if (!cycleFree(ctx, nowMs)) {
+      if (!cycleFree(ctx, nowMs, info)) {
         count("drone.cycle.deferred");
         continue;
       }
@@ -532,7 +547,7 @@ function createDroneSidecar(deps) {
         continue;
       }
       if (simMs < info.salvageEndAtSimMs) continue;
-      if (!cycleFree(ctx, nowMs)) {
+      if (!cycleFree(ctx, nowMs, info)) {
         count("drone.cycle.deferred");
         continue;
       }
@@ -607,7 +622,7 @@ function createDroneSidecar(deps) {
         continue;
       }
       if (simMs < info.mineEndAtSimMs) continue;
-      if (!cycleFree(ctx, nowMs)) {
+      if (!cycleFree(ctx, nowMs, info)) {
         count("drone.cycle.deferred");
         continue;
       }
@@ -635,6 +650,7 @@ function createDroneSidecar(deps) {
     if (!rt || rt.ending === true || !ctx) return FREE;
     const { twin, host, record, scene } = ctx;
     if (!twin || !record || !scene) return FREE;
+    seeTick(toNum(ctx.nowMs, 0));
     const d = stateOf(rt);
     const p = privFor(rt, record, twin);
     live.set(p.shipItemId, d.out);

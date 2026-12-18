@@ -209,6 +209,7 @@ function startMaterialization(deps) {
       guardSettings: config.guardPosts && typeof config.guardPosts === "object" ? config.guardPosts : null,
       getGuardPosts: deps.getGuardPosts, getFactionPos: deps.getFactionPos,
       isFactionEnemy: typeof deps.isFactionEnemy === "function" ? deps.isFactionEnemy : null,
+      tierMultiplierOf: deps.tierMultiplierOf,
       readStanding: typeof adapter.readCharacterStanding === "function"
         ? (characterId, factionId) => adapter.readCharacterStanding(characterId, factionId) : null,
       excludedFactionIds: deps.huntExcludedFactionIds, worldSeed: persistence.worldSeed } : null;

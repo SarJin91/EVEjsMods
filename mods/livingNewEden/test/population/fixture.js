@@ -81,7 +81,7 @@ function populationConfig(overrides = {}) {
   }
   const { near, observer, live, context, activeLife, standings, corps, groups, hulls, lifecycle, ...rest } = overrides;
   return { ...defaultsCache, hubSystemIds: String(HUB), maxRouteMsPerPass: 0, routeBudgetHoldsHead: false,
-    catchUp: { coalesceLagMs: 0 }, ...rest, near: { ...defaultsCache.near, ...(near || {}) },
+    catchUp: { coalesceLagMs: 0 }, flushTxBudgetMs: 0, ...rest, near: { ...defaultsCache.near, ...(near || {}) },
     observer: { ...defaultsCache.observer, ...(observer || {}) }, live: { ...defaultsCache.live, ...(live || {}) },
     context: { ...defaultsCache.context, ...(context || {}) },
     activeLife: { ...defaultsCache.activeLife, ...(activeLife || {}) },

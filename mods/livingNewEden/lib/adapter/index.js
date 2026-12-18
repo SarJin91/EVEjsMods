@@ -9,6 +9,8 @@ const { registerShutdown, subscribeOwnerLost } = require("./gameStoreHooks");
 const { flushTable } = require("./gameStoreFlush");
 const { wrapTickSample } = require("./tickSample");
 const { readStaticMapFrom } = require("./staticMap");
+const { readGalaxyContractFrom } = require("./galaxyContract");
+const { readOutlandsRulesFrom } = require("./outlandsRules");
 const { readPresenceFrom } = require("./sessionPresence");
 const { wrapPresenceNudge } = require("./presenceHooks");
 const { loadMapNames } = require("./mapNames");
@@ -19,6 +21,7 @@ const { readSystemInteriorFrom } = require("./systemInterior");
 const { readSystemBeltsFrom } = require("./asteroidBelts");
 const { readSystemCelestialsFrom, readPlanetResourcesFrom } = require("./celestials");
 const { readLocalResourcesFrom } = require("./localResources");
+const { readTypeMaterialsFrom } = require("./typeMaterials");
 const { readItemTypeFactsFrom, readTypeLooksFrom } = require("./itemTypeFacts");
 const { writeVirtualKillmailWith } = require("./virtualKillmail");
 const { moveFreeCharacterWith, setCorporationDescriptionWith } = require("./freeCorpRecycle");
@@ -446,7 +449,19 @@ function createAdapter(deps = {}) {
     const band = requireGame("space/runtime/systemSecurityBand");
     if (!band.ok) return { ok: false, reason: band.reason };
     const mapNames = loadMapNames(deps.mapNamesFile ? { filePath: deps.mapNamesFile } : {});
-    return readStaticMapFrom(worldData.exports, band.exports, { mapNames });
+    const galaxy = readGalaxyContractFrom(worldData.exports, deps.globalObj);
+    return readStaticMapFrom(worldData.exports, band.exports, { mapNames,
+      ...(galaxy.ok ? { scope: galaxy.inScope } : {}) });
+  }
+
+  function readGalaxyContract() {
+    const worldData = requireGame("space/worldData");
+    if (!worldData.ok) return { ok: false, reason: "ABSENT", detail: String(worldData.reason) };
+    return readGalaxyContractFrom(worldData.exports, deps.globalObj);
+  }
+
+  function readOutlandsRules() {
+    return readOutlandsRulesFrom(deps.globalObj);
   }
 
   function resolveSystemFactions(systemIds) {
@@ -534,6 +549,11 @@ function createAdapter(deps = {}) {
       iceAuthority: exportsOf("services/mining/iceSystemAuthority"),
       anomalyAuthority: exportsOf("services/mining/oreAnomalySecurityAuthority"),
     }, systemIds, families);
+  }
+
+  function readTypeMaterials(typeIds) {
+    const loaded = requireGame("services/reprocessing/reprocessingStaticData");
+    return readTypeMaterialsFrom(loaded.ok ? loaded.exports : null, typeIds);
   }
 
   function readItemTypeFacts(typeIds) {
@@ -4057,6 +4077,8 @@ function createAdapter(deps = {}) {
     setSceneNpcSources,
     readBuildInputs,
     readStaticMap,
+    readGalaxyContract,
+    readOutlandsRules,
     resolveSystemFactions,
     readSdeBuild,
     readFactionNames,
@@ -4069,6 +4091,7 @@ function createAdapter(deps = {}) {
     readSystemCelestials,
     readPlanetResources,
     readLocalResources,
+    readTypeMaterials,
     readItemTypeFacts,
     readTypeLooks,
     readWormholePairs,
@@ -4196,6 +4219,7 @@ function createAdapter(deps = {}) {
     virtualIdentityExists: identities.exists,
     scanVirtualCharacters: identities.scanVirtualCharacters,
     renameVirtualCharacter: identities.renameCharacter,
+    repairVirtualRecords: identities.repairVirtualRecords,
     virtualIdentityFlush: identities.flush,
     resolveCharacterCreationBloodlineProfile: identities.resolveCharacterCreationBloodlineProfile,
     checkCorporationAlliance: identities.checkCorporationAlliance,

@@ -7,7 +7,7 @@ const POOL_OWNER_KIND = "faction";
 const STATES = Object.freeze({ RESERVED: "RESERVED", BOUND: "BOUND" });
 const RELEASE_REASONS = Object.freeze(["KILLED", "GONE", "SPAWN_FAILED", "EXPIRED"]);
 const COUNTER_NAMES = Object.freeze(["reserved", "bound", "released", "expired", "noneFree", "noPool", "conflict",
-  "sweepUnavailable"]);
+  "sweepUnavailable", "fittedLimit"]);
 const REFUSAL_COUNTERS = Object.freeze({ NO_POOL: "noPool", NONE_FREE: "noneFree", LIMIT: "noneFree",
   CONFLICT: "conflict" });
 const NAME_MIN = 3;
@@ -45,13 +45,16 @@ function createPilotBook(deps) {
   const byLease = new Map();
   const byCharacter = new Map();
   const byEntity = new Map();
+  const fitted = new Map();
   const cooldownUntil = new Map();
   const identities = new Map();
+  const standIns = new Map();
   let known = new Map();
   let pools = new Map();
   let poolVersion = null;
   let lastLeaseId = 0;
   let sweepCursor = 0;
+  let fittedCursor = 0;
   let degraded = false;
   let cleanSinceRefusal = 0;
 
@@ -85,6 +88,7 @@ function createPilotBook(deps) {
     known = nextKnown;
     pools = nextPools;
     identities.clear();
+    standIns.clear();
     poolVersion = read.version;
   }
 
@@ -153,6 +157,22 @@ function createPilotBook(deps) {
     return refuse("NONE_FREE");
   }
 
+  function standIn(factionId) {
+    if (limits.enabled !== true || positiveId(factionId) === null) return null;
+    if (standIns.has(factionId)) return standIns.get(factionId);
+    const pool = pools.get(factionId) || EMPTY;
+    const probes = Math.min(limits.maxProbe, pool.length);
+    for (let i = 0; i < probes; i += 1) {
+      const identity = identityOf(pool[i].characterId, pool[i]);
+      if (identity === null) continue;
+      const pick = Object.freeze({ characterId: pool[i].characterId, corporationId: identity.corporationId,
+        allianceId: identity.allianceId });
+      standIns.set(factionId, pick);
+      return pick;
+    }
+    return null;
+  }
+
   function release(leaseId, why) {
     if (!RELEASE_REASONS.includes(why)) return { ok: false, reason: "INVALID_INPUT" };
     const lease = byLease.get(leaseId);
@@ -181,6 +201,45 @@ function createPilotBook(deps) {
     byEntity.set(entityId, leaseId);
     bump("bound");
     return { ok: true };
+  }
+
+  function markFitted(entityId, systemId) {
+    if (limits.enabled !== true) return { ok: false, reason: "DISABLED" };
+    if (positiveId(entityId) === null || positiveId(systemId) === null) return { ok: false, reason: "INVALID_INPUT" };
+    if (fitted.has(entityId)) {
+      fitted.set(entityId, systemId);
+      return { ok: true };
+    }
+    if (!(fitted.size < limits.maxFittedEntities)) {
+      bump("fittedLimit");
+      return { ok: false, reason: "LIMIT" };
+    }
+    fitted.set(entityId, systemId);
+    return { ok: true };
+  }
+
+  function unmarkFitted(entityId) {
+    return fitted.delete(positiveId(Number(entityId)));
+  }
+
+  function isFitted(entity) {
+    if (!isObj(entity)) return false;
+    const entityId = positiveId(Number(entity.itemID));
+    return entityId !== null && fitted.has(entityId);
+  }
+
+  function nextFittedSlice(limit) {
+    const slice = [];
+    for (const entry of fitted) {
+      if (slice.length >= limit) break;
+      if (entry[0] > fittedCursor) slice.push(entry);
+    }
+    for (const entry of fitted) {
+      if (slice.length >= limit) break;
+      if (entry[0] <= fittedCursor) slice.push(entry);
+    }
+    fittedCursor = slice.length > 0 ? slice[slice.length - 1][0] : 0;
+    return slice;
   }
 
   function ofEntity(entity) {
@@ -226,6 +285,10 @@ function createPilotBook(deps) {
       if (!entitiesBySystem.has(lease.systemId)) entitiesBySystem.set(lease.systemId, []);
       entitiesBySystem.get(lease.systemId).push(lease.entityId);
     }
+    for (const [entityId, systemId] of nextFittedSlice(limit)) {
+      if (!entitiesBySystem.has(systemId)) entitiesBySystem.set(systemId, []);
+      entitiesBySystem.get(systemId).push(entityId);
+    }
     let unavailable = 0;
     for (const [systemId, entityIds] of entitiesBySystem) {
       const r = safely(() => classify(systemId, entityIds));
@@ -236,6 +299,7 @@ function createPilotBook(deps) {
       }
       for (const entityId of r.gone) {
         if (byEntity.has(entityId) && release(byEntity.get(entityId), "GONE").ok) released += 1;
+        fitted.delete(entityId);
       }
     }
     if (unavailable > 0) {
@@ -253,12 +317,13 @@ function createPilotBook(deps) {
     let bound = 0;
     for (const lease of byLease.values()) if (lease.state === STATES.BOUND) bound += 1;
     return { state: degraded ? "degraded" : "ok", leases: byLease.size, bound,
-      reserved: byLease.size - bound, cooling: cooldownUntil.size, poolVersion,
+      reserved: byLease.size - bound, fitted: fitted.size, cooling: cooldownUntil.size, poolVersion,
       pools: Object.fromEntries([...pools].map(([factionId, pool]) => [factionId, pool.length])),
       counters: { ...counters } };
   }
 
-  return Object.freeze({ reserve, bind, release, ofEntity, isFlying, boundIn, sweep, getStatus });
+  return Object.freeze({ reserve, bind, release, ofEntity, markFitted, unmarkFitted, isFitted, isFlying, boundIn,
+    standIn, sweep, getStatus });
 }
 
 module.exports = { createPilotBook, COUNTER_NAMES, STATES, RELEASE_REASONS };

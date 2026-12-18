@@ -1,7 +1,7 @@
 "use strict";
 
 const { checkLootTablesFrom } = require("./nativeWrecks");
-const { applyPlan } = require("./engagementMark");
+const { applyPlan, applyChaseSignature, CHASE_SIGNATURE } = require("./engagementMark");
 
 const CONSUMER = "realFits";
 const METHOD = "spawnDynamicShip";
@@ -27,6 +27,7 @@ const FUNCTIONS = Object.freeze({
 });
 const DAMAGE_KINDS = Object.freeze(["em", "thermal", "kinetic", "explosive"]);
 const MS_PER_SECOND = 1000;
+const SIGNATURE_UNCHANGED = 1000;
 
 const isObj = (v) => Boolean(v) && typeof v === "object";
 
@@ -221,10 +222,18 @@ function createFitPilotSeam(deps) {
       if (!mods) return { ok: false, reason: "SEAM_UNAVAILABLE" };
       return { ok: true, ship: measureEngagementWith(mods, entity) };
     },
-    applyEngagement(entityId, plan) {
+    applyEngagement(entityId, plan, entity) {
       const registry = mod("registry");
       if (!registry) return { ok: false, reason: "SEAM_UNAVAILABLE" };
-      return applyPlan(registry.getControllerByEntityID(entityId), plan);
+      const controller = registry.getControllerByEntityID(entityId);
+      const applied = applyPlan(controller, plan);
+      if (applied.ok !== true) return applied;
+      const permille = plan.chaseSignaturePermille;
+      const bloom = Number.isFinite(permille) && permille > SIGNATURE_UNCHANGED;
+      const ownPropulsion = controller.behaviorProfile.useChasePropulsion !== false;
+      if (!isObj(entity) || ownPropulsion || (!bloom && !isObj(entity[CHASE_SIGNATURE]))) return applied;
+      const signature = applyChaseSignature(entity, bloom ? permille : SIGNATURE_UNCHANGED);
+      return signature.ok === true ? applied : { ok: true, signature: signature.reason };
     },
     checkBehaviorProfiles(ids) {
       const npcData = mod("npcData");

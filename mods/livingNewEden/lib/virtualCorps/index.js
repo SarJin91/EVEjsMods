@@ -13,6 +13,7 @@ const { buildPilotCandidates, buildCivilianCandidates } = require("./pilotCandid
 const { buildImportRows } = require("./ownerIndex");
 const strategyData = require("../strategy/data/virtualCorps");
 const { isAllianceSlot } = require("../util/allianceSlots");
+const { createPoller } = require("../presence/poller");
 
 let repo = null;
 let readyResolve = null;
@@ -46,6 +47,7 @@ let ownerChain = Promise.resolve();
 const ownerQueued = new Set();
 let generation = 0;
 let renamePass = null;
+let recordRepair = null;
 let ownerIndex = null;
 let ownerIndexBuilds = 0;
 
@@ -244,7 +246,7 @@ function startVirtualCorps(ctx) {
     enabled = true;
     fleetCorporations = vc.fleetCorporations !== false;
 
-    const sagaAdapter = createSagaAdapter(adapter);
+    const sagaAdapter = createSagaAdapter(adapter, clock);
 
     const fsCfg = vc.freeSaga || {};
     let freeLean = fsCfg.lean === true;
@@ -415,6 +417,7 @@ function startVirtualCorps(ctx) {
         isRunning = true;
         if (readyResolve) readyResolve();
         if (sagaCtx.isCurrent()) startRenamePass(config, adapter, persistence, persistenceStore, clock, telemetry, logger);
+        if (sagaCtx.isCurrent()) startRecordRepair(config, adapter, telemetry, logger);
 
       } catch (err) {
         logger.log(`virtualCorps: boot failed - ${err.message}`);
@@ -481,6 +484,8 @@ function stopVirtualCorps(ctx) {
   ownerQueued.clear();
   if (renamePass) renamePass.stop();
   renamePass = null;
+  if (recordRepair) recordRepair.stop();
+  recordRepair = null;
   ownerIndex = null;
   ownerIndexBuilds = 0;
 }
@@ -913,12 +918,70 @@ function startRenamePass(config, adapter, persistence, persistenceStore, clock, 
   renamePass = pass;
 }
 
+function startRecordRepair(config, adapter, telemetry, logger) {
+  if (recordRepair) recordRepair.stop();
+  recordRepair = null;
+  const vc = (config && config.virtualCorps) || {};
+  if (vc.recordRepairEnabled === false) return;
+  if (!adapter || typeof adapter.repairVirtualRecords !== "function") return;
+  const limit = vc.recordRepairPerPass;
+  const everyMs = vc.recordRepairEveryMs;
+  if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(everyMs) || everyMs <= 0) return;
+  const log = (line) => {
+    try {
+      if (logger && typeof logger.log === "function") logger.log(line);
+    } catch (_err) {
+    }
+  };
+  let total = 0;
+  let poller = null;
+  const runPass = () => {
+    let res = null;
+    try {
+      res = adapter.repairVirtualRecords({ limit });
+    } catch (err) {
+      res = { ok: false, reason: `REPAIR_THREW: ${String((err && err.message) || err).slice(0, 120)}` };
+    }
+    if (res && res.ok === true && res.repaired > 0) {
+      total += res.repaired;
+      if (telemetry && typeof telemetry.count === "function") {
+        try {
+          telemetry.count("virtualCorps.recordRepairs", res.repaired);
+        } catch (_err) {
+        }
+      }
+      return;
+    }
+    if (!res || res.ok !== true) {
+      log(`virtualCorps: character record repair stopped - ${(res && res.reason) || "REPAIR_FAILED"}`);
+    } else if (total > 0 || res.failed > 0) {
+      log(`virtualCorps: character record repair done repaired=${total} failed=${res.failed}`
+        + (res.firstReason ? ` (first failure ${res.firstReason})` : ""));
+    }
+    poller.stop();
+  };
+  poller = createPoller({ runPass, intervalMs: everyMs, now: () => performance.now(),
+    onError: (err) => log(`virtualCorps: character record repair failed - ${String((err && err.message) || err)}`) });
+  poller.start();
+  poller.arm(0);
+  recordRepair = poller;
+}
+
 function getStatus() {
   return { rename: renamePass ? { enabled: true, ...renamePass.getStatus() }
     : { state: RENAME_STATE.IDLE, enabled: false }, ownerIndexBuilds };
 }
 
-function createSagaAdapter(adapter) {
+function observeJoin(clock, startedMs) {
+  const tel = telemetryRef;
+  if (!tel || typeof tel.observe !== "function") return;
+  try {
+    tel.observe("virtualCorps.joinMs", performance.now() - startedMs, atOfClock(clock));
+  } catch (_err) {
+  }
+}
+
+function createSagaAdapter(adapter, clock) {
   return {
     reserveCharacterId: () => adapter.reserveCharacterId(),
     writeCharacter: (record) => adapter.writeCharacter(record),
@@ -927,9 +990,16 @@ function createSagaAdapter(adapter) {
     ensureAlliance: (creatorId, execCorpId, spec) => adapter.ensureAlliance(creatorId, execCorpId, spec),
     markAllianceNpc: (allianceId) => adapter.markAllianceNpc(allianceId),
     markCorporationNoWar: (corporationId) => adapter.markCorporationNoWar(corporationId),
-    joinCorporation: (characterId, corporationId, allianceId, options) => (options === undefined
-      ? adapter.joinCorporation(characterId, corporationId, allianceId)
-      : adapter.joinCorporation(characterId, corporationId, allianceId, options)),
+    joinCorporation: (characterId, corporationId, allianceId, options) => {
+      const startedMs = performance.now();
+      try {
+        return options === undefined
+          ? adapter.joinCorporation(characterId, corporationId, allianceId)
+          : adapter.joinCorporation(characterId, corporationId, allianceId, options);
+      } finally {
+        observeJoin(clock, startedMs);
+      }
+    },
     virtualIdentityEnsureMemberStates: (entries) => (typeof adapter.virtualIdentityEnsureMemberStates === "function"
       ? adapter.virtualIdentityEnsureMemberStates(entries) : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
     joinAlliance: (corporationId, allianceId) => adapter.joinAlliance(corporationId, allianceId),

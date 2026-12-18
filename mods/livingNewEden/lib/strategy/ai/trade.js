@@ -1115,6 +1115,15 @@ function tierFull(tiers, notes) {
   return { ok: false, stop: false };
 }
 
-module.exports = { planTrade, pairTaken, planPrivateOffers, planRecalls, planOversizeRecalls, planWarReprices,
+const TRADE_BUDGET_SHORT_PREFIX = "TRADE_BUDGET_SHORT:";
+const TRADE_BUDGET_FUNDING_PREFIX = "TRADE_BUDGET_FUNDING:";
+
+function relabelTradeFunding(notes, funding) {
+  if (funding !== true || !Array.isArray(notes)) return notes;
+  return notes.map((n) => (typeof n === "string" && n.startsWith(TRADE_BUDGET_SHORT_PREFIX)
+    ? `${TRADE_BUDGET_FUNDING_PREFIX}${n.slice(TRADE_BUDGET_SHORT_PREFIX.length)}` : n));
+}
+
+module.exports = { planTrade, relabelTradeFunding, pairTaken, planPrivateOffers, planRecalls, planOversizeRecalls, planWarReprices,
   isStockpileOffer,
   tierStateOf, OPEN_OFFER_STATES };

@@ -305,6 +305,7 @@ const ENTRIES = [
   ["BELT_RELEASE_PLANNED", N, "captured system outside the empire belt given back"],
   ["BELT_RELEASE_TRUNCATED", N, "territory list cut — belt release order uses the read page only"],
   ["TRADE_BUDGET_SHORT", B, "ISK budget not enough for the offer"],
+  ["TRADE_BUDGET_FUNDING", E, "trade budget is being funded from the treasury in this review"],
   ["TRADE_BROKER_FEE_BROKE", B, "treasury balance below the market broker fee — faction market orders skipped"],
   ["TRADE_FACTION_LIMIT", B, "faction open offer limit reached"],
   ["TRADE_INACTIVE", E, "faction inactive — no trade"],

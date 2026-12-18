@@ -181,6 +181,7 @@ const INTERNAL_CALLS = Object.freeze({
   "_secondary/chat/chatRuntime.sendChannelMessage": 2,
   "services/planet/planetaryCustomsSettlementState.settlePlanetaryCustomsSettlement": 2,
   "space/npc/npcLoot.rollNpcLootEntries": 2,
+  "space/destiny/index.buildSlimItemDict": 2,
 });
 
 const WRAP_TOGETHER = Object.freeze({
@@ -432,7 +433,7 @@ module.exports = ({ test, skip, bench }) => {
     for (const dead of ["getLastRuntimeTickSummary", "_lastTickSummary", "_recentTickSummaries"]) {
       assert.ok(!all.includes(dead), `${dead} is dead on the export`);
     }
-    assert.strictEqual(new Set(GAME_MODULES.map((e) => e.path)).size, 174, "174 paths");
+    assert.strictEqual(new Set(GAME_MODULES.map((e) => e.path)).size, 177, "177 paths");
   });
 
   const P2_FAST_SCAN_DIRS = ["space", path.join("services", "character"), path.join("services", "contracts"),
@@ -507,6 +508,10 @@ module.exports = ({ test, skip, bench }) => {
         "services/starbase/starbaseDefenseRuntime.hydrateBatteryActor",
         "services/starbase/starbaseInventoryRuntime.validateBatteryAmmoInventoryAccess",
         "space/transitions.boardSpaceShip",
+        "space/destiny/stream/statePayloads.buildAddBalls2Payload",
+        "space/destiny/stream/statePayloads.buildSetStatePayload",
+        "space/destiny/index.buildSlimItemDict",
+        "space/destiny/index.buildSlimItemObject",
         "services/planet/planetOrbitalState.applyRuntimeOrbitalDamage",
         "services/planet/planetOrbitalState.markOrbitalDestroyed",
         "services/planet/skyhookOfficeReplacement.deploy",

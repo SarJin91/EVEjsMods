@@ -5,6 +5,7 @@ const { toBind } = require("../persistence/repository");
 const { getEventType } = require("./eventTypes");
 const {
   TABLE_NAME, STATE, MAX_KEY_LENGTH, MAX_ERROR_LENGTH, MAX_OUTCOME_LENGTH, CLAIM_INTERRUPTED, LIVE_INDEX_WHERE,
+  LIVE_INDEX,
 } = require("./schema");
 const LIVE = LIVE_INDEX_WHERE;
 
@@ -135,6 +136,7 @@ function createEventStore(deps) {
         WHERE ${LIVE} AND state = '${STATE.QUARANTINED}' ORDER BY priority, due_at, event_id LIMIT ?`),
       retention: null,
       liveOfType: null,
+      latestInRange: null,
     };
     cache.set(db, h);
     return h;
@@ -338,6 +340,29 @@ function createEventStore(deps) {
     return row ? { ok: true, found: true, event: toEvent(row) } : { ok: true, found: false };
   }
 
+  function findLatestInKeyRange(tx, spec) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!spec || typeof spec !== "object") return invalid("spec");
+    if (!isText(spec.fromKey, MAX_KEY_LENGTH) || !isText(spec.toKey, MAX_KEY_LENGTH) || !(spec.fromKey < spec.toKey)) {
+      return invalid("range");
+    }
+    const h = handles(tx);
+    if (!h.liveInRange) {
+      h.liveInRange = tx.prepare(`SELECT ${ROW_COLUMNS} FROM ${TABLE_NAME} INDEXED BY ${LIVE_INDEX}
+        WHERE ${LIVE} AND state IN ('${STATE.QUEUED}', '${STATE.RETRY}', '${STATE.CLAIMED}')
+          AND idempotency_key >= ? AND idempotency_key < ?`);
+      h.latestInRange = tx.prepare(`SELECT ${ROW_COLUMNS} FROM ${TABLE_NAME}
+        WHERE idempotency_key >= ? AND idempotency_key < ?
+        ORDER BY due_at DESC, event_id DESC LIMIT 1`);
+    }
+    let row = null;
+    for (const r of h.liveInRange.iterate(spec.fromKey, spec.toKey)) {
+      if (!row || r.due_at > row.due_at || (r.due_at === row.due_at && r.event_id > row.event_id)) row = r;
+    }
+    if (!row) row = h.latestInRange.get(spec.fromKey, spec.toKey);
+    return row ? { ok: true, found: true, event: toEvent(row) } : { ok: true, found: false };
+  }
+
   function countQuarantined(tx) {
     if (txMissing(tx)) return TX_REQUIRED;
     return { ok: true, count: handles(tx).countQuarantined.get().n };
@@ -406,7 +431,7 @@ function createEventStore(deps) {
   }
 
   return Object.freeze({ insert, claim, complete, retry, defer, unclaim, recoverClaimed, loadOpen, findByKey,
-    findLiveOfType, countQuarantined,
+    findLiveOfType, findLatestInKeyRange, countQuarantined,
     listQuarantined, backoffMs, purgeDone, scanKeys, statesOf });
 }
 

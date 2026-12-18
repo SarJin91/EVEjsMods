@@ -57,12 +57,24 @@ function shareHit(contractKey, sharePermille) {
   return stableHash32("fcmkt", contractKey) % SHARE_SCALE < sharePermille;
 }
 
+function visibleOnMarket(visibleOk) {
+  if (typeof visibleOk === "function") {
+    try {
+      return visibleOk() !== false;
+    } catch (_err) {
+      return true;
+    }
+  }
+  return visibleOk !== false;
+}
+
 function chooseChannel({ contractKey, kind, lotIsk, priceIsk, quantity, corpIsk, openForCorp, openAtStation, M,
-  seamOk, durationOk, cleanup, hubOk } = {}) {
+  seamOk, durationOk, cleanup, hubOk, visibleOk } = {}) {
   const contract = (reason) => ({ channel: CHANNEL_CONTRACT, reason });
   const m = M || {};
   if (m.marketOrdersEnabled !== true || cleanup === true || kind !== "WTS") return contract("OFF");
   if (seamOk !== true) return contract("SEAM");
+  if (!visibleOnMarket(visibleOk)) return contract("EMPIRE_MARKET");
   if (durationOk !== true) return contract("DURATION");
   if (!shareHit(contractKey, m.marketSharePermille)) return contract("SHARE");
   if (m.marketHubOnly === true && !(typeof hubOk === "function" ? hubOk() === true : hubOk === true)) {

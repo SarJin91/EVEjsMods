@@ -22,10 +22,18 @@ const EMPTY_CORE_INDEX = Object.freeze({
 
 let cachedConfigKey = null;
 let cachedIndex = null;
+let galaxyCores = null;
+
+/** @param {object[]|null} cores cores of the galaxy; null brings back the built-in cores and bastions */
+function useGalaxyCores(cores) {
+  galaxyCores = cores === null ? null : Object.freeze([...cores]);
+  cachedConfigKey = null;
+  cachedIndex = null;
+}
 
 function coresFor(config) {
   const flags = config && config.hive && config.hive.enabled === true ? ["hive"] : [];
-  return FACTION_CORES.filter((c) => c.requiresFlag === undefined || flags.includes(c.requiresFlag));
+  return (galaxyCores || FACTION_CORES).filter((c) => c.requiresFlag === undefined || flags.includes(c.requiresFlag));
 }
 
 function bastionSettingsOf(config) {
@@ -45,7 +53,7 @@ function getCoreIndex(config) {
   const enabled = config?.world?.coreProtectionEnabled === true;
   const maxSystems = Math.max(1, Math.min(8, Math.floor(config?.world?.coreMaxSystemsPerFaction ?? 3)));
   const hiveOn = config?.hive?.enabled === true;
-  const bs = bastionSettingsOf(config);
+  const bs = galaxyCores === null ? bastionSettingsOf(config) : { ...bastionSettingsOf(config), enabled: false };
   const key = `${enabled}:${maxSystems}:${hiveOn}:${bs.enabled}:${bs.kinds.join(",")}:`
     + `${bs.excludeFactionIds.join(",")}:${bs.skipForeignHomeRegions}:${bs.maxSystems}`;
 
@@ -81,6 +89,7 @@ function getCoreIndex(config) {
 module.exports = {
   getCoreIndex,
   coresFor,
+  useGalaxyCores,
   bastionSettingsOf,
   EMPTY_CORE_INDEX,
   FACTION_CORES_VERSION,

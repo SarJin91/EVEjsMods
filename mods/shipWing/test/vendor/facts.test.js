@@ -1549,9 +1549,15 @@ module.exports = ({ test, skip }) => {
       `${scene}.getGridBubbleIDForEntity:exportClassPrototypeMethod`,
       `${scene}.hasQueuedMovementChange:exportClassPrototypeMethod`,
       `${scene}.orbitShipEntity:exportClassPrototypeMethod`,
+      `${scene}.stopAllFollowers:exportClassPrototypeMethod:wrap`,
       `${scene}.unregisterDynamicEntity:exportClassPrototypeMethod:wrap`,
     ]);
+    has(src("space/runtime/scene/evolve.js"), "\nstopAllFollowers(leader, options = {}) {", "F-DH1");
+    has(src("space/runtime/scene/evolve.js"), "park.stopFollowers = (ball, details) => this.stopAllFollowers(ball, "
+      + "details);", "F-DH1 warp");
+    has(src("space/runtime/scene/cloaking.js"), "const followers = this.stopAllFollowers(entity);", "F-DH1 cloak");
     const mixins = src("space/runtime.js");
+    has(mixins, "  require(\"./runtime/scene/evolve\"),", "F-DH1 mixin");
     for (const [file, head] of [["dynamicEntities", "getEntityByID(entityID) {"],
       ["dynamicEntities", "unregisterDynamicEntity(entity, options = {}) {"],
       ["movementQueue", "hasQueuedMovementChange(entity) {"],

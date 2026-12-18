@@ -195,6 +195,50 @@ function makeIdentities(store, corps, getVirtualCorps, over, counters = {}) {
   return made;
 }
 
+async function populationWithIdentity(store) {
+  const clock = { t: T0, now() { return this.t; } };
+  const started = startAffiliation({ config: { enabled: true, modules: { world: { enabled: true } },
+    persistence: { maxRowsPerTransaction: 500 }, affiliation: { enabled: true, maxPilots: 20000, maxOrgs: 1000,
+      importEnabled: true, importBatch: 500, importEveryMs: 2000, resyncEveryMs: 300000,
+      retiredRetentionMs: 21600000, sweepMaxRetirePermille: 500, closedRetentionMs: 0, presentTtlMs: 60000,
+      presentMemory: 4096 } }, persistence: { ok: true, store }, clock, logger: { log() {} }, regionFactions: [],
+  setTimer: () => ({ cancel() {} }), getVirtualCorps: () => null, getPopulation: () => null });
+  assert.ok(started.ok, JSON.stringify(started));
+  const aff = started.affiliation;
+  const vc = syncVc();
+  const base = F.fakeGraph();
+  const graph = { ...base, getSystem: (id) => {
+    const s = base.getSystem(id);
+    return s ? { ...s, constellationId: 20000001 } : null;
+  }, getRegionName: () => "Kador" };
+  const svc = createPopulationService({ store, worldSeed: SEED, clock,
+    settings: F.settings({ enabled: true, size: 200, seedRowsPerSlice: 400, flushRowsPerSlice: 400,
+      maxEventsPerPass: 5000, maxPassMs: 50, maxRoutesPerPass: 5000, standings: { enabled: true },
+      registryWrite: true, corps: { ...CORPS_RUN, identity: { enabled: true, minMembers: 2, maxIdentities: 1,
+        characters: 3, intervalMs: STEP, recheckMs: STEP, maxOpsPerTick: 4, retentionMs: HOUR,
+        fallbackFactionId: 500001 } } }),
+    getGraph: () => ({ whenReady: () => Promise.resolve({ ok: true, graph }) }),
+    listStations: F.listStations, buildHubDistance, yieldTurn: () => Promise.resolve(), nowMs: () => 0,
+    generateName, getAffiliation: () => aff, getVirtualCorps: () => vc, bloodlinesOf: () => [1],
+    ownerCharacterBudget: 100 });
+  assert.strictEqual(await svc.boot(), "running", JSON.stringify(svc.getStatus()));
+  for (let t = T0; t <= T0 + 2 * HOUR; t += 5 * MIN) {
+    clock.t = t;
+    assert.strictEqual(svc.runPass(t).ok, true);
+  }
+  return { svc, aff, vc, clock };
+}
+
+function presenterOf(store, clock) {
+  const reg = createRegistry({ store, settings: { maxOrgs: 1000, maxPilots: 20000 }, clock,
+    regionFactions: buildRegionFactions([]) });
+  assert.ok(reg.load().ok);
+  const reader = reg.presentReader();
+  const presenter = createPresenter({ reader, ready: () => ({ virtualCorps: true, population: true }), clock,
+    bump: () => {}, isStopped: () => false, settings: { presentTtlMs: 60000, presentMemory: 4096 } });
+  return { reader, presenter };
+}
+
 module.exports = ({ test, skip }) => {
   test("I5 owner prefixes are unique and the population corporation key is p:<id>:corp:<slot>", () => {
     const prefixes = Object.values(OWNER_PREFIXES);
@@ -450,36 +494,7 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual([vcOut.corporations.length, vcOut.characters.length], [0, 0]);
 
     await F.withStore(driver, async (store) => {
-      const clock = { t: T0, now() { return this.t; } };
-      const started = startAffiliation({ config: { enabled: true, modules: { world: { enabled: true } },
-        persistence: { maxRowsPerTransaction: 500 }, affiliation: { enabled: true, maxPilots: 20000, maxOrgs: 1000,
-          importEnabled: true, importBatch: 500, importEveryMs: 2000, resyncEveryMs: 300000,
-          retiredRetentionMs: 21600000, sweepMaxRetirePermille: 500, closedRetentionMs: 0, presentTtlMs: 60000,
-          presentMemory: 4096 } }, persistence: { ok: true, store }, clock, logger: { log() {} }, regionFactions: [],
-      setTimer: () => ({ cancel() {} }), getVirtualCorps: () => null, getPopulation: () => null });
-      assert.ok(started.ok, JSON.stringify(started));
-      const aff = started.affiliation;
-      const vc = syncVc();
-      const base = F.fakeGraph();
-      const graph = { ...base, getSystem: (id) => {
-        const s = base.getSystem(id);
-        return s ? { ...s, constellationId: 20000001 } : null;
-      }, getRegionName: () => "Kador" };
-      const svc = createPopulationService({ store, worldSeed: SEED, clock,
-        settings: F.settings({ enabled: true, size: 200, seedRowsPerSlice: 400, flushRowsPerSlice: 400,
-          maxEventsPerPass: 5000, maxPassMs: 50, maxRoutesPerPass: 5000, standings: { enabled: true },
-          registryWrite: true, corps: { ...CORPS_RUN, identity: { enabled: true, minMembers: 2, maxIdentities: 1,
-            characters: 3, intervalMs: STEP, recheckMs: STEP, maxOpsPerTick: 4, retentionMs: HOUR,
-            fallbackFactionId: 500001 } } }),
-        getGraph: () => ({ whenReady: () => Promise.resolve({ ok: true, graph }) }),
-        listStations: F.listStations, buildHubDistance, yieldTurn: () => Promise.resolve(), nowMs: () => 0,
-        generateName, getAffiliation: () => aff, getVirtualCorps: () => vc, bloodlinesOf: () => [1],
-        ownerCharacterBudget: 100 });
-      assert.strictEqual(await svc.boot(), "running", JSON.stringify(svc.getStatus()));
-      for (let t = T0; t <= T0 + 2 * HOUR; t += 5 * MIN) {
-        clock.t = t;
-        assert.strictEqual(svc.runPass(t).ok, true);
-      }
+      const { svc, aff, clock } = await populationWithIdentity(store);
       const charIds = svc.identityCharacterIds().slice();
       const linked = bindings(store).filter((r) => r.state === "LINKED");
       assert.strictEqual(linked.length, 1, JSON.stringify(svc.getStatus().identities));
@@ -498,13 +513,8 @@ module.exports = ({ test, skip }) => {
       svc.stop();
       aff.stop();
 
-      const reg = createRegistry({ store, settings: { maxOrgs: 1000, maxPilots: 20000 }, clock,
-        regionFactions: buildRegionFactions([]) });
-      assert.ok(reg.load().ok);
-      const reader = reg.presentReader();
+      const { reader, presenter } = presenterOf(store, clock);
       assert.deepStrictEqual(reader.ownOrgCharacters(org[0].org_id), charIds);
-      const presenter = createPresenter({ reader, ready: () => ({ virtualCorps: true, population: true }), clock,
-        bump: () => {}, isStopped: () => false, settings: { presentTtlMs: 60000, presentMemory: 4096 } });
       const populationKey = Number(member[0].identity_key.slice("pop:".length));
       const r = presenter.presentPilots({ demand: [{ systemId: 30000001, pilots: [{ pilotId: 1, populationKey }] }],
         poolIds: charIds, taken: [] });
@@ -514,3 +524,4 @@ module.exports = ({ test, skip }) => {
     });
   });
 };
+module.exports.harness = { populationWithIdentity, presenterOf };

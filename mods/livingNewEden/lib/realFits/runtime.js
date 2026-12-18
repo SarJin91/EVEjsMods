@@ -4,13 +4,14 @@ const { buildFitRows } = require("./profiles");
 const { fitKeyOfLoadout, createSkillMaps } = require("./skills");
 const { withinTolerance } = require("./reference");
 const { planEngagement } = require("./engagement");
-const { rollFitDrops, parseMetaPermille } = require("./loot");
+const { rollFitDrops, parseMetaPermille, withFuelCargo, isFuelType } = require("./loot");
 const { createFitSelector, parseBands } = require("./doctrine");
 const { pilotIdentity } = require("./identity");
 const { parseBandAs, parseStandIn, siteKindsOf } = require("./demand");
 const { deriveSeed } = require("../util/rng");
 
 const PERMILLE = 1000;
+const FUEL_META_GROUP = 1;
 const MAX_SAMPLES = 5;
 const CHANNEL = "realFits";
 const CHASE_TIER_BY_SIZE = Object.freeze({ 1: "small", 2: "medium", 3: "large" });
@@ -27,7 +28,7 @@ const COUNTER_NAMES = Object.freeze(["buildFailed", "profileRefMissing", "skills
   "live.selected", "live.fallback", "live.errors", "ambient.selected", "ambient.fallback", "ambient.skipped",
   "ambient.errors", "ambient.rejected", "native.selected", "native.kept", "native.skipped", "native.guarded",
   "native.budget", ...NATIVE_SITE_COUNTERS.map((name) => `native.${name}`),
-  "engagement.set", "engagement.skipped", "engagement.errors",
+  "engagement.set", "engagement.skipped", "engagement.errors", "engagement.signatureSkipped",
   "rows", "rowsSkipped", "rowsSkippedNoRef", "rowsSkippedLowDps"]);
 const GAUGES = Object.freeze(COUNTER_NAMES.slice(-4));
 const COUNTERS = Object.freeze(COUNTER_NAMES.slice(0, -4));
@@ -96,13 +97,14 @@ function refIdsOf(doctrines) {
 
 /**
  * @param {{config:object, logger?:object, getTelemetry?:()=>object|null, loadCatalog?:Function,
- *   loadReference?:Function, doctrines?:object}} deps
+ *   loadReference?:Function, doctrines?:object, getSurvival?:()=>object|null}} deps
  */
 function createRealFits(deps) {
   const cfg = deps && deps.config;
   const flags = flagsOf(cfg);
   const logger = deps && deps.logger && typeof deps.logger.log === "function" ? deps.logger : null;
   const getTelemetry = deps && typeof deps.getTelemetry === "function" ? deps.getTelemetry : () => null;
+  const getSurvival = deps && typeof deps.getSurvival === "function" ? deps.getSurvival : () => null;
   const loadCatalog = deps && typeof deps.loadCatalog === "function" ? deps.loadCatalog : defaultLoadCatalog;
   const loadReference = deps && typeof deps.loadReference === "function" ? deps.loadReference : defaultLoadReference;
   const counters = Object.fromEntries([...COUNTERS, ...GAUGES].map((name) => [name, 0]));
@@ -284,13 +286,16 @@ function createRealFits(deps) {
       if (!measured || measured.ok !== true) return skip((measured && measured.reason) || "NO_MEASURE");
       const plan = planEngagement({ ...measured.ship, prop: fit.prop }, cfg.engagement);
       if (!plan.ok) return skip(plan.reason);
-      const applied = seam.applyEngagement(spec.itemID, plan);
+      const applied = seam.applyEngagement(spec.itemID, plan, entity);
       if (!applied || applied.ok !== true) return skip((applied && applied.reason) || "NOT_APPLIED");
       bump("engagement.set");
+      const signatureSkip = typeof applied.signature === "string" ? applied.signature : null;
+      if (signatureSkip !== null) bump("engagement.signatureSkipped");
       if (engagementLogs < cfg.skills.maxCheckLogs) {
         engagementLogs += 1;
         log(`engagement fitKey=${key.fitKey} range=${plan.rangeMeters} orbit=${plan.orbitMeters} `
-          + `slowdown=${plan.slowdownMeters} speed=${Math.round(plan.cruiseSpeed)} chase=${Math.round(plan.chaseSpeed)}`);
+          + `slowdown=${plan.slowdownMeters} speed=${Math.round(plan.cruiseSpeed)} chase=${Math.round(plan.chaseSpeed)}`
+          + (signatureSkip !== null ? ` signatureSkipped=${signatureSkip}` : ""));
       }
       return { ok: true, plan };
     } catch (err) {
@@ -341,15 +346,24 @@ function createRealFits(deps) {
       const d = loadData();
       return d.ok ? d.catalog : null;
     };
+    const survivalNow = () => {
+      try {
+        return getSurvival();
+      } catch (_err) {
+        return null;
+      }
+    };
     return {
       ok: true,
       fitOf: (fitKey) => {
         const catalog = catalogOf();
-        return catalog ? catalog.get(fitKey) : null;
+        const fit = catalog ? catalog.get(fitKey) : null;
+        return fit ? withFuelCargo(fit, survivalNow(), fit.shipTypeId) : null;
       },
       metaOf: (typeId) => {
         const catalog = catalogOf();
-        return catalog ? catalog.metaOf(typeId) : 0;
+        const meta = catalog ? catalog.metaOf(typeId) : 0;
+        return meta === 0 && isFuelType(survivalNow(), typeId) ? FUEL_META_GROUP : meta;
       },
       roll: rollFitDrops,
       params: Object.freeze({

@@ -13,6 +13,9 @@ const { leaseCharacters } = require("../../lib/localPilots/lease");
 const { resolveConfig } = require("../../config");
 const { mask } = require("../_support/sourceScan");
 const LP = require("./localPilots.test").harness;
+const ID = require("../population/identities.test").harness;
+const F = require("../population/fixture");
+const xmppModule = require("../../lib/adapter/localPilotsXmpp");
 const { createRegistry } = require("../../lib/affiliation/registry");
 const { createPresenter } = require("../../lib/affiliation/present");
 const { buildRegionFactions } = require("../../lib/affiliation/rules");
@@ -83,7 +86,8 @@ function scene(opts) {
     virtualCorps: { listCivilianCandidates: () => ({ ok: true, version: 1, characterIds: pool.slice() }) },
     ...(opts.highsecLife ? { highsecLife: opts.highsecLife } : {}),
     ...(opts.population ? { population: opts.population } : {}),
-    ...(opts.populationConfig ? { populationConfig: opts.populationConfig } : {}) });
+    ...(opts.populationConfig ? { populationConfig: opts.populationConfig } : {}),
+    ...(opts.logger ? { logger: opts.logger } : {}) });
   return { ...env, metrics };
 }
 
@@ -353,8 +357,128 @@ module.exports = ({ test, skip }) => {
       assert.ok(noCiv.warnings.some((w) => /civilian character pool may be empty/.test(w)));
     });
 
+  test("PL8 a refused roster is logged once per system and reason, again after a good pass", () => {
+    try {
+      const store = createPilotStore(20);
+      for (const id of [1, 2]) store.put(popRow(id, S1));
+      const lines = [];
+      const env = scene({ population: fakePopulation(store), populationConfig: LIVE_ON(),
+        logger: { log: (line) => lines.push(line) } });
+      const { setRoster } = env.vendor.seam;
+      let reason = "BAD_MEMBERS";
+      const refuse = () => ({ ok: false, reason });
+      const passes = (n) => {
+        for (let i = 0; i < n; i += 1) assert.deepStrictEqual(env.lp.runPassNow(), { ok: true });
+      };
+      env.vendor.seam.setRoster = refuse;
+      passes(3);
+      const line = (why) => `localPilots: roster of system ${S1} refused - ${why} (3 pilots)`;
+      assert.deepStrictEqual(lines, [line("BAD_MEMBERS")]);
+      assert.strictEqual(env.lp.getStatus().errors, 3);
+      reason = "NOT_INSTALLED";
+      passes(2);
+      assert.deepStrictEqual(lines, [line("BAD_MEMBERS"), line("NOT_INSTALLED")]);
+      env.vendor.seam.setRoster = setRoster;
+      passes(1);
+      assert.strictEqual(env.vendor.localOf(S1).length, 3);
+      store.put(popRow(3, S1));
+      env.vendor.seam.setRoster = refuse;
+      passes(2);
+      assert.strictEqual(lines.length, 3);
+      env.lp.stop("test");
+    } finally {
+      seamModule._resetForTest();
+    }
+  });
+
+  test("PL9 a leased character without a member is left out and counted, the rest of the system stays", () => {
+    try {
+      const store = createPilotStore(20);
+      for (const id of [1, 2]) store.put(popRow(id, S1));
+      const stranger = 987654321;
+      const known = civIds(1)[0];
+      const env = scene({ population: fakePopulation(store), populationConfig: LIVE_ON(),
+        lpSettings: { population: { registryLease: true } } });
+      env.ctx.affiliation = { presentPilots: ({ demand }) => ({ ok: true, assigned: 2, shortfall: 0, exact: 0,
+        faction: 2, fallback: 0, unregistered: 0,
+        bySystem: new Map(demand.map((d) => [d.systemId, [stranger, known]])),
+        leases: new Map([[1, stranger], [2, known]]) }) };
+      assert.deepStrictEqual(env.lp.runPassNow(), { ok: true });
+      assert.deepStrictEqual(lastRoster(env.vendor.log).get(S1), [BASE_ID, known]);
+      const st = env.lp.getStatus();
+      assert.deepStrictEqual([st.errors, st.noRecord], [0, 1]);
+      env.lp.stop("test");
+    } finally {
+      seamModule._resetForTest();
+    }
+  });
+
   const driver = loadDriver();
-  const PL6 = "PL6 registry lease: characters of the pilot faction from the registry; NOT_READY = the old lease; "
+  const PL7 = "PL7 registry lease with population identities: their characters are in Local with the others, one "
+    + "without a record is left out and counted";
+  if (!driver.ok) skip(PL7, `no SQLite driver: ${driver.detail}`);
+  else {
+    test(PL7, () => F.withStore(driver, async (dbStore) => {
+      const { svc, aff, vc, clock } = await ID.populationWithIdentity(dbStore);
+      const { presenter } = ID.presenterOf(dbStore, clock);
+      const sent = [];
+      const run = (missing) => {
+        const env = scene({ observed: [1, 2, 3, 4, 5, 6].map(F.sid), population: svc, populationConfig: LIVE_ON(),
+          lpSettings: { population: { registryLease: true } } });
+        env.ctx.affiliation = { presentPilots: presenter.presentPilots, presentPilot: presenter.presentPilot };
+        const [owner] = vc.owners.values();
+        for (const id of civIds(10)) env.w.records.get(id).characterName = `Civ ${id}`;
+        for (const id of own) {
+          if (id !== missing) {
+            env.w.records.set(id, { corporationID: owner.corporationId, allianceID: 0, characterName: `Agent ${id}` });
+          }
+        }
+        const edge = { handleSocketForEdge() {} };
+        xmppModule._resetForTest();
+        assert.strictEqual(xmppModule.install(edge).ok, true);
+        assert.deepStrictEqual(env.lp.runPassNow(), { ok: true });
+        const local = new Map(env.presenceState.observed.map((id) => [id, env.vendor.localOf(id)]));
+        const st = env.lp.getStatus();
+        for (const [systemId, ids] of local) {
+          assert.deepStrictEqual(env.lp.speakersOf(systemId).civilians, [...ids].sort((a, b) => a - b));
+        }
+        for (const [systemId, ids] of local) {
+          if (!ids.some((id) => own.includes(id))) continue;
+          const socket = { write: (data) => sent.push(data), once() {} };
+          edge.handleSocketForEdge(socket);
+          socket.write(`<presence from='local_${systemId}@conference.test/1' to='1@test/r'><x>`
+            + "<status code='110'/></x></presence>");
+        }
+        const member = [...env.vendor.members.values()].flat().find((m) => m.character.sequential === own[1]);
+        env.lp.stop("test");
+        return { shown: [...local.values()].flat().sort((a, b) => a - b), st, member, corporationId: owner.corporationId };
+      };
+      const own = svc.identityCharacterIds().slice();
+      try {
+        assert.strictEqual(own.length, 3);
+        const all = run(null);
+        assert.strictEqual(all.st.lastPass.population.leaseSource, "registry");
+        assert.ok(all.st.lastPass.population.exact >= 1);
+        assert.deepStrictEqual(all.shown, [...own, ...civIds(10)].sort((a, b) => a - b));
+        assert.deepStrictEqual([all.st.errors, all.st.noRecord], [0, 0]);
+        assert.strictEqual(all.member.corporation.sequential, all.corporationId);
+        const stanza = sent.find((s) => s.includes(`Agent ${own[1]}`));
+        assert.ok(stanza && stanza.includes(` corpid='${all.corporationId}'`), "shown with its name and corporation");
+        seamModule._resetForTest();
+
+        const partial = run(own[0]);
+        assert.deepStrictEqual(partial.shown, [...own.slice(1), ...civIds(10)].sort((a, b) => a - b));
+        assert.deepStrictEqual([partial.st.errors, partial.st.noRecord], [0, 1]);
+      } finally {
+        seamModule._resetForTest();
+        xmppModule._resetForTest();
+        svc.stop();
+        aff.stop();
+      }
+    }));
+  }
+
+  const PL6 ="PL6 registry lease: characters of the pilot faction from the registry; NOT_READY = the old lease; "
     + "flag off = no registry call";
   if (!driver.ok) {
     skip(PL6, `no SQLite driver: ${driver.detail}`);

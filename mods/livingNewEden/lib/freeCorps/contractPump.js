@@ -633,7 +633,7 @@ function createContractPump(deps) {
 
   const market = createMarketSteps({ S, store, contracts, corps, outbox, bump, safe, safeAsync, must, throwCas, write,
     rescheduleTx, returnPlanOf, grantKeyOf, backoffMs, reasonOf, MODE, mode, SETTLE_CONFLICT, fees, ttlOf,
-    market: deps.market, marketSeams: deps.marketSeams, hubs });
+    market: deps.market, marketSeams: deps.marketSeams, hubs, survival: deps.getSurvival });
 
   poller = createPoller({ runPass: () => { runNow(); }, intervalMs: S.pumpMs, now: () => clock.now(),
     setTimer: deps.setTimer, onError: (err) => log(`contract pump timer - ${detailOf(err)}`) });

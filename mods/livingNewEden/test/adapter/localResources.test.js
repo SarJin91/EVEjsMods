@@ -180,4 +180,25 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(blind.readLocalResources([30000142], FAMILIES),
       { ok: false, reason: "LOCAL_RESOURCES_DRIFT", detail: "asteroidData.getBeltsForSystem" });
   });
+
+  test("LS3 vendor fact: an ice authority export replaced after the adapter is created shows in the next read", () => {
+    const src = path.join(path.parse(process.cwd()).root, "lne-fake-server-src");
+    const cacheOf = (rel, exports) => [path.join(src, `${rel}.js`), { exports }];
+    const authority = { getIceSystemAuthorityRow: () => null };
+    const adapter = createAdapter({ moduleApi: { _cache: Object.fromEntries([
+      cacheOf("space/asteroids/asteroidData", { getBeltsForSystem: () => [] }),
+      cacheOf("services/mining/miningVisuals", { getSolarSystemOreTypeRecords: () => [] }),
+      cacheOf("services/mining/iceSystemAuthority", authority),
+    ]) } });
+    assert.deepStrictEqual(adapter.setServerSrc(src), { ok: true, reason: null });
+    const iceOf = () => {
+      const r = adapter.readLocalResources([30000142], []);
+      assert.ok(r.ok, JSON.stringify(r));
+      return r.systems.get(30000142).ice;
+    };
+    assert.deepStrictEqual(iceOf(), { typeIds: [], names: [] });
+    authority.getIceSystemAuthorityRow = (id) => (id === 30000142
+      ? { iceTypeIDs: [16264, 16265], iceTypeNames: ["Blue Ice", "White Glaze"] } : null);
+    assert.deepStrictEqual(iceOf(), { typeIds: [16264, 16265], names: ["Blue Ice", "White Glaze"] });
+  });
 };

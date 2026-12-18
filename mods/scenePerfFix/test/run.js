@@ -255,6 +255,7 @@ test("R2 real destinyMovementEngine (current vendor): wreck part inactive, probe
   const state = createState(config);
   state.gameSeen = true;
   state.patched.registry = true;
+  state.patched.evolve = true;
   assert.strictEqual(patchExports("engine", engine, state), true);
   assert.strictEqual(patchExports("engine", engine, state), true);
   assert.deepStrictEqual(Object.keys(engine).map((k) => [k, engine[k]]), before, "exports unchanged");
@@ -283,7 +284,7 @@ test("P1 process without game modules (helper): probe is silent; game process wi
   assert.ok(/^DRIFT: /.test(message), message);
   assert.ok(message.includes("destinyMovementEngine.advanceEntityForActiveSceneTick"));
   assert.ok(message.includes("itemTypeRegistry.resolveItemByName"));
-  game.patched = { engine: true, registry: true };
+  game.patched = { engine: true, registry: true, evolve: true };
   assert.strictEqual(probeMessage(game), "probe: passed");
 });
 
@@ -306,6 +307,8 @@ test("P2 hook recognizes the game process by a require from server/src/space/", 
 });
 
 require("./i18n.test.js")({ test });
+require("./destinyBallpark.test.js")({ test, serverSrc: SERVER_SRC });
+require("./restingBalls.test.js")({ test, serverSrc: SERVER_SRC });
 
 let failed = 0;
 for (const [status, name, detail] of results) {

@@ -61,7 +61,7 @@ module.exports = ({ test }) => {
     assert.ok(onRes.ok, JSON.stringify(onRes));
     assert.deepStrictEqual(on.calls.pick, []);
     const written = on.calls.written[0];
-    assert.strictEqual(written.gender, "Male");
+    assert.strictEqual(written.gender, 1);
     assert.ok(!/[0-9]/.test(written.characterName), written.characterName);
     const expected = names.pickName({ worldSeed: 77, entityKey: KEY, style: "gallente", nicknames: true,
       gender: "Male", isTaken: () => false, maxAttempts: 48 });

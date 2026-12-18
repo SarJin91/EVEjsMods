@@ -117,6 +117,12 @@ function createPilotStore(capacity) {
     return out;
   }
 
+  function putBackDirty(ids) {
+    const back = ids.filter((id) => present[id] && !dirtyFlag[id]);
+    for (const id of back) dirtyFlag[id] = 1;
+    dirtyList.unshift(...back);
+  }
+
   function listIn(systemId, limit) {
     const set = bySystem.get(systemId);
     if (!set) return [];
@@ -153,7 +159,8 @@ function createPilotStore(capacity) {
 
   return Object.freeze({
     capacity: cap,
-    put, apply, setDue, get, markDirty, takeDirty, listIn, localIdsIn, setFlags, idsIn, forEachSystem, archetypeCountsIn,
+    put, apply, setDue, get, markDirty, takeDirty, putBackDirty, listIn, localIdsIn, setFlags, idsIn, forEachSystem,
+    archetypeCountsIn,
     isDirty: (id) => inRange(id) && present[id] === 1 && dirtyFlag[id] === 1,
     flagsOf: (id) => (inRange(id) && present[id] ? cols.flags[id] : 0),
     homeOf: (id) => (inRange(id) && present[id] ? cols.homeId[id] : 0),

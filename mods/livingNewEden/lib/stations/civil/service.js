@@ -89,6 +89,7 @@ function createCivilService(deps) {
     const e = entryOf(f);
     return e && Array.isArray(e.homeRegionIds) ? e.homeRegionIds : [];
   };
+  const territoryBySystem = () => Boolean(registry) && registry.territoryBySystem === true;
 
   function getMode() {
     if (stopped) return "stopped";
@@ -110,14 +111,15 @@ function createCivilService(deps) {
 
   function candidatesOf(graph, factionId, kind, home) {
     const r = siteCandidates({ factionId, kind, bands: P.bands, graph, excludeSystemIds: P.excludeSystemIds,
-      homeRegionIds: homeRegionsOf(factionId), homeRows: home });
+      homeRegionIds: homeRegionsOf(factionId), homeRows: home, territoryBySystem: territoryBySystem() });
     return r.ok ? r.candidates : [];
   }
 
   function readHomeInTx(db, graph, factionId, liveSystems) {
     const worldRepo = worldRepositoryOf();
     if (!worldRepo || typeof worldRepo.getSystems !== "function") return { ok: false, reason: "WORLD_NOT_READY" };
-    const ids = [...new Set([...liveSystems, ...pirateHomeSystems(graph, factionId, homeRegionsOf(factionId))])]
+    const homeSystems = pirateHomeSystems(graph, factionId, homeRegionsOf(factionId), territoryBySystem());
+    const ids = [...new Set([...liveSystems, ...homeSystems])]
       .slice(0, P.pirate.maxHomeSystems);
     const r = worldRepo.getSystems(db, ids, { includeInfluence: false });
     if (!r || r.ok !== true) return { ok: false, reason: (r && r.reason) || "WORLD_READ_FAILED" };

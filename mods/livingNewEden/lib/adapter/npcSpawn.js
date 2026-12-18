@@ -565,7 +565,7 @@ function createNpcSpawn({ requireGame, navyProfiles, invaderProfiles, industryPr
       entityId = r && r.ok === true ? r.entityId : 0;
       return r;
     } finally {
-      if (entityId > 0) bindLease(leaseId, entityId);
+      if (entityId > 0) bindLease(leaseId, entityId, systemId);
       else releaseLease(leaseId);
     }
   };

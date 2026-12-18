@@ -65,6 +65,27 @@ function applyAttributes(attributes, overrides) {
   return attributes;
 }
 
+function addEffects(record, effectIDs) {
+  if (!Array.isArray(effectIDs) || effectIDs.length === 0) return;
+  const hasIDs = Array.isArray(record.effects);
+  const hasEntries = Array.isArray(record.dogmaEffects);
+  if (!hasIDs && !hasEntries) record.effects = [];
+  if (Array.isArray(record.effects)) {
+    const present = new Set(record.effects.map(Number));
+    for (const effectID of effectIDs) if (!present.has(effectID)) record.effects.push(effectID);
+  }
+  if (hasEntries) {
+    const present = new Set(record.dogmaEffects.map((entry) => Number(entry && entry.effectID)));
+    const template = isPlainObject(record.dogmaEffects[0]) ? record.dogmaEffects[0] : {};
+    for (const effectID of effectIDs) {
+      if (!present.has(effectID)) record.dogmaEffects.push({ ...clone(template), effectID, isDefault: false });
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(record, "effectCount")) {
+    record.effectCount = (Array.isArray(record.effects) ? record.effects : record.dogmaEffects).length;
+  }
+}
+
 function injectTypeDogma(payload, sources) {
   const map = isPlainObject(payload) ? payload.typesByTypeID : undefined;
   if (!isPlainObject(map)) return { ok: false, reason: "typeDogma payload has no typesByTypeID" };
@@ -76,6 +97,7 @@ function injectTypeDogma(payload, sources) {
     if (!isPlainObject(record)) continue;
     const copy = { ...clone(record), typeID: source.typeID, typeName: source.name };
     if (isPlainObject(copy.attributes)) applyAttributes(copy.attributes, source.dogmaAttributes);
+    addEffects(copy, source.dogmaEffects);
     map[key] = copy;
     added += 1;
   }

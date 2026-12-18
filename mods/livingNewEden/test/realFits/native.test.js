@@ -524,6 +524,8 @@ module.exports = ({ test }) => {
     }
     assert.strictEqual(siteWavesLine("wrapped", ["anomaly", "mission"], false),
       "realFits: site waves wrapped - fits in anomaly, mission (incursions off)");
+    assert.strictEqual(siteWavesLine("off", [], false),
+      "realFits: site waves off - realFits.native.sites is 0, site waves keep the EveJS hulls");
   });
 
   test("RFN12 probe: realFits consumes the ambient rat seam symbols", () => {

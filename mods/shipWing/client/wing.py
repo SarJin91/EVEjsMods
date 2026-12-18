@@ -323,6 +323,7 @@ try:
     _SW_SHIP_CATEGORY = 6
     _SW_CONCORD_OWNERS = (1000125, 1000137)
     _SW_CONCORD_FACTION = 500006
+    _SW_OUTLAW_SECURITY = -5
 
     def _sw_item(key, error):
         if error is None:
@@ -730,7 +731,8 @@ try:
             return 'mine'
         if group == _SW_WRECK_GROUP:
             return 'salvage'
-        if category not in (_SW_NPC_CATEGORY, _SW_SHIP_CATEGORY) or getattr(item, 'charID', None):
+        if category not in (_SW_NPC_CATEGORY, _SW_SHIP_CATEGORY) or getattr(item, 'charID', None) and \
+                _sw_int(getattr(item, 'securityStatus', 0)) > _SW_OUTLAW_SECURITY:
             return None
         owner = _sw_int(getattr(item, 'ownerID', 0))
         if owner in _SW_CONCORD_OWNERS:

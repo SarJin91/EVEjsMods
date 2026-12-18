@@ -51,6 +51,7 @@ const COUNTER_NAMES = Object.freeze(["deferred.GOVERNOR", "deferred.ROUTE_BUDGET
   "corps.econ.rat", "corps.econ.explore", "corps.econ.trade", "corps.econ.oreHighsec", "corps.econ.oreLowsec",
   "corps.econ.oreNullsec", "corps.econ.hullLost", "corps.econ.reshipHull", "corps.econ.reshipIsk",
   "corps.econ.reshipUnpaid", "corps.econ.upkeep", "corps.econ.upkeepUnpaid", "corps.econ.noteFailed",
+  "corps.econ.fuel", "corps.econ.fuelUnpaid", "corps.econ.fuelNoPrice",
   "corps.econ.refineOre", "corps.econ.refineMinerals", "corps.econ.refineLoss", "corps.econ.built",
   "corps.econ.buildMinerals", "corps.econ.oreSold", "corps.econ.mineralsSold", "corps.econ.sale",
   "corps.econ.marketTax", "corps.econ.reshipDowngrade", "corps.econ.reshipFailed", "corps.econ.mineralsLevied",
@@ -223,6 +224,8 @@ function settingsOf(config) {
     lifecycle: require("./lifecycle/schema").lifecycleSettingsOf(P),
     hopMeanMs: Math.max(1, Math.floor((P.hopMinMs + hopMaxMs) / 2)),
     flushMaxDeferMs: Math.max(P.flushIntervalMs, P.flushMaxDeferMs),
+    flushTxBudgetMs: numberOr0(P.flushTxBudgetMs),
+    flushRowsMin: Number.isSafeInteger(P.flushRowsMin) && P.flushRowsMin > 0 ? P.flushRowsMin : 1,
     hubSystemIds: parseSystemIdList(P.hubSystemIds) || Object.freeze([]), hubs: hubsOf(P),
     bandPermille: parsePermilleList(P.bandPermille, BANDS.length) || Object.freeze([700, 150, 150]),
     archetypePermille: parsePermilleList(P.archetypePermille, ARCHETYPE_NAMES.length)

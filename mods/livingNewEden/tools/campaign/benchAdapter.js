@@ -45,6 +45,7 @@ function createBenchAdapter(deps) {
     readNpcStations: (stationIds) => readNpcStationsFrom(world.worldData, stationIds),
     readSystemBelts: (systemIds) => readSystemBeltsFrom(world.asteroidData, systemIds),
     getSovClaims: () => sovClaims,
+    readGalaxyContract: () => ({ ok: false, reason: "ABSENT" }),
   };
 
   const adapter = {};

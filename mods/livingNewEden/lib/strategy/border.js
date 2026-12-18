@@ -36,6 +36,7 @@ function createBorderIndex(deps) {
     if (!Number.isSafeInteger(depth)) return off("BORDER_KEY_UNKNOWN");
     const jumps = Math.max(0, Math.min(capped ? beltDepthOf(key, depth, settings) : depth, settings.routeMaxJumps));
     const r = ownSpaceBelt({ factionId: f, ownSpace: doctrine.ownSpace, homeRegionIds: entry.homeRegionIds,
+      homeBySystem: registry.territoryBySystem === true,
       systemsOfClass: (c) => graph.getSystemsBySecClass(c), getSystem: (id) => graph.getSystem(id),
       neighbors: (id) => graph.getNeighbors(id), maxJumps: jumps, maxSystems: settings.maxBfsSystems,
       isFriendly: (o) => typeof deps.hostility === "function" && deps.hostility(f, o) === false });
@@ -103,6 +104,7 @@ function createBorderIndex(deps) {
       }
       if (byFaction.has(f)) return byFaction.get(f);
       const r = ownSpaceBelt({ factionId: f, ownSpace: doctrine.ownSpace, homeRegionIds: entry.homeRegionIds,
+        homeBySystem: registry.territoryBySystem === true,
         systemsOfClass: (c) => graph.getSystemsBySecClass(c), getSystem: (id) => graph.getSystem(id),
         neighbors: (id) => graph.getNeighbors(id), maxJumps: 0, maxSystems: settings.maxBfsSystems,
         isFriendly: (o) => typeof deps.hostility === "function" && deps.hostility(f, o) === false });

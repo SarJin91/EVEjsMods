@@ -5,7 +5,7 @@ const workerThreads = require("node:worker_threads");
 const defaultLogger = require("./lib/log");
 const { presetLine } = require("./lib/settingsPreset");
 
-const MOD_VERSION = "0.8.1";
+const MOD_VERSION = "0.9.0";
 const MOD_DIR = __dirname;
 
 const INSTALL_FLAG = "__livingNewEdenLoaderInstalled";
@@ -217,6 +217,7 @@ function onBooted(ctx, world) {
     return;
   }
   ctx.config = cfg.config;
+  ctx.configSources = cfg.sources || null;
   reportVirtualFleets(ctx, cfg.config);
   state.servicesStarted = true;
   state.bootGate = gate;
@@ -502,6 +503,7 @@ function realFitsOf(ctx) {
       config: effective.config,
       logger: ctx.logger,
       getTelemetry: () => ctx.telemetry || null,
+      getSurvival: () => ctx.survival || null,
     });
   }
   return ctx.state.realFitsRuntime;
@@ -586,6 +588,67 @@ function installFitPilotBook(ctx) {
   } catch (err) {
     ctx.logger.logError("realFits: pilot book not started - fitted NPC keep generated names", err);
   }
+}
+
+const NPC_PILOT_SLIM_MODULE = "realFits.pilotSlim";
+
+function npcPilotSlimOf(ctx) {
+  if (ctx.state.npcPilotSlimResolver) return ctx.state.npcPilotSlimResolver;
+  const slim = require("./lib/adapter/npcPilotSlim");
+  const count = (name) => ctx.telemetry && typeof ctx.telemetry.count === "function"
+    && ctx.telemetry.count(name, 1);
+  const noPilotLogged = new Set();
+  let errorLogged = false;
+  let inner = null;
+  const createInner = () => {
+    const r = realFitsConfigOf(ctx);
+    return slim.createPilotResolver({
+      getBook: () => ctx.state.pilotBook || null,
+      factions: String(r.profiles.factions || "").split(",").map((p) => Number(p.trim())),
+      securityStatus: r.pilots.slimSecurityStatus,
+      isOff: () => Boolean(ctx.disabledModules && ctx.disabledModules[NPC_PILOT_SLIM_MODULE]),
+      count,
+      onNoPilot: (factionId) => {
+        if (noPilotLogged.has(factionId)) return;
+        noPilotLogged.add(factionId);
+        ctx.logger.log(`realFits: no stand-in pilot for faction ${factionId} - its fitted ships without a `
+          + "character keep the EveJS slim (neutral in the overview)");
+      },
+    });
+  };
+  const resolve = (entity) => {
+    if (!ctx.state.pilotBook) return null;
+    if (inner === null) inner = createInner();
+    return inner(entity);
+  };
+  const onError = (err) => {
+    count("realFits.pilots.slimErrors");
+    if (errorLogged) return;
+    errorLogged = true;
+    ctx.logger.logError("realFits: pilot slim patch failed - the EveJS slim is sent; further failures are counted "
+      + "in realFits.pilots.slimErrors", err);
+  };
+  ctx.state.npcPilotSlimResolver = { slim, resolve, onError };
+  return ctx.state.npcPilotSlimResolver;
+}
+
+function installNpcPilotSlimHook(ctx, exportsObject, part) {
+  const key = part === "payloads" ? "npcPilotSlimPayloads" : "npcPilotSlimBuilders";
+  const cfg = getConfig(ctx);
+  const rf = cfg.ok && cfg.config.realFits ? cfg.config.realFits : null;
+  if (!rf || !rf.pilots || rf.pilots.enabled !== true) {
+    ctx.state[key] = "disabled";
+    return;
+  }
+  const { slim, resolve, onError } = npcPilotSlimOf(ctx);
+  const installed = part === "payloads" ? slim.installPayloadWrap(exportsObject, resolve, onError)
+    : slim.installBuilderWrap(exportsObject, resolve, onError);
+  if (!installed.ok) {
+    ctx.state[key] = "refused";
+    ctx.logger.log(`realFits: pilot slim ${part} not wrapped - ${installed.reason} - fitted NPC show the ship type`);
+    return;
+  }
+  ctx.state[key] = installed.alreadyInstalled ? "already_installed" : "wrapped";
 }
 
 function sentriesEnabled(ctx) {
@@ -1573,6 +1636,7 @@ function siteFitLine(ctx, state) {
 }
 
 function installSiteNavy(ctx) {
+  if (nativeFitsEnabled(ctx) && !nativeFitsEnabled(ctx, true)) ctx.logger.log(siteFitLine(ctx, "off"));
   if (!siteNavyEnabled(ctx) && !nativeFitsEnabled(ctx, true)) {
     ctx.state.siteNavy = "disabled";
     return;
@@ -2171,6 +2235,26 @@ function buildHooks(ctx) {
       },
       run(exports) {
         installCapsuleSweepHook(ctx, exports);
+      },
+    },
+    {
+      name: "npcPilotSlimPayloads",
+      match(request, exports) {
+        return /[\\/]statePayloads(\.js)?$/.test(request) && exportHas(exports, "buildAddBalls2Payload", "function")
+          && exportHas(exports, "buildSetStatePayload", "function");
+      },
+      run(exports) {
+        installNpcPilotSlimHook(ctx, exports, "payloads");
+      },
+    },
+    {
+      name: "npcPilotSlimBuilders",
+      match(request, exports) {
+        return /[\\/]destiny([\\/]index(\.js)?)?$/.test(request) && exportHas(exports, "buildSlimItemDict", "function")
+          && exportHas(exports, "buildSlimItemObject", "function");
+      },
+      run(exports) {
+        installNpcPilotSlimHook(ctx, exports, "builders");
       },
     },
     {
@@ -2858,6 +2942,7 @@ function install(deps = {}) {
     startServices: deps.startServices || defaultStartServices,
     loadConfig: deps.loadConfig || (() => require("./config").loadConfig({ env })),
     config: null,
+    configSources: null,
     adapterDeps: Object.fromEntries(["gameModules", "requireFn", "existsSync", "config"]
       .filter((key) => deps[key] !== undefined).map((key) => [key, deps[key]])),
     adapterInstance: null,

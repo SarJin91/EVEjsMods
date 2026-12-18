@@ -236,8 +236,20 @@ function startTrade(deps) {
       const mode = st && typeof st.getMode === "function" ? st.getMode() : "off";
       return mode === "ready" && st.repository ? st.repository : null;
     };
+    const fuelOf = () => {
+      try {
+        const f = typeof deps.getFuel === "function" ? deps.getFuel() : null;
+        return f && typeof f.isFuelType === "function" && typeof f.creditDeliveryInTx === "function" ? f : null;
+      } catch (_err) {
+        return null;
+      }
+    };
+    const isFuelType = (typeId) => {
+      const f = fuelOf();
+      return f !== null && f.isFuelType(typeId) === true;
+    };
     const offers = createOfferRepository({ journal: persistence.journal, budgets, ids: effectiveIds, clock, catalog,
-      getStockRepository });
+      getStockRepository, isFuelType });
 
     let readStanding = null;
     let privateOffersGate = "off";
@@ -449,6 +461,8 @@ function startTrade(deps) {
         getRegistry: typeof deps.getRegistry === "function" ? deps.getRegistry : null,
         getTreasury: typeof deps.getTreasury === "function" ? deps.getTreasury : null,
         getHubs: typeof deps.getHubs === "function" ? deps.getHubs : null,
+        getSurvival: typeof deps.getSurvival === "function" ? deps.getSurvival : null,
+        getFuel: fuelOf,
         externalPrices,
         catalog,
         localDrain,

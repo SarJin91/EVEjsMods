@@ -51,6 +51,7 @@ function rig(opened, opts = {}) {
   const corps = createCorpRepository();
   const maxIskBalance = opts.maxIskBalance || 50000000000;
   const insurance = createCapsuleerInsurance({ insurance: INS, corps, maxIskBalance, getGraph: () => GRAPH,
+    ...(opts.survival ? { getSurvival: () => opts.survival } : {}),
     bump: (name, n) => {
       counts[name] = (counts[name] || 0) + n;
     } });
@@ -166,7 +167,7 @@ async function serviceRun(driver, mode) {
 module.exports = ({ test, skip }) => {
   const driver = loadDriver();
   if (!driver.ok) {
-    skip("LRP6 LRP7 LRP8 LRP9 capsuleer insurance on SQLite", `no SQLite driver: ${driver.detail}`);
+    skip("LRP6 LRP7 LRP8 LRP9 LRP21 LRP22 capsuleer insurance on SQLite", `no SQLite driver: ${driver.detail}`);
     return;
   }
 
@@ -362,4 +363,63 @@ module.exports = ({ test, skip }) => {
         started.lossReplacement.stop("test");
       });
     });
+
+  test("LRP21 insurance blocked by Outlands: quoteBuy refuses with OUTLANDS; not blocked = quote and payout as today",
+    () => {
+      const q = { costIsk: COST, balance: 1100000000, ships: 10 };
+      assert.deepStrictEqual(quoteBuy(q, INS, false), quoteBuy(q, INS));
+      assert.deepStrictEqual(quoteBuy(q, INS, true), { insured: false, premium: 0, coverIsk: 0, why: "OUTLANDS" });
+      withStore(driver, (opened) => {
+        const h = rig(opened, { poolSeed: 10000000000, iskBalance: 5000000000,
+          survival: { insuranceBlocked: () => false } });
+        const { fleetId, insurance } = h.buy("test:buy:open");
+        assert.deepStrictEqual([insurance.insured, insurance.premium], [true, 100000000]);
+        h.engage(fleetId);
+        const balance0 = h.corp().iskBalance;
+        assert.strictEqual(h.lose(fleetId, 2, "test:loss:open", 2).ok, true);
+        assert.strictEqual(h.corp().iskBalance, balance0 + 2 * 60000000);
+        assert.strictEqual(h.counts.blockedPayouts, undefined);
+      });
+      withStore(driver, (opened) => {
+        const h = rig(opened, { poolSeed: 10000000000, iskBalance: 5000000000,
+          survival: { insuranceBlocked: () => true } });
+        const poolBefore = h.pool();
+        const { fleetId, insurance } = h.buy("test:buy:blocked");
+        assert.deepStrictEqual([insurance.insured, insurance.premium, insurance.coverIsk], [false, 0, 0]);
+        assert.strictEqual(h.policy(fleetId), null);
+        assert.deepStrictEqual(h.pool(), poolBefore);
+      });
+    });
+
+  test("LRP22 Outlands blocks payouts on an active policy: a partial loss keeps it open and the next buy is no "
+    + "replacement; destruction closes it without payout; pool unchanged", () => {
+    withStore(driver, (opened) => {
+      const survival = { blocked: false, insuranceBlocked() {
+        return this.blocked;
+      } };
+      const h = rig(opened, { poolSeed: 10000000000, iskBalance: 5000000000, survival });
+      const { fleetId } = h.buy("test:buy:1");
+      h.engage(fleetId);
+      survival.blocked = true;
+      const balance0 = h.corp().iskBalance;
+      const pool0 = h.pool();
+      const samePool = () => assert.deepStrictEqual([h.pool().balance, h.pool().payouts, h.pool().unpaid],
+        [pool0.balance, pool0.payouts, pool0.unpaid]);
+      assert.strictEqual(h.lose(fleetId, 2, "test:loss:1", 2).ok, true);
+      assert.strictEqual(h.corp().iskBalance, balance0);
+      samePool();
+      assert.deepStrictEqual([h.policy(fleetId).state, h.policy(fleetId).paidIsk], ["ACTIVE", 0]);
+      assert.strictEqual(h.counts.blockedPayouts, 1);
+      const second = h.buy("test:buy:2");
+      assert.deepStrictEqual([second.insurance.insured, second.insurance.replaced], [false, false]);
+      assert.strictEqual(h.ledgerRows().some((r) => r.spentIsk > 0 || r.replaced > 0), false);
+      const end = h.lose(fleetId, 3, "test:loss:2", 8);
+      assert.ok(end.ok && end.destroyed, JSON.stringify(end));
+      assert.deepStrictEqual([h.policy(fleetId).state, h.policy(fleetId).paidIsk], ["CLOSED", 0]);
+      assert.strictEqual(h.counts.blockedPayouts, 2);
+      samePool();
+      assert.strictEqual(h.ledgerRows().filter((r) => r.payouts > 0).length, 0);
+      assert.strictEqual(h.buy("test:buy:3").insurance.replaced, true);
+    });
+  });
 };

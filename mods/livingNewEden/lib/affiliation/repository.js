@@ -34,6 +34,22 @@ const SQL = Object.freeze({
   deleteOrg: `DELETE FROM ${ORGS_TABLE} WHERE org_id = ? AND version = ?`,
 });
 
+const statements = new WeakMap();
+
+function stmt(tx, sql) {
+  let byDb = statements.get(tx);
+  if (byDb === undefined) {
+    byDb = new Map();
+    statements.set(tx, byDb);
+  }
+  let s = byDb.get(sql);
+  if (s === undefined) {
+    s = tx.prepare(sql);
+    byDb.set(sql, s);
+  }
+  return s;
+}
+
 const num = (v) => (v === null || v === undefined ? 0 : Number(v));
 const orNull = (v) => (Number.isSafeInteger(v) && v > 0 ? v : null);
 
@@ -56,19 +72,19 @@ function pilotOf(r) {
 
 function loadAll(tx, orgLimit, pilotLimit) {
   const lim = (n) => (Number.isSafeInteger(n) && n > 0 ? n : 1);
-  return { orgs: tx.prepare(SQL.loadOrgs).all(lim(orgLimit)).map(orgOf),
-    pilots: tx.prepare(SQL.loadPilots).all(lim(pilotLimit)).map(pilotOf) };
+  return { orgs: stmt(tx, SQL.loadOrgs).all(lim(orgLimit)).map(orgOf),
+    pilots: stmt(tx, SQL.loadPilots).all(lim(pilotLimit)).map(pilotOf) };
 }
 
 function insertOrg(tx, o) {
-  const info = tx.prepare(SQL.insertOrg).run(o.orgKey, o.kind, o.origin, o.name, o.nameKey, o.ticker,
+  const info = stmt(tx, SQL.insertOrg).run(o.orgKey, o.kind, o.origin, o.name, o.nameKey, o.ticker,
     orNull(o.allianceOrgId), o.factionId, o.relation, o.homeRegionId, o.homeSystemId, orNull(o.evejsId),
     o.durable ? 1 : 0, o.state, o.createdAt, o.updatedAt, o.version);
   return Number(info.lastInsertRowid);
 }
 
 function insertPilot(tx, p) {
-  const info = tx.prepare(SQL.insertPilot).run(p.identityKey, p.origin, p.name, p.nameKey, orNull(p.orgId),
+  const info = stmt(tx, SQL.insertPilot).run(p.identityKey, p.origin, p.name, p.nameKey, orNull(p.orgId),
     p.factionId, p.relation, p.homeRegionId, orNull(p.evejsCharacterId), p.durable ? 1 : 0, p.state, p.createdAt,
     p.updatedAt, p.version);
   return Number(info.lastInsertRowid);
@@ -77,45 +93,45 @@ function insertPilot(tx, p) {
 const changed = (info) => Number(info.changes) === 1;
 
 function updatePilotOrg(tx, pilotId, orgId, expectedVersion, now) {
-  return changed(tx.prepare(SQL.updatePilotOrg).run(orNull(orgId), now, pilotId, expectedVersion));
+  return changed(stmt(tx, SQL.updatePilotOrg).run(orNull(orgId), now, pilotId, expectedVersion));
 }
 
 function updateOrgAlliance(tx, orgId, allianceOrgId, expectedVersion, now) {
-  return changed(tx.prepare(SQL.updateOrgAlliance).run(orNull(allianceOrgId), now, orgId, expectedVersion));
+  return changed(stmt(tx, SQL.updateOrgAlliance).run(orNull(allianceOrgId), now, orgId, expectedVersion));
 }
 
 function bindEveOrg(tx, orgId, evejsId, expectedVersion, now) {
-  return changed(tx.prepare(SQL.bindEveOrg).run(evejsId, now, orgId, expectedVersion));
+  return changed(stmt(tx, SQL.bindEveOrg).run(evejsId, now, orgId, expectedVersion));
 }
 
 function bindEvePilot(tx, pilotId, evejsCharacterId, expectedVersion, now) {
-  return changed(tx.prepare(SQL.bindEvePilot).run(evejsCharacterId, now, pilotId, expectedVersion));
+  return changed(stmt(tx, SQL.bindEvePilot).run(evejsCharacterId, now, pilotId, expectedVersion));
 }
 
 function updateOrgSync(tx, o, expectedVersion) {
-  return changed(tx.prepare(SQL.updateOrgSync).run(o.name, o.nameKey, o.ticker, orNull(o.allianceOrgId), o.factionId,
+  return changed(stmt(tx, SQL.updateOrgSync).run(o.name, o.nameKey, o.ticker, orNull(o.allianceOrgId), o.factionId,
     o.relation, o.homeRegionId, o.homeSystemId, orNull(o.evejsId), o.state, o.updatedAt, o.orgId, expectedVersion));
 }
 
 function updatePilotSync(tx, p, expectedVersion) {
-  return changed(tx.prepare(SQL.updatePilotSync).run(p.name, p.nameKey, orNull(p.orgId), p.factionId, p.relation,
+  return changed(stmt(tx, SQL.updatePilotSync).run(p.name, p.nameKey, orNull(p.orgId), p.factionId, p.relation,
     p.homeRegionId, orNull(p.evejsCharacterId), p.state, p.updatedAt, p.pilotId, expectedVersion));
 }
 
 function closeOrg(tx, orgId, expectedVersion, now) {
-  return changed(tx.prepare(SQL.closeOrg).run(now, orgId, expectedVersion));
+  return changed(stmt(tx, SQL.closeOrg).run(now, orgId, expectedVersion));
 }
 
 function retirePilot(tx, pilotId, expectedVersion, now) {
-  return changed(tx.prepare(SQL.retirePilot).run(now, pilotId, expectedVersion));
+  return changed(stmt(tx, SQL.retirePilot).run(now, pilotId, expectedVersion));
 }
 
 function deletePilot(tx, pilotId, expectedVersion) {
-  return changed(tx.prepare(SQL.deletePilot).run(pilotId, expectedVersion));
+  return changed(stmt(tx, SQL.deletePilot).run(pilotId, expectedVersion));
 }
 
 function deleteOrg(tx, orgId, expectedVersion) {
-  return changed(tx.prepare(SQL.deleteOrg).run(orgId, expectedVersion));
+  return changed(stmt(tx, SQL.deleteOrg).run(orgId, expectedVersion));
 }
 
 module.exports = { loadAll, insertOrg, insertPilot, updatePilotOrg, updateOrgAlliance, bindEveOrg, bindEvePilot,

@@ -13,7 +13,7 @@ const SEAM_TIMEOUT = "SEAM_TIMEOUT";
 const SKIP_COUNTERS = Object.freeze({ OFF: "ctMarketSkipOff", SEAM: "ctMarketSkipSeam",
   DURATION: "ctMarketSkipDuration", SHARE: "ctMarketSkipShare", GOODS: "ctMarketSkipGoods", LOT: "ctMarketSkipLot",
   CORP_CAP: "ctMarketSkipCorpCap", STATION_CAP: "ctMarketSkipStationCap", NO_ISK: "ctMarketSkipNoIsk",
-  HUB: "fcMarketHubContract" });
+  HUB: "fcMarketHubContract", EMPIRE_MARKET: "fcMarketEmpireContract" });
 
 const isOrderId = (v) => typeof v === "string" && /^[1-9][0-9]{0,19}$/.test(v);
 const resultIdOf = (orderId) => {
@@ -88,11 +88,15 @@ function createMarketSteps(deps) {
     out.marketOpen = n.total;
     const corp = must(corps.getInTx(tx, c.corp_id), "corp").row;
     const hubOnly = M.marketHubOnly === true;
+    const survival = typeof deps.survival === "function" ? safe(() => deps.survival(), null) : null;
+    const visible = survival && typeof survival.marketVisibleAt === "function"
+      ? { visibleOk: () => survival.marketVisibleAt(c.station_id, c.type_id) } : {};
     const pick = chooseChannel({ contractKey: c.contract_key, kind: c.kind, lotIsk: c.lot_isk,
       priceIsk: priced.priceIsk, quantity: priced.quantity,
       corpIsk: corp && Number.isSafeInteger(corp.isk) ? corp.isk : 0, openForCorp: n.forCorp,
       openAtStation: n.atStation, M, seamOk: seam === true, durationOk: duration === true,
-      cleanup: mode === MODE.CLEANUP, ...(hubOnly ? { hubOk: () => hubEligible(c.system_id) } : {}) });
+      cleanup: mode === MODE.CLEANUP, ...visible,
+      ...(hubOnly ? { hubOk: () => hubEligible(c.system_id) } : {}) });
     if (pick.channel === CHANNEL_MARKET) {
       out.marketOpen += 1;
       return CHANNEL_MARKET;

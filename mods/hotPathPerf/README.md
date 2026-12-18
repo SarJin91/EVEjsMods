@@ -477,6 +477,23 @@ Flag `fitGraphCache` (`HOTPATH_FIT_GRAPH_CACHE`), **off by default**. `fitGraph.
 | `fitGraphCacheMaxEntries` | `HOTPATH_FIT_GRAPH_CACHE_MAX` | `256` (16..4096) |
 | `fitGraphCachePerHost` | `HOTPATH_FIT_GRAPH_CACHE_PER_HOST` | `48` (4..512) |
 
+## Fitting snapshot per ship
+
+Flag `fittingSnapshotShipScope` (`HOTPATH_FITTING_SNAPSHOT_SHIP_SCOPE`), **off by default**. `fittingRuntime.getShipFittingSnapshot` keeps one snapshot per pilot, ship and fitting mode, but a snapshot counts as current only until the global `dogmaInvalidationVersion` moves. That counter moves whenever any ship anywhere fits, unfits, loads or onlines a module, or any pilot changes implants or boosters, so on a busy server cargo moves (`invBrokerService._calculateCapacity`), module activation and NPC materialization rebuilt their snapshots again and again.
+
+- With the flag on, a snapshot that is out of date only because of that counter (skills and expert systems unchanged) is checked against a print taken right after it was built: the call arguments (without `reason`), the stored ship row, every row in a fitting slot or among the hidden modifiers of that ship (with charges and quantities), the pilot's implants, boosters and security status, and the staff attribute overrides of the ship and those rows. Equal print: the snapshot is kept and marked current, so the vendor returns it. Any difference: the vendor rebuilds it as before.
+- The print covers every input the counter stands for, and more, so the kept snapshot has the content the vendor would build at that moment. Pilots with boosters always get a rebuild (a booster runs out without a write). This holds only while the print covers every input the builder reads: an input outside the print would be refreshed by the vendor at the next counter move caused by any ship, but by the mod only when that ship's own print changes. Every file the builder reaches is pinned whole (below), so a server update that changes any of them gives `disabled:drift`. The VERIFY mode checks the print in a running game.
+- Only the snapshot's `version`, `builtAt` and `reasons` differ from a rebuild. No vendor code reads them except the diagnostics command.
+- First-load export replacement of `getShipFittingSnapshot` and `refreshShipFittingSnapshot` in `_secondary/fitting/fittingRuntime.js` (ten modules destructure them at load time). Already loaded when the hook is installed: `disabled:late_wrap`.
+- Fingerprints (sha1 of the whole file, line endings normalized) of 129 `server/src` files are pinned: every file that holds a function reachable by static calls from `getShipFittingSnapshot`, `refreshShipFittingSnapshot` and `peekShipFittingSnapshot`, plus `boosterRuntime.js`, which moves the counter when a booster runs out. A change in any of them, even one that does not touch the snapshot, gives `disabled:drift` and the exports stay the vendor ones. After a server update the list has to be pinned again. The check reads about 3 MB once, when `fittingRuntime.js` is first loaded.
+- `HOTPATH_FITTING_SNAPSHOT_SHIP_SCOPE_VERIFY=1` rebuilds every snapshot that would be kept, compares the content and returns the fresh one; one mismatch gives `disabled:stale`.
+- Loaded line: `fittingSnapshotShipScope=off|waiting|on|verify|disabled:<reason>`. Stats line every `statsLogMinutes`: `stats fittingSnapshotShipScope state=... calls=... stale=... reused=... changed=call:n,ship:n,rows:n,character:n,overrides:n unprinted=... boosters=... verify=ok:n/mismatch:n`.
+
+| Key | Env | Default |
+|---|---|---|
+| `fittingSnapshotShipScope` | `HOTPATH_FITTING_SNAPSHOT_SHIP_SCOPE` | `false` |
+| `fittingSnapshotShipScopeVerify` | `HOTPATH_FITTING_SNAPSHOT_SHIP_SCOPE_VERIFY` | `false` |
+
 ## Bounty list cache
 
 Flag `bountyListCache` (`HOTPATH_BOUNTY_LIST_CACHE`), **on by default**. The client calls `bountyProxy.GetBountiesAndKillRights` (and `GetBounties`) with an empty target list after kills. For an empty list the vendor reads the whole `characters` table, collects every character, corporation and alliance ID, and builds one bounty entry per owner, cloning each character record twice. On a world with many characters that took 0.4-1.4 s per call. The cache keeps the bounty list of that answer and returns a copy until the data behind it changes.
@@ -769,6 +786,11 @@ Upstream fixed some of the clones the mod patched. With the flag on, the mod rec
 Process kill switch: `HOTPATH_NO_INSTALL=1`.
 
 ## Changes
+
+### 0.36.0
+
+- Fitting snapshot per ship (`HOTPATH_FITTING_SNAPSHOT_SHIP_SCOPE`, off by default): a ship's fitting snapshot is no longer rebuilt only because another ship somewhere changed its fit, implants or boosters. The kept snapshot has the same content the server would build. See "Fitting snapshot per ship".
+- The drift check pins every server file the snapshot builder reaches as a whole file (129 files), so a server update that changes any of them turns the flag off instead of keeping old ship attributes.
 
 ### 0.35.0
 

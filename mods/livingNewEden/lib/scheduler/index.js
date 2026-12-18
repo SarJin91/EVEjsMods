@@ -61,6 +61,7 @@ function createUnavailableScheduler(reason, detail) {
     retryOrQuarantine: refuse,
     findByKey: refuse,
     findLiveOfType: refuse,
+    findLatestInKeyRange: refuse,
     purgeDone: refuse,
     scanKeys: refuse,
     statesOf: refuse,
@@ -461,6 +462,12 @@ function startScheduler(deps) {
       return run("findLiveOfType", (tx) => eventStore.findLiveOfType(tx, eventType));
     }
 
+    function findLatestInKeyRange(spec) {
+      const refusal = stopped();
+      if (refusal) return refusal;
+      return run("findLatestInKeyRange", (tx) => eventStore.findLatestInKeyRange(tx, spec));
+    }
+
     function purgeDone(spec, opts) {
       const refusal = stopped();
       if (refusal) return refusal;
@@ -644,7 +651,7 @@ function startScheduler(deps) {
 
     publish();
     const scheduler = Object.freeze({ enqueue, enqueueMany, claimDue, complete, retryOrQuarantine, findByKey, getStatus,
-      findLiveOfType, stop, purgeDone, scanKeys, statesOf,
+      findLiveOfType, findLatestInKeyRange, stop, purgeDone, scanKeys, statesOf,
       registerHandler, runPass, startPasses });
     return { ok: true, scheduler };
   } catch (err) {

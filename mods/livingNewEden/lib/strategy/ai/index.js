@@ -18,7 +18,7 @@ const { planReplenishReturns, relabelNoStock } = require("./replenishReturn");
 const { planConstruction } = require("./construction");
 const { planSentries } = require("./sentries");
 const { planTowers } = require("./factionPos");
-const { planTrade } = require("./trade");
+const { planTrade, relabelTradeFunding } = require("./trade");
 const { deferSells } = require("./tradeSell");
 const { planHunts } = require("./hunt");
 const { planMerges } = require("./merge");
@@ -499,6 +499,7 @@ function decideReview(snapshot, params) {
         roomLeft: war ? iskMinus(huntBudget.isk, hunts.cost) : null });
     const brakeNote = upkeep.unpaidPeriods > 0 ? "UPKEEP_UNPAID" : "UPKEEP_RESERVE";
     const nextNotes = brake ? next.notes.map((n) => (n === "FRONT_LIMIT" ? brakeNote : n)) : next.notes;
+    const tradeFunding = treasury.intents.some((i) => i.type === "TREASURY" && i.tradeWantIsk > 0);
     return { ...base, outcome: "REVIEWED", reason: null, supply: supplySummary(upkept),
       target: next.targets.length > 0 ? next.targets[0] : null,
       defenseTargets: defense.targets,
@@ -511,7 +512,7 @@ function decideReview(snapshot, params) {
       ...(params.capsuleerPursuit ? { capsuleerPursuitsSeen: pursuit.seen } : {}),
       ...(Number.isSafeInteger(raids.tooStrong) ? { minerRaidTooStrong: raids.tooStrong } : {}),
       ...(Number.isSafeInteger(raids.reordered) ? { minerRaidReordered: raids.reordered } : {}),
-      notes: [...trim.notes, ...beltRelease.notes, ...upkeep.notes, ...relabelNoStock(replenish.notes, params), ...holdNotes, ...relief.notes, ...defense.notes, ...upgrades.notes, ...mining.notes,
+      notes: relabelTradeFunding([...trim.notes, ...beltRelease.notes, ...upkeep.notes, ...relabelNoStock(replenish.notes, params), ...holdNotes, ...relief.notes, ...defense.notes, ...upgrades.notes, ...mining.notes,
         ...ladderNotes, ...production.notes, ...industry.notes, ...swaps.notes, ...priority.notes, ...logistics.notes, ...wts.notes, ...nextNotes, ...rhythmNotes, ...garrison.notes,
         ...counter.notes, ...assault.notes, ...pursuit.notes, ...raids.notes, ...brood.notes, ...pool.notes, ...swarm.notes, ...construction.notes, ...sentries.notes, ...towers.notes, ...hunts.notes, ...guardPosts.notes, ...posts.notes, ...escorts.notes,
         ...returns.notes,
@@ -519,7 +520,7 @@ function decideReview(snapshot, params) {
         ...replenishReturns.notes,
         ...release.notes.filter((n) => !garrison.notes.includes(n)), ...hqReturn.notes, ...patrols.notes, ...merges.notes,
         ...stranded.notes, ...demobilize.notes, ...rebalance.notes,
-        ...treasury.notes],
+        ...treasury.notes], tradeFunding),
       stuck: hk.stuck,
       hullPolicy: ledger.policy, upkeep: upkeep.rates ? { ...upkeep.rates, round: snapshot.round,
         unpaidPeriods: upkeep.unpaidPeriods, offensiveAllowed: upkeep.offensiveAllowed,

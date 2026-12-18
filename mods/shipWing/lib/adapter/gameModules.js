@@ -457,6 +457,8 @@ const GAME_MODULES = Object.freeze([
   mod("space/runtime/solarSystemScene", [
     sym("unregisterDynamicEntity", "exportClassPrototypeMethod", "droneHome", { exportName: "SolarSystemScene",
       wrap: true }),
+    sym("stopAllFollowers", "exportClassPrototypeMethod", "droneHome", { exportName: "SolarSystemScene",
+      wrap: true, optional: true }),
     ...["getEntityByID", "hasQueuedMovementChange", "getGridBubbleIDForEntity", "orbitShipEntity"]
       .map((name) => sym(name, "exportClassPrototypeMethod", "droneHome", { exportName: "SolarSystemScene" })),
     ...["dynamicEntities", "droneEntityIDs"]

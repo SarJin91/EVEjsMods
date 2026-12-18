@@ -28,6 +28,7 @@ const ROWS = [
   ["FACTION_REACTIVE_SWEEP", 4, "strategy", true, "one reactive round of every "
     + "active faction"],
   ["STRATEGY_TERRITORY_TRIM", 4, "faction", false, "one batch of abandons of the seeded territory trim"],
+  ["STRATEGY_TRIM_RESTORE", 4, "strategy", false, "one page of the return of trimmed galaxy systems"],
   ["BENCH_FLEET_ROAM", 4, "fleet", true, "test traffic (testing.benchFleets)"],
   ["SITE_REFRESH", 5, "director", true, "one global Event Director pulse (boot reconcile pulse)"],
   ["BATTLE_RECONCILE", 5, "battle", false, "once after each start: open battles without an event"],
@@ -102,6 +103,7 @@ const ROWS = [
     "world meter of the season from the journal; plans the next season"],
   ["EXTRACTION_PULSE", 5, "extraction", true,
     "periodic pulse of the moon / PI yield of the factions into their stations"],
+  ["FUEL_PURCHASE", 5, "faction", true, "periodic isotope purchase of a faction from its treasury"],
 ];
 
 function buildTypes(rows) {

@@ -50,12 +50,12 @@ function buildVirtualCharacterRecord({
     raceID: raceId,
     typeID: typeId,
     ancestryID: 0,
-    gender,
+    gender: genderCode(gender),
     corporationID: corporationId,
     allianceID: 0,
     factionID: null,
     securityStatus: securityRating || 0.0,
-    accountId: 0,
+    accountId: null,
     skillPoints: 0,
     employmentHistory: buildEmploymentHistory(corporationId, ft),
     standingData: buildStandingData(),
@@ -98,7 +98,12 @@ function pickGender(characterId) {
   return (characterId & 1) ? "Male" : "Female";
 }
 
+function genderCode(gender) {
+  return gender === "Female" || gender === 0 ? 0 : 1;
+}
+
 module.exports = {
+  genderCode,
   buildVirtualCharacterRecord,
   buildCharacterRecord: buildVirtualCharacterRecord,
   buildEmploymentHistory,

@@ -9,7 +9,7 @@ const COUNTER_NAMES = Object.freeze(["passes", "deferrals", "repushes", "repushF
   "poolTruncated",
   "residentsFailed",
   "populationShortfall", "populationNoPool", "populationRegistry", "populationLegacy", "populationNoKey",
-  "populationIdle", "outlawsLeft", "nudges"]);
+  "populationIdle", "outlawsLeft", "nudges", "overloadPasses"]);
 const GAUGE_NAMES = Object.freeze(["systems", "pilots", "xmppSockets", "xmppShown", "residents", "population"]);
 const WORK_CLASS = "LIVE";
 const STATE = Object.freeze({ STARTING: "starting", RUNNING: "running", STOPPED: "stopped" });

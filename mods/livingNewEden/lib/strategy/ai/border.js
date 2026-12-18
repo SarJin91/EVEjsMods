@@ -32,7 +32,7 @@ function ownSpaceBelt(input) {
   const home = new Set(input.homeRegionIds || []);
   const sources = [...self].filter((id) => {
     const v = input.getSystem(id);
-    if (!v || !home.has(v.regionId)) return false;
+    if (!v || (input.homeBySystem !== true && !home.has(v.regionId))) return false;
     const list = input.neighbors(id);
     return Array.isArray(list) && list.some((nb) => !own.has(nb));
   }).sort((a, b) => a - b);

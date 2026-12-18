@@ -113,6 +113,7 @@ function createOfferRepository(deps) {
   const { journal, budgets, ids, clock } = deps || {};
   const catalog = deps && deps.catalog && typeof deps.catalog.offerable === "function" ? deps.catalog : null;
   const getStockRepository = deps && typeof deps.getStockRepository === "function" ? deps.getStockRepository : null;
+  const isFuelType = deps && typeof deps.isFuelType === "function" ? deps.isFuelType : () => false;
   if (!journal || typeof journal.applyOnce !== "function") throw new TypeError("offerRepository: journal");
   if (!budgets || typeof budgets.adjustInDb !== "function") throw new TypeError("offerRepository: budgets");
   if (!ids || typeof ids.next !== "function") throw new TypeError("offerRepository: ids");
@@ -145,6 +146,11 @@ function createOfferRepository(deps) {
         "SELECT * FROM world_trade_offers WHERE faction_id = ? AND state IN (SELECT value FROM json_each(?)) AND offer_id > ? ORDER BY offer_id LIMIT ?"
       ),
       byContractId: db.prepare("SELECT * FROM world_trade_offers WHERE contract_id = ?"),
+      openBuysOfTypes: db.prepare(
+        "SELECT * FROM world_trade_offers WHERE faction_id = ? AND item_kind = ? AND side = 'buy' "
+        + "AND state IN ('PLANNED', 'ISSUING', 'OPEN', 'ACCEPTED', 'INTAKE') "
+        + "AND type_id IN (SELECT value FROM json_each(?)) ORDER BY offer_id LIMIT ?"
+      ),
       countOpenAll: db.prepare(
         "SELECT COUNT(*) AS open_count, COALESCE(SUM(CASE WHEN state = 'OPEN' THEN 1 ELSE 0 END), 0) AS listed_count "
         + "FROM world_trade_offers WHERE state IN ('PLANNED', 'ISSUING', 'OPEN', 'ACCEPTED', 'INTAKE')"
@@ -321,6 +327,7 @@ function createOfferRepository(deps) {
     }
     if (sell) {
       if (spec.itemKind === S.ITEM_KIND_ORE) return invalid("sell:itemKind");
+      if (isFuelType(spec.typeId) === true) return invalid("sell:fuel");
       if (spec.capPriceMilli !== null) return invalid("sell:capPriceMilli");
       if ((spec.assigneeCharacterId !== undefined && spec.assigneeCharacterId !== null)
         || (spec.standingBonusPermille !== undefined && spec.standingBonusPermille !== 0)) return invalid("sell:private");
@@ -339,7 +346,9 @@ function createOfferRepository(deps) {
         || (spec.assigneeCharacterId !== undefined && spec.assigneeCharacterId !== null)) return invalid("hull");
     }
     if (spec.itemKind === S.ITEM_KIND_MOON || spec.itemKind === S.ITEM_KIND_PI) {
-      if (!catalog || catalog.offerable(spec.itemKind, spec.itemKey, spec.typeId) !== true
+      const fuelBuy = !sell && spec.itemKind === S.ITEM_KIND_PI && spec.itemKey === `type:${spec.typeId}`
+        && isFuelType(spec.typeId) === true;
+      if ((!fuelBuy && (!catalog || catalog.offerable(spec.itemKind, spec.itemKey, spec.typeId) !== true))
         || (spec.channel || S.CHANNEL_CONTRACT) !== S.CHANNEL_CONTRACT
         || (spec.assigneeCharacterId !== undefined && spec.assigneeCharacterId !== null)) return invalid("commodity");
     }
@@ -646,6 +655,16 @@ function createOfferRepository(deps) {
     return { ok: true, offers, truncated };
   }
 
+  function listOpenBuysOfTypes(tx, factionId, itemKind, typeIds, limit) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!isId(factionId)) return invalid("factionId");
+    if (typeof itemKind !== "string" || itemKind === "") return invalid("itemKind");
+    if (!Array.isArray(typeIds) || !typeIds.every(isId)) return invalid("typeIds");
+    if (!Number.isSafeInteger(limit) || limit < 1) return invalid("limit");
+    const rows = stmts(tx).openBuysOfTypes.all(toBind(factionId), itemKind, JSON.stringify(typeIds), toBind(limit + 1));
+    return { ok: true, offers: rows.slice(0, limit).map(toOffer), truncated: rows.length > limit };
+  }
+
   function listRecent(tx, opts) {
     if (txMissing(tx)) return TX_REQUIRED;
     if (!opts || !isId(opts.since) || !Number.isSafeInteger(opts.limit) || opts.limit < 1) return invalid("opts");
@@ -924,7 +943,7 @@ function createOfferRepository(deps) {
     return tx;
   }
 
-  return Object.freeze({ createOfferInTx, transitionOfferInTx, recallOfferInTx, getOffer, listByStates, listOpenOfFaction, countOpenAll, listRecent, sumOpenReserved, readForExecutor, findByContractId, listSuppliers, lastRejectedAt, getSuppliersWithRejection, listIssuerCharacterIds, listIssuerCorporationIds, countOpenByIssuer, countContractIssuesByCorp, listMarketCorporations, marketOrderGuard, recordFillInTx, findByMarketOrderId, listOpenMarketOrderIds });
+  return Object.freeze({ createOfferInTx, transitionOfferInTx, recallOfferInTx, getOffer, listByStates, listOpenOfFaction, listOpenBuysOfTypes, countOpenAll, listRecent, sumOpenReserved, readForExecutor, findByContractId, listSuppliers, lastRejectedAt, getSuppliersWithRejection, listIssuerCharacterIds, listIssuerCorporationIds, countOpenByIssuer, countContractIssuesByCorp, listMarketCorporations, marketOrderGuard, recordFillInTx, findByMarketOrderId, listOpenMarketOrderIds });
 }
 
 const deliveriesCache = new WeakMap();

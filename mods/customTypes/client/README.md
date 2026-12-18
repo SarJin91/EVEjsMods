@@ -7,8 +7,8 @@ whose materials, time or cost differ from what the client computed
 client half from the same pack files the server reads (every
 `mods/customTypes/data/*.json`: `archaeology-relics.json`,
 `heavy-sentries.json`, `listening-post.json`, `mobile-sentries.json`,
-`officer-blueprints.json`, `pi-blueprints.json`, `planetary-drill.json`,
-`season-trophies.json` and `trig-bridge.json`), so both sides come from one
+`officer-blueprints.json`, `outlands-stations.json`, `pi-blueprints.json`, `planetary-drill.json`,
+`research-blueprints-extra.json`, `research-blueprints.json`, `season-trophies.json` and `trig-bridge.json`), so both sides come from one
 source. All packs go to the client **together**, in one plan, one apply, one
 index backup and one rollback: one command does it all.
 
@@ -29,7 +29,7 @@ server in Docker, a manual setup, client profiles and troubleshooting.
 
 | Client resource | Change |
 |---|---|
-| `res:/staticdata/types.fsdbinary`, `typedogma.fsdbinary` | per pack type, a clone of its source type (for example Spatial Attunement Unit Blueprint 33196 for the 68 PI blueprints 340365-340435, Orbital Skyhook 81080 for 340100 and the 15 Planetary Drill (<P0>) variants 340102-340116, 33196 with group 1045 for 340101 and the variant blueprints 340202-340216, the small starbase batteries 16631/16690/17167/16696 for Mobile Sentry 340500-340503 (group kept; no iconID in the source, so the client keeps the battery look) and 33196 with the battery blueprint groups 854/855/853/871 for 340510-340513, 33196 with the parent module's blueprint group and the officer's icon for the 593 officer blueprints 341000-341592, Organic Mortar Applicators 2870 (group kept) for Triglavian Conduit Core 341640 and 33196 for its blueprint 341641; every source needs a `typeDogma` record, the tool refuses one without it up front: `source <id> has no typeDogma record`) with the new typeID, name ID, group and base price, compiled by the tool's own encoder (`fsd/`) and read back by the client's own FSD loader before anything is written |
+| `res:/staticdata/types.fsdbinary`, `typedogma.fsdbinary` | per pack type, a clone of its source type (for example Spatial Attunement Unit Blueprint 33196 for the 68 PI blueprints 340365-340435, Orbital Skyhook 81080 for 340100 and the 15 Planetary Drill (<P0>) variants 340102-340116, 33196 with group 1045 for 340101 and the variant blueprints 340202-340216, the small starbase batteries 16631/16690/17167/16696 for Mobile Sentry 340500-340503 (group kept; no iconID in the source, so the client keeps the battery look) and 33196 with the battery blueprint groups 854/855/853/871 for 340510-340513, 33196 with the parent module's blueprint group and the officer's icon for the 595 officer blueprints 341000-341594, Organic Mortar Applicators 2870 (group kept) for Triglavian Conduit Core 341640 and 33196 for its blueprint 341641; every source needs a `typeDogma` record, the tool refuses one without it up front: `source <id> has no typeDogma record`) with the new typeID, name ID, group and base price, compiled by the tool's own encoder (`fsd/`) and read back by the client's own FSD loader before anything is written |
 | `res:/localizationfsd/localization_fsd_*.pickle` | the name and description of the new type (message IDs from 2000000) |
 | `res:/staticdata/blueprints.static` (SQLite) | one `cache` row per blueprint (clone of the 971 row: the pack's activities only, `blueprintTypeID`, `maxProductionLimit`) and one `indexes` row `productTypeID.<product>` |
 | `tq/resfileindex.txt`, `tq/resfileindex_prefetch.txt` | the entries above point at the new files (new hash and size) |
@@ -296,9 +296,10 @@ therefore refuses the applied types; use it on a vanilla client or after
 ## Dogma overlays (Ship Maintenance Bay)
 
 `dogma-overlays.json` (next to this README, **not** in `data/`: the server
-never reads it) changes attributes of existing client records. Today it has
-one overlay, the client half of the `smbForEveryShip` mod
-(`mods/smbForEveryShip`):
+never reads it) changes attributes of existing client records. It has two
+overlays: the client half of the `smbForEveryShip` mod
+(`mods/smbForEveryShip`), below, and the fuel bay of `outlands` (see Fuel bay
+for every ship):
 
 ```json
 { "schema": 1, "smbForEveryShip": { "enabled": "auto", "markerCapacityM3": 1, "excludedGroupIds": [29] } }
@@ -361,6 +362,38 @@ and `plan`/`apply` print one line about it; the marker size applies.
 - A disabled overlay changes nothing: the same bytes as without it, and
   `apply` of the packs alone needs no SDE.
 
+### Fuel bay for every ship (outlands)
+
+The second overlay, `outlandsFuelBay`, is the client half of the Outlands
+fuel bay (`mods/outlands`, settings `gateFuelEnabled` and
+`gateFuelBayEnabled`):
+
+```json
+"outlandsFuelBay": { "enabled": "auto", "markerCapacityM3": 1, "excludedGroupIds": [29] }
+```
+
+The client lists a Fuel Bay only for a ship type whose type data has
+attribute 1549 `specialFuelBayCapacity` above 0. With the overlay on, every
+ship record without its own fuel bay (except the excluded groups, by default
+capsules) gets 1549 = `markerCapacityM3`; ships with their own fuel bay keep
+their value. The size the bay window shows comes from the server.
+
+`"auto"` = on exactly when `mods\outlands` is installed, turned on in the
+launcher (its `loader.js` exists) and its settings keep `enabled`,
+`gateFuelEnabled` and `gateFuelBayEnabled` on (all on by default). The
+layers, highest first: the in-game panel file
+`<EVEJS_DATA_ROOT or _local>\mods\outlands\settings.override.json`, then
+its launcher `settings.json`; a value the server ignores is ignored here too.
+`plan` and `apply` print one line, for example `Fuel bay overlay: auto -> on
+(outlands enabled=true, gateFuelEnabled=true, gateFuelBayEnabled=true)`.
+
+Both overlays go into one pass over the ship records; a ship can get 907,
+908 and 1549 at once. The overlay is recorded in `state.json` as pack
+`overlay:outlandsFuelBay`, so turning the fuel bay on or off, or changing the
+section, makes the next `apply` roll back and apply again. Without the
+section the client data is the same as before. `dogmaOverlays` in
+`plan.json` has one report per overlay.
+
 ### Commands (the EVE client and the launcher closed)
 
 From the repo root (paths are examples):
@@ -393,7 +426,7 @@ client/server mismatch:
 - type: `typeID, sourceTypeID, overrides, dogma`
 - `overrides`: `name, groupID, iconID, basePrice, published, marketGroupID,
   description, mass, volume, capacity, radius`
-- `dogma`: `attributes`; blueprint: `blueprintTypeID, productTypeID,
+- `dogma`: `attributes, effects`; blueprint: `blueprintTypeID, productTypeID,
   maxProductionLimit, activities, shop` (`shop` is server only)
 
 New in v2:
@@ -406,6 +439,15 @@ New in v2:
   `REFUSED: type <id>: dogma.attributes <ids> not on source <id> - only
   attributes the source record carries can be overridden`. Every value is read
   back from the result before staging.
+- `dogma.effects` (list of effect IDs, positive integers without duplicates)
+  adds effects to the cloned typeDogma record: its effects vector
+  (`<I effectID><I isDefault>`, 8 bytes, sorted by effectID; layout checked on
+  client build 3724492 against the SDE) is rewritten with the source's effects
+  plus the added ones, not default. An effect the source already carries is
+  refused: `REFUSED: type <id>: dogma.effects <ids> already on source <id>`.
+  The result is read back before staging and, with the native check, by the
+  client's FSD loader (effects of the clone = source effects + added ones). The
+  server checks the rest (effect exists, passive).
 - `icons[]` (`iconID` 950000-959999, `templateIconID` = an existing client
   icon, usually the source's, `file` relative to this folder, e.g.
   `icons/950000.png`, `sha256`): a 64x64 RGBA PNG. The tool clones the

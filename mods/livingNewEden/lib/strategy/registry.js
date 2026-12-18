@@ -532,6 +532,7 @@ function build(data, ctx) {
     version: Object.freeze({ factions: versions.factions, doctrines: versions.doctrines,
       campaigns: versions.campaigns, catalog: catalog === null ? null : versions.catalog,
       activeCount: activeFactions.length }),
+    ...(data.territoryBySystem === true ? { territoryBySystem: true } : {}),
     battleshipGarrison,
     getFaction: (factionId) => factionById.get(Number(factionId)) || null,
     listFactions: () => sortedFactions,

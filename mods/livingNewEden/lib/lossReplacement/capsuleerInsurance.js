@@ -2,7 +2,7 @@
 
 const { CAPSULEER_FACTION_ID } = require("../strategy/data/capsuleers");
 const { ACTOR, POOL, POLICY_STATE, DAY_MS, MAX_ISK, ALL_HULLS } = require("./schema");
-const { premiumOf, splitPremium, payoutOf, coverPerShip } = require("./insuranceRules");
+const { premiumOf, splitPremium, payoutOf, coverPerShip, insuranceBlockedBy } = require("./insuranceRules");
 const { readPoolInTx, applyPoolDeltaInTx } = require("./poolRepository");
 const { addRowsInTx } = require("./ledgerRepository");
 const policies = require("./policyRepository");
@@ -19,7 +19,8 @@ function shipsOf(composition) {
   return ships;
 }
 
-function quoteBuy(q, insurance) {
+function quoteBuy(q, insurance, blocked) {
+  if (blocked === true) return { insured: false, premium: 0, coverIsk: 0, why: "OUTLANDS" };
   const costIsk = q && isAmount(q.costIsk) ? q.costIsk : 0;
   const balance = q && isAmount(q.balance) ? q.balance : 0;
   const ships = q && isAmount(q.ships) ? q.ships : 0;
@@ -40,6 +41,7 @@ function createCapsuleerInsurance(deps) {
   if (!isId(maxIskBalance)) throw new TypeError("createCapsuleerInsurance: maxIskBalance");
   const getGraph = typeof deps.getGraph === "function" ? deps.getGraph : () => null;
   const tally = typeof deps.bump === "function" ? deps.bump : () => {};
+  const blocked = insuranceBlockedBy(deps.getSurvival);
 
   function regionOf(systemId) {
     try {
@@ -61,7 +63,7 @@ function createCapsuleerInsurance(deps) {
     if (typeof b.fleetId !== "string" || !isId(b.costIsk) || !isAmount(b.at)) return invalid("fleetId/costIsk/at");
     const composition = Array.isArray(b.composition) ? b.composition : [];
     const ships = shipsOf(composition);
-    const quote = quoteBuy({ costIsk: b.costIsk, balance: corp.iskBalance + b.costIsk, ships }, insurance);
+    const quote = quoteBuy({ costIsk: b.costIsk, balance: corp.iskBalance + b.costIsk, ships }, insurance, blocked());
     const since = policies.closedSinceLastPolicyInTx(tx, POOL.CAPSULEERS, corp.corporationId);
     if (!since.ok) return since;
     const replaced = since.closed;
@@ -120,6 +122,17 @@ function createCapsuleerInsurance(deps) {
     if (!got.ok) return got;
     const pol = got.policy;
     if (!pol || pol.state !== POLICY_STATE.ACTIVE || pol.pool !== POOL.CAPSULEERS) return { ok: true, skipped: true };
+    if (blocked()) {
+      const closed = ev.destroyed === true;
+      if (closed) {
+        const pp = policies.payPolicyInTx(tx, { fleetId: pol.fleetId, expectedVersion: pol.version,
+          paidIsk: pol.paidIsk, close: true, at: ev.at });
+        if (!pp.ok) return pp;
+        tally("capsuleers.policiesClosed", 1);
+      }
+      tally("blockedPayouts", 1);
+      return { ok: true, paid: 0, unpaid: 0, closed, blocked: true };
+    }
     const lost = shipsOf(ev.losses);
     const due = Math.min(lost * coverPerShip(pol.coverIsk, pol.ships), MAX_ISK);
     const pr = readPoolInTx(tx, POOL.CAPSULEERS);

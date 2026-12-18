@@ -16,7 +16,7 @@ const { createBench, BENCH_EVENT_TYPE } = require("./bench");
 const { createGrid, createUnavailableGrid } = require("./grid");
 
 
-const TRAVEL_METHODS = Object.freeze(["planTravel", "retreat", "getPosition", "addDepartureGuard"]);
+const TRAVEL_METHODS = Object.freeze(["planTravel", "retreat", "getPosition", "addDepartureGuard", "addLegCostHook"]);
 const WORMHOLE_METHODS = Object.freeze(["listOpenWormholeTransitPairs", "closeWormholeTransits"]);
 const WORMHOLE_EXPIRE = "WORMHOLE_EXPIRE";
 const CLOSE_ABORT = Symbol("fleets-close-wormhole-abort");
@@ -537,7 +537,7 @@ function startFleets(deps) {
         getGovernor: deps.getGovernor, telemetry: telemetry || null, nowMs: deps.nowMs,
         maxFactions: observer.factionOverviewMaxFactions, maxPerFaction: observer.factionFleetsMaxPerFaction,
         maxOperations: observer.factionFleetsMaxOperationsPerFaction,
-        refreshMs: observer.factionOverviewRefreshMs }));
+        refreshMs: observer.factionOverviewRefreshMs, getFuel: deps.getFuel }));
     }
     return { ok: true, fleets: Object.freeze(facade) };
   } catch (err) {

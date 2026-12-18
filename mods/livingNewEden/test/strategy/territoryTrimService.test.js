@@ -18,6 +18,7 @@ const { startOccupation } = require("../../lib/world/occupation");
 const { createWorldStateRepository } = require("../../lib/world/worldStateRepository");
 const { planTerritoryTrim } = require("../../lib/strategy/ai/territoryTrim");
 const { TRIM_EVENT } = require("../../lib/strategy/territoryTrimService");
+const { REGISTRY_DATA_V1 } = require("../../lib/strategy/registry");
 const { resolveConfig } = require("../../config");
 const { harness: H } = require("../battle/settlement.test");
 const { k3StaticMap } = require("./fixtures/k3Cluster.fixture");
@@ -51,7 +52,7 @@ function fakeStations(list) {
   } };
 }
 
-async function boot(opened, env, rngSeed) {
+async function boot(opened, env, rngSeed, galaxy) {
   const clock = createManualClock(START);
   const ids = createIdGenerator({ clock, rng: createRng(typeof rngSeed === "number" ? rngSeed : 5) });
   const built = buildUniverseGraph(k3StaticMap());
@@ -89,7 +90,7 @@ async function boot(opened, env, rngSeed) {
   const lines = [];
   const st = startStrategy({ config, persistence, clock, graph: graphService, world, scheduler: sr.scheduler,
     fleets: fr.fleets, getStations: () => stations, getOccupation: () => or.occupation, views: createViewRegistry(),
-    logger: { log: (l) => lines.push(l) } });
+    logger: { log: (l) => lines.push(l) }, ...(galaxy ? { galaxy } : {}) });
   assert.ok(st.ok, JSON.stringify(st));
   return { clock, graph, config, journal, tx, repo, reads, scheduler: sr.scheduler, occupation: or.occupation,
     strategy: st.strategy, lines, async start() {
@@ -191,6 +192,22 @@ module.exports = ({ test, skip, bench }) => {
       await passesAt(env, START + 2 * I);
       assert.deepStrictEqual([env.reads.n, batches(env).length], [0, 0]);
       for (const id of FAR) assert.strictEqual(systemOf(env, id).controllerFactionId, AMARR);
+      env.strategy.stop("test");
+      env.occupation.stop("test");
+    }));
+
+  needsDriver("TT3c generated galaxy: the seeded territory of the galaxy is kept, no page read, no batch",
+    () => H.withStore(driver, async (reopen) => {
+      const galaxy = { active: true, registryData: { ...REGISTRY_DATA_V1, territoryBySystem: true },
+        droppedFactionIds: [] };
+      const env = await boot(reopen(), {}, undefined, galaxy);
+      for (const id of [...KEPT, ...FAR]) seed(env, id, false);
+      await env.start();
+      await passesAt(env, START + I);
+      await passesAt(env, START + 2 * I);
+      await passesAt(env, START + 3 * I);
+      assert.deepStrictEqual([env.reads.n, batches(env).length], [0, 0], env.lines.join("\n"));
+      for (const id of FAR) assert.strictEqual(systemOf(env, id).controllerFactionId, AMARR, String(id));
       env.strategy.stop("test");
       env.occupation.stop("test");
     }));

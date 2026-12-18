@@ -27,6 +27,15 @@ function hullMarketFlag(config) {
     && !(c.warContracts && c.warContracts.enabled === true);
 }
 
+function visibleOnMarket(f, offer, station) {
+  if (typeof f.marketVisible !== "function") return true;
+  try {
+    return f.marketVisible(station.npcStationId, offer.typeId) === true;
+  } catch (_err) {
+    return true;
+  }
+}
+
 function chooseChannel(offer, station, flags) {
   const f = flags || {};
   const contract = f.contractsEnabled === true ? S.CHANNEL_CONTRACT : null;
@@ -38,7 +47,8 @@ function chooseChannel(offer, station, flags) {
       && !isPosId(offer.assigneeCharacterId)
       && !isPosId(offer.issuerCharacterId)
       && Boolean(station) && station.kind === "npc"
-      && priceCents(offer) >= 1;
+      && priceCents(offer) >= 1
+      && visibleOnMarket(f, offer, station);
     return sellOk ? S.CHANNEL_MARKET : contract;
   }
   const kindOk = offer.itemKind === S.ITEM_KIND_MINERAL
@@ -51,7 +61,8 @@ function chooseChannel(offer, station, flags) {
     && !isPosId(offer.assigneeCharacterId)
     && !isPosId(offer.issuerCharacterId)
     && Boolean(station) && station.kind === "npc"
-    && priceCents(offer) >= 1;
+    && priceCents(offer) >= 1
+    && visibleOnMarket(f, offer, station);
   return marketOk ? S.CHANNEL_MARKET : contract;
 }
 

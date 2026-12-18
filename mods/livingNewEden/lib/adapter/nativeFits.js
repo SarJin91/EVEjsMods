@@ -302,6 +302,7 @@ function createSiteFitStep(deps) {
 }
 
 function siteWavesLine(state, siteKinds, incursions) {
+  if (state === "off") return "realFits: site waves off - realFits.native.sites is 0, site waves keep the EveJS hulls";
   const kinds = Array.isArray(siteKinds) && siteKinds.length > 0 ? siteKinds.join(", ") : "none";
   return `realFits: site waves ${state} - fits in ${kinds} (incursions ${incursions === true ? "on" : "off"})`;
 }

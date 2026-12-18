@@ -88,7 +88,7 @@ function planHaul(corp, wh, env, S, seq, crew, exitOnce) {
     return HAUL_DEFERRED;
   }
   const T = 1 + Math.ceil(hubJumps / V.jumpsPerStep);
-  return { ok: true, whPatch: { op: "load", seq }, row: Object.freeze({ venture_id: `fcv:${corp.corp_id}:${seq}`,
+  return { ok: true, whPatch: { op: "load", seq }, gateJumps: 2 * hubJumps, row: Object.freeze({ venture_id: `fcv:${corp.corp_id}:${seq}`,
     corp_id: corp.corp_id, seq, kind: HAUL_KIND, state: VS.TRAVEL, open: 1, home_system_id: J, system_id: J,
     target_system_id: target, target_station_id: null, sec_band: bandOfK(env, k),
     jumps: Math.min(MAX_VENTURE_JUMPS, exit.hops + hubJumps), crew, crew_lost: 0, step: 0, travel_steps: T,
@@ -136,12 +136,13 @@ function planRaid(corp, wh, env, S, seq, crew, workSteps, prior, tallies) {
   }
   const A = area.systems[area.systems.length - 1].jumps;
   const hops = Number.isSafeInteger(exit.hops) && exit.hops > 0 ? exit.hops : 1;
-  return Object.freeze({ venture_id: `fcv:${corp.corp_id}:${seq}`, corp_id: corp.corp_id, seq, kind: RAID_KIND,
+  return Object.freeze({ ok: true, gateJumps: 2 * A, row: Object.freeze({ venture_id: `fcv:${corp.corp_id}:${seq}`,
+    corp_id: corp.corp_id, seq, kind: RAID_KIND,
     state: VS.TRAVEL, open: 1, home_system_id: J, system_id: J, target_system_id: k, target_station_id: null,
     sec_band: bandOfK(env, k, env.raid), jumps: Math.min(MAX_VENTURE_JUMPS, hops + A), crew, crew_lost: 0, step: 0,
     travel_steps: 1, work_steps: workSteps, steps_total: 1 + workSteps + 1 + Math.ceil(A / V.jumpsPerStep), holds: 0,
     yield_isk: 0, cost_isk: 0, started_at: now, step_due_at: now + V.stepMs, updated_at: now, ended_at: null,
-    end_reason: null, version: 1, wh_route: routeText(route), wh_entry_system_id: k, stranded_steps: 0 });
+    end_reason: null, version: 1, wh_route: routeText(route), wh_entry_system_id: k, stranded_steps: 0 }) });
 }
 
 function planWhCorpVenture(corp, wh, env, S) {
@@ -161,10 +162,17 @@ function planWhCorpVenture(corp, wh, env, S) {
     if (exitMemo === null) exitMemo = exitOf(env, wh.j_system_id, wh.staging_system_id);
     return exitMemo;
   };
+  const planTallies = [];
+  const affordable = (plan) => {
+    if (typeof env.fuelIsk !== "function" || !(plan.gateJumps > 0)
+      || env.fuelIsk(plan.gateJumps, plan.row.kind) <= corp.isk) return true;
+    planTallies.push("fuelShort");
+    return false;
+  };
   const HL = S.whCorps.haul;
   if (env.haul && HL && env.wh && env.wh.mode === MODE.LIVE && wh.loot_isk + wh.gas_isk >= HL.minIsk) {
     const h = planHaul(corp, wh, env, S, seq, crew, exitOnce);
-    if (h !== null) return h;
+    if (h !== null && (h.ok !== true || affordable(h))) return h;
   }
   const RD = S.whCorps.raid;
   const raidOn = Boolean(env.raid) && Boolean(RD) && Boolean(env.wh) && env.wh.mode === MODE.LIVE;
@@ -173,12 +181,11 @@ function planWhCorpVenture(corp, wh, env, S) {
   const wsLo = Math.min(V.workStepsMin, V.workStepsMax);
   const wsHi = Math.max(V.workStepsMin, V.workStepsMax);
   const workSteps = rng.nextInt(wsLo, wsHi);
-  const planTallies = [];
   if (raidOn) {
     const roll = rng.nextInt(1, PERMILLE);
     if (full || roll <= RD.planPermille) {
-      const row = planRaid(corp, wh, env, S, seq, crew, workSteps, exitMemo, planTallies);
-      if (row !== null) return { ok: true, row };
+      const raid = planRaid(corp, wh, env, S, seq, crew, workSteps, exitMemo, planTallies);
+      if (raid !== null && affordable(raid)) return planTallies.length > 0 ? { ...raid, planTallies } : raid;
     }
   }
   const tail = planTallies.length > 0 ? { planTallies } : {};

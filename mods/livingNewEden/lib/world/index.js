@@ -158,6 +158,7 @@ function startWorld(deps) {
       getGovernor: deps.getGovernor, settings, telemetry: telemetry || null, logger, clock,
       defer: deps.defer, setTimer: deps.setTimer, nowMs: deps.nowMs,
       bastionOf: (systemId) => bastionOwnerOf(getCoreIndex(config), systemId),
+      ...(deps.galaxy && deps.galaxy.active ? { galaxyOwnerOf: deps.galaxy.ownerOf } : {}),
     });
     const viewHandles = [];
     const views = deps.views;

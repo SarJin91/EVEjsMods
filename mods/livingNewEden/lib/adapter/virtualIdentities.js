@@ -27,6 +27,15 @@ function deepFreeze(value) {
   return value;
 }
 
+function vendorGenderCode(gender) {
+  if (Number.isInteger(gender)) return gender;
+  return gender === 0 || String(gender).toLowerCase() === "female" ? 0 : 1;
+}
+
+function needsRecordRepair(record) {
+  return record.accountId !== null || !Number.isInteger(record.gender);
+}
+
 function loadModule(requireGame, relPath) {
   const loaded = requireGame(relPath);
   if (!loaded.ok) return { ok: false, reason: loaded.reason };
@@ -497,6 +506,61 @@ function createVirtualIdentitiesAdapter(deps) {
     }
   }
 
+  function repairVirtualRecords(spec) {
+    const limit = spec && Number.isSafeInteger(spec.limit) && spec.limit > 0 ? spec.limit : 0;
+    if (limit === 0) return { ok: false, reason: "INVALID_LIMIT" };
+    try {
+      const store = loadModule(requireGame, GAMESTORE);
+      if (!store.ok) return { ok: false, reason: store.reason };
+      const mod = loadModule(requireGame, CHARACTER_STATE);
+      if (!mod.ok) return { ok: false, reason: mod.reason };
+      const peekFn = mod.exports.peekCharacterRecord;
+      const writeFn = mod.exports.writeCharacterRecord;
+      if (typeof peekFn !== "function" || typeof writeFn !== "function") {
+        return { ok: false, reason: "SEAM_UNAVAILABLE" };
+      }
+      const result = store.exports.read("characters", "/");
+      if (!result || result.success !== true || !result.data) return { ok: false, reason: "STORE_READ_FAILED" };
+      const records = result.data;
+      const candidates = [];
+      let scanned = 0;
+      for (const idStr of Object.keys(records)) {
+        const rec = records[idStr];
+        if (!rec || typeof rec.lneIdentityKey !== "string") continue;
+        scanned += 1;
+        const id = Number(rec.characterId || idStr);
+        if (Number.isSafeInteger(id) && id > 0 && needsRecordRepair(rec)) candidates.push(id);
+      }
+      candidates.sort((a, b) => a - b);
+      let repaired = 0;
+      let failed = 0;
+      let firstReason;
+      for (const id of candidates.slice(0, limit)) {
+        try {
+          const current = peekFn(id);
+          if (!current || typeof current !== "object" || typeof current.lneIdentityKey !== "string"
+            || !needsRecordRepair(current)) continue;
+          const written = writeFn(id, { ...current, accountId: null, gender: vendorGenderCode(current.gender) }, {});
+          if (written && written.success === true) {
+            repaired += 1;
+          } else {
+            failed += 1;
+            if (firstReason === undefined) firstReason = String((written && written.errorMsg) || "VENDOR_FAILED");
+          }
+        } catch (err) {
+          failed += 1;
+          if (firstReason === undefined) firstReason = String((err && err.message) || err).slice(0, 120);
+        }
+      }
+      if (repaired > 0) characterScanCache = null;
+      const out = { ok: true, scanned, repaired, failed };
+      if (firstReason !== undefined) out.firstReason = firstReason;
+      return out;
+    } catch (err) {
+      return { ok: false, reason: `REPAIR_FAILED: ${String((err && err.message) || err).slice(0, 120)}` };
+    }
+  }
+
   function flush(tables) {
     try {
       const store = loadModule(requireGame, GAMESTORE);
@@ -565,6 +629,7 @@ function createVirtualIdentitiesAdapter(deps) {
     exists,
     scanVirtualCharacters,
     renameCharacter,
+    repairVirtualRecords,
     flush,
     resolveCharacterCreationBloodlineProfile,
     checkCorporationAlliance,

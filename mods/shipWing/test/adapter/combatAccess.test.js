@@ -862,7 +862,8 @@ module.exports = ({ test }) => {
       "getShipChangePursuitError:board", "getSkillMutationVersion:cargo", "getSkillMutationVersion:drones",
       "getTargetersForEntity:combat", "isBreacherPodTarget:combatBreacher", "listContainerItems:wingRigs",
       "listFittedItems:drones", "peekCharacterRecord:drones",
-      "planWarpCapacitorCost:wingWarpSyncCapacitor", "resolveEffectiveModuleReloadTimeMs:combatReload"]);
+      "planWarpCapacitorCost:wingWarpSyncCapacitor", "resolveEffectiveModuleReloadTimeMs:combatReload",
+      "stopAllFollowers:droneHome"]);
     const hardById = GAME_MODULES.flatMap((m) => m.symbols.filter((s) => s.name === "getEntityByID" && !s.optional)
       .map((s) => s.consumer)).sort();
     assert.deepStrictEqual(hardById, ["active", "combat", "droneHome", "ewar", "mining", "spawn", "twinControl"]);

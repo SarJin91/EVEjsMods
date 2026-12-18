@@ -24,7 +24,7 @@ Most hulls have no Ship Maintenance Bay in the client's own data, so the client 
 
 Advanced / Docker: without the launcher package, close the client and run `mods/customTypes/client/ApplyClientData.bat apply` (see the smbForEveryShip README, section "Advanced / Docker").
 
-Version 0.8.6 is a test version. The mod is on as soon as it is turned on in the launcher (`enabled=true` by default), starts with the Recommended preset, and every feature has its own switch.
+Version 0.8.8 is a test version. The mod is on as soon as it is turned on in the launcher (`enabled=true` by default), starts with the Recommended preset, and every feature has its own switch.
 
 ## Warning: test servers first
 
@@ -102,7 +102,7 @@ Each feature has its own flag (all keys are in `.env.example`). A feature whose 
 - **Remote repair** (`logiEnabled`, needs `activeModulesEnabled`). Copies repair only the pilot's ship and the pilot's other copies below `logiRepairThresholdPct`, never themselves or anyone else. Cap transfer to the pilot with `logiCapTransferEnabled`. `activeCapShedRemoteLast` keeps remote repair over hardeners when shedding.
 - **AB/MWD** (`activePropEnabled`, needs `activeModulesEnabled`). The propulsion module runs while the copy flies to a target further than `activePropMinDistanceMeters`.
 - **EWAR** (`ewarEnabled`, needs `activeModulesEnabled` and `combatEnabled`). Nosferatu, neutralizer, web, scrambler and disruptor work on the combat target. `activeCapNosCreditPct` counts Nosferatu income in the launch balance.
-- **Combat drones** (`dronesEnabled`, works with `combatEnabled`). Copies launch real drones from their ship's drone bay at their target, up to `droneMaxPerCopy`, the pilot's drone skills and the hull bandwidth (`droneMaxPerPilot` > 0 adds a per-pilot cap). Idle drones return after `droneIdleRecallMs`. Drones come back before the copy ends; on a copy loss they are abandoned. Repair drones (`droneRepairEnabled`), mining drones (`droneMiningEnabled`, needs `miningEnabled`) and salvage drones (`droneSalvageEnabled`, needs `salvageEnabled`). Drones left in space by a restart return to their bay at the next start (`droneReclaimOnBoot`, journal `wingDrones.json`). When a drone's target is gone, the drone, the pilot's own included, turns back to its ship at once (`droneHomeOnTargetLoss`, which switches only this order).
+- **Combat drones** (`dronesEnabled`, works with `combatEnabled`). Copies launch real drones from their ship's drone bay at their target, up to `droneMaxPerCopy`, the pilot's drone skills and the hull bandwidth (`droneMaxPerPilot` > 0 adds a per-pilot cap). Idle drones return after `droneIdleRecallMs`. Drones come back before the copy ends; on a copy loss they are abandoned. Repair drones (`droneRepairEnabled`), mining drones (`droneMiningEnabled`, needs `miningEnabled`) and salvage drones (`droneSalvageEnabled`, needs `salvageEnabled`). Drones left in space by a restart return to their bay at the next start (`droneReclaimOnBoot`, journal `wingDrones.json`). When a drone's target is gone, warps off or cloaks, the drone, the pilot's own included, turns back to its ship at once (`droneHomeOnTargetLoss`, which switches only this order).
 - **Salvage** (`salvageEnabled`). Copies salvage the wreck targeted or locked by the pilot, otherwise the nearest free wreck within `salvageSearchRangeMeters`. Loot goes to the pilot's cargo hold; with less than `salvageMinFreeCargoM3` free, modules stop and retry every `salvageFullRetryMs`. Wrecks salvaged by copies count toward the pilot's salvage achievement without a synchronous save per wreck (`salvageAchievementMode`).
 - **Command mirror** (`commandMirrorEnabled`). The pilot's drone orders reach the copies: Engage (to copies whose F switch is on, `commandMirrorEngageEnabled`, new copies start with `commandMirrorEngageCopyDefault`), Mine repeatedly, and with `commandMirrorReturnEnabled` Return to drone bay and Return and orbit (only when the order covers all of the pilot's drones in space). Fighter abilities with a target and fighter recall work the same way.
 - **Command bursts** (`burstEnabled`). The pilot's bursts reach the copies; with `burstShipStatsEnabled` (on) they also change the copies' HP, resists, signature, agility and targeting.
@@ -281,11 +281,20 @@ State: `${EVEJS_DATA_ROOT}/mods/shipWing/wings.json` (Docker: volume `/var/lib/e
 1. In `docker/entrypoint.sh`, in **both** `--require` blocks, add `--require /app/mods/shipWing/loader.js \` before `--require /app/mods/moonOreAnomalies/loader.js \`. Living New Eden stays last. The position relative to `smbForEveryShip` does not matter: the launcher loads smbForEveryShip first (`requires`), the Docker list loads shipWing first, and both orders work.
 2. In `compose.yaml`, service `server`, `environment:`, add `EVEJS_SHIPWING_ENABLED: ${EVEJS_SHIPWING_ENABLED:-0}` (and the feature flags you want, for example `EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED: ${EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED:-0}`), and `EVEJS_SHIPWING_PRESET: ${EVEJS_SHIPWING_PRESET:-none}` to keep the copy features off on that server unless the root `.env` sets `recommended`. Set them in the root `.env`. A compose default `:-0` keeps the switch off until the root `.env` turns it on; a key passed empty or not passed at all leaves the mod default (on).
 3. `docker compose build init`, then `docker compose up -d`.
-4. `docker compose logs server | grep ShipWing` should show `probe passed (...)`, `bootSweep cleared=0 keptLost=0`, `guards installed (...)`, `chat installed (!wing launch|return|status in Local)` and `ready v0.8.6 ...`.
+4. `docker compose logs server | grep ShipWing` should show `probe passed (...)`, `bootSweep cleared=0 keptLost=0`, `guards installed (...)`, `chat installed (!wing launch|return|status in Local)` and `ready v0.8.8 ...`.
 
 With `EVEJS_SHIPWING_ENABLED=0` the mod logs nothing and installs no hook.
 
 ## Changes
+
+### 0.8.8
+
+- The right-click menu in space offers the wing Attack again on outlaw pilot ships (security status -5 or lower), such as pirates flown by a pilot. Other ships with a pilot still get no Attack entry.
+
+### 0.8.7
+
+- Drones of a large wing no longer lose shots at the shared limit of a tick (`droneMaxCyclesPerTick`). A drone cycle over the limit stays due and fires in the next tick without taking the place of a new one, so the limit only spreads the shots and never lowers their number. A drone that does not fire in that next tick is no longer due and takes its turn under the limit again.
+- Drones no longer fly off when their target warps away or cloaks. As after a kill, every drone that orbited it, the pilot's own and the copies', gets the order to orbit its ship (`droneHomeOnTargetLoss`, on). After the mod is switched off while another mod still wraps the same game calls, these hooks only pass the calls on.
 
 ### 0.8.6
 

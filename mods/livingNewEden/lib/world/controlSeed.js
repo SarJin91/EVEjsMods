@@ -12,6 +12,7 @@ const STATE = Object.freeze({
   DONE: "done", ALREADY_APPLIED: "already_applied", SKIPPED: "skipped", FAILED: "failed", STOPPED: "stopped",
 });
 
+const GALAXY_SEED_SCOPE = "highsec,lowsec,nullsec";
 const MAX_CONFLICT_LINES = 5;
 const MAX_DETAIL_LENGTH = 200;
 const MS_DECIMALS = 10;
@@ -157,13 +158,15 @@ function createControlSeed(deps) {
       return;
     }
     graph = res.graph;
-    const scope = parseSeedScope(settings.seedScope);
+    const onGalaxy = typeof deps.galaxyOwnerOf === "function";
+    const scope = parseSeedScope(onGalaxy ? `${GALAXY_SEED_SCOPE},${settings.seedScope}` : settings.seedScope);
     if (!scope.ok) {
       fail(scope.reason, scope.detail);
       return;
     }
     tag = scope.tag;
     status.scope = tag;
+    if (onGalaxy) log(`control seed: galaxy scope=${tag} (world.seedScope=${settings.seedScope})`);
     const indexed = indexOverrides(overrides);
     if (!indexed.ok) {
       fail(indexed.reason, indexed.detail);
@@ -226,7 +229,8 @@ function createControlSeed(deps) {
     let refusal = null;
     const settingsOfPlan = { controllerInfluence: settings.seedControllerInfluence,
       sdeFactionInfluence: settings.seedSdeFactionInfluence,
-      ...(typeof deps.bastionOf === "function" ? { bastionOf: deps.bastionOf } : {}) };
+      ...(typeof deps.bastionOf === "function" ? { bastionOf: deps.bastionOf } : {}),
+      ...(typeof deps.galaxyOwnerOf === "function" ? { galaxyOwnerOf: deps.galaxyOwnerOf } : {}) };
     const tx = store.transaction("world.seed", (db) => {
       for (const systemId of batch) {
         const vertex = graph.getSystem(systemId);

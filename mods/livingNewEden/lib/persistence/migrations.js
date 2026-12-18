@@ -94,6 +94,7 @@ const { upCustomsSystemOwners, CUSTOMS_SYSTEM_OWNERS_MIGRATION, upCustomsOfficeS
 const { upPlayerWelcome, upClientDataNotice } = require("../playerSetup/schema");
 const { upFactionPos } = require("../factionPos/schema");
 const { upGuardPosts } = require("../guardPosts/schema");
+const { upFuelReserves } = require("../economy/fuel/schema");
 
 const MAX_UINT32 = 0xFFFFFFFF;
 const META_TABLE = "lne_meta";
@@ -923,6 +924,11 @@ const MIGRATIONS = Object.freeze([
     version: 157,
     name: "guard-posts",
     up: upGuardPosts,
+  }),
+  Object.freeze({
+    version: 158,
+    name: "fuel-reserves",
+    up: upFuelReserves,
   }),
 ]);
 

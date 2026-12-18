@@ -45,4 +45,16 @@ function checkPool(pool) {
   return { ok: true };
 }
 
-module.exports = { premiumOf, splitPremium, payoutOf, coverPerShip, checkPool };
+function insuranceBlockedBy(getSurvival) {
+  if (typeof getSurvival !== "function") return () => false;
+  return () => {
+    try {
+      const survival = getSurvival();
+      return Boolean(survival) && typeof survival.insuranceBlocked === "function" && survival.insuranceBlocked() === true;
+    } catch (_err) {
+      return false;
+    }
+  };
+}
+
+module.exports = { premiumOf, splitPremium, payoutOf, coverPerShip, checkPool, insuranceBlockedBy };

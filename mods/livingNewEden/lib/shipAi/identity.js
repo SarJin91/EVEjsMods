@@ -16,7 +16,7 @@ function buildAiRecord({ aiId, name, corporationId, bio, identityKey }) {
     gender: S.AI_GENDER,
     typeID: S.AI_TYPE_ID,
     description: bio,
-    accountId: 0,
+    accountId: null,
     lneIdentityKey: identityKey,
     lneVersion: 1,
   };

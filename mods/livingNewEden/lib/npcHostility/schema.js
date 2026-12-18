@@ -3,7 +3,7 @@
 const { RELATIONS } = require("../affiliation/schema");
 
 const NPC_HOSTILITY_METHODS = Object.freeze(["scan", "sync", "releaseOwner", "releaseSystem", "ownsFlag",
-  "isHostile", "getStatus", "stop"]);
+  "isHostile", "getStatus", "stop", "ownerOf"]);
 
 const METRICS = Object.freeze({
   engaged: "npcHostility.engaged",

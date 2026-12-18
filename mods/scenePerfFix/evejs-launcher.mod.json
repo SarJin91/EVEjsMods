@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "scenePerfFix",
   "displayName": "Scene Performance Fix",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Speeds up busy solar systems: wrecks that are not moving are left out of the per-tick movement planning (which otherwise grows with the square of the object count), and item-type lookups by name, done for every NPC wreck, are remembered. No gameplay change.",
   "kind": "loader",
   "supportedBackends": [
@@ -32,26 +32,26 @@
       {
         "id": "skipInertWrecks",
         "label": {
-          "en": "Skip resting wrecks",
-          "pl": "Pomijaj nieruchome wraki",
-          "de": "Ruhende Wracks überspringen",
-          "fr": "Ignorer les épaves immobiles",
-          "ru": "Пропускать неподвижные обломки",
-          "zh_CN": "跳过静止的残骸",
-          "ja": "静止している残骸をスキップ",
-          "ko": "정지한 잔해 건너뛰기",
-          "nl": "Stilliggende wrakken overslaan"
+          "en": "Skip resting wrecks (older EveJS only)",
+          "pl": "Pomijaj nieruchome wraki (tylko starsze EveJS)",
+          "de": "Ruhende Wracks überspringen (nur ältere EveJS)",
+          "fr": "Ignorer les épaves immobiles (anciens EveJS uniquement)",
+          "ru": "Пропускать неподвижные обломки (только старые EveJS)",
+          "zh_CN": "跳过静止的残骸（仅限旧版 EveJS）",
+          "ja": "静止している残骸をスキップ（旧 EveJS のみ）",
+          "ko": "정지한 잔해 건너뛰기 (구버전 EveJS 전용)",
+          "nl": "Stilliggende wrakken overslaan (alleen oudere EveJS)"
         },
         "description": {
-          "en": "Leave wrecks that are not moving out of the movement planning of the system's tick. A wreck being tractored or pushed is still moved normally. Default: on.",
-          "pl": "Wraki, które się nie poruszają, nie biorą udziału w planowaniu ruchu w ticku systemu. Wrak przyciągany wiązką ściągającą lub popychany nadal porusza się normalnie. Domyślnie: włączony.",
-          "de": "Wracks, die sich nicht bewegen, werden bei der Bewegungsplanung im Tick des Systems ausgelassen. Ein Wrack, das per Traktorstrahl gezogen oder geschoben wird, bewegt sich weiterhin normal. Standard: an.",
-          "fr": "Exclut les épaves immobiles de la planification des mouvements du tick du système. Une épave tractée ou poussée se déplace toujours normalement. Par défaut : activé.",
-          "ru": "Неподвижные обломки не участвуют в планировании движения в тике системы. Обломок, который тянут лучом захвата или толкают, по-прежнему движется как обычно. По умолчанию: вкл.",
-          "zh_CN": "在星系 tick 的移动规划中排除不移动的残骸。被牵引或被推动的残骸仍正常移动。默认：开。",
-          "ja": "動いていない残骸を星系の tick の移動計画から除外します。トラクタービームで引かれている、または押されている残骸は通常どおり移動します。既定値: オン",
-          "ko": "움직이지 않는 잔해를 성계 tick의 이동 계획에서 제외합니다. 트랙터 빔으로 끌거나 밀리는 잔해는 평소대로 이동합니다. 기본값: 켜짐.",
-          "nl": "Wrakken die niet bewegen worden overgeslagen in de bewegingsplanning van de tick van het systeem. Een wrak dat met een tractorstraal wordt getrokken of wordt geduwd, beweegt nog steeds normaal. Standaard: aan."
+          "en": "Older step for EveJS builds before 261028.1: leave wrecks that are not moving out of the movement planning of the system's tick. It is inactive on current EveJS, where the \"Skip balls at full rest\" switch does this job. Default: on.",
+          "pl": "Starszy krok dla wersji EveJS sprzed 261028.1: wraki, które się nie poruszają, nie biorą udziału w planowaniu ruchu w ticku systemu. Na obecnym EveJS jest nieaktywny, tę pracę wykonuje przełącznik „Pomijaj obiekty w pełnym spoczynku”. Domyślnie: włączony.",
+          "de": "Älterer Schritt für EveJS-Versionen vor 261028.1: Wracks, die sich nicht bewegen, werden bei der Bewegungsplanung im Tick des Systems ausgelassen. Auf dem aktuellen EveJS ist er inaktiv, dort übernimmt der Schalter „Objekte in völliger Ruhe überspringen“ diese Aufgabe. Standard: an.",
+          "fr": "Ancienne étape pour les versions d'EveJS antérieures à 261028.1 : exclut les épaves immobiles de la planification des mouvements du tick du système. Elle est inactive sur l'EveJS actuel, où l'option « Ignorer les objets totalement immobiles » fait ce travail. Par défaut : activé.",
+          "ru": "Старый шаг для версий EveJS до 261028.1: неподвижные обломки не участвуют в планировании движения в тике системы. На текущем EveJS он не активен, эту работу выполняет переключатель «Пропускать объекты в полном покое». По умолчанию: вкл.",
+          "zh_CN": "适用于 261028.1 之前的 EveJS 版本的旧步骤：在星系 tick 的移动规划中排除不移动的残骸。在当前 EveJS 上此项不生效，由“跳过完全静止的物体”开关完成这项工作。默认：开。",
+          "ja": "261028.1 より前の EveJS 向けの旧ステップです。動いていない残骸を星系の tick の移動計画から除外します。現在の EveJS では無効で、「完全に静止した物体をスキップ」スイッチがこの役割を担います。既定値: オン",
+          "ko": "261028.1 이전 EveJS용 이전 단계입니다. 움직이지 않는 잔해를 성계 tick의 이동 계획에서 제외합니다. 현재 EveJS에서는 비활성이며 \"완전히 정지한 물체 건너뛰기\" 스위치가 이 역할을 합니다. 기본값: 켜짐.",
+          "nl": "Oudere stap voor EveJS-versies vóór 261028.1: wrakken die niet bewegen worden overgeslagen in de bewegingsplanning van de tick van het systeem. Op de huidige EveJS is deze inactief; daar doet de schakelaar \"Objecten in volledige rust overslaan\" dit werk. Standaard: aan."
         },
         "type": "boolean",
         "default": true,
@@ -59,6 +59,38 @@
         "file": "settings",
         "key": [
           "skipInertWrecks"
+        ]
+      },
+      {
+        "id": "skipRestingBalls",
+        "label": {
+          "en": "Skip balls at full rest",
+          "pl": "Pomijaj obiekty w pełnym spoczynku",
+          "de": "Objekte in völliger Ruhe überspringen",
+          "fr": "Ignorer les objets totalement immobiles",
+          "ru": "Пропускать объекты в полном покое",
+          "zh_CN": "跳过完全静止的物体",
+          "ja": "完全に静止した物体をスキップ",
+          "ko": "완전히 정지한 물체 건너뛰기",
+          "nl": "Objecten in volledige rust overslaan"
+        },
+        "description": {
+          "en": "Skip the per-tick motion update for ships, wrecks, containers and drones that are at full rest (stopped, zero speed, no target, nothing following them). Results are identical to running without it. Turns itself off after an EveJS update that changes the movement code. Default: on.",
+          "pl": "Pomija aktualizację ruchu w każdym ticku dla statków, wraków, kontenerów i dronów w pełnym spoczynku (zatrzymanych, z zerową prędkością, bez celu, bez nikogo, kto za nimi leci). Wynik jest identyczny jak bez tej opcji. Wyłącza się sama po aktualizacji EveJS, która zmienia kod ruchu. Domyślnie: włączony.",
+          "de": "Überspringt die Bewegungsaktualisierung pro Tick für Schiffe, Wracks, Container und Drohnen in völliger Ruhe (gestoppt, Geschwindigkeit null, kein Ziel, niemand folgt ihnen). Das Ergebnis ist identisch mit dem ohne diese Option. Schaltet sich nach einem EveJS-Update, das den Bewegungscode ändert, selbst ab. Standard: an.",
+          "fr": "Ignore la mise à jour du mouvement à chaque tick pour les vaisseaux, épaves, conteneurs et drones totalement immobiles (arrêtés, vitesse nulle, sans cible, sans personne qui les suit). Le résultat est identique à celui sans cette option. Se désactive d'elle-même après une mise à jour d'EveJS qui modifie le code de mouvement. Par défaut : activé.",
+          "ru": "Пропускает обновление движения в каждом тике для кораблей, обломков, контейнеров и дронов в полном покое (остановлены, нулевая скорость, нет цели, никто за ними не следует). Результат идентичен работе без этой опции. Отключается сама после обновления EveJS, меняющего код движения. По умолчанию: вкл.",
+          "zh_CN": "对完全静止的舰船、残骸、货柜和无人机（已停止、速度为零、没有目标、没有任何物体跟随）跳过每个 tick 的运动更新。结果与不启用时完全相同。EveJS 更新修改运动代码后会自动关闭。默认：开。",
+          "ja": "完全に静止している艦船・残骸・コンテナ・ドローン（停止中、速度ゼロ、ターゲットなし、追従しているものなし）について、tick ごとの移動更新をスキップします。結果はオフの場合と完全に同じです。移動コードを変更する EveJS の更新後は自動的にオフになります。既定値: オン",
+          "ko": "완전히 정지한 함선, 잔해, 컨테이너, 드론(정지, 속도 0, 목표 없음, 따라오는 대상 없음)에 대해 tick마다의 이동 갱신을 건너뜁니다. 결과는 끈 경우와 완전히 같습니다. 이동 코드를 바꾸는 EveJS 업데이트 후에는 스스로 꺼집니다. 기본값: 켜짐.",
+          "nl": "Slaat de bewegingsupdate per tick over voor schepen, wrakken, containers en drones die volledig stilstaan (gestopt, snelheid nul, geen doel, niemand die ze volgt). Het resultaat is identiek aan dat zonder deze optie. Schakelt zichzelf uit na een EveJS-update die de bewegingscode wijzigt. Standaard: aan."
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "skipRestingBalls"
         ]
       },
       {

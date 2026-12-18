@@ -9,6 +9,8 @@ const path = require("node:path");
 const { ROWS_PER_BATTLE: SETTLE_ROWS_PER_BATTLE, ROWS_PER_FLEET: SETTLE_ROWS_PER_FLEET } =
   require("./lib/battle/settlementPlan");
 const { fleetLedgerRowsPerChange } = require("./lib/lossReplacement/rowBudget");
+const { parseTierMultipliers, TIER_COUNT, MAX_MULTIPLIER: MAX_TIER_MULTIPLIER } =
+  require("./lib/util/tierMultipliers");
 const { WRECK_ROWS_BOUND, SETTLE_RESERVE_EXTRA: WRECK_RESERVE_EXTRA } = require("./lib/world/wreckSchema");
 const { rowsBound: occupationRowsBound, parseRepelStates: parseOccupationRepelStates,
   REPEL_STATES_ALLOWED: OCCUPATION_REPEL_STATES_ALLOWED } = require("./lib/world/occupation/schema");
@@ -1727,6 +1729,20 @@ const SCHEMA = deepFreeze([
     env: `${ENV_PREFIX}VIRTUAL_CORPS_CHARACTER_SCAN_CACHE_TTL_MS`, origin: "TTL for cached character scan in virtualIdentities adapter (ms)",
   },
   {
+    key: "virtualCorps.recordRepairEnabled", type: "boolean", default: true,
+    env: `${ENV_PREFIX}VIRTUAL_CORPS_RECORD_REPAIR_ENABLED`,
+    origin: "rewrite virtual character records that EveJS would give a starter ship or refuse to save",
+  },
+  {
+    key: "virtualCorps.recordRepairPerPass", type: "integer", default: 200, min: 1, max: 5000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}VIRTUAL_CORPS_RECORD_REPAIR_PER_PASS`, origin: "virtual character records rewritten per repair pass",
+  },
+  {
+    key: "virtualCorps.recordRepairEveryMs", type: "integer", default: 60000, min: 1000, max: 3600000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}VIRTUAL_CORPS_RECORD_REPAIR_EVERY_MS`,
+    origin: "pause between record repair passes while a pass still repairs records (ms)",
+  },
+  {
     key: "virtualCorps.sagaMaxIterations", type: "integer", default: 100, min: 10, max: 500, outOfRange: "clamp",
     env: `${ENV_PREFIX}VIRTUAL_CORPS_SAGA_MAX_ITERATIONS`, origin: "round3: max saga iterations per faction (safety limit for stuck rows)",
   },
@@ -2378,6 +2394,119 @@ const SCHEMA = deepFreeze([
     env: `${ENV_PREFIX}FORTRESS_HALT_MEMORY_DETOUR_MAX_JUMPS`,
     origin: "Hypothesis, calibrated (liveSim: 20 -> 30, keep <= graph.routeMaxJumps): largest "
       + "extra jumps of the detour with an active HALT memory; longer = the plan refuses TOO_FAR FORTRESS_AVOID",
+  },
+  {
+    key: "galaxy.maxStartStations", type: "integer", default: 5, min: 1, max: 20, outOfRange: "clamp",
+    env: `${ENV_PREFIX}GALAXY_MAX_START_STATIONS`,
+    origin: "Design: start stations of one faction on a generated galaxy, nearest to its capital first",
+  },
+  {
+    key: "galaxy.maxHubs", type: "integer", default: 5, min: 1, max: 16, outOfRange: "clamp",
+    env: `${ENV_PREFIX}GALAXY_MAX_HUBS`,
+    origin: "Design: trade hubs on a generated galaxy, one per highsec faction, best connected first; hub lists that "
+      + "are not set use them",
+  },
+  {
+    key: "galaxy.maxGankSystems", type: "integer", default: 4, min: 1, max: 16, outOfRange: "clamp",
+    env: `${ENV_PREFIX}GALAXY_MAX_GANK_SYSTEMS`,
+    origin: "Design: gank pipes on a generated galaxy, lowest security highsec systems on the routes between the hubs",
+  },
+  {
+    key: "galaxy.maxRookieSystems", type: "integer", default: 8, min: 1, max: 16, outOfRange: "clamp",
+    env: `${ENV_PREFIX}GALAXY_MAX_ROOKIE_SYSTEMS`,
+    origin: "Design: starter systems of new NPC pilots on a generated galaxy, the capitals of the highsec factions",
+  },
+  {
+    key: "galaxy.tierDefenseMultipliers", type: "string", default: "1,1,1.5,2,2", check: "tierMultiplierList",
+    env: `${ENV_PREFIX}GALAXY_TIER_DEFENSE_MULTIPLIERS`,
+    origin: "Hypothesis (calibration): multiplier of garrisonPatrol.defenseFleetsPerGate per system tier 1 to 5 of a "
+      + "generated galaxy, rounded down; garrisonPatrol.maxPerSystem still limits the system",
+  },
+  {
+    key: "survival.enabled", type: "boolean", default: true, env: `${ENV_PREFIX}SURVIVAL_ENABLED`,
+    origin: "Design: follow the Outlands survival rules when that mod runs; off or without Outlands = no change",
+  },
+  {
+    key: "survival.refreshMs", type: "integer", default: 60000, min: 1000, max: 3600000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}SURVIVAL_REFRESH_MS`, origin: "Design: how often the Outlands rules are read again (ms)",
+  },
+  {
+    key: "survival.fuel.enabled", type: "boolean", default: true, env: `${ENV_PREFIX}SURVIVAL_FUEL_ENABLED`,
+    origin: "Design: NPC fleets pay isotopes for gate jumps when Outlands gate fuel is on",
+  },
+  {
+    key: "survival.fuel.costPermille", type: "integer", default: 1000, min: 0, max: 10000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}SURVIVAL_FUEL_COST_PERMILLE`,
+    origin: "Hypothesis (calibration): scale of the Outlands isotope units per gate jump for NPC ships (per mille)",
+  },
+  {
+    key: "survival.fuel.pricePermille", type: "integer", default: 1000, min: 1, max: 100000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}SURVIVAL_FUEL_PRICE_PERMILLE`,
+    origin: "Hypothesis (calibration): isotope price for NPC factions against the Outlands ice buy price (per mille)",
+  },
+  {
+    key: "survival.fuel.seedJumps", type: "integer", default: 20, min: 0, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}SURVIVAL_FUEL_SEED_JUMPS`,
+    origin: "Hypothesis (calibration): starting isotope stock of a faction in jumps of its fleets",
+  },
+  {
+    key: "survival.fuel.seedMinUnits", type: "integer", default: 1000, min: 0, max: 1000000000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}SURVIVAL_FUEL_SEED_MIN_UNITS`,
+    origin: "Hypothesis (calibration): lowest starting isotope stock of a faction (units)",
+  },
+  {
+    key: "survival.fuel.reserveTargetJumps", type: "integer", default: 20, min: 0, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}SURVIVAL_FUEL_RESERVE_TARGET_JUMPS`,
+    origin: "Hypothesis (calibration): isotope stock in fleet jumps that a faction buys up to",
+  },
+  {
+    key: "survival.fuel.purchaseIntervalMs", type: "integer", default: 21600000, min: 600000, max: 604800000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}SURVIVAL_FUEL_PURCHASE_INTERVAL_MS`,
+    origin: "Hypothesis (calibration): pause between two isotope purchases of one faction (ms)",
+  },
+  {
+    key: "survival.fuel.maxSpendPermille", type: "integer", default: 200, min: 0, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}SURVIVAL_FUEL_MAX_SPEND_PERMILLE`,
+    origin: "Hypothesis (calibration): largest part of the faction balance spent on one isotope purchase (per mille)",
+  },
+  {
+    key: "survival.fuel.unknownHullUnits", type: "integer", default: 30, min: 0, max: 10000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}SURVIVAL_FUEL_UNKNOWN_HULL_UNITS`,
+    origin: "Hypothesis (calibration): isotope units per gate jump for a ship without a representative hull type",
+  },
+  {
+    key: "survival.fuel.unrefusedRoles", type: "string", default: "logistics,mining", check: "fleetRoleList",
+    env: `${ENV_PREFIX}SURVIVAL_FUEL_UNREFUSED_ROLES`,
+    origin: "Design: fleet roles that still jump without enough isotopes and pay what the faction has",
+  },
+  {
+    key: "survival.fuel.maxUnits", type: "integer", default: 1000000000, min: 1, max: 1000000000000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}SURVIVAL_FUEL_MAX_UNITS`,
+    origin: "Design: largest isotope stock of one faction (units)",
+  },
+  {
+    key: "survival.fuel.iceYieldPermille", type: "integer", default: 100, min: 0, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}SURVIVAL_FUEL_ICE_YIELD_PERMILLE`,
+    origin: "Hypothesis (calibration): part of a mining haul from an ice system that turns into isotopes (per mille)",
+  },
+  {
+    key: "survival.fuel.maxOpenBuyOffers", type: "integer", default: 2, min: 0, max: 16, outOfRange: "clamp",
+    env: `${ENV_PREFIX}SURVIVAL_FUEL_MAX_OPEN_BUY_OFFERS`,
+    origin: "Design: most open isotope buy offers of one faction while its reserve is below target",
+  },
+  {
+    key: "survival.fuel.buyPremiumPermille", type: "integer", default: 1200, min: 1, max: 10000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}SURVIVAL_FUEL_BUY_PREMIUM_PERMILLE`,
+    origin: "Hypothesis (calibration): isotope buy offer price against the isotope unit price (per mille)",
+  },
+  {
+    key: "survival.fuel.buyOfferQuantity", type: "integer", default: 5000, min: 1, max: 10000000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}SURVIVAL_FUEL_BUY_OFFER_QUANTITY`,
+    origin: "Hypothesis (calibration): largest isotope quantity of one buy offer (units)",
+  },
+  {
+    key: "survival.market.enabled", type: "boolean", default: true, env: `${ENV_PREFIX}SURVIVAL_MARKET_ENABLED`,
+    origin: "Design: NPC trade follows the Outlands empire market rule when it is on",
   },
   {
     key: "transit.enabled", type: "boolean", default: false, env: `${ENV_PREFIX}TRANSIT_ENABLED`,
@@ -4565,6 +4694,22 @@ const SCHEMA = deepFreeze([
     key: "strategy.maxTrimBatchesPerPass", type: "integer", default: 2, min: 1, max: 16, outOfRange: "clamp",
     env: `${ENV_PREFIX}STRATEGY_MAX_TRIM_BATCHES_PER_PASS`,
     origin: "maxPerPass of the STRATEGY_TERRITORY_TRIM handler",
+  },
+  {
+    key: "strategy.trimRestoreEnabled", type: "boolean", default: true,
+    env: `${ENV_PREFIX}STRATEGY_TRIM_RESTORE_ENABLED`,
+    origin: "one-time return of the generated galaxy systems that the start trim took from their faction "
+      + "(off = the trimmed systems stay free)",
+  },
+  {
+    key: "strategy.trimRestoreMaxRows", type: "integer", default: 200, min: 16, max: 4096, outOfRange: "clamp",
+    env: `${ENV_PREFIX}STRATEGY_TRIM_RESTORE_MAX_ROWS`,
+    origin: "rows one trim restore transaction may write (also capped by persistence.maxRowsPerTransaction)",
+  },
+  {
+    key: "strategy.trimRestoreReadPerPass", type: "integer", default: 256, min: 16, max: 4096, outOfRange: "clamp",
+    env: `${ENV_PREFIX}STRATEGY_TRIM_RESTORE_READ_PER_PASS`,
+    origin: "journal keys of the start trim read per trim restore pass",
   },
   {
     key: "strategy.maxCapturedSystemsPerFaction", type: "integer", default: 150, min: 0, max: 4096, outOfRange: "clamp",
@@ -8275,6 +8420,11 @@ const SCHEMA = deepFreeze([
     origin: "chase speed of a fit with a microwarpdrive, as a share of the hull speed",
   },
   {
+    key: "realFits.engagement.microwarpSignaturePermille", type: "integer", default: 6000, min: 1000, max: 10000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}REAL_FITS_ENGAGEMENT_MICROWARP_SIGNATURE_PERMILLE`,
+    origin: "signature radius of a fit with a microwarpdrive while it chases, as a share of its own signature",
+  },
+  {
     key: "realFits.loot.enabled", type: "boolean", default: false,
     env: `${ENV_PREFIX}REAL_FITS_LOOT_ENABLED`,
     origin: "wreck of a lne_fit_* NPC also gets part of its fitted modules and fit cargo (needs realFits.enabled, "
@@ -8355,6 +8505,17 @@ const SCHEMA = deepFreeze([
     key: "realFits.pilots.sweepBatch", type: "integer", default: 64, min: 1, max: 1024, outOfRange: "clamp",
     env: `${ENV_PREFIX}REAL_FITS_PILOTS_SWEEP_BATCH`,
     origin: "ships checked in one pass",
+  },
+  {
+    key: "realFits.pilots.maxFittedEntities", type: "integer", default: 4096, min: 0, max: 65536,
+    outOfRange: "clamp", env: `${ENV_PREFIX}REAL_FITS_PILOTS_MAX_FITTED_ENTITIES`,
+    origin: "real fit ships without a character remembered so they stay red after their scene sleeps",
+  },
+  {
+    key: "realFits.pilots.slimSecurityStatus", type: "integer", default: -10, min: -10, max: 0, outOfRange: "clamp",
+    env: `${ENV_PREFIX}REAL_FITS_PILOTS_SLIM_SECURITY_STATUS`,
+    origin: "security status the client sees on a pirate pilot of a real fit ship (-5 or lower = outlaw: red and "
+      + "free to shoot with a green safety)",
   },
   {
     key: "realFits.ambient.enabled", type: "boolean", default: false,
@@ -9159,6 +9320,9 @@ const SCHEMA = deepFreeze([
   localPilotsRow("nudgeDelayMs", "NUDGE_DELAY_MS", 1000, 100, 30000,
     "delay of a pass after a presence change, an arrival or a repush left over by the limit"),
   localPilotsRow("deferRetryMs", "DEFER_RETRY_MS", 3000, 500, 60000, "Retry of a pass refused by the governor"),
+  localPilotsRow("overloadRefreshMs", "OVERLOAD_REFRESH_MS", 15000, 0, 300000,
+    "While the governor refuses and a player is in space: a pass still runs this long after the last one "
+    + "(a newly entered system waits at most deferRetryMs), 0 = no pass until the governor admits it"),
   localPilotsRow("maxSystemsPerPass", "MAX_SYSTEMS_PER_PASS", 8, 1, 64, "observed systems read per pass"),
   localPilotsRow("maxFleetsPerSystem", "MAX_FLEETS_PER_SYSTEM", 64, 1, 512, "fleets read per system and pass"),
   localPilotsRow("shipsPerPilot", "SHIPS_PER_PILOT", 1, 1, 100, "ships of a pool per pilot in Local (ceil)"),
@@ -11360,6 +11524,11 @@ const SCHEMA = deepFreeze([
     "Rows of one flush transaction (capped by persistence.maxRowsPerTransaction - 1, W198)"),
   populationRow("flushMaxDeferMs", "FLUSH_MAX_DEFER_MS", "integer", 300000, 5000, 3600000,
     "Longest governor deferral of a flush, then forced (at least flushIntervalMs, W197)"),
+  populationRow("flushTxBudgetMs", "FLUSH_TX_BUDGET_MS", "integer", 50, 0, 10000,
+    "Time budget of one flush transaction: the next slice takes budget / measured row cost rows (0 = always "
+      + "flushRowsPerSlice)"),
+  populationRow("flushRowsMin", "FLUSH_ROWS_MIN", "integer", 100, 1, 10000,
+    "Fewest rows of a flush slice under the time budget (and the first slice before a row cost is measured)"),
   populationRow("seedRowsPerSlice", "SEED_ROWS_PER_SLICE", "integer", 500, 50, 5000,
     "Rows of one seed transaction (capped by persistence.maxRowsPerTransaction - 1, W198)"),
   populationRow("contextSystemsPerSlice", "CONTEXT_SYSTEMS_PER_SLICE", "integer", 500, 50, 10000,
@@ -12591,6 +12760,27 @@ const SCHEMA = deepFreeze([
     "operator kinds whose faction comes only from the registry", "npcHostilityKinds"),
   npcHostilityRow("trafficRelations", "TRAFFIC_RELATIONS", "string", "MEMBER", undefined, undefined,
     "registry relations (MEMBER, ALIGNED, NONE) that make a traffic ship a combatant", "npcHostilityRelations"),
+  npcHostilityRow("navyWatch.enabled", "NAVY_WATCH_ENABLED", "boolean", true, undefined, undefined,
+    "armed empire navy NPCs without another driver attack pirates and their own attackers (works only with enabled)"),
+  npcHostilityRow("navyWatch.pollMs", "NAVY_WATCH_POLL_MS", "integer", 5000, 1000, 60000,
+    "interval of the navy watch pass"),
+  npcHostilityRow("navyWatch.rangeMeters", "NAVY_WATCH_RANGE_METERS", "integer", 100000, 10000, 300000,
+    "range of one navy watch scan around its cluster center"),
+  npcHostilityRow("navyWatch.clusterMeters", "NAVY_WATCH_CLUSTER_METERS", "integer", 20000, 1000, 100000,
+    "navy ships of one faction this close to the cluster center share one scan"),
+  npcHostilityRow("navyWatch.maxSystemsPerPass", "NAVY_WATCH_MAX_SYSTEMS_PER_PASS", "integer", 8, 1, 64,
+    "observed systems visited by one pass, the rest rotate"),
+  npcHostilityRow("navyWatch.maxWatchersPerSystem", "NAVY_WATCH_MAX_WATCHERS_PER_SYSTEM", "integer", 16, 1, 64,
+    "navy ships driven by the watch in one system"),
+  npcHostilityRow("navyWatch.maxScansPerPass", "NAVY_WATCH_MAX_SCANS_PER_PASS", "integer", 16, 1, 128,
+    "hostility scans of one pass"),
+  npcHostilityRow("navyWatch.factionIds", "NAVY_WATCH_FACTION_IDS", "string", "500001,500002,500003,500004",
+    undefined, undefined, "navy factions that join the watch", "factionIdList"),
+  npcHostilityRow("navyWatch.skipKinds", "NAVY_WATCH_SKIP_KINDS", "string",
+    "lneAmbient,lneBounty,lneTraffic,lne-duel,lneHeavyEvent,lneMiningWave,lneSituation,lneOfficer,lneSiteReinf,"
+    + "gateCustoms", undefined, undefined, "live controller kinds never driven by the watch", "npcHostilityKinds"),
+  npcHostilityRow("navyWatch.siteContentTargets", "NAVY_WATCH_SITE_CONTENT_TARGETS", "boolean", false, undefined,
+    undefined, "site content NPCs can be watch targets"),
   rhythmRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
     "Daily rhythm of the world: EU/US/AU time zones, activity per hour and prime time (needs modules.world)"),
   rhythmRow("baseCurvePermille", "BASE_CURVE_PERMILLE", "string",
@@ -15060,6 +15250,10 @@ const CHECKS = Object.freeze({
   garrisonPatrolObjectKinds: Object.freeze({
     expected: `a comma list of distinct object kinds among ${PATROL_OBJECT_KINDS.join("|")}`,
     test: (value) => parsePatrolObjectKinds(value) !== null,
+  }),
+  tierMultiplierList: Object.freeze({
+    expected: `a comma list of ${TIER_COUNT} numbers from 1 to ${MAX_TIER_MULTIPLIER}, tier 1 first`,
+    test: (value) => parseTierMultipliers(value) !== null,
   }),
   garrisonPatrolCampPermille: Object.freeze({
     expected: "a comma list of <kind>:<0..1000> with distinct kinds pirate, empire, police, neutral, invader, hive",

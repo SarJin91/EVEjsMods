@@ -85,6 +85,7 @@ function startFitPilotBook(ctx, limits, opts = {}) {
   });
   const deaths = liveLossHook.addListener((entity, destroyResult) => {
     if (!destroyResult || destroyResult.success !== true) return;
+    if (entity) book.unmarkFitted(entity.itemID);
     const lease = book.ofEntity(entity);
     if (lease !== null) book.release(lease.leaseId, "KILLED");
   });

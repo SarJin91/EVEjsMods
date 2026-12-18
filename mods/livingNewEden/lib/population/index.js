@@ -113,8 +113,8 @@ function startPopulation(deps) {
       ownerCharacterBudget: deps.ownerCharacterBudget, getHubs: deps.getHubs, setTimer: deps.setTimer,
       allianceFactions: config.strategy && config.strategy.allianceFactions,
       getAffiliation: deps.getAffiliation, getLiberation: deps.getLiberation,
-      lossCover: populationLossSettingsOf(config), getLossReplacement: deps.getLossReplacement,
-      prices: populationPricesOf(config, deps.getPrices),
+      lossCover: populationLossSettingsOf(config, deps.getSurvival), getLossReplacement: deps.getLossReplacement,
+      prices: populationPricesOf(config, deps.getPrices), getSurvival: deps.getSurvival,
       market: populationMarketOf(config),
       newsFeed: Boolean(config.news && config.news.populationCorpsEnabled === true) });
     const unregisterViews = registerViews(deps, service, S, (line) => logger.log(line));

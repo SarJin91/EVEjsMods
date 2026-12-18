@@ -86,8 +86,12 @@ function startLocalPilots(deps) {
   let resMembers = new Map();
   let resGaugeLive = false;
   let outMembers = new Map();
+  let ownMembers = new Map();
+  let refusedRosters = new Map();
   const normalCache = new Map();
   let lastPass = null;
+  let lastRunAt = null;
+  let servedSystems = new Set();
   let lastReassertAt = null;
   const subscriptions = [];
 
@@ -134,6 +138,30 @@ function startLocalPilots(deps) {
     const normal = r.normal === true;
     normalCache.set(systemId, normal);
     return normal;
+  }
+
+  function observedNormalSystems() {
+    const presence = presenceOf();
+    const observed = presence ? presence.observedSystems() : [];
+    return [...new Set(Array.isArray(observed) ? observed : [])].filter(isPositiveInt).sort((a, b) => a - b)
+      .filter((systemId) => isNormal(systemId));
+  }
+
+  function overloadWaitMs() {
+    if (!(S.overloadRefreshMs > 0)) return null;
+    let systems;
+    try {
+      systems = observedNormalSystems().slice(0, S.maxSystemsPerPass);
+    } catch (err) {
+      bump("errors");
+      log(`observed systems failed - ${messageOf(err)}`);
+      return null;
+    }
+    if (systems.length === 0) return null;
+    if (lastRunAt === null) return 0;
+    const unserved = systems.some((systemId) => !servedSystems.has(systemId));
+    const gapMs = unserved ? Math.min(S.deferRetryMs, S.overloadRefreshMs) : S.overloadRefreshMs;
+    return Math.max(0, gapMs - (clock.now() - lastRunAt));
   }
 
   function refreshPool() {
@@ -317,7 +345,26 @@ function startLocalPilots(deps) {
   }
 
   function memberOf(id) {
-    return outMembers.get(id) || pool.members.get(id) || civPool.members.get(id) || resMembers.get(id);
+    return outMembers.get(id) || pool.members.get(id) || civPool.members.get(id) || resMembers.get(id)
+      || ownMembers.get(id);
+  }
+
+  function identityMembersOf(pop) {
+    const ids = typeof pop.identityCharacterIds === "function" ? pop.identityCharacterIds() : null;
+    const members = new Map();
+    let noRecord = 0;
+    for (const id of Array.isArray(ids) ? ids : []) {
+      let d;
+      try {
+        d = seam.describeCharacter(id);
+      } catch (_err) {
+        d = null;
+      }
+      if (d && d.ok === true) members.set(id, d.member);
+      else noRecord += 1;
+    }
+    bump("noRecord", noRecord);
+    return members;
   }
 
   function outlawsOf() {
@@ -539,8 +586,8 @@ function startLocalPilots(deps) {
     }
     bump("populationNoKey", noKey);
     if (regDemand.length === 0) return { ok: false, info: legacyInfo("NO_KEY") };
-    const own = typeof pop.identityCharacterIds === "function" ? pop.identityCharacterIds() : null;
-    const poolIds = Array.isArray(own) && own.length > 0 ? civPool.ids.concat(own) : civPool.ids;
+    ownMembers = identityMembersOf(pop);
+    const poolIds = civPool.ids.concat([...ownMembers.keys()]);
     const r = aff.presentPilots({ demand: regDemand, poolIds, taken });
     if (!r || r.ok !== true || !(r.bySystem instanceof Map) || !(r.leases instanceof Map)) {
       return { ok: false, info: legacyInfo((r && r.reason) || "NO_RESULT") };
@@ -703,17 +750,19 @@ function startLocalPilots(deps) {
 
   function pass() {
     if (state !== STATE.RUNNING) return { ok: false, reason: "not_running" };
-    if (!governorAdmits()) {
-      bump("deferrals");
-      poller.arm(S.deferRetryMs);
-      return { ok: false, reason: "DEFERRED" };
+    const overloaded = !governorAdmits();
+    if (overloaded) {
+      const waitMs = overloadWaitMs();
+      if (waitMs !== 0) {
+        bump("deferrals");
+        poller.arm(waitMs === null ? S.deferRetryMs : Math.min(S.deferRetryMs, waitMs));
+        return { ok: false, reason: "DEFERRED" };
+      }
     }
     const t0 = performance.now();
+    lastRunAt = clock.now();
     try {
-      const presence = presenceOf();
-      const observed = presence ? presence.observedSystems() : [];
-      const all = [...new Set(Array.isArray(observed) ? observed : [])].filter(isPositiveInt).sort((a, b) => a - b)
-        .filter((systemId) => isNormal(systemId));
+      const all = observedNormalSystems();
       const systems = all.slice(0, S.maxSystemsPerPass);
       bump("truncatedSystems", all.length - systems.length);
       refreshPool();
@@ -822,21 +871,30 @@ function startLocalPilots(deps) {
         outMembers = new Map();
       }
       const touched = new Set([...res.bySystem.keys(), ...signatures.keys()]);
+      const refused = new Map();
       let pilots = 0;
       for (const systemId of [...touched].sort((a, b) => a - b)) {
-        const ids = res.bySystem.get(systemId) || [];
+        const listed = res.bySystem.get(systemId) || [];
+        const ids = listed.filter((id) => memberOf(id));
+        bump("noRecord", listed.length - ids.length);
         pilots += ids.length;
         const sig = ids.join(",");
         if (sig === (signatures.get(systemId) || "")) continue;
         const set = seam.setRoster(systemId, ids.map((id) => memberOf(id)));
         if (!set || set.ok !== true) {
           bump("errors");
+          const reason = (set && set.reason) || "NO_RESULT";
+          refused.set(systemId, reason);
+          if (refusedRosters.get(systemId) !== reason) {
+            log(`roster of system ${systemId} refused - ${reason} (${ids.length} pilots)`);
+          }
           continue;
         }
         if (sig === "") signatures.delete(systemId);
         else signatures.set(systemId, sig);
         dirty.add(systemId);
       }
+      refusedRosters = refused;
       if (hsl) noteCivilians(hsl, laneCiv);
       if (hsl && freeChatterOn()) noteResidents(hsl, resRes ? resRes.resBySystem : new Map());
       speakers = { civ: laneCiv, res: resRes ? resRes.resBySystem : new Map(), atMs: clock.now() };
@@ -845,8 +903,10 @@ function startLocalPilots(deps) {
       repushDirty();
       if (dirty.size > 0) poller.arm(S.nudgeDelayMs);
       assignment = res.assignment;
-      if (crews) requestEnlist(crews, res.underCrewed);
+      servedSystems = new Set(systems.filter((systemId) => !dirty.has(systemId)));
+      if (crews && !overloaded) requestEnlist(crews, res.underCrewed);
       bump("passes");
+      if (overloaded) bump("overloadPasses");
       bump("shortfall", res.shortfall);
       metric("gauge", "localPilots.systems", signatures.size);
       metric("gauge", "localPilots.pilots", pilots);
@@ -947,7 +1007,10 @@ function startLocalPilots(deps) {
   const vc = ctx.virtualCorps;
   if (vc && typeof vc.whenReady === "function") {
     try {
-      Promise.resolve(vc.whenReady()).then(() => scheduleSoon(), () => {});
+      Promise.resolve(vc.whenReady()).then(() => {
+        servedSystems = new Set();
+        scheduleSoon();
+      }, () => {});
     } catch (_err) {
     }
   }
@@ -998,6 +1061,7 @@ function startLocalPilots(deps) {
     if (registryLeaseOn()) releaseRegistry();
     resMembers = new Map();
     outMembers = new Map();
+    ownMembers = new Map();
     speakers = { civ: new Map(), res: new Map(), atMs: null };
   }
 

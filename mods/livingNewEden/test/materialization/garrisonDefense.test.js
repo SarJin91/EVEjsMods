@@ -13,6 +13,7 @@ const { seedDbFile } = require("../_support/dbTemplate");
 const { createJournal } = require("../../lib/persistence/journal");
 const { createManualClock } = require("../../lib/util/clock");
 const { createRng } = require("../../lib/util/rng");
+const { parseTierMultipliers } = require("../../lib/util/tierMultipliers");
 const { createIdGenerator } = require("../../lib/util/ids");
 const { createFleetRepository } = require("../../lib/fleets/fleetRepository");
 const { startPlayerHunt } = require("../../lib/playerHunt");
@@ -281,6 +282,22 @@ module.exports = ({ test, skip }) => {
       assert.ok(env.lines.some((l) => l.includes(`defense arrival gate=${GATE.itemId} system=${SYS} trigger=101`)
         && l.includes("unstaged=1")), env.lines.join("\n"));
     });
+  });
+
+  needsDriver("GDF25 gate defense by tier: a tier 5 system gets more fleets at the gate than a tier 1 system, "
+    + "maxPerSystem still ends it", () => {
+    const multipliers = parseTierMultipliers(resolveConfig({ modDir: MOD_DIR, env: {} }).config.galaxy
+      .tierDefenseMultipliers);
+    const claimsAt = (tier, defenseFleetsPerGate) => withStore(driver, (opened) => {
+      const env = setup(opened, { defenseFleetsPerGate, maxPerSystem: 4 },
+        { tierMultiplierOf: () => multipliers[tier - 1] });
+      for (let i = 0; i < 8; i += 1) env.newFleet(`gd25-${i}`);
+      env.pass(0);
+      env.w.player(101, AT_GATE);
+      for (let i = 0; i < 8; i += 1) env.pass(1000);
+      return env.claims.length;
+    });
+    assert.deepStrictEqual([claimsAt(1, 1), claimsAt(3, 1), claimsAt(5, 1), claimsAt(5, 3)], [1, 1, 2, 4]);
   });
 
   needsDriver("GDF3 gate defense T3: the governor refuses LIVE for 2 passes -> the arrival waits, then starts; refused "

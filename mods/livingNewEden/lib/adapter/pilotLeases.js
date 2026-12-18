@@ -23,7 +23,15 @@ function callBook(leaseId, fn) {
   }
 }
 
-function bindLease(leaseId, entityId) {
+function bindLease(leaseId, entityId, systemId) {
+  if (leaseId === 0) {
+    if (book === null || typeof book.markFitted !== "function") return;
+    try {
+      book.markFitted(entityId, systemId);
+    } catch (_err) {
+    }
+    return;
+  }
   callBook(leaseId, (b) => b.bind(leaseId, entityId));
 }
 

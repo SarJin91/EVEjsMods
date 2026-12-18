@@ -5,7 +5,7 @@ const workerThreads = require("node:worker_threads");
 const defaultLogger = require("./lib/log");
 const { presetLine } = require("./lib/settingsPreset");
 
-const MOD_VERSION = "0.8.6";
+const MOD_VERSION = "0.8.8";
 const MOD_DIR = __dirname;
 
 const INSTALL_FLAG = "__shipWingLoaderInstalled";

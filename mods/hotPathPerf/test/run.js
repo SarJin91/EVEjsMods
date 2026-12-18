@@ -1311,6 +1311,8 @@ require("./hotpathDroneAttributeReuse").register({ test, src, loader, SERVER_SRC
 
 require("./hotpathReceiptOnlyWrite").register({ test, src, loader, SERVER_SRC });
 
+require("./hotpathFittingSnapshotShipScope").register({ test, loader, SERVER_SRC, listJs });
+
 require("./i18n.test.js")({ test });
 
 Promise.all(pending).then(() => {

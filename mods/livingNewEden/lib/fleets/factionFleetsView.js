@@ -40,6 +40,18 @@ function buildFactionFleetsView(deps) {
   const maxPerFaction = count(deps.maxPerFaction);
   const maxOperations = count(deps.maxOperations);
   const refreshMs = Math.max(1, count(deps.refreshMs));
+  const getFuel = typeof deps.getFuel === "function" ? deps.getFuel : () => null;
+
+  function fuelOf(tx, factionId) {
+    try {
+      const fuel = getFuel();
+      if (!fuel || typeof fuel.readFactionFuelInTx !== "function") return null;
+      const r = fuel.readFactionFuelInTx(tx, factionId);
+      return r && r.ok === true && r.fuel ? r.fuel : null;
+    } catch (_err) {
+      return null;
+    }
+  }
 
   function admitted() {
     try {
@@ -117,6 +129,8 @@ function buildFactionFleetsView(deps) {
         card.truncated = fac.fleets > card.list.length;
       }
       card.operations = maxOperations > 0 ? readOperations(tx, fac.factionId) : { list: [], truncated: false };
+      const fuel = fuelOf(tx, fac.factionId);
+      if (fuel !== null) card.fuel = fuel;
       return card;
     });
     return { factions, factionsTruncated: summary.factions.length - kept.length };

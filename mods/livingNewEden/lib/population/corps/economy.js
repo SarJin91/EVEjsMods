@@ -13,7 +13,8 @@ const A_TRADE = 2;
 const A_ORE = 3;
 const A_POD = A_ORE + BANDS.length;
 const A_RESHIP = A_POD + 1;
-const ACC_SIZE = A_RESHIP + ECON_HULL_CLASSES;
+const A_FUEL = A_RESHIP + ECON_HULL_CLASSES;
+const ACC_SIZE = A_FUEL + 1;
 
 const count = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
 
@@ -37,6 +38,8 @@ function createCorpEconomy(deps) {
   const getTable = typeof deps.getTable === "function" ? deps.getTable : () => null;
   const reshipNow = deps.reshipNow === true;
   const onPurchase = typeof deps.onPurchase === "function" ? deps.onPurchase : null;
+  const survival = deps.survival && typeof deps.survival.unitsPerJumpForType === "function"
+    && typeof deps.survival.isotopeUnitIsk === "function" ? deps.survival : null;
   const acc = new Map();
 
   const taxed = (isk) => Math.floor((isk * E.corpTaxPermille) / 1000);
@@ -56,7 +59,11 @@ function createCorpEconomy(deps) {
     return a;
   }
 
-  function note(corpId, p, next, jumped) {
+  function note(corpId, p, next, jumped, hops = 1) {
+    if (survival !== null && jumped === true && hops > 0) {
+      const units = survival.unitsPerJumpForType(p.shipTypeId);
+      if (units > 0) slot(corpId)[A_FUEL] += units * hops;
+    }
     const kind = earningOf(p, next, jumped);
     if (kind === EARN.ACTIVITY) {
       const b = bandIdx(p.systemId);
@@ -109,7 +116,22 @@ function createCorpEconomy(deps) {
     }
     bump("corps.econ.hullLost", a[A_POD]);
     for (let k = 0; k < ECON_HULL_CLASSES; k += 1) if (a[A_RESHIP + k] > 0) reship(rec, k, a[A_RESHIP + k], costs);
+    if (a[A_FUEL] > 0) payFuel(rec, a[A_FUEL]);
     return true;
+  }
+
+  function payFuel(rec, units) {
+    const unitIsk = survival !== null ? survival.isotopeUnitIsk() : null;
+    if (!(unitIsk > 0)) {
+      bump("corps.econ.fuelNoPrice");
+      return;
+    }
+    const cost = Math.ceil(units * unitIsk);
+    const paid = Math.min(rec.isk, cost);
+    rec.isk -= paid;
+    rec.iskSpent += paid;
+    bump("corps.econ.fuel", paid);
+    bump("corps.econ.fuelUnpaid", cost - paid);
   }
 
   function upkeep(rec, members, permille = 1000) {

@@ -163,19 +163,43 @@ module.exports = ({ test }) => {
       + "two in one tick and never more than the cycle allows", () => {
       for (const [name, scene] of Object.entries(scenes)) {
         for (const cycleMs of [4000, 1000]) {
-          // 90 drones with a 1000 ms cycle need 45 shots per tick, more than the default shared limit of 32.
-          const percent = percentOfTheory({ ...base, ...scene, cycleMs,
-            config: cycleMs === 1000 ? { droneMaxCyclesPerTick: 64 } : {} });
-          assert.ok(percent >= 95, `${name}, ${cycleMs} ms: ${percent.toFixed(1)} %`);
+          const percent = percentOfTheory({ ...base, ...scene, cycleMs });
+          assert.ok(percent >= 95 && percent <= 100, `${name}, ${cycleMs} ms: ${percent.toFixed(1)} %`);
         }
       }
     });
   }
 
-  test("FR3 more due drones than the shared limit of a tick: the whole limit is used and every drone gets its "
-    + "shots", () => {
-    const percent = percentOfTheory({ slow: true, cheapMs: 0.3, cycleMs: 1000 });
-    assert.ok(percent >= 0.95 * 100 * 32 / 45 && percent <= 100 * 32 / 45 + 0.1, `${percent.toFixed(1)} %`);
+  test("FR3 more due drones than the shared limit of a tick: a shot over the limit stays due and fires in the next "
+    + "tick, so the limit loses no shot", () => {
+    for (const limit of [32, 8]) {
+      const percent = percentOfTheory({ slow: true, cheapMs: 0.3, cycleMs: 1000,
+        config: { droneMaxCyclesPerTick: limit } });
+      assert.ok(percent >= 95 && percent <= 100, `limit ${limit}: ${percent.toFixed(1)} %`);
+    }
+  });
+
+  test("FR8 a shot over the limit stays due for the next tick only: drones that spend some ticks out of range come "
+    + "back under the shared limit", () => {
+    const limit = 4;
+    const s = wing({ copies: 3, cycleMs: TICK_MS, config: { droneMaxCyclesPerTick: limit } });
+    try {
+      for (let i = 0; i < 20; i += 1) s.tick();
+      s.droneM = 50000;
+      for (let i = 0; i < 6; i += 1) s.tick();
+      s.droneM = 1000;
+      const perTick = [];
+      for (let i = 0; i < 4; i += 1) {
+        const fired = s.fired;
+        s.tick();
+        perTick.push(s.fired - fired);
+      }
+      assert.ok(perTick[0] > 0 && perTick[0] <= limit, `first tick back: ${perTick.join(",")}`);
+      assert.ok(perTick[1] > limit, `the tick after it fires the deferred shots: ${perTick.join(",")}`);
+      assert.strictEqual(s.counters()["tick.error"], 0);
+    } finally {
+      s.close();
+    }
   });
 
   test("FR4 a tick without any turn: the pass fires what is due and gives no orders; switched off it fires "

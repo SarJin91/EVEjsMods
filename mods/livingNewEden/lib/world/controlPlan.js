@@ -54,7 +54,12 @@ function planSystemControl(vertex, faction, overrideIndex, settings) {
   const override = overrideFor(vertex, overrideIndex);
   const bastion = !override.found && settings && typeof settings.bastionOf === "function"
     ? settings.bastionOf(vertex.id) : null;
-  if (override.found) {
+  const galaxyOwner = settings && typeof settings.galaxyOwnerOf === "function"
+    ? settings.galaxyOwnerOf(vertex.id) : null;
+  if (isPositiveId(galaxyOwner)) {
+    controller = galaxyOwner;
+    rule = "galaxy";
+  } else if (override.found) {
     controller = override.controllerFactionId;
     rule = "override";
   } else if (isPositiveId(bastion)) {

@@ -298,7 +298,7 @@ module.exports = ({ test }) => {
         + "retention=disabled:disabled_by_config "
         + "backup=disabled:disabled_by_config "
         + "invasions=disabled:dependency_disabled:world|fleets|scheduler|strategy|occupation salvage=running "
-        + "virtualCorps=failed:not_world_process affiliation=disabled:disabled_by_config npcHostility=disabled:disabled_by_config rhythm=disabled:disabled_by_config customsOffices=disabled:disabled_by_config sovProjection=disabled:dependency_disabled:virtualCorps "
+        + "virtualCorps=failed:not_world_process affiliation=disabled:disabled_by_config npcHostility=disabled:disabled_by_config navyWatch=disabled:disabled_by_config rhythm=disabled:disabled_by_config customsOffices=disabled:disabled_by_config sovProjection=disabled:dependency_disabled:virtualCorps "
         + "sovReconcile=disabled:dependency_disabled:virtualCorps "
         + "playerSov=disabled:dependency_disabled:virtualCorps "
         + "playerSovSiege=disabled:disabled_by_config "

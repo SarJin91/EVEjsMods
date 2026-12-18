@@ -379,6 +379,7 @@ module.exports = ({ test, skip }) => {
         ["disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled",
           "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled",
           "disabled",
+          "disabled",
           "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled",
           "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled",
           "disabled",

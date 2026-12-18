@@ -12,7 +12,7 @@ const { nextReconcileKey } = require("../../economy/reconcileSlots");
 const { createHostility } = require("../../battle/data/hostility");
 
 const ROUTE_SKIP_REASONS = Object.freeze(["SAME_SYSTEM", "TOO_FAR", "UNREACHABLE", "UNKNOWN_SYSTEM",
-  "NO_RETREAT_TARGET", "FLEET_PINNED"]);
+  "NO_RETREAT_TARGET", "FLEET_PINNED", "GATE_FUEL_SHORT"]);
 const ASSIGNABLE = Object.freeze(["IDLE", "STAGED"]);
 const RELEASABLE = Object.freeze(["STAGED", "PLANNED"]);
 const DUE_KEYS = Object.freeze(["phaseSeq", "round", "tripId"]);

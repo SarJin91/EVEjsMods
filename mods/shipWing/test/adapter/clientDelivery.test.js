@@ -2462,7 +2462,7 @@ module.exports = ({ test }) => {
 
   test("CD26 space menu verbs: rock or gas -> Mine, NPC -> Attack, wreck -> Salvage via press('target_menu'), "
     + "own copy -> its card menu, container or pilot -> no entry, menuMaxNames names; a refusal is told; a list, "
-    + "None or 0 itemID never matches a bay copy; CONCORD and player ships get no Attack", () => {
+    + "None or 0 itemID never matches a bay copy; CONCORD and player ships get no Attack, outlaw pilot ships do", () => {
     const out = cardsRun([
       ...spaceFakes,
       "rows = [ship(1, ['return', 'mine', 'attack', 'salvage']), ship(2, ['return', 'attack']),",
@@ -2490,6 +2490,12 @@ module.exports = ({ test }) => {
       "                    o.space_entries(910, Slim(categoryID=11, ownerID=1000123, factionID=500006)),",
       "                    _sw_menu_labels(o.space_entries(911, Slim(categoryID=11, ownerID=98000001)))[0],",
       "                    _sw_menu_labels(o.space_entries(912, Slim(categoryID=11, ownerID=1000123)))[0]]",
+      "out['pilots'] = [_sw_menu_labels(o.space_entries(913, Slim(categoryID=6, groupID=25, charID=5,",
+      "                                                           securityStatus=-10.0)))[0],",
+      "                 _sw_menu_labels(o.space_entries(914, Slim(categoryID=6, groupID=25, charID=5,",
+      "                                                           securityStatus=-5)))[0],",
+      "                 o.space_entries(915, Slim(categoryID=6, groupID=25, charID=5, securityStatus=-4.9)),",
+      "                 o.space_entries(916, Slim(categoryID=6, groupID=25, charID=5, securityStatus=None))]",
       "def refuse(self, ids, verb, target, origin):",
       "    calls.append(['Command', list(ids), verb, target, origin])",
       "    return {'v': WIRE, 'ok': False, 'results': [{'shipItemID': i, 'ok': False, 'reason': 'TARGET_INVALID'}",
@@ -2508,6 +2514,8 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(out.none, [[], [], []], "container, pilot ship, unknown object: no entry");
     assert.deepStrictEqual(out.ids, [[], [], [], [], [], []], "not one positive itemID: no entry, no bay copy menu");
     assert.deepStrictEqual(out.protected, [[], [], "Attack - All", "Attack - All"], "CONCORD: no attack; NPC of a custom corp (id >= 98000000) and NPC corp: attack");
+    assert.deepStrictEqual(out.pilots, ["Attack - All", "Attack - All", [], []],
+      "pilot ship: attack only at outlaw security status (<= -5)");
     assert.deepStrictEqual(out.refused, [true, ["Command", [1], "mine", 908, "space"], "Ship Wing: bad target"]);
   });
 

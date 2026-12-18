@@ -41,6 +41,7 @@ const TEST_FILES = Object.freeze([
   "adapter/logiAccess.test.js",
   "adapter/ewarAccess.test.js",
   "adapter/propAccess.test.js",
+  "adapter/accessContract.test.js",
   "adapter/twinDerived.test.js",
   "adapter/guards.test.js",
   "adapter/boardHook.test.js",

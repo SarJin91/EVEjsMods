@@ -16,6 +16,7 @@ const { createResidentReads } = require("./residentReads");
 const { createChatterReads } = require("./chatterReads");
 const { createWormholeIndex } = require("./wormholeIndex");
 const { MODE: WH_MODE } = require("./wormholeVentures");
+const { fuelIskFor, ventureShipTypeOf } = require("./fuelCost");
 const { deriveSeed } = require("../util/rng");
 const { createFreeCorpWarRepository } = require("./warRepository");
 const warsRules = require("./wars");
@@ -267,6 +268,12 @@ function startFreeCorps(deps) {
       metric("count", "freeCorps.rhythmScaledRolls", 1);
       return p;
     };
+  }
+
+  function ventureFuelIsk(gateJumps, kind) {
+    if (typeof deps.getSurvival !== "function") return 0;
+    const isk = safe(() => fuelIskFor(deps.getSurvival(), gateJumps, ventureShipTypeOf(kind)), 0);
+    return Number.isSafeInteger(isk) && isk > 0 ? isk : 0;
   }
 
   const counters = Object.fromEntries(S.COUNTER_NAMES.map((name) => [name, 0]));
@@ -1116,7 +1123,7 @@ function startFreeCorps(deps) {
           get memberRoom() { return memberRoom(); },
           reachOf: (home) => reachOf(graph, home), beltsOf, stationsOf, isObserved, wh, pvp: pvpEnv,
           recycle: recycleEnv, structureHold, whCorpsOn: WC !== null, whCorp: whCorpOf, haul, raid, whGraphWait,
-          rhythmPermille,
+          rhythmPermille, fuelIsk: ventureFuelIsk,
           ...(WCT && ct ? { whContract: (venture, whRow) => whContractOffer(row, identity, venture, whRow) } : {}) };
         const r = ventures.stepCorpVenture(row, open.venture, env, P);
         if (r.skirmish) applySkirmish(row, open.venture, r.skirmish);
@@ -1739,6 +1746,7 @@ function startFreeCorps(deps) {
       courierSeams: () => (typeof deps.freeCorpsCourierSeams === "function" ? deps.freeCorpsCourierSeams()
         : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
       market: P, getHubs: hubsOf,
+      getSurvival: typeof deps.getSurvival === "function" ? deps.getSurvival : null,
       marketSeams: () => (typeof deps.freeCorpsMarketSeams === "function" ? deps.freeCorpsMarketSeams()
         : { ok: false, reason: "ADAPTER_UNAVAILABLE" }) });
   }

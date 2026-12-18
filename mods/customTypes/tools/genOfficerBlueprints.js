@@ -62,6 +62,8 @@ function parseTypesJsonl(text) {
       metaGroupID: Number.isSafeInteger(row.metaGroupID) ? row.metaGroupID : null,
       metaLevel: typeof row.metaLevel === "number" && Number.isFinite(row.metaLevel) ? row.metaLevel : 0,
       published: row.published === true,
+      basePrice: typeof row.basePrice === "number" && Number.isFinite(row.basePrice) ? row.basePrice : 0,
+      portionSize: isPositiveInteger(row.portionSize) ? row.portionSize : 1,
       variationParentTypeID: isPositiveInteger(row.variationParentTypeID) ? row.variationParentTypeID : null,
     });
     return null;
@@ -261,6 +263,48 @@ function daysText(seconds) {
   return `${days} day${days === 1 ? "" : "s"}`;
 }
 
+function reservedTypeOwners(packs, ownPackID) {
+  const owners = new Map();
+  for (const pack of Array.isArray(packs) ? packs : []) {
+    if (!isPlainObject(pack) || pack.packID === ownPackID || !Array.isArray(pack.types)) continue;
+    const owner = typeof pack.packID === "string" ? pack.packID : null;
+    for (const type of pack.types) {
+      if (isPlainObject(type) && isPositiveInteger(type.typeID) && !owners.has(type.typeID)) owners.set(type.typeID, owner);
+    }
+  }
+  return owners;
+}
+
+function reservedTypeIDs(packs, ownPackID) {
+  return new Set(reservedTypeOwners(packs, ownPackID).keys());
+}
+
+function reservedOwnersOf(reserved) {
+  if (reserved instanceof Map) return reserved;
+  if (reserved instanceof Set) return new Map([...reserved].map((typeID) => [typeID, null]));
+  return new Map();
+}
+
+function pinnedAllocationCollision(allocations, owners) {
+  for (const typeID of [...allocations.values()].sort((a, b) => a - b)) {
+    if (!owners.has(typeID)) continue;
+    const owner = owners.get(typeID);
+    return `allocation ${typeID} collides with ${owner === null ? "another pack" : `pack ${owner}`}`;
+  }
+  return null;
+}
+
+function readOtherPacks(dataDir, ownFile) {
+  if (!fs.existsSync(dataDir)) return { ok: true, packs: [] };
+  const files = fs.readdirSync(dataDir).filter((name) => name.endsWith(".json")).sort()
+    .map((name) => path.join(dataDir, name)).filter((file) => path.resolve(file) !== path.resolve(ownFile));
+  try {
+    return { ok: true, packs: files.map((file) => JSON.parse(fs.readFileSync(file, "utf8"))) };
+  } catch (error) {
+    return { ok: false, reason: `pack in ${dataDir} unreadable (${error.message})` };
+  }
+}
+
 function buildOfficerBlueprintPack(sde, spec, options = {}) {
   if (!isPlainObject(sde) || !(sde.types instanceof Map) || !(sde.groupCategory instanceof Map)
     || !(sde.blueprintByProduct instanceof Map) || !(sde.dogma instanceof Map)) {
@@ -313,7 +357,10 @@ function buildOfficerBlueprintPack(sde, spec, options = {}) {
   }
 
   const allocations = new Map(Object.entries(spec.allocations).map(([key, typeID]) => [Number(key), typeID]));
-  const used = new Set(allocations.values());
+  const reserved = reservedOwnersOf(options && options.reserved);
+  const collision = pinnedAllocationCollision(allocations, reserved);
+  if (collision) return { ok: false, reason: collision };
+  const used = new Set([...allocations.values(), ...reserved.keys()]);
   let cursor = spec.typeIDMin;
   let newAllocations = 0;
   for (const { officer } of recipes) {
@@ -529,7 +576,13 @@ function main(argv) {
   const fileShas = { typesSha1: sha1(text.types), groupsSha1: sha1(text.groups),
     blueprintsSha1: sha1(text.blueprints), typeDogmaSha1: sha1(text.typeDogma) };
 
-  let built = buildOfficerBlueprintPack(sde, spec, { allocate: args.allocate });
+  const others = readOtherPacks(path.dirname(args.out), args.out);
+  if (!others.ok) {
+    console.log(`refused: ${others.reason}`);
+    return 1;
+  }
+  let built = buildOfficerBlueprintPack(sde, spec, { allocate: args.allocate,
+    reserved: reservedTypeOwners(others.packs, isPlainObject(spec) ? spec.packID : null) });
   if (!built.ok) {
     console.log(`refused: ${built.reason}`);
     return 1;
@@ -585,5 +638,6 @@ if (require.main === module) {
 
 module.exports = {
   buildOfficerBlueprintPack, parseTypesJsonl, parseGroupsJsonl, parseBlueprintsJsonl, parseTypeDogmaJsonl,
-  officerParentIDs, renderSpecWithAllocations, familyOf, sizeOf, GENERIC_FAMILY,
+  officerParentIDs, renderSpecWithAllocations, familyOf, sizeOf, GENERIC_FAMILY, eachJsonLine, reservedTypeIDs,
+  reservedTypeOwners, reservedOwnersOf, pinnedAllocationCollision, readOtherPacks, main,
 };

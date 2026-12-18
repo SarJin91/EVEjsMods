@@ -90,4 +90,37 @@ function rollFitDrops(input) {
   return { ok: true, items, capped: entries.length - items.length };
 }
 
-module.exports = { rollFitDrops, parseMetaPermille, PER_UNIT_ROLL_LIMIT };
+/**
+ * @param {object|null} fit
+ * @param {object|null} survival
+ * @param {number} hullTypeId
+ * @returns {object|null} a copy with one isotope stack appended, or the same fit
+ */
+function withFuelCargo(fit, survival, hullTypeId) {
+  if (!fit || !Array.isArray(fit.cargo) || !survival || typeof survival.fuelOn !== "function") return fit;
+  try {
+    if (survival.fuelOn() !== true) return fit;
+    const typeId = survival.fuelTypeIds()[0];
+    const qty = survival.unitsPerJumpForType(hullTypeId) * survival.bayJumps();
+    if (!Number.isSafeInteger(typeId) || typeId <= 0 || !Number.isSafeInteger(qty) || qty <= 0) return fit;
+    return { ...fit, cargo: [...fit.cargo, { typeId, qty }] };
+  } catch (_err) {
+    return fit;
+  }
+}
+
+/**
+ * @param {object|null} survival
+ * @param {number} typeId
+ * @returns {boolean}
+ */
+function isFuelType(survival, typeId) {
+  if (!survival || typeof survival.fuelOn !== "function") return false;
+  try {
+    return survival.fuelOn() === true && survival.fuelTypeIds().includes(typeId);
+  } catch (_err) {
+    return false;
+  }
+}
+
+module.exports = { rollFitDrops, parseMetaPermille, withFuelCargo, isFuelType, PER_UNIT_ROLL_LIMIT };

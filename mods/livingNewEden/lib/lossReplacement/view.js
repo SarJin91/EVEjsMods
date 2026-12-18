@@ -144,6 +144,7 @@ function buildLossView(snapshot, opts) {
     bankruptcies: { population: bankrupt.population || null, freeCorps: bankrupt.freeCorps || null,
       capsuleers: { brokeCorps: isAmount(o.brokeCorps) ? o.brokeCorps : null } },
     balance: { faucet, sink, net: faucet - sink, walletIncome: isAmount(o.walletIncome) ? o.walletIncome : null },
+    ...(typeof o.insurance === "string" ? { insurance: o.insurance } : {}),
   };
 }
 

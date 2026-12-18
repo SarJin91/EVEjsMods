@@ -3,7 +3,7 @@
 const Module = require("module");
 const { isMainThread } = require("worker_threads");
 
-const MOD_VERSION = "0.35.0";
+const MOD_VERSION = "0.36.0";
 const LOG_PREFIX = "[hotPathPerf]";
 const INSTALL_FLAG = "__hotPathPerfLoaderInstalled";
 const NO_INSTALL_ENV = "HOTPATH_NO_INSTALL";
@@ -2359,6 +2359,7 @@ function startStatsLog(state) {
       if (state.bountyListCache) for (const line of state.bountyListCache.drainStatsLines()) log(line);
       if (state.droneAttributeReuse) for (const line of state.droneAttributeReuse.drainStatsLines()) log(line);
       if (state.receiptOnlyWrite) for (const line of state.receiptOnlyWrite.drainStatsLines()) log(line);
+      if (state.fittingSnapshotShipScope) for (const line of state.fittingSnapshotShipScope.drainStatsLines()) log(line);
       if (state.stallWatch) {
         const s = state.stallWatch.stats();
         log(`stallWatch stalls=${s.stalls} maxGapMs=${s.maxGapMs} samples=${s.samples}`);
@@ -2399,6 +2400,7 @@ function startDriftProbe(state) {
       checkBountyListCacheDrift(state);
       checkDroneAttributeReuseDrift(state);
       checkReceiptOnlyWriteDrift(state);
+      checkFittingSnapshotShipScopeDrift(state);
       const message = probeMessage(state);
       if (message) log(message);
     } catch (error) {
@@ -2908,6 +2910,65 @@ function installReceiptOnlyWriteHook(config, options = {}) {
   return guard;
 }
 
+const FITTING_SNAPSHOT_REQUEST = /fittingRuntime/;
+
+function fittingSnapshotShipScopeStateText(scope) {
+  return scope ? scope.stateText() : "off";
+}
+
+function checkFittingSnapshotShipScopeDrift(state, cacheTable = Module._cache) {
+  const scope = state.fittingSnapshotShipScope;
+  if (!scope || !state.gameSeen || scope.stateText() !== "waiting") return false;
+  const { TARGET, isTargetFile } = require("./lib/fittingSnapshotShipScope");
+  if (!Object.keys(cacheTable).some(isTargetFile)) return false;
+  scope.disable("drift", `not wrapped: ${TARGET}`);
+  return true;
+}
+
+function installFittingSnapshotShipScopeHook(config, options = {}) {
+  if (config.fittingSnapshotShipScope !== true) return null;
+  const { createFittingSnapshotShipScope, isTargetFile } = require("./lib/fittingSnapshotShipScope");
+  const scope = createFittingSnapshotShipScope({
+    log: options.log || log,
+    verify: config.fittingSnapshotShipScopeVerify === true,
+    readSource: options.readSource,
+    sourceRoot: options.sourceRoot,
+  });
+  const loaded = Object.keys(options.cache || Module._cache).find(isTargetFile);
+  if (loaded) {
+    scope.disable("late_wrap", loaded);
+    return scope;
+  }
+  const previousLoad = Module._load;
+  const resolved = new Map();
+  let done = false;
+  Module._load = function hotPathPerfFittingSnapshotLoad(request, parent, isMain) {
+    const result = previousLoad.apply(this, arguments);
+    if (done) return result;
+    try {
+      if (typeof request !== "string" || !FITTING_SNAPSHOT_REQUEST.test(request)) return result;
+      const cacheKey = request + "\u0000" + (parent && parent.filename);
+      let filename = resolved.get(cacheKey);
+      if (filename === undefined) {
+        try {
+          filename = Module._resolveFilename(request, parent, isMain);
+        } catch (_error) {
+          filename = null;
+        }
+        resolved.set(cacheKey, filename);
+      }
+      if (!isTargetFile(filename)) return result;
+      done = true;
+      scope.patch(result, filename);
+    } catch (error) {
+      scope.disable("error", error && error.message || String(error));
+      done = true;
+    }
+    return result;
+  };
+  return scope;
+}
+
 const AUTHORITY_CACHE_TARGETS = Object.freeze({
   payload: "/services/dungeon/dungeonAuthorityPayload.js",
   manager: "/contentPacks/contentPackManager.js",
@@ -3321,6 +3382,7 @@ function install(options = {}) {
     state.bountyListCache = installBountyListCacheHook(config);
     state.droneAttributeReuse = installDroneAttributeReuseHook(config);
     state.receiptOnlyWrite = installReceiptOnlyWriteHook(config);
+    state.fittingSnapshotShipScope = installFittingSnapshotShipScopeHook(config);
     state.packFactsDrop = installPackFactsDropHook(config);
     state.authorityCache = installAuthorityCacheHook(config, {
       env, onBoundary, keyPartOf: () => state.packFactsDrop && state.packFactsDrop.cacheKeyPart(),
@@ -3387,6 +3449,7 @@ function install(options = {}) {
       `, bountyListCache=${bountyListCacheStateText(state.bountyListCache)}` +
       `, droneAttributeReuse=${droneAttributeReuseStateText(state.droneAttributeReuse)}` +
       `, receiptOnlyWrite=${receiptOnlyWriteStateText(state.receiptOnlyWrite)}` +
+      `, fittingSnapshotShipScope=${fittingSnapshotShipScopeStateText(state.fittingSnapshotShipScope)}` +
       `, packFactsDrop=${packFactsDropStateText(state.packFactsDrop)}` +
       `, authorityCache=${authorityCacheStateText(state.authorityCache)}` +
       `, dungeonReadCache=${preloadDietStateText(state.preloadDiet && state.preloadDiet.readCache)}` +
@@ -3435,6 +3498,7 @@ module.exports = {
   BOUNTY_LIST_TARGET, installBountyListCacheHook, bountyListCacheStateText, checkBountyListCacheDrift,
   installDroneAttributeReuseHook, droneAttributeReuseStateText, checkDroneAttributeReuseDrift,
   installReceiptOnlyWriteHook, receiptOnlyWriteStateText, checkReceiptOnlyWriteDrift,
+  installFittingSnapshotShipScopeHook, fittingSnapshotShipScopeStateText, checkFittingSnapshotShipScopeDrift,
   BOOT_TIMELINE_TARGETS, BOOT_TIMELINE_SPANS, bootTimelineTargetOf, installBootTimelineHook,
   AUTHORITY_CACHE_TARGETS, authorityCacheTargetOf, authorityCacheStateText, installAuthorityCacheHook,
   installPackFactsDropHook, packFactsDropStateText,

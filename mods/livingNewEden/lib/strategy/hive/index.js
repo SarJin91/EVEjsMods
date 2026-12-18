@@ -2,6 +2,7 @@
 
 const { selectHiveNodes, BFS_REGION_FACTOR } = require("./nodes");
 const { bfs } = require("../ai/bfs");
+const { SEC_CLASSES } = require("../../graph/universeGraph");
 
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
 const EMPTY_FOOTHOLDS = Object.freeze({ ok: true, footholds: Object.freeze([]) });
@@ -47,12 +48,34 @@ function createHive(deps) {
       }
     }
 
+    function ownSystemsByRegion(graph, factionId) {
+      const byRegion = new Map();
+      for (const secClass of SEC_CLASSES) {
+        for (const id of graph.getSystemsBySecClass(secClass) || []) {
+          const v = graph.getSystem(id);
+          if (!v || v.factionId !== factionId) continue;
+          if (!byRegion.has(v.regionId)) byRegion.set(v.regionId, []);
+          byRegion.get(v.regionId).push(id);
+        }
+      }
+      return new Map([...byRegion].sort((a, b) => a[0] - b[0]));
+    }
+
+    function homeOf(graph, entry) {
+      if (registry.territoryBySystem !== true) {
+        return { regionIds: entry.homeRegionIds, systemsInRegion: (id) => graph.getSystemsInRegion(id) };
+      }
+      const own = ownSystemsByRegion(graph, entry.factionId);
+      return { regionIds: [...own.keys()], systemsInRegion: (id) => own.get(id) || [] };
+    }
+
     function compute(graph, entry) {
       const neighbors = (id) => graph.getNeighbors(id);
-      const picked = selectHiveNodes({ regionIds: entry.homeRegionIds, hqSystemId: entry.hqSystemId,
-        perRegion: settings.nodesPerRegion, systemsInRegion: (id) => graph.getSystemsInRegion(id), neighbors });
+      const { regionIds, systemsInRegion } = homeOf(graph, entry);
+      const picked = selectHiveNodes({ regionIds, hqSystemId: entry.hqSystemId,
+        perRegion: settings.nodesPerRegion, systemsInRegion, neighbors });
       const home = new Set();
-      for (const regionId of entry.homeRegionIds) for (const id of graph.getSystemsInRegion(regionId)) home.add(id);
+      for (const regionId of regionIds) for (const id of systemsInRegion(regionId)) home.add(id);
       const covered = picked.nodes.length === 0 ? new Map()
         : bfs(picked.nodes, neighbors, { maxJumps: range, maxSystems: Math.max(1, home.size * BFS_REGION_FACTOR) });
       let uncovered = 0;

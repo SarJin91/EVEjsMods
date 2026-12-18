@@ -546,6 +546,7 @@
         text: data.state === "off" ? L("off") : `${data.reason || "error"}` })];
     }
     const out = [];
+    if (typeof data.insurance === "string") out.push(el("div", { cls: "note", text: `insurance: ${data.insurance}` }));
     const b = data.balance || {};
     const balance = [[L("col.faucet"), b.faucet], [L("col.sink"), b.sink], [L("col.net"), b.net]];
     if (typeof b.walletIncome === "number") balance.push([L("walletIncome"), b.walletIncome]);

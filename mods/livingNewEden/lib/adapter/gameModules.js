@@ -40,6 +40,7 @@ const RUNTIME_SCENE = ["noteSolarSystemSceneOccupied", "noteSolarSystemSceneEmpt
 const SALVAGE = "salvageAnomaly";
 const MATERIALIZATION = "materialization";
 const LOCAL_RESOURCES = "localResources";
+const FUEL_ICE = "fuelIce";
 const TRADE_CATALOG = "tradeCatalog";
 const PLAYER_HUNT = "playerHunt";
 const GUARD_ANCHOR = "guardAnchor";
@@ -144,6 +145,7 @@ const CUSTOMS_CONTEST = "customsOffices.contest";
 const CUSTOMS_SKYHOOK_GUARD = "customsOffices.skyhookGuard";
 const CUSTOMS_TAX_INCOME = "customsOffices.taxIncome";
 const REAL_FITS = "realFits";
+const REAL_FITS_PILOT_SLIM = "realFits.pilotSlim";
 
 const GAME_MODULES = Object.freeze([
   mod("services/ship/beyonceService", [
@@ -284,6 +286,9 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("services/mining/iceSystemAuthority", [
     sym("getIceSystemAuthorityRow", "export", [LOCAL_RESOURCES], "ice row (panel)"),
+  ]),
+  mod("services/reprocessing/reprocessingStaticData", [
+    sym("getTypeMaterials", "export", [FUEL_ICE], "ice reprocessing yield"),
   ]),
   mod("services/mining/oreAnomalySecurityAuthority", ["resolveSecurityTierForSystemID", "listCatalogEntries"]
     .map((name) => sym(name, "export", [LOCAL_RESOURCES], "ore anomaly entitlement"))),
@@ -650,8 +655,8 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("space/npc/npcEquipment", [
     sym("getNpcAssistanceModules", "export", [CAPITAL_FAX], "FAX repair guard"),
-    sym("getNpcWeaponModules", "export", [REAL_FITS, CORP_GRUDGE_AGGRO],
-      "real fit NPC dps check at spawn; unarmed NPCs get no grudge attack"),
+    sym("getNpcWeaponModules", "export", [REAL_FITS, CORP_GRUDGE_AGGRO, NPC_HOSTILITY],
+      "real fit NPC dps check at spawn; unarmed NPCs get no grudge attack; navy watch armed check"),
     sym("getNpcLoadedChargeForModule", "export", [REAL_FITS], "real fit NPC dps check at spawn"),
     sym("estimateNpcWeaponEffectiveRange", "export", [REAL_FITS], "real fit NPC fighting distance at spawn"),
   ]),
@@ -1169,6 +1174,12 @@ const GAME_MODULES = Object.freeze([
     sym("buildOnSpecialFXPayload", "export", [HIGHSEC_TRAFFIC], "highsec traffic warping effect on an instant warp"),
     sym("buildSetBallRotationPayload", "export", [HIGHSEC_TRAFFIC], "highsec traffic arrival rotation at a gate"),
   ]),
+  mod("space/destiny/stream/statePayloads", ["buildAddBalls2Payload", "buildSetStatePayload"]
+    .map((name) => sym(name, "export", [REAL_FITS_PILOT_SLIM], "fitted NPC pilot in the slim of AddBalls2 / SetState",
+      { firstLoad: true, wrap: true }))),
+  mod("space/destiny/index", ["buildSlimItemDict", "buildSlimItemObject"]
+    .map((name) => sym(name, "export", [REAL_FITS_PILOT_SLIM], "fitted NPC pilot in OnSlimItemChange",
+      { firstLoad: true, wrap: true }))),
   mod("contentPacks/autoInstallContentPacks", [
     sym("DROP_DIRECTORY", "export", [BUILD_INPUTS], "build inputs: content pack folder", { valueType: "string" }),
   ]),

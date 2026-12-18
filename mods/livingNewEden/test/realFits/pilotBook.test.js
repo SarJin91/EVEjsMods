@@ -26,7 +26,7 @@ const CORP = 98000555;
 const ROLE_CORP = 1000127;
 const T0 = 1_700_000_000_000;
 const LIMITS = Object.freeze({ enabled: true, maxLeases: 400, maxProbe: 16, cooldownMs: 900_000, reserveTtlMs: 30_000,
-  sweepEveryMs: 15_000, sweepBatch: 64 });
+  sweepEveryMs: 15_000, sweepBatch: 64, maxFittedEntities: 4096 });
 const FIT = { fitKey: "1-a", shipTypeId: 1, hullGroup: "frigate", raceId: 1, factionId: 0, sizeClass: 1, tier: 1,
   prop: 1, modules: [{ typeId: 2000, flagId: 27 }], charges: [] };
 const PROFILE = `lne_fit_${GURISTAS}_${FIT.fitKey}`;
@@ -381,7 +381,9 @@ module.exports = ({ test }) => {
       assert.deepStrictEqual([lease.name, lease.corporationId, lease.allianceId], ["Ivo Kask", CORP, null]);
       book.bind(lease.leaseId, 701);
       const killmails = { recordKillmailFromDestruction: (entity) => {
-        assert.strictEqual(book.ofEntity(entity).leaseId, lease.leaseId, "the lease is alive for the killmail");
+        if (entity.itemID === 701) {
+          assert.strictEqual(book.ofEntity(entity).leaseId, lease.leaseId, "the lease is alive for the killmail");
+        }
         return { killID: 1 };
       } };
       liveLossHook.install(killmails);
@@ -392,6 +394,12 @@ module.exports = ({ test }) => {
       assert.strictEqual(book.isFlying(90000001), null);
       assert.strictEqual(book.reserve(ask()).reason, "NONE_FREE", "cooldown after death");
       assert.deepStrictEqual(gone, [], "nothing bound in the first pass");
+      const plain = { itemID: 702, nativeNpc: true, characterID: 0, pilotCharacterID: 0 };
+      assert.deepStrictEqual(book.markFitted(702, SYSTEM), { ok: true });
+      killmails.recordKillmailFromDestruction(plain, { success: false });
+      assert.strictEqual(book.isFitted(plain), true, "a failed destruction keeps the fitted entry");
+      killmails.recordKillmailFromDestruction(plain, { success: true });
+      assert.strictEqual(book.isFitted(plain), false, "death removes the fitted entry");
     } finally {
       stop();
     }
@@ -495,9 +503,60 @@ module.exports = ({ test }) => {
     }
   });
 
+  test("FPB17 standIn gives the same lowest character twice and reserves nothing", () => {
+    const { book } = makeBook([pilot(90000003), pilot(90000001), pilot(90000002)]);
+    const first = book.standIn(GURISTAS);
+    assert.deepStrictEqual(first, { characterId: 90000001, corporationId: CORP, allianceId: null });
+    assert.strictEqual(book.standIn(GURISTAS), first);
+    assert.strictEqual(book.standIn(500011), null);
+    const leased = [1, 2, 3].map((n) => book.reserve(ask({ seedKey: `s:${n}` })));
+    assert.ok(leased.every((r) => r.ok), JSON.stringify(leased));
+    assert.deepStrictEqual(leased.map((r) => r.lease.characterId).sort(), [90000001, 90000002, 90000003]);
+    assert.strictEqual(book.standIn(GURISTAS), first);
+  });
+
+  test("FPB18 a fitted ship without a character is remembered by itemID until the sweep finds it gone", () => {
+    const { book } = makeBook([pilot(90000001)], {}, { maxFittedEntities: 2 });
+    assert.deepStrictEqual([book.markFitted(701, SYSTEM), book.markFitted(702, OTHER_SYSTEM)], [{ ok: true }, { ok: true }]);
+    assert.deepStrictEqual(book.markFitted(703, SYSTEM), { ok: false, reason: "LIMIT" });
+    assert.strictEqual(book.getStatus().counters.fittedLimit, 1);
+    assert.deepStrictEqual(book.markFitted(701, SYSTEM), { ok: true });
+    assert.strictEqual(book.getStatus().counters.fittedLimit, 1, "a known ship takes no new slot");
+    assert.deepStrictEqual(book.markFitted(0, SYSTEM), { ok: false, reason: "INVALID_INPUT" });
+    assert.deepStrictEqual([book.isFitted({ itemID: 701 }), book.isFitted({ itemID: "702" }),
+      book.isFitted({ itemID: 703 })], [true, true, false]);
+    const asked = [];
+    book.sweep((systemId, ids) => {
+      asked.push([systemId, ids]);
+      return { ok: true, live: [], dormant: systemId === SYSTEM ? ids : [], gone: systemId === SYSTEM ? [] : ids };
+    }, 64);
+    assert.deepStrictEqual(asked, [[SYSTEM, [701]], [OTHER_SYSTEM, [702]]]);
+    assert.deepStrictEqual([book.isFitted({ itemID: 701 }), book.isFitted({ itemID: 702 }), book.getStatus().fitted],
+      [true, false, 1]);
+    assert.strictEqual(book.unmarkFitted(701), true);
+    assert.strictEqual(book.isFitted({ itemID: 701 }), false);
+    const off = makeBook([], {}, { enabled: false }).book;
+    assert.deepStrictEqual(off.markFitted(701, SYSTEM), { ok: false, reason: "DISABLED" });
+  });
+
+  test("FPB19 the fitted sweep cursor moves on past an entry that was just removed", () => {
+    const { book } = makeBook([pilot(90000001)], {}, { maxFittedEntities: 8 });
+    for (const id of [701, 702, 703, 704]) book.markFitted(id, SYSTEM);
+    const asked = [];
+    const classify = (systemId, ids) => {
+      asked.push(ids);
+      return { ok: true, live: [], dormant: ids.filter((id) => id !== 702), gone: ids.filter((id) => id === 702) };
+    };
+    book.sweep(classify, 2);
+    book.sweep(classify, 2);
+    book.sweep(classify, 2);
+    assert.deepStrictEqual(asked, [[701, 702], [703, 704], [701, 703]]);
+    assert.strictEqual(book.getStatus().fitted, 3);
+  });
+
   test("FPB11 config: defaults, clamps and env names", () => {
     const base = resolveConfig({ modDir: MOD_DIR, env: {} }).config.realFits.pilots;
-    assert.deepStrictEqual(base, { ...LIMITS });
+    assert.deepStrictEqual(base, { ...LIMITS, slimSecurityStatus: -10 });
     const over = resolveConfig({ modDir: MOD_DIR, env: { EVEJS_LNE_REAL_FITS_PILOTS_ENABLED: "0",
       EVEJS_LNE_REAL_FITS_PILOTS_MAX_LEASES: "9999", EVEJS_LNE_REAL_FITS_PILOTS_SWEEP_BATCH: "0" } }).config;
     assert.deepStrictEqual([over.realFits.pilots.enabled, over.realFits.pilots.maxLeases,

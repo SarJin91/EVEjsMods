@@ -85,7 +85,7 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual(rows(), [[P1, FIRST_ID + 1]]);
     const rec = ids.records.get(FIRST_ID + 1);
     assert.deepStrictEqual([rec.characterName, rec.corporationID, rec.gender, rec.typeID, rec.lneIdentityKey,
-      rec.description], ["Jin", 1000169, 0, 1373, `shipai:${P1}`, "bio"]);
+      rec.description, rec.accountId], ["Jin", 1000169, 0, 1373, `shipai:${P1}`, "bio", null]);
     assert.deepStrictEqual(ensureIdentity(deps(), P1), { ok: true, aiId: FIRST_ID + 1, name: "Jin", created: false },
       "the row is the fast path");
 

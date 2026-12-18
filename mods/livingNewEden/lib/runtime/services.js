@@ -13,6 +13,63 @@ const { createLneI18n } = require("../i18n/index");
 const { setSharedI18n } = require("../i18n/content");
 const { createRestartGuard } = require("./restartGuard");
 const { exemptKindsOf } = require("../world/sovStructures/schema");
+const { useGalaxyCores } = require("../world/core");
+const { startGalaxy } = require("./galaxy");
+const { startSurvival } = require("./survival");
+
+function startSurvivalSafely(ctx, logger) {
+  try {
+    const telemetry = { count: (name, n) => (ctx.telemetry ? ctx.telemetry.count(name, n) : false) };
+    return startSurvival({ config: ctx.config, adapter: ctx.adapter || null, logger, clock: ctx.clock, telemetry });
+  } catch (err) {
+    logger.log(`survival: off - START_FAILED (${String((err && err.message) || err)})`);
+    return null;
+  }
+}
+
+function startFuelSafely(ctx, logger) {
+  if (!ctx.survival) return null;
+  try {
+    const persistence = ctx.persistence || {};
+    const started = require("../economy/fuel").createFuel({ fleets: ctx.fleets, survival: ctx.survival,
+      scheduler: ctx.scheduler || null, store: persistence.store || null, journal: persistence.journal || null,
+      config: ctx.config, clock: ctx.clock, telemetry: ctx.telemetry || null,
+      getTreasury: () => ctx.treasury || null, adapter: ctx.adapter || null, getTrade: () => ctx.trade || null,
+      getStations: () => ctx.stations || null });
+    if (started && started.ok === true) return started.fuel;
+    logger.log(`fuel: off - ${(started && started.reason) || "no result"}`
+      + `${started && started.detail ? ` (${started.detail})` : ""}`);
+  } catch (err) {
+    logger.log(`fuel: off - START_FAILED (${messageOf(err)})`);
+  }
+  return null;
+}
+
+function activeGalaxyOf(ctx) {
+  return ctx.galaxy && ctx.galaxy.active === true ? ctx.galaxy : null;
+}
+
+/** A service with the saved world behind it needs the map of that world, unless it is marked `anyMap`. */
+function mapRefusalOf(def, requires, ctx) {
+  if (!ctx.galaxy || def.anyMap === true || !requires.includes("persistence")) return null;
+  const checked = ctx.galaxy.checkWorld(ctx.persistence);
+  return checked.ok ? null : checked;
+}
+
+function registryFactionsOf(ctx) {
+  if (ctx.galaxy && ctx.galaxy.refused === true) return [];
+  const galaxy = activeGalaxyOf(ctx);
+  return galaxy ? galaxy.registryData.factions : require("../strategy/data/factions").FACTIONS_V1;
+}
+
+function transitAversionOf(ctx) {
+  const fortress = ctx.config.fortress;
+  if (!fortress || fortress.routeAversionEnabled !== true) return null;
+  const galaxy = activeGalaxyOf(ctx);
+  const systemIds = require("../strategy/data/fortresses").FORTRESSES.map((f) => f.systemId)
+    .filter((id) => !galaxy || galaxy.inScope(id));
+  return systemIds.length === 0 ? null : { systemIds, detourMaxJumps: fortress.routeDetourMaxJumps };
+}
 
 let sentryHostility = null;
 function factionHostility(a, b) {
@@ -129,7 +186,8 @@ const STATE = Object.freeze({
 });
 
 const DISABLED_REASONS = Object.freeze(["disabled_by_config", "adapter_unavailable", "telemetry_unavailable"]);
-const DISABLED_REASON_PREFIXES = Object.freeze(["probe_drift:", "dependency_disabled:"]);
+const DISABLED_REASON_PREFIXES = Object.freeze(["probe_drift:", "dependency_disabled:", "WORLD_SEEDED_WITH",
+  "GALAXY_CONTRACT_"]);
 
 const START_THREW = "SERVICE_START_THREW";
 
@@ -933,11 +991,7 @@ function buildDefaultServiceDefs(starters = {}) {
       requires: [],
       start(ctx, deps) {
         const startGraph = starters.startGraph || require("../graph").startGraph;
-        const fortress = ctx.config.fortress;
-        const transitAversion = fortress && fortress.routeAversionEnabled === true
-          ? { systemIds: require("../strategy/data/fortresses").FORTRESSES.map((f) => f.systemId),
-            detourMaxJumps: fortress.routeDetourMaxJumps }
-          : null;
+        const transitAversion = transitAversionOf(ctx);
         const started = startGraph({ config: ctx.config, adapter: ctx.adapter, telemetry: ctx.telemetry || null,
           logger: deps.logger, fail: deps.fail, views: ctx.views || null, getGovernor: () => ctx.governor || null,
           ...(transitAversion ? { transitAversion } : {}) });
@@ -969,6 +1023,7 @@ function buildDefaultServiceDefs(starters = {}) {
         const startWorld = starters.startWorld || require("../world").startWorld;
         const started = startWorld({ config: ctx.config, persistence: ctx.persistence, clock: ctx.clock,
           telemetry: ctx.telemetry || null, graph: ctx.graph || null, adapter: ctx.adapter || null,
+          galaxy: activeGalaxyOf(ctx),
           getGovernor: () => ctx.governor || null, views: ctx.views || null, logger: deps.logger });
         if (!started || !started.ok) return refusalOf(started);
         ctx.world = started.world;
@@ -1062,9 +1117,11 @@ function buildDefaultServiceDefs(starters = {}) {
           getRegistry: () => (ctx.strategy && ctx.strategy.registry) || null,
           getVirtualCorps: () => ctx.virtualCorps || null,
           getWormholes: () => ctx.wormholes || null,
-          getCrewSummary: (tx, fleetIds) => crewSummaryOf(ctx, tx, fleetIds) });
+          getCrewSummary: (tx, fleetIds) => crewSummaryOf(ctx, tx, fleetIds),
+          getFuel: () => ctx.fuel || null });
         if (!started || !started.ok) return refusalOf(started);
         ctx.fleets = started.fleets;
+        ctx.fuel = startFuelSafely(ctx, deps.logger);
         try {
           const counted = started.fleets.countByState();
           const st = typeof started.fleets.getStatus === "function" ? started.fleets.getStatus() : null;
@@ -1079,6 +1136,9 @@ function buildDefaultServiceDefs(starters = {}) {
       },
       stop(ctx, reason) {
         const fleets = ctx.fleets;
+        const fuel = ctx.fuel;
+        ctx.fuel = null;
+        if (fuel && typeof fuel.stop === "function") fuel.stop();
         ctx.fleets = unavailableFleets(starters, "FLEETS_UNAVAILABLE", "stopped");
         if (fleets && typeof fleets.stop === "function") fleets.stop(reason);
       },
@@ -1382,6 +1442,7 @@ function buildDefaultServiceDefs(starters = {}) {
       start(ctx, deps) {
         const startStrategy = starters.startStrategy || require("../strategy").startStrategy;
         const started = startStrategy({ config: ctx.config, persistence: ctx.persistence, clock: ctx.clock,
+          galaxy: activeGalaxyOf(ctx),
           graph: ctx.graph || null, world: ctx.world || null, adapter: ctx.adapter || null, views: ctx.views || null,
           telemetry: ctx.telemetry || null, logger: deps.logger, getGovernor: () => ctx.governor || null,
           scheduler: ctx.scheduler || null, fleets: ctx.fleets || null, presence: ctx.presence || null,
@@ -1409,6 +1470,7 @@ function buildDefaultServiceDefs(starters = {}) {
           getWorldBosses: () => ctx.worldBosses || null,
           worldBossTargetsOf: (tx, systems, max) => worldBossTargetsOf(ctx, tx, systems, max),
           getServices: () => ctx.services || null,
+          getSovProjection: () => ctx.sovProjection || null,
           getVirtualCorps: () => ctx.virtualCorps || null });
         if (!started || !started.ok) return refusalOf(started);
         ctx.strategy = started.strategy;
@@ -1461,7 +1523,7 @@ function buildDefaultServiceDefs(starters = {}) {
           scheduler: ctx.scheduler || null, fleets: ctx.fleets || null, world: ctx.world || null,
           strategy: ctx.strategy || null, graph: ctx.graph || null, getStations: () => ctx.stations || null,
           adapter: ctx.adapter || null, views: ctx.views || null, telemetry: ctx.telemetry || null,
-          logger: deps.logger, getGovernor: () => ctx.governor || null });
+          logger: deps.logger, getGovernor: () => ctx.governor || null, getFuel: () => ctx.fuel || null });
         if (!started || !started.ok) return refusalOf(started);
         ctx.mining = started.mining;
         return { ok: true };
@@ -1597,6 +1659,8 @@ function buildDefaultServiceDefs(starters = {}) {
           getExtraction: () => ctx.extraction || null,
           getCorpMemory: () => ctx.corpMemory || null,
           getHubs: () => ctx.hubs || null,
+          getSurvival: () => ctx.survival || null,
+          getFuel: () => ctx.fuel || null,
           modDir: ctx.modDir });
         if (!started || !started.ok) return refusalOf(started);
         ctx.trade = started.trade;
@@ -2023,6 +2087,7 @@ function buildDefaultServiceDefs(starters = {}) {
       name: "backup",
       module: "persistence",
       requires: ["persistence"],
+      anyMap: true,
       start(ctx, deps) {
         const startBackup = starters.startBackup || require("../persistence/backupService").startBackup;
         const started = startBackup({ config: ctx.config, persistence: ctx.persistence, modDir: ctx.modDir,
@@ -2142,7 +2207,8 @@ function buildDefaultServiceDefs(starters = {}) {
       requires: ["persistence", "world"],
       start(ctx, deps) {
         const started = require("../affiliation").startAffiliation({ config: ctx.config, logger: deps.logger,
-          persistence: ctx.persistence, clock: ctx.clock, regionFactions: populationStandingFactions(),
+          persistence: ctx.persistence, clock: ctx.clock,
+          regionFactions: populationStandingFactions(registryFactionsOf(ctx)),
           capsuleerFactionId: require("../strategy/data/capsuleers").CAPSULEER_FACTION_ID,
           setTimer: deps.setTimer, getVirtualCorps: () => ctx.virtualCorps || null,
           getPopulation: () => ctx.population || null, getBounty: () => ctx.bounty || null,
@@ -2187,6 +2253,36 @@ function buildDefaultServiceDefs(starters = {}) {
       },
       onUnavailable(ctx, reason) {
         ctx.npcHostility = require("../npcHostility").createUnavailableNpcHostility(reason);
+      },
+    },
+    {
+      name: "navyWatch",
+      module: "world",
+      requires: ["world"],
+      start(ctx, deps) {
+        const { factionOfCandidate } = require("../npcHostility/rules");
+        const { PIRATE_KEY_BY_FACTION_ID } = require("../adapter/data/liveProfiles");
+        const adapter = ctx.adapter || null;
+        const started = require("../npcHostility/navyWatch").startNavyWatch({ config: ctx.config,
+          logger: deps.logger, telemetry: ctx.telemetry || null, setTimer: deps.setTimer,
+          scene: adapter && typeof adapter.getNpcHostilityScene === "function" ? adapter.getNpcHostilityScene() : null,
+          getNpcHostility: () => ctx.npcHostility || null,
+          presence: { observedSystems: () => (ctx.presence && typeof ctx.presence.observedSystems === "function"
+            ? ctx.presence.observedSystems() : []) },
+          factionOfCandidate: (c) => factionOfCandidate(c, ctx.affiliation || null,
+            c && Number.isSafeInteger(c.factionId) && c.factionId > 0 ? c.factionId : 0).factionId,
+          pirateFactionIds: new Set(Object.keys(PIRATE_KEY_BY_FACTION_ID).map(Number)) });
+        if (!started || !started.ok) return refusalOf(started);
+        ctx.navyWatch = started.navyWatch;
+        return { ok: true };
+      },
+      stop(ctx) {
+        const navyWatch = ctx.navyWatch;
+        ctx.navyWatch = require("../npcHostility/navyWatch").createUnavailableNavyWatch("stopped");
+        if (navyWatch && typeof navyWatch.stop === "function") navyWatch.stop();
+      },
+      onUnavailable(ctx, reason) {
+        ctx.navyWatch = require("../npcHostility/navyWatch").createUnavailableNavyWatch(reason);
       },
     },
     {
@@ -2691,6 +2787,7 @@ function buildDefaultServiceDefs(starters = {}) {
           getOfficerSpawns: () => ctx.officerSpawns || null,
           getNpcHostility: () => ctx.npcHostility || null,
           corpGrudgeHostile: corpGrudgeHostileDepOf(ctx),
+          ...(activeGalaxyOf(ctx) ? { tierMultiplierOf: ctx.galaxy.tierMultiplierOf } : {}),
           getLivePilots: () => livePilotsOf(ctx) });
         if (!started || !started.ok) return refusalOf(started);
         ctx.materialization = started.materialization;
@@ -3081,12 +3178,13 @@ function buildDefaultServiceDefs(starters = {}) {
       start(ctx, deps) {
         const startBounty = starters.startBounty || require("../bounty").startBounty;
         const VC_DATA = require("../strategy/data/virtualCorps");
-        const { FACTIONS_V1 } = require("../strategy/data/factions");
+        const registryFactions = registryFactionsOf(ctx);
         const homeStationOf = (factionId) => {
-          const f = FACTIONS_V1.find((x) => x.factionId === factionId);
+          const f = registryFactions.find((x) => x.factionId === factionId);
           if (!f) return null;
           const npc = (f.startStations || []).find((s) => s.kind === "npc" && s.stationId > 0 && s.systemId > 0);
           if (npc) return { stationId: npc.stationId, corporationId: npc.corporationId || null, systemId: npc.systemId };
+          if (f.hqSystemId === null) return null;
           const listed = ctx.adapter && typeof ctx.adapter.listNpcStationsInSystem === "function"
             ? ctx.adapter.listNpcStationsInSystem(f.hqSystemId) : null;
           const first = listed && listed.ok === true && Array.isArray(listed.stations) ? listed.stations[0] : null;
@@ -3506,6 +3604,7 @@ function buildDefaultServiceDefs(starters = {}) {
             ? ctx.adapter.freeCorpsCourierSeams() : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
           freeCorpsMarketSeams: () => (ctx.adapter && typeof ctx.adapter.freeCorpsMarketSeams === "function"
             ? ctx.adapter.freeCorpsMarketSeams() : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
+          getSurvival: () => ctx.survival || null,
           addContractAcceptedListener: (spec) => (ctx.adapter
             && typeof ctx.adapter.addContractAcceptedListener === "function"
             ? ctx.adapter.addContractAcceptedListener(spec) : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
@@ -4123,7 +4222,8 @@ function buildDefaultServiceDefs(starters = {}) {
           contextSources: ctx.config.population && ctx.config.population.context
             && ctx.config.population.context.enabled === true ? populationContextSources(ctx) : undefined,
           standingFactions: ctx.config.population && ctx.config.population.standings
-            && ctx.config.population.standings.enabled === true ? populationStandingFactions() : undefined,
+            && ctx.config.population.standings.enabled === true
+            ? populationStandingFactions(registryFactionsOf(ctx)) : undefined,
           generateName: ctx.config.population && ctx.config.population.corps
             && ctx.config.population.corps.enabled === true ? require("../freeCorps/names").generateName : undefined,
           orgNameTaken: ctx.config.population && ctx.config.population.corps
@@ -4134,7 +4234,8 @@ function buildDefaultServiceDefs(starters = {}) {
           activityIntents: require("../highsecLife/schema").trafficActivityIntentsOf(ctx.config),
           presentationOf: populationPresentationOf(ctx), getAffiliation: () => ctx.affiliation || null,
           getLiberation: () => ctx.liberation || null, getLossReplacement: () => ctx.lossReplacement || null,
-          getPrices: () => ctx.prices || null, getHubs: () => ctx.hubs || null, ...populationIdentityDeps(ctx) });
+          getPrices: () => ctx.prices || null, getHubs: () => ctx.hubs || null, getSurvival: () => ctx.survival || null,
+          ...populationIdentityDeps(ctx) });
         if (!started || !started.ok) return refusalOf(started);
         ctx.population = started.population;
         attachPopulationMarket(ctx, deps);
@@ -4304,7 +4405,8 @@ function buildDefaultServiceDefs(starters = {}) {
           getFleetRepository: () => (ctx.fleets && ctx.fleets.repository) || null,
           getCapsuleerCorps: () => require("../strategy/capsuleers/corpRepository").createCorpRepository(),
           getCapsuleers: () => ctx.capsuleers || null, getPopulation: () => ctx.population || null,
-          views: ctx.views || null, readBankruptcies: lossBankruptReader((line) => deps.logger.log(line)) });
+          views: ctx.views || null, readBankruptcies: lossBankruptReader((line) => deps.logger.log(line)),
+          getSurvival: () => ctx.survival || null });
         if (!started || !started.ok) return refusalOf(started);
         ctx.lossReplacement = started.lossReplacement;
         return { ok: true };
@@ -4549,7 +4651,15 @@ function createServiceRegistry(deps = {}) {
     const config = ctx.config;
     const missingDep = status.requires.find((dep) => !byName.has(dep) || byName.get(dep).state !== STATE.RUNNING);
     let gated = null;
-    if (status.module && !isModuleEnabled(config, status.module)) gated = "disabled_by_config";
+    const isOff = Boolean(status.module) && !isModuleEnabled(config, status.module);
+    const mapRefusal = isOff ? null : mapRefusalOf(def, status.requires, ctx);
+    if (mapRefusal !== null) {
+      setState(status, classifyRefusal(mapRefusal.reason), mapRefusal.reason, mapRefusal.detail);
+      logger.log(`${status.name}: disabled - ${mapRefusal.reason}`);
+      unavailable(def, status, ctx);
+      return;
+    }
+    if (isOff) gated = "disabled_by_config";
     else if (missingDep !== undefined) gated = `dependency_disabled:${missingDep}`;
     else if (def.probeGated !== false && status.module && probeMap[status.module]) {
       gated = `probe_drift:${probeMap[status.module]}`;
@@ -4656,6 +4766,9 @@ function createServiceRegistry(deps = {}) {
       ctx.ids = createIdGenerator({ clock: ctx.clock, rng: createRng(seedFn()) });
       ctx.persistence = null;
       ctx.streams = null;
+      ctx.galaxy = startGalaxy({ config: ctx.config, adapter: ctx.adapter || null, logger });
+      if (activeGalaxyOf(ctx)) ctx.config = ctx.galaxy.withSystemLists(ctx.config, ctx.configSources || {});
+      ctx.survival = startSurvivalSafely(ctx, logger);
       defs.forEach((def, i) => startOne(def, statuses[i], ctx, gate.probeMap));
       const persisted = (ctx.persistence && ctx.persistence.disabledModules) || {};
       disabledModules = Object.freeze({ ...persisted, ...gate.probeMap });
@@ -4706,6 +4819,7 @@ function createServiceRegistry(deps = {}) {
       logError("services: stop failed", err);
     }
     setSharedI18n(null);
+    useGalaxyCores(null);
     return { ok: true, stopped };
   }
 
@@ -4825,8 +4939,8 @@ function attachPopulationMarket(ctx, deps) {
   if (!r || r.ok !== true) log(`market: population sales writer not attached - ${(r && r.reason) || "no result"}`);
 }
 
-function populationStandingFactions() {
-  return Object.freeze(require("../strategy/data/factions").FACTIONS_V1
+function populationStandingFactions(factions = require("../strategy/data/factions").FACTIONS_V1) {
+  return Object.freeze(factions
     .filter((f) => f.kind === "empire" || f.kind === "pirate")
     .map((f) => Object.freeze({ factionId: f.factionId, kind: f.kind,
       homeRegionIds: Object.freeze(Array.isArray(f.homeRegionIds) ? [...f.homeRegionIds] : []) })));

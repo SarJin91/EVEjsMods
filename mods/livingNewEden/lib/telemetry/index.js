@@ -806,6 +806,7 @@ function createService(deps) {
   const api = Object.freeze({
     hooks,
     count: registry.count,
+    counter: registry.counter,
     gauge: registry.gauge,
     observe: registry.observe,
     getSnapshot: () => latest,

@@ -18,7 +18,7 @@ const CORP_MUTABLE = Object.freeze(["state", "open", "isk", "struggle_count", "m
   "recruited", "merged_into"]);
 const REST_COUNTERS = Object.freeze({ NO_CREW: "ventureNoCrew", NO_KIND: "ventureNoKind", NO_GRAPH: "ventureNoGraph",
   NO_TARGET: "ventureNoTarget", NO_FUNDS: "ventureNoFunds", WH_STOCK_FULL: "whStockFull",
-  WH_CARGO_RESTORED: "whCargoRestored", WH_HAUL_DEFERRED: "whHaulExitDeferred" });
+  WH_CARGO_RESTORED: "whCargoRestored", WH_HAUL_DEFERRED: "whHaulExitDeferred", GATE_FUEL_SHORT: "fuelShort" });
 
 const whHomeOf = (corp, env) => (typeof env.whCorp === "function" ? env.whCorp(corp.corp_id) || null : null);
 
@@ -132,6 +132,19 @@ function pickTarget(cands, maxJumps, rng) {
   return cands[cands.length - 1];
 }
 
+const gateJumpsOf = (target, wormhole) => 2 * Math.max(0, wormhole ? target.jumps - 1 : target.jumps);
+
+function fuelCostOf(env) {
+  if (typeof env.fuelIsk !== "function") return null;
+  const memo = new Map();
+  return (gateJumps, kind) => {
+    if (!(gateJumps > 0)) return 0;
+    const key = `${kind}:${gateJumps}`;
+    if (!memo.has(key)) memo.set(key, env.fuelIsk(gateJumps, kind));
+    return memo.get(key);
+  };
+}
+
 function planVenture(corp, env, S) {
   const V = S.ventures;
   const now = env.now;
@@ -162,6 +175,8 @@ function planVenture(corp, env, S) {
   const wsLo = Math.min(V.workStepsMin, V.workStepsMax);
   const wsHi = Math.max(V.workStepsMin, V.workStepsMax);
   let noFunds = false;
+  let fuelShort = false;
+  const fuelOf = fuelCostOf(env);
   for (;;) {
     const kind = drawWeighted(order, kindsLeft, rng);
     if (kind === null) break;
@@ -191,11 +206,16 @@ function planVenture(corp, env, S) {
         return true;
       });
     }
+    const wormhole = data.needs === "wormhole";
+    if (fuelOf !== null && cands.length > 0) {
+      const affordable = cands.filter((c) => fuelOf(gateJumpsOf(c, wormhole), kind) <= corp.isk);
+      if (affordable.length === 0) fuelShort = true;
+      cands = affordable;
+    }
     if (cands.length === 0) {
       kindsLeft.delete(kind);
       continue;
     }
-    const wormhole = data.needs === "wormhole";
     const target = pickTarget(cands, wormhole ? V.maxJumps + 1 : V.maxJumps, rng);
     let stationId = null;
     if (data.needs === "station") {
@@ -205,8 +225,10 @@ function planVenture(corp, env, S) {
     const workSteps = rng.nextInt(wsLo, wsHi);
     const travelSteps = Math.ceil(target.jumps / V.jumpsPerStep);
     const costIsk = data.needs === "home" ? crew * V.buildInputIskPerStepPerPilot * workSteps : 0;
-    return { ok: true, row: Object.freeze({ venture_id: `fcv:${corp.corp_id}:${seq}`, corp_id: corp.corp_id, seq,
-      kind, state: travelSteps > 0 ? VS.TRAVEL : VS.WORKING, open: 1, home_system_id: home,
+    const gateJumps = gateJumpsOf(target, wormhole);
+    return { ok: true, gateJumps, row: Object.freeze({ venture_id: `fcv:${corp.corp_id}:${seq}`,
+      corp_id: corp.corp_id, seq, kind, state: travelSteps > 0 ? VS.TRAVEL : VS.WORKING, open: 1,
+      home_system_id: home,
       system_id: travelSteps > 0 ? home : target.systemId, target_system_id: target.systemId,
       target_station_id: stationId, sec_band: target.secClass, jumps: target.jumps, crew, crew_lost: 0, step: 0,
       travel_steps: travelSteps, work_steps: workSteps, steps_total: 2 * travelSteps + workSteps, holds: 0,
@@ -216,6 +238,7 @@ function planVenture(corp, env, S) {
       wh_entry_system_id: wormhole ? target.entrySystemId : null, stranded_steps: 0 }) };
   }
   if (noFunds) return { ok: false, reason: "NO_FUNDS" };
+  if (fuelShort) return { ok: false, reason: "GATE_FUEL_SHORT" };
   return { ok: false, reason: reach === null ? "NO_GRAPH" : "NO_TARGET" };
 }
 
@@ -370,8 +393,15 @@ function stepCorpVenture(corp, venture, env, S) {
       skirmish: null, reviewed: true, ...rc,
       ...(p.whPatch ? { whPatch: p.whPatch } : {}) };
   }
+  const fuelIsk = typeof env.fuelIsk === "function" && p.gateJumps > 0 ? env.fuelIsk(p.gateJumps, p.row.kind) : 0;
+  if (fuelIsk > r.corp.isk) {
+    return { ok: true, corp: r.corp, venture: null, nextAt: now + V.restMs, ensure: r.grew, journal: r.journal,
+      tallies: r.tallies.concat(["ventureRest", REST_COUNTERS.GATE_FUEL_SHORT], p.planTallies || []), kindEvents: [],
+      rest: { reason: "GATE_FUEL_SHORT" }, skirmish: null, reviewed: true, ...rc };
+  }
   const c = r.corp;
   c.venture_seq = p.row.seq;
+  if (fuelIsk > 0) c.isk -= fuelIsk;
   if (p.row.kind === "BUILD") c.isk = Math.max(0, c.isk - p.row.cost_isk);
   return { ok: true, corp: c, venture: { op: "insert", row: p.row }, nextAt: p.row.step_due_at, ensure: r.grew,
     journal: r.journal, tallies: r.tallies.concat(["ventureStarted"], p.planTallies || []),

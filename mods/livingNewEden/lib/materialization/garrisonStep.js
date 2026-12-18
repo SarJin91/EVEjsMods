@@ -1041,6 +1041,11 @@ function createGarrisonStep(deps) {
     return systems;
   }
 
+  function gateFleetLimit(systemId) {
+    if (typeof deps.tierMultiplierOf !== "function") return G.defenseFleetsPerGate;
+    return Math.floor(G.defenseFleetsPerGate * deps.tierMultiplierOf(systemId));
+  }
+
   function countAtGate(systemId, gateId) {
     let n = 0;
     for (const e of entries.values()) {
@@ -1202,7 +1207,7 @@ function createGarrisonStep(deps) {
         bump(oh.counter);
         continue;
       }
-      if (countAtGate(a.systemId, gate.itemId) >= G.defenseFleetsPerGate) {
+      if (countAtGate(a.systemId, gate.itemId) >= gateFleetLimit(a.systemId)) {
         arrivals.delete(a.key);
         bump("defenseGateFull");
         continue;
@@ -1218,7 +1223,7 @@ function createGarrisonStep(deps) {
       }
       if (r.result !== "started") continue;
       dp.started += 1;
-      if (countAtGate(a.systemId, gate.itemId) >= G.defenseFleetsPerGate || r.fleetsLeft === 0) {
+      if (countAtGate(a.systemId, gate.itemId) >= gateFleetLimit(a.systemId) || r.fleetsLeft === 0) {
         arrivals.delete(a.key);
       }
     }
@@ -1363,7 +1368,7 @@ function createGarrisonStep(deps) {
         continue;
       }
       const gate = gateTowards(gates, r.fromSystemId);
-      if (gate === null || countAtGate(r.targetSystemId, gate.itemId) >= G.defenseFleetsPerGate) {
+      if (gate === null || countAtGate(r.targetSystemId, gate.itemId) >= gateFleetLimit(r.targetSystemId)) {
         endReinforcement(r, "defenseReinforceStayed", now, gate === null ? "no arrival gate" : "gate full");
         continue;
       }

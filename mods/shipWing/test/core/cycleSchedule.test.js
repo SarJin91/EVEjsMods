@@ -95,6 +95,13 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(seen, [true, true, false]);
   });
 
+  test("CS-N3 a shot owed from an earlier tick passes the full limit and takes no place of the new ones", () => {
+    const b = createTickBudget(1);
+    assert.deepStrictEqual([b.take(1), b.take(1), b.take(2, true), b.take(2), b.take(2)], [true, false, true, true,
+      false]);
+    assert.deepStrictEqual([b.used, b.deferred], [1, 1]);
+  });
+
   test("CB-R1 rotate: a shifted copy by offset modulo the length; empty list, bad or negative offset are safe", () => {
     const list = ["a", "b", "c"];
     assert.deepStrictEqual([0, 1, 2, 3, 4].map((k) => rotate(list, k).join("")), ["abc", "bca", "cab", "abc", "bca"]);

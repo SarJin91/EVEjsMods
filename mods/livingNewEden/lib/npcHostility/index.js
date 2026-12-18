@@ -25,6 +25,7 @@ function createUnavailableNpcHostility(reason, detail) {
     isHostile: () => false,
     getStatus: () => status,
     stop() {},
+    ownerOf: () => null,
   });
 }
 

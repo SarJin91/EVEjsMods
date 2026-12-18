@@ -22,6 +22,7 @@ const OFFENSIVE_OPERATION_TYPES = Object.freeze(["invasion", "recon", "raid"]);
 const INVASION_ROLE = "invasion";
 const INVASION_OPERATION = "invasion";
 const IDLE_STATE = "IDLE";
+const DONE_STATE = "DONE";
 const TRIBUTE_IN_TRANSIT_LABEL = "tribute in transit";
 const TRIBUTE_RETURNED_LABEL = "tribute returned";
 const TRIBUTE_ENDED_LABELS = Object.freeze({ DELIVERED: "tribute delivered", LOST: "tribute lost",
@@ -439,8 +440,34 @@ function buildActivityView(deps) {
     return sections;
   }
 
+  function heldByGovernor(workClass) {
+    if (typeof workClass !== "string" || workClass === "") return false;
+    try {
+      const governor = getGovernor();
+      return Boolean(governor) && typeof governor.admits === "function" && governor.admits(workClass) === false;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function latestReviewEventOf(f, reviewKey) {
+    const fromKey = reviewKey(f, "");
+    const last = fromKey.charCodeAt(fromKey.length - 1);
+    const toKey = `${fromKey.slice(0, -1)}${String.fromCharCode(last + 1)}`;
+    const r = call(() => deps.scheduler.findLatestInKeyRange({ fromKey, toKey }), null);
+    if (!r || !r.ok) return null;
+    if (!r.found || r.event.state === DONE_STATE) return { found: false };
+    const e = r.event;
+    return { found: true, state: e.state, attempts: e.attempts, lastError: e.lastError || null, dueAt: e.dueAt,
+      expectedDueAt: e.dueAt, workClass: e.workClass || null };
+  }
+
   function reviewEventOf(f, row, now, ai, schedulerReady) {
-    if (!ai || !schedulerReady || !ai.schedule || typeof deps.scheduler.findByKey !== "function") return null;
+    if (!ai || !schedulerReady || !ai.schedule) return null;
+    if (typeof deps.scheduler.findLatestInKeyRange === "function" && typeof ai.schedule.reviewKey === "function") {
+      return latestReviewEventOf(f, ai.schedule.reviewKey);
+    }
+    if (typeof deps.scheduler.findByKey !== "function") return null;
     const { bucketOf, reviewKey, dueOf } = ai.schedule;
     const buckets = row && Number.isFinite(row.lastReviewAt) ? [bucketOf(f, row.lastReviewAt) + 1]
       : [bucketOf(f, now) + 1, bucketOf(f, now)];
@@ -530,7 +557,8 @@ function buildActivityView(deps) {
       const offensive = offensiveOf(read.offensive.get(f) || null, sections, row, now);
       const verdict = judgeFaction({ now, intervalMs, staleFactor, startedAt, strategy, failedServices,
         row: row ? { status: row.status, lastReviewAt } : null, memory, reviewEvent, activityCount, lastRefusal,
-        nowText: teraz, nextReviewAt, offensive });
+        nowText: teraz, nextReviewAt, offensive,
+        governorHold: Boolean(reviewEvent && reviewEvent.found && heldByGovernor(reviewEvent.workClass)) });
       const dues = [];
       if (reviewEvent && reviewEvent.found && Number.isFinite(reviewEvent.dueAt)) {
         dues.push({ label: "strategy review", dueAt: reviewEvent.dueAt });

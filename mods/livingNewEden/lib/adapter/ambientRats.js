@@ -136,10 +136,10 @@ function firstSpawned(res) {
     ? res.data.spawned[0] : null;
 }
 
-function settlePilot(pilot, one) {
+function settlePilot(pilot, one, systemId) {
   if (pilot === null) return;
   const entityId = toPositiveInt(one && one.entity && one.entity.itemID);
-  if (entityId > 0) bindLease(pilot.leaseId, entityId);
+  if (entityId > 0) bindLease(pilot.leaseId, entityId, toPositiveInt(systemId));
   else releaseLease(pilot.leaseId);
 }
 
@@ -163,7 +163,7 @@ function spawnEach(spawn, context, selection, pilots, options) {
         partialFailure = { failedAt: i + 1, errorMsg };
         break;
       }
-      settlePilot(pilot, one);
+      settlePilot(pilot, one, context && context.systemID);
       spawned.push(one);
     }
   } finally {
@@ -189,7 +189,7 @@ function spawnWithPilots(spawn, context, selection, pilots, options) {
     one = firstSpawned(res);
     return res;
   } finally {
-    settlePilot(pilots[0], one);
+    settlePilot(pilots[0], one, context && context.systemID);
   }
 }
 

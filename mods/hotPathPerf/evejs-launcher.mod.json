@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "hotPathPerf",
   "displayName": "Hot Path Performance",
-  "version": "0.35.0",
+  "version": "0.36.0",
   "description": "Diagnostics for long server stalls: measures the wall time of selected EveJS calls (dungeon site scheduler boundary, Agency/scanner site lists, empty-scene sweep, scene creation, location lookups) and logs the slow ones plus periodic stats. No gameplay change. On by default (Recommended preset): active site index, career Abyssal and combat item reads without parsing the whole table, read-only dungeon templates for site lists, batched saving of ore left in dungeon rocks, per-system structure reads without copying every structure, batched mining drone saves, structure timers advanced once per 5-10 s. Optional (off by default): keeping docked systems' scenes loaded, skipping a repeated fresh structure timer refresh, fast Industry blueprint list, fast NPC wreck list, server config remembered between logins.",
   "kind": "loader",
   "supportedBackends": [
@@ -2640,6 +2640,94 @@
         "file": "settings",
         "key": [
           "fitGraphCachePerHost"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "fittingSnapshotShipScope",
+        "label": {
+          "en": "Ship fitting snapshot kept per ship",
+          "pl": "Migawka fitu trzymana dla każdego statku",
+          "de": "Fitting-Momentaufnahme pro Schiff behalten",
+          "fr": "Instantané du fitting conservé par vaisseau",
+          "ru": "Снимок фита хранится для каждого корабля",
+          "zh_CN": "按船保留装配快照",
+          "ja": "艦ごとにフィッティングのスナップショットを保持",
+          "ko": "함선별 피팅 스냅샷 유지",
+          "nl": "Fitting-momentopname per schip bewaren"
+        },
+        "description": {
+          "en": "The server dropped every ship's fitting snapshot when any ship anywhere changed its fit, implants or boosters, so cargo moves, module activation and NPCs rebuilt it again and again. This keeps a snapshot while its own ship, modules, pilot implants and staff overrides are unchanged, and rebuilds it as soon as one of them changes. The result is the same snapshot the server would build. Pilots with active boosters always get a rebuild. Turns itself off (server behavior) if the server code is not the expected version. Off = server behavior. Default: off.",
+          "pl": "Serwer wyrzucał migawkę fitu każdego statku, gdy jakikolwiek statek gdziekolwiek zmienił fit, implanty albo boostery, więc przenoszenie ładunku, aktywacja modułów i NPC budowały ją raz za razem. Ta opcja zachowuje migawkę, dopóki jej własny statek, moduły, implanty pilota i nadpisania personelu się nie zmienią, i buduje ją od nowa, gdy tylko któreś z nich się zmieni. Wynik to ta sama migawka, którą zbudowałby serwer. Piloci z aktywnymi boosterami zawsze dostają przebudowę. Wyłącza się sama (zachowanie serwera), jeśli kod serwera nie jest w oczekiwanej wersji. Wyłączony = zachowanie serwera. Domyślnie: wyłączony.",
+          "de": "Der Server verwarf die Fitting-Momentaufnahme jedes Schiffs, sobald irgendein Schiff irgendwo Fit, Implantate oder Booster änderte, sodass Frachtbewegungen, Modulaktivierung und NPCs sie immer wieder neu bauten. Dies behält eine Momentaufnahme, solange ihr eigenes Schiff, ihre Module, die Implantate des Piloten und Staff-Overrides unverändert sind, und baut sie neu, sobald sich eines davon ändert. Das Ergebnis ist dieselbe Momentaufnahme, die der Server bauen würde. Piloten mit aktiven Boostern bekommen immer einen Neubau. Schaltet sich selbst ab (Serververhalten), wenn der Servercode nicht die erwartete Version hat. Aus = Serververhalten. Standard: aus.",
+          "fr": "Le serveur jetait l'instantané de fitting de chaque vaisseau dès qu'un vaisseau quelconque changeait de fitting, d'implants ou de boosters, si bien que les déplacements de cargaison, l'activation des modules et les PNJ le reconstruisaient sans cesse. Cette option garde un instantané tant que son propre vaisseau, ses modules, les implants du pilote et les surcharges du staff sont inchangés, et le reconstruit dès que l'un d'eux change. Le résultat est le même instantané que celui que construirait le serveur. Les pilotes avec des boosters actifs ont toujours une reconstruction. Se désactive (comportement du serveur) si le code du serveur n'est pas dans la version attendue. Désactivé = comportement du serveur. Par défaut : désactivé.",
+          "ru": "Сервер сбрасывал снимок фита каждого корабля, когда любой корабль где угодно менял фит, импланты или бустеры, поэтому перемещение груза, активация модулей и NPC строили его снова и снова. Эта опция хранит снимок, пока его собственный корабль, модули, импланты пилота и переопределения персонала не меняются, и строит его заново, как только что-то из этого меняется. Результат — тот же снимок, который построил бы сервер. Пилоты с активными бустерами всегда получают перестройку. Отключается сама (поведение сервера), если код сервера не ожидаемой версии. Выкл. = поведение сервера. По умолчанию: выкл.",
+          "zh_CN": "只要任何地方的任何船改变装配、植入体或增效剂，服务器就会丢弃每艘船的装配快照，因此货物移动、模块激活和 NPC 会一次又一次地重建它。此选项在快照所属的船、模块、驾驶员植入体和管理员覆盖未变时保留快照，其中任何一项变化就立即重建。结果与服务器构建的快照相同。有生效增效剂的驾驶员始终重建。如果服务器代码不是预期版本，会自动关闭（使用服务器行为）。关 = 服务器行为。默认：关。",
+          "ja": "どこかの艦がフィット、インプラント、ブースターを変えるたびに、サーバーは全艦のフィッティングスナップショットを破棄していたため、貨物の移動、モジュールの起動、NPC がそれを何度も作り直していました。これは、その艦自身、モジュール、パイロットのインプラント、スタッフの上書きが変わらない間はスナップショットを保持し、どれかが変わるとすぐに作り直します。結果はサーバーが作るものと同じスナップショットです。有効なブースターを持つパイロットは常に作り直されます。サーバーコードが想定バージョンでない場合は自動的にオフになります (サーバー標準の動作)。オフ = サーバー標準の動作。既定値: オフ。",
+          "ko": "어디서든 어떤 함선이 피팅, 임플란트, 부스터를 바꾸면 서버가 모든 함선의 피팅 스냅샷을 버렸기 때문에 화물 이동, 모듈 활성화, NPC가 이를 계속 다시 만들었습니다. 이 설정은 스냅샷의 함선, 모듈, 파일럿 임플란트, 스태프 덮어쓰기가 그대로인 동안 스냅샷을 유지하고, 그중 하나라도 바뀌면 바로 다시 만듭니다. 결과는 서버가 만들 스냅샷과 같습니다. 활성 부스터가 있는 파일럿은 항상 다시 만듭니다. 서버 코드가 예상 버전이 아니면 스스로 꺼집니다 (서버 기본 동작). 꺼짐 = 서버 기본 동작. 기본값: 꺼짐.",
+          "nl": "De server gooide de fitting-momentopname van elk schip weg zodra welk schip dan ook ergens zijn fit, implantaten of boosters veranderde, waardoor vrachtverplaatsingen, moduleactivering en NPC's hem steeds opnieuw bouwden. Dit bewaart een momentopname zolang het eigen schip, de modules, de implantaten van de piloot en staff-overrides ongewijzigd zijn, en bouwt hem opnieuw zodra een daarvan verandert. Het resultaat is dezelfde momentopname die de server zou bouwen. Piloten met actieve boosters krijgen altijd een nieuwe bouw. Schakelt zichzelf uit (servergedrag) als de servercode niet de verwachte versie is. Uit = servergedrag. Standaard: uit."
+        },
+        "group": {
+          "en": "Off by default (trial or memory cost)",
+          "pl": "Domyślnie wyłączone (próba albo koszt pamięci)",
+          "de": "Standardmäßig aus (Testphase oder Speicherkosten)",
+          "fr": "Désactivés par défaut (essai ou coût mémoire)",
+          "ru": "Выключены по умолчанию (испытание или расход памяти)",
+          "zh_CN": "默认关闭（试用或内存开销）",
+          "ja": "既定でオフ (試験中またはメモリコスト)",
+          "ko": "기본 꺼짐 (시험 중 또는 메모리 비용)",
+          "nl": "Standaard uit (proef of geheugenkosten)"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fittingSnapshotShipScope"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "fittingSnapshotShipScopeVerify",
+        "label": {
+          "en": "Ship fitting snapshot: verify kept snapshots",
+          "pl": "Migawka fitu: sprawdzanie zachowanych migawek",
+          "de": "Fitting-Momentaufnahme: behaltene Aufnahmen prüfen",
+          "fr": "Instantané du fitting : vérifier les instantanés gardés",
+          "ru": "Снимок фита: проверка сохранённых снимков",
+          "zh_CN": "装配快照：校验保留的快照",
+          "ja": "フィッティングスナップショット: 保持したものを検証",
+          "ko": "피팅 스냅샷: 유지한 스냅샷 검증",
+          "nl": "Fitting-momentopname: bewaarde opnamen controleren"
+        },
+        "description": {
+          "en": "Each time a snapshot would be kept, also builds a fresh one, compares them and returns the fresh one (server behavior); one mismatch turns the per-ship snapshot off. Costs the same builds as the server. Works only with the per-ship snapshot on. Default: off.",
+          "pl": "Za każdym razem, gdy migawka zostałaby zachowana, buduje też świeżą, porównuje je i zwraca świeżą (zachowanie serwera); jedna niezgodność wyłącza migawkę per statek. Kosztuje tyle budów co serwer. Działa tylko przy włączonej migawce per statek. Domyślnie: wyłączony.",
+          "de": "Jedes Mal, wenn eine Momentaufnahme behalten würde, baut es zusätzlich eine frische, vergleicht beide und liefert die frische (Serververhalten); eine Abweichung schaltet die Momentaufnahme pro Schiff ab. Kostet so viele Bauten wie der Server. Wirkt nur mit eingeschalteter Momentaufnahme pro Schiff. Standard: aus.",
+          "fr": "Chaque fois qu'un instantané serait gardé, en construit aussi un neuf, les compare et renvoie le neuf (comportement du serveur) ; une seule différence désactive l'instantané par vaisseau. Coûte autant de constructions que le serveur. Fonctionne seulement avec l'instantané par vaisseau activé. Par défaut : désactivé.",
+          "ru": "Каждый раз, когда снимок был бы сохранён, также строит свежий, сравнивает их и возвращает свежий (поведение сервера); одно расхождение отключает снимок для каждого корабля. Стоит столько же построений, сколько сервер. Работает только при включённом снимке для каждого корабля. По умолчанию: выкл.",
+          "zh_CN": "每次本应保留快照时，也会新建一份进行比较并返回新建的（使用服务器行为）；只要有一次不一致就关闭按船快照。构建次数与服务器相同。仅在按船快照开启时生效。默认：关。",
+          "ja": "スナップショットを保持する場面ごとに新しいものも作成して比較し、新しい方を返します (サーバー標準の動作)。1 回でも不一致があれば艦ごとのスナップショットをオフにします。作成回数はサーバーと同じです。艦ごとのスナップショットがオンのときだけ有効です。既定値: オフ。",
+          "ko": "스냅샷을 유지할 때마다 새 스냅샷도 만들어 비교하고 새 것을 반환합니다 (서버 기본 동작). 한 번이라도 불일치하면 함선별 스냅샷을 끕니다. 생성 횟수는 서버와 같습니다. 함선별 스냅샷이 켜져 있을 때만 작동합니다. 기본값: 꺼짐.",
+          "nl": "Telkens wanneer een momentopname bewaard zou worden, bouwt het ook een verse, vergelijkt ze en geeft de verse terug (servergedrag); één verschil schakelt de momentopname per schip uit. Kost evenveel bouwen als de server. Werkt alleen met de momentopname per schip aan. Standaard: uit."
+        },
+        "group": {
+          "en": "Off by default (trial or memory cost)",
+          "pl": "Domyślnie wyłączone (próba albo koszt pamięci)",
+          "de": "Standardmäßig aus (Testphase oder Speicherkosten)",
+          "fr": "Désactivés par défaut (essai ou coût mémoire)",
+          "ru": "Выключены по умолчанию (испытание или расход памяти)",
+          "zh_CN": "默认关闭（试用或内存开销）",
+          "ja": "既定でオフ (試験中またはメモリコスト)",
+          "ko": "기본 꺼짐 (시험 중 또는 메모리 비용)",
+          "nl": "Standaard uit (proef of geheugenkosten)"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fittingSnapshotShipScopeVerify"
         ],
         "advanced": true
       },

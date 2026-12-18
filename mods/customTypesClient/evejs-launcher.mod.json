@@ -2,8 +2,8 @@
   "schemaVersion": 3,
   "id": "customTypesClient",
   "displayName": "Custom Types client data",
-  "version": "1.2.0",
-  "description": "Puts the custom items of Custom Types into your EVE client, so you can see and use them (new blueprints, drills, sentries, rigs) and, with SMB Rigs, a 1 m3 marker Ship Maintenance Bay on every ship (the real size comes from the SMB rig on the server). Close the EVE client before you turn it on. On Windows the first time can take several minutes and needs the internet: it installs the Python tools it needs (a portable Python 3.12 when the PC has no Python 3.11 or newer; nothing is installed in Windows). On Linux it needs python3 3.11 or newer from the system and installs nothing. Before each game start the launcher checks the data and applies it again after a Custom Types update or when SMB Rigs is turned on or off. Turning it off restores the original client files. If your EVE client build is not supported yet, turn this off to play without custom items.",
+  "version": "1.3.0",
+  "description": "Puts the custom items of Custom Types into your EVE client, so you can see and use them (new blueprints, drills, sentries, rigs) and, with SMB Rigs, a 1 m3 marker Ship Maintenance Bay on every ship (the real size comes from the SMB rig on the server) and, with the Outlands fuel bay, a Fuel Bay on every ship (sized by the server). Close the EVE client before you turn it on. On Windows the first time can take several minutes and needs the internet: it installs the Python tools it needs (a portable Python 3.12 when the PC has no Python 3.11 or newer; nothing is installed in Windows). On Linux it needs python3 3.11 or newer from the system and installs nothing. Before each game start the launcher checks the data and applies it again after a Custom Types update or when SMB Rigs or the Outlands fuel bay is turned on or off. Turning it off restores the original client files. If your EVE client build is not supported yet, turn this off to play without custom items.",
   "kind": "client-package",
   "supportedBackends": [
     "native",

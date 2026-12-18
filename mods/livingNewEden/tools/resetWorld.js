@@ -13,22 +13,22 @@ const MOD_DIR = path.resolve(__dirname, "..");
 const EXIT = Object.freeze({ OK: 0, USAGE: 1, REFUSED: 2, FAILED: 3 });
 const BACKUP_INFIX = ".pre-reset-";
 const USAGE = "usage: node mods/livingNewEden/tools/resetWorld.js [--dry-run | --apply] [--db <file>] [--no-vacuum] "
-  + "[--backup-dir <dir>]";
+  + "[--backup-dir <dir>] [--galaxy <galaxy.json>]";
+const VALUE_ARGS = Object.freeze({ "--db": "db", "--backup-dir": "backupDir", "--galaxy": "galaxy" });
 
 function parseArgs(argv) {
-  const out = { dryRun: false, apply: false, db: null, vacuum: true, backupDir: null };
+  const out = { dryRun: false, apply: false, db: null, vacuum: true, backupDir: null, galaxy: null };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--dry-run") out.dryRun = true;
     else if (arg === "--apply") out.apply = true;
     else if (arg === "--no-vacuum") out.vacuum = false;
-    else if (arg === "--db" || arg === "--backup-dir") {
+    else if (Object.hasOwn(VALUE_ARGS, arg)) {
       const value = argv[i + 1];
       if (typeof value !== "string" || value === "" || value.startsWith("--")) {
         return { ok: false, detail: `${arg} needs a value` };
       }
-      if (arg === "--db") out.db = value;
-      else out.backupDir = value;
+      out[VALUE_ARGS[arg]] = value;
       i += 1;
     } else return { ok: false, detail: `unknown argument ${arg}` };
   }
@@ -74,10 +74,24 @@ function resolveDbFile(args, env) {
   return { file: path.join(dataDir, dbFile), warnings: [...(loaded.errors || [])] };
 }
 
+function readGalaxyMap(file) {
+  try {
+    const season = JSON.parse(fs.readFileSync(file, "utf8"));
+    const ids = [season.systems, season.pochven].flatMap((rows) => rows.map((row) => row.id));
+    if (season.systems.length === 0 || !ids.every((id) => Number.isSafeInteger(id) && id > 0)) {
+      return { ok: false, detail: "no system ids" };
+    }
+    const onMap = new Set(ids);
+    return { ok: true, systems: onMap.size, isOnMap: (systemId) => onMap.has(systemId) };
+  } catch (err) {
+    return { ok: false, detail: messageOf(err) };
+  }
+}
+
 const pad = (text, width) => String(text).padEnd(width, " ");
 const padLeft = (text, width) => String(text).padStart(width, " ");
 
-function printPlan(print, plan) {
+function printPlan(print, plan, map) {
   print("");
   print(`${pad("table", 30)} | ${pad("action", 17)} | ${padLeft("rows", 9)} | ${padLeft("to delete", 12)}`
     + ` | ${padLeft("-> CLEANING", 11)}`);
@@ -101,6 +115,7 @@ function printPlan(print, plan) {
   print(`  ACCEPTED/INTAKE offers (items stay in the NPC delivery hangar, R3): ${g.tradeOffersAcceptedOrIntake}`);
   print(`  projected sov claims (GAIN/TRANSFER/REINFORCE): ${g.sovClaimsLogged} - sov syncAll after the world seed`
     + " removes or moves them (modules.sovProjection); systems cut by the trim only after the next restart");
+  if (map) print(`  free corporations closed, their home is outside the galaxy: ${plan.corpsOffMap.length}`);
   print(`  player standings kept: journal ${g.standingsJournalKept}, queue ${g.standingsEventsKept}`);
   print("  telemetry (<dataDir>/telemetry) stays: metric history from before the reset");
 }
@@ -119,6 +134,12 @@ function main(opts = {}) {
   const { file, warnings } = resolveDbFile(args, env);
   print(`resetWorld (${mode}): database ${file}`);
   for (const w of warnings) print(`  warning (config): ${w}`);
+  const map = args.galaxy ? readGalaxyMap(path.resolve(args.galaxy)) : null;
+  if (map && !map.ok) {
+    print(`REFUSED: cannot read the galaxy ${args.galaxy}: ${map.detail} - database unchanged`);
+    return EXIT.REFUSED;
+  }
+  if (map) print(`Galaxy: ${map.systems} systems; free corporations with a home outside of it are closed`);
   if (!fs.existsSync(file)) {
     print("No database file - nothing to reset.");
     return EXIT.OK;
@@ -167,13 +188,16 @@ function main(opts = {}) {
       print(`  info: --apply runs migrations ${version.version} -> ${LATEST_SCHEMA_VERSION} first`);
     }
 
-    const prePlan = planReset(db);
+    const isCurrent = version.version === LATEST_SCHEMA_VERSION;
+    const mapOptions = map ? { isOnMap: map.isOnMap } : {};
+    if (map && !isCurrent) print("  info: free corporations outside the galaxy are counted only with --apply");
+    const prePlan = planReset(db, isCurrent ? mapOptions : {});
     if (!prePlan.ok) {
       print(`REFUSED: ${prePlan.reason} - ${prePlan.detail}`);
       return EXIT.REFUSED;
     }
     if (!args.apply) {
-      printPlan(print, prePlan);
+      printPlan(print, prePlan, isCurrent ? map : null);
       print("");
       print("DRY-RUN: nothing changed. Next step: the same command with --apply (server stopped).");
       return EXIT.OK;
@@ -211,7 +235,7 @@ function main(opts = {}) {
       print(`Migrations: ${migrated.from} -> ${migrated.to}`);
     }
 
-    const plan = planReset(db);
+    const plan = planReset(db, mapOptions);
     if (!plan.ok) {
       print(`REFUSED: ${plan.reason} - ${plan.detail}`);
       return EXIT.REFUSED;
@@ -229,7 +253,7 @@ function main(opts = {}) {
       print(`  warning: VACUUM/checkpoint failed (${messageOf(err)}) - the reset is saved`);
     }
 
-    printPlan(print, plan);
+    printPlan(print, plan, map);
     const total = Object.values(reset.deleted).reduce((a, b) => a + b, 0);
     print("");
     print(`RESET OK: deleted ${total} rows, event sites -> CLEANING: ${reset.transitioned}.`);

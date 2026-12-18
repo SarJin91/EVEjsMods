@@ -53,7 +53,8 @@ async function boot(settings, telemetry, perf) {
   return { svc, clock };
 }
 
-const observed = (tel) => tel.calls.filter((c) => c[0] === "observe" && c[1] !== "population.routeMs").map((c) => c[1]);
+const observed = (tel) => tel.calls.filter((c) => c[0] === "observe" && c[1] !== "population.routeMs"
+  && !c[1].startsWith("population.flush.stageMs.")).map((c) => c[1]);
 
 module.exports = ({ test }) => {
   test("PG4 gateWarmupMs window (0 = calls of before), memory probe population.memory, key coverage", async () => {

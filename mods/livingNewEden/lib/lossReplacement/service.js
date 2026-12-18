@@ -7,7 +7,7 @@ const { createLedgerBuffer } = require("./ledgerBuffer");
 const COUNTER_NAMES = Object.freeze(["fleetLosses", "fleetLossShips", "fleetReplenished", "unvalued",
   "bufferDropped", "ledgerRows", "pruned", "passFailed", "capsuleers.premiums", "capsuleers.payouts",
   "capsuleers.payoutUnpaid", "capsuleers.policies", "capsuleers.policiesClosed", "capsuleers.uninsuredBuys",
-  "capsuleers.policiesPruned"]);
+  "capsuleers.policiesPruned", "blockedPayouts"]);
 
 const PASS_FAILED = Object.freeze({ reason: "LOSS_REPLACEMENT_PASS_FAILED" });
 

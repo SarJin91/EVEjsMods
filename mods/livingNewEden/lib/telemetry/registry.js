@@ -84,7 +84,8 @@ const CHANNELS = Object.freeze(["tick", "gc", "process", "persistence", "journal
   "perf",
   "welcome",
   "clientDataMail",
-  "factionPos"]);
+  "factionPos",
+  "survival"]);
 
 const NAME_RE = /^[a-zA-Z][a-zA-Z0-9]*(\.[a-zA-Z0-9_]+)+$/;
 const REJECTED = "telemetry.rejectedMetrics";

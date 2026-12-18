@@ -50,9 +50,15 @@ const POOL_ABORT = createAbortSentinel("population.flush.pool");
 const MARKET_ABORT = createAbortSentinel("population.flush.marketWriter");
 const MARKET_MIN_ROWS = 8;
 const MARKET_PAYERS = Object.freeze(["corp", "pilot"]);
+const FLUSH_STAGES = Object.freeze([["population.flush.stageMs.pool", "pool"],
+  ["population.flush.stageMs.market", "market"], ["population.flush.stageMs.corps", "corps"],
+  ["population.flush.stageMs.alliances", "alliances"], ["population.flush.stageMs.pilots", "pilots"],
+  ["population.flush.stageMs.meta", "meta"], ["population.flush.stageMs.registry", "registry"]]);
+const ROW_COST_WEIGHT = 0.5;
 
 const messageOf = (err) => String((err && err.message) || err);
 const keyOf = (id) => `p:${id}`;
+const roundMs = (ms) => Math.round(ms * 100) / 100;
 
 function safeCall(fn, fallback = null) {
   try {
@@ -162,6 +168,8 @@ function createPopulationService(deps) {
     Math.floor((maxRows - 2 - 3 * allianceCap - txReserve) / 2))) : 0;
   const flushCap = Math.max(1, Math.min(S.flushRowsPerSlice,
     maxRows - 1 - 2 * corpsCap - 3 * allianceCap - txReserve));
+  const txBudgetMs = Number.isFinite(S.flushTxBudgetMs) && S.flushTxBudgetMs > 0 ? S.flushTxBudgetMs : 0;
+  const flushRowsMin = Math.max(1, Math.min(flushCap, Number.isSafeInteger(S.flushRowsMin) ? S.flushRowsMin : 1));
   const seedCap = Math.max(1, Math.min(S.seedRowsPerSlice, maxRows - 1));
   const slowLog = createSlowOpLog({ slowOpMs: deps.slowOpMs, perMin: deps.slowOpLogPerMin, nowMs, logger });
 
@@ -189,6 +197,7 @@ function createPopulationService(deps) {
   let lastPassAt = null;
   let lagWarned = false;
   let lastFlush = Object.freeze({ rows: 0, ms: 0, at: 0 });
+  let rowCostMs = null;
   let eventsTotal = 0;
   let runningAt = null;
   let memoryProbe = null;
@@ -351,7 +360,8 @@ function createPopulationService(deps) {
       regionId: e.regionId, systemId: e.homeId, className: HULL_CLASS_NAMES[e.k], units: e.units,
       unitIsk: e.unitIsk }) } : {}),
     ...(MB !== null ? { mineralBuyer: true } : {}),
-    ...(econOn && deps.prices && typeof deps.prices.getPrices === "function" ? { prices: deps.prices } : {}) })
+    ...(econOn && deps.prices && typeof deps.prices.getPrices === "function" ? { prices: deps.prices } : {}),
+    ...(econOn && typeof deps.getSurvival === "function" ? { survival: safeCall(deps.getSurvival) } : {}) })
     : null;
   const alliances = alliancesOn ? createAlliancesService({ S, worldSeed, corps, getGraph: () => graph,
     standings: { distance: (a, b) => (standings ? standings.distance(a, b) : Infinity) },
@@ -664,13 +674,13 @@ function createPopulationService(deps) {
     return r && r.ok === true && r.route ? { ok: true, route: r.route } : { ok: false, reason: "NO_ROUTE" };
   }
 
-  function commit(p, next, now, jumped) {
+  function commit(p, next, now, jumped, hops = 1) {
     const dueAt = Math.floor(next.dueAt);
     if (hullCounts && next.shipTypeId !== undefined && next.shipTypeId !== p.shipTypeId) {
       hullCounts[hullClassOf(p.shipTypeId)] -= 1;
       hullCounts[hullClassOf(next.shipTypeId)] += 1;
     }
-    if (econOn && corpsActive) noteEconomy(p, next, jumped);
+    if (econOn && corpsActive) noteEconomy(p, next, jumped, hops);
     const isk = walletOn ? walletAfter(p, next, jumped) : undefined;
     const patch = careerOn ? lifecycle.patchOf(p, next, table, jumped === true) : null;
     const before = careerOn ? pilots.careerOf(p.pilotId) : 0;
@@ -682,7 +692,10 @@ function createPopulationService(deps) {
     if (near) near.afterCommit(p.pilotId, p.systemId, jumped === true, now, p.state, p.intent);
     if (groups && groups.isLeader(p.pilotId)) {
       if (next.state === STATE.POD) safeCall(() => groups.dissolve(p.pilotId, now, "POD"));
-      else safeCall(() => groups.follow(p.pilotId, next, now, (m, memberNext) => applyMember(m, memberNext, now, jumped)));
+      else {
+        safeCall(() => groups.follow(p.pilotId, next, now,
+          (m, memberNext) => applyMember(m, memberNext, now, jumped, hops)));
+      }
     }
   }
 
@@ -810,9 +823,9 @@ function createPopulationService(deps) {
     else delete next.shipTypeId;
   }
 
-  function noteEconomy(p, next, jumped) {
+  function noteEconomy(p, next, jumped, hops = 1) {
     try {
-      corps.noteEvent(p, next, jumped === true);
+      corps.noteEvent(p, next, jumped === true, hops);
     } catch (_err) {
       bump("corps.econ.noteFailed");
     }
@@ -897,9 +910,9 @@ function createPopulationService(deps) {
       standing: Number.isFinite(standing) ? standing : 0 }) };
   }
 
-  function applyMember(m, memberNext, now, jumped) {
+  function applyMember(m, memberNext, now, jumped, hops = 1) {
     const dueAt = Math.floor(memberNext.dueAt);
-    if (econOn && corpsActive) noteEconomy(m, memberNext, jumped);
+    if (econOn && corpsActive) noteEconomy(m, memberNext, jumped, hops);
     const isk = walletOn ? walletAfter(m, memberNext, jumped) : undefined;
     const patch = careerOn ? lifecycle.patchOf(m, memberNext, table, jumped === true) : null;
     const before = careerOn ? pilots.careerOf(m.pilotId) : 0;
@@ -1001,7 +1014,7 @@ function createPopulationService(deps) {
         const f = rules.fastForward(p, rs, now, S, table, rollOpts);
         if (f.arrived || !rs) pilots.setRoute(id, null);
         else rs.at = f.at;
-        commit(p, f.next, now, true);
+        commit(p, f.next, now, true, f.hops);
         return;
       }
       if (!rs || rs.route[rs.at] !== p.systemId) {
@@ -1178,7 +1191,7 @@ function createPopulationService(deps) {
       return null;
     }
     if (n === ids.length) return { ids, pilots: pilotRows, corps: corpRows, ...ally, budget, result: null };
-    for (const id of ids.slice(n)) pilots.markDirty(id);
+    pilots.putBackDirty(ids.slice(n));
     bump("registry.trimmed", ids.length - n);
     return { ids: ids.slice(0, n), pilots: pilotRows.slice(0, n), corps: corpRows, ...ally, budget, result: null };
   }
@@ -1356,7 +1369,7 @@ function createPopulationService(deps) {
     const allyBatch = allyIn ? alliances.takeDirty(allianceCap, (corpId) => corps.isDirty(corpId),
       fw !== null ? factionItems : undefined) : null;
     const allyExpired = allyIn ? alliances.expiredIds(now - S.alliances.retentionMs, allianceCap) : EMPTY_LIST;
-    let ids = retire ? [] : pilots.takeDirty(flushCap);
+    let ids = retire ? [] : pilots.takeDirty(sliceCap());
     const reg = w !== null ? registryInput(w, ids, corpRowsOut, allyBatch !== null ? allyBatch.alliances : EMPTY_LIST,
       retire) : null;
     if (reg !== null) ids = reg.ids;
@@ -1369,8 +1382,16 @@ function createPopulationService(deps) {
     const market = { result: null, refusal: null };
     const poolDelta = coverInsOn && corpRowsOut.length > 0 ? corps.poolDeltaOf(corpRowsOut) : null;
     const pool = { balance: null, refusal: null };
+    const stages = { pool: 0, market: 0, corps: 0, alliances: 0, pilots: 0, meta: 0, registry: 0 };
     const t = nowMs();
     const txFn = (tx) => {
+      for (const k of Object.keys(stages)) stages[k] = 0;
+      let mark = nowMs();
+      const lap = (stage) => {
+        const at = nowMs();
+        stages[stage] += Math.max(0, at - mark);
+        mark = at;
+      };
       store.labelTx("population_flush");
       if (poolDelta !== null) {
         const p = poolRepository.applyPoolDeltaInTx(tx, POOL_NAME, poolDelta, now, null);
@@ -1380,12 +1401,15 @@ function createPopulationService(deps) {
         }
         pool.balance = p.balance;
       }
+      lap("pool");
       const marketFirst = MB !== null && (mBatch.length > 0 || offers.length > 0);
       if (marketFirst) writeMarket(mw, tx, mBatch, now, market, offers);
+      lap("market");
       if (corpRowsOut.length > 0) {
         corpsRepo.upsertCorpsInTx(tx, marketFirst ? patchedCorpRows(corpRowsOut, market.result) : corpRowsOut);
       }
       if (expired.length > 0) corpsRepo.deleteDissolvedBeforeInTx(tx, now - S.corps.retentionMs, expired);
+      lap("corps");
       if (allyBatch !== null) {
         const allyRows = fw !== null && allyBatch.alliances.length > 0
           ? writeFaction(fw, tx, allyBatch, now, faction) : allyBatch.alliances;
@@ -1395,12 +1419,17 @@ function createPopulationService(deps) {
       if (allyExpired.length > 0) {
         alliancesRepo.deleteDissolvedBeforeInTx(tx, now - S.alliances.retentionMs, allyExpired);
       }
+      lap("alliances");
       const deleted = retire ? repo.deleteAboveInTx(tx, S.size, flushCap) : 0;
       const written = rows.length > 0 ? repo.upsertSliceInTx(tx, rows) : 0;
+      lap("pilots");
       const meta = repo.writeMetaInTx(tx, { rulesVersion: S_.RULES_VERSION, size: S.size, seededAt: metaSeededAt,
         flushedAt: now });
+      lap("meta");
       if (reg !== null) reg.result = writeRegistry(w, tx, reg, rows.length);
+      lap("registry");
       if (!marketFirst && mBatch.length > 0) writeMarket(mw, tx, mBatch, now, market, EMPTY_LIST);
+      lap("market");
       return { deleted, written, meta };
     };
     const r = reg !== null ? w.withStage(() => store.transaction("population.flush", txFn))
@@ -1453,8 +1482,28 @@ function createPopulationService(deps) {
     if (inWarmup()) metric("observe", "population.warmupFlushMs", ms);
     else metric("observe", "population.flushMs", ms);
     metric("count", "population.flushRows", r.value.written);
+    for (const [name, stage] of FLUSH_STAGES) metric("observe", name, stages[stage]);
+    if (slowLog.isSlow(ms)) {
+      slowLog.log(`population: slow flush ${roundMs(ms)}ms rows=${rows.length} stages=`
+        + FLUSH_STAGES.map(([, stage]) => `${stage}:${roundMs(stages[stage])}`).join(","));
+    }
+    noteRowCost(ms, rows.length);
     lastFlush = Object.freeze({ rows: r.value.written, ms, at: now });
-    return { ok: true, rows: r.value.written, sales: market.result !== null ? market.result.applied : 0 };
+    return { ok: true, rows: r.value.written, sales: market.result !== null ? market.result.applied : 0,
+      stages: Object.freeze({ ...stages }) };
+  }
+
+  function sliceCap() {
+    if (txBudgetMs === 0) return flushCap;
+    if (rowCostMs === null) return flushRowsMin;
+    if (rowCostMs <= 0) return flushCap;
+    return Math.max(flushRowsMin, Math.min(flushCap, Math.floor(txBudgetMs / rowCostMs)));
+  }
+
+  function noteRowCost(ms, rowCount) {
+    if (txBudgetMs === 0 || rowCount < flushRowsMin) return;
+    const cost = ms / rowCount;
+    rowCostMs = rowCostMs === null ? cost : rowCostMs + (cost - rowCostMs) * ROW_COST_WEIGHT;
   }
 
   function corpsFlushPending(now) {

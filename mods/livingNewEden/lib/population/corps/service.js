@@ -113,7 +113,8 @@ function createCorpsService(deps) {
   };
   const econ = C.economy && C.economy.enabled === true
     ? createCorpEconomy({ E: C.economy, bump, getTable: deps.getTable, reshipNow: factionOn,
-      ...(notePurchase !== null ? { onPurchase: notePurchase } : {}) }) : null;
+      ...(notePurchase !== null ? { onPurchase: notePurchase } : {}),
+      ...(deps.survival ? { survival: deps.survival } : {}) }) : null;
   const regionPrices = econ !== null && deps.prices && typeof deps.prices.getPrices === "function"
     ? createRegionPrices({ hullIskCost: C.economy.hullIskCost, faction: SF, getPrices: deps.prices.getPrices,
       maxCachedRegions: deps.prices.maxCachedRegions, onFallback: () => metric("count", "prices.fallback", 1) })
@@ -136,6 +137,7 @@ function createCorpsService(deps) {
   const rookieOn = LC !== null && LC.noFreeHulls === true;
   const bankOn = LC !== null && LC.bankruptcyEnabled === true;
   const coverPool = insOn ? lossCover.createPoolState(LC.insurance) : null;
+  const coverBlocked = LC !== null && typeof LC.insuranceBlocked === "function" ? LC.insuranceBlocked : () => false;
   let poolDetached = false;
   const noteLedgerRow = LC !== null && typeof deps.noteLedger === "function" ? deps.noteLedger : null;
   const coverCounts = LC !== null ? { premiums: 0, payouts: 0, payoutUnpaid: 0, rookie: 0, reequipped: 0, bankrupt: 0 }
@@ -648,6 +650,10 @@ function createCorpsService(deps) {
     if (!(intOf(rec.insUntil) >= now)) return null;
     const due = lossCover.payoutDue(lostCostOf(lostTypeId), LC.insurance.payoutPermille);
     if (!(due > 0)) return null;
+    if (coverBlocked()) {
+      metric("count", "lossReplacement.blockedPayouts", 1);
+      return null;
+    }
     const r = coverPool.pay(pendingOf(rec), due, Math.max(0, MAX_ISK - rec.isk));
     if (r.paid > 0) {
       rec.isk += r.paid;
@@ -795,6 +801,7 @@ function createCorpsService(deps) {
   }
 
   function chargePremium(rec, set, now) {
+    if (coverBlocked()) return;
     const premium = lossCover.premiumDue(countClasses(set), C.economy.hullIskCost, LC.popPremiumPermillePerDay,
       C.reviewMs);
     if (!(premium > 0) || rec.isk < premium) return;
@@ -1364,10 +1371,10 @@ function createCorpsService(deps) {
     for (const corpId of members.keys()) yield corps.get(corpId);
   }
 
-  function noteEvent(p, next, jumped) {
+  function noteEvent(p, next, jumped, hops = 1) {
     if (!econ || !p || !next) return;
     const corpId = pilots.corpOf(p.pilotId);
-    if (corpId > 0 && members.has(corpId)) econ.note(corpId, p, next, jumped === true);
+    if (corpId > 0 && members.has(corpId)) econ.note(corpId, p, next, jumped === true, hops);
   }
 
   function settleAll() {

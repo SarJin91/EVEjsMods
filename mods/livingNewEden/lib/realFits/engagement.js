@@ -35,9 +35,10 @@ function mainWeaponOf(weapons) {
  * @param {{weapons:{key:string, dps:number, rangeMeters:number}[], lockMeters:number, speed:number, mass:number,
  *   inertia:number, prop:number}} ship  values of the spawned ship; prop 0 none, 1 afterburner, 2 microwarpdrive
  * @param {{rangePermille:number, lockPermille:number, minMeters:number, maxMeters:number,
- *   afterburnerSpeedPermille:number, microwarpSpeedPermille:number}} cfg
+ *   afterburnerSpeedPermille:number, microwarpSpeedPermille:number, microwarpSignaturePermille:number}} cfg
  * @returns {{ok:true, rangeMeters:number, orbitMeters:number, slowdownMeters:number, cruiseSpeed:number,
- *   chaseSpeed:number} | {ok:false, reason:"NO_WEAPON"|"NO_SPEED"}}  chaseSpeed equals cruiseSpeed without a boost
+ *   chaseSpeed:number, chaseSignaturePermille:number} | {ok:false, reason:"NO_WEAPON"|"NO_SPEED"}}
+ *   chaseSpeed equals cruiseSpeed without a boost; chaseSignaturePermille is 1000 without a microwarpdrive
  */
 function planEngagement(ship, cfg) {
   const main = mainWeaponOf(ship && ship.weapons);
@@ -52,8 +53,9 @@ function planEngagement(ship, cfg) {
   const wanted = (reach * cfg.rangePermille) / PERMILLE - ORBIT_DRIFT * ship.speed * seconds;
   const orbit = Math.min(reach, Math.max(cfg.minMeters, Math.min(cfg.maxMeters, wanted)));
   const slowdown = Math.max((orbit + reach) / 2, orbit + SLOWDOWN_DRIFT * chaseSpeed * seconds);
+  const chaseSignaturePermille = ship.prop === PROP_MICROWARP ? cfg.microwarpSignaturePermille : PERMILLE;
   return { ok: true, rangeMeters: Math.round(main.rangeMeters), orbitMeters: Math.floor(orbit),
-    slowdownMeters: Math.ceil(slowdown), cruiseSpeed: ship.speed, chaseSpeed };
+    slowdownMeters: Math.ceil(slowdown), cruiseSpeed: ship.speed, chaseSpeed, chaseSignaturePermille };
 }
 
 module.exports = { planEngagement, mainWeaponOf };

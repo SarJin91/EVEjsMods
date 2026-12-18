@@ -249,6 +249,11 @@ function playerValueParamsOf(config) {
     : null;
 }
 
+function isOwnTerritory(graph, factionId, systemId) {
+  const v = graph.getSystem(systemId);
+  return Boolean(v) && v.factionId === factionId;
+}
+
 function lowsecIdsOf(input) {
   const out = new Set();
   if (input.captureEnabled === true) return out;
@@ -1852,7 +1857,7 @@ function createReviewService(deps) {
     const off = { mode: "off" };
     const t = trimService();
     const world = deps.world && deps.world.repository;
-    if (!params.trim || !t || doctrine.capturesStations === false || !world
+    if (!params.trim || !t || doctrine.capturesStations === false || registry.territoryBySystem === true || !world
       || typeof world.listControlledByFaction !== "function") return off;
     const failed = { mode: "failed" };
     const done = call(() => journal.findByKey(db, trimDoneKey(f)), null);
@@ -2180,9 +2185,12 @@ function createReviewService(deps) {
       if (raidsOn) {
         const range = stationRange || bfs(raidAnchors, neighborsOf, { maxJumps: Math.max(captureJumps, reachJumps),
           maxSystems: S.maxBfsSystems });
-        const scan = rangeCandidates({ reach: range, theatre, getSystem: (id) => graph.getSystem(id),
+        const bySystem = registry.territoryBySystem === true;
+        const raidSystemOf = doctrine.hive === true && bySystem
+          ? (id) => (isOwnTerritory(graph, f, id) ? null : graph.getSystem(id)) : (id) => graph.getSystem(id);
+        const scan = rangeCandidates({ reach: range, theatre, getSystem: raidSystemOf,
           jumps: reachJumps, limit: S.maxRaidScanSystems,
-          ...(doctrine.hive === true ? { excludeRegionIds: new Set(entry.homeRegionIds) } : {}) });
+          ...(doctrine.hive === true && !bySystem ? { excludeRegionIds: new Set(entry.homeRegionIds) } : {}) });
         const seen = new Map();
         for (const id of scan) if (rows.has(id)) seen.set(id, rows.get(id));
         r = readWorld(db, scan, seen);
@@ -2533,6 +2541,7 @@ function createReviewService(deps) {
           const v = graph.getSystem(id);
           return v && Number.isSafeInteger(v.regionId) ? v.regionId : null;
         },
+        ...(registry.territoryBySystem === true ? { isHomeSystem: (id) => isOwnTerritory(graph, f, id) } : {}),
         isHostile: isTarget,
         isPlaying,
         ...(truce === null ? {} : { truce: [...truce] }),

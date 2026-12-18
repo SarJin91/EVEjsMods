@@ -57,6 +57,10 @@ EVE Online and all related names, marks and data belong to CCP hf.
 
 Own code. Seams read from EveJS sources (AGPL-3.0-only); no third-party code.
 
+| Source | Licence | Used for |
+|---|---|---|
+| [carbonengine/destiny](https://github.com/carbonengine/destiny), CCP Games, commit `114e89fa` | MIT | scenePerfFix test only: expected values and case setup of five Destiny ballpark tests (`test/destinyBallpark.test.js`). No code copied; details in `mods/scenePerfFix/CREDITS.md`. |
+
 ## posAnywhere, npcWeaponDisruption, dangerNPC
 
 | Source | Licence | Used for |

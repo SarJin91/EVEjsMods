@@ -247,6 +247,28 @@ module.exports = ({ test, skip }) => {
       [0, 3000000]);
   });
 
+  test("LRP23 Outlands blocks the population pool: no premium while blocked, an active cover pays 0 and counts "
+    + "lossReplacement.blockedPayouts", () => {
+    const outlands = { blocked: false };
+    const LC = populationLossSettingsOf(lossConfig({ insuranceEnabled: true, insuranceGraceMs: 5000 }),
+      () => ({ insuranceBlocked: () => outlands.blocked }));
+    const h = harness(LC, [corpRow(1, { isk: 10000 })]);
+    h.svc.setPoolCommitted(50000000);
+    h.svc.step(T0);
+    assert.ok(h.svc.corp(1).insUntil > T0);
+    outlands.blocked = true;
+    const isk = h.svc.corp(1).isk;
+    h.svc.reshipHull(5, CATALYST, POOL, T0 + 1, CATALYST);
+    assert.deepStrictEqual([h.svc.corp(1).insPayouts || 0, h.metrics["lossReplacement.population.payouts"] || 0,
+      h.metrics["lossReplacement.blockedPayouts"]], [0, 0, 1]);
+    assert.ok(h.svc.corp(1).isk <= isk);
+    assert.strictEqual(h.svc.poolDeltaOf(h.svc.takeDirty(10)).payouts, 0);
+    const shut = harness(LC, [corpRow(1, { isk: 10000 })]);
+    shut.svc.step(T0);
+    assert.deepStrictEqual([shut.svc.corp(1).insUntil || 0, shut.metrics["lossReplacement.population.premiums"] || 0],
+      [0, 0]);
+  });
+
   const driver = loadDriver();
   if (!driver.ok) {
     skip("LRP12 LRP13 LRP14 population loss cover on SQLite", `no SQLite driver: ${driver.detail}`);

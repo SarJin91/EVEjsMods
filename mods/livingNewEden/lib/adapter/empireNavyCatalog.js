@@ -35,4 +35,19 @@ const NAVY_PROFILES_BY_FACTION_ID = Object.freeze({
 
 const EMPIRE_FACTION_IDS = Object.freeze(Object.keys(NAVY_PROFILES_BY_FACTION_ID).map(Number));
 
-module.exports = { HULL_CLASSES, NAVY_PROFILES_BY_FACTION_ID, EMPIRE_FACTION_IDS };
+const FACTION_BY_PROFILE = new Map(Object.entries(NAVY_PROFILES_BY_FACTION_ID)
+  .flatMap(([factionId, hulls]) => Object.values(hulls).map((profileId) => [profileId, Number(factionId)])));
+
+const FACTION_BY_PROFILE_WORD = Object.freeze({ imperial: 500003, state: 500001, federation: 500004,
+  republic: 500002 });
+const VENDOR_NAVY_PROFILE_RE = /^parity_faction_warfare_entities_\d+_(imperial|state|federation|republic)_/;
+
+function navyFactionOfProfile(profileId) {
+  if (typeof profileId !== "string" || profileId === "") return 0;
+  const known = FACTION_BY_PROFILE.get(profileId);
+  if (known !== undefined) return known;
+  const match = VENDOR_NAVY_PROFILE_RE.exec(profileId);
+  return match ? FACTION_BY_PROFILE_WORD[match[1]] : 0;
+}
+
+module.exports = { HULL_CLASSES, NAVY_PROFILES_BY_FACTION_ID, EMPIRE_FACTION_IDS, navyFactionOfProfile };

@@ -8,6 +8,7 @@ const { createMiningRates } = require("./rates");
 const { nextReconcileKey } = require("../reconcileSlots");
 const { ownSpaceSystems } = require("./ownSpace");
 const { canMineIn, stationExemptionOf } = require("../../strategy/ai/miningControl");
+const { withholdIce } = require("../fuel/iceYield");
 
 const rawInfluenceOf = (row, factionId) => {
   const mine = Array.isArray(row.influence) ? row.influence.find((x) => x.factionId === factionId) : null;
@@ -20,6 +21,7 @@ const STATION_ONLINE = "ONLINE";
 const ROUTE_SKIP_REASONS = Object.freeze(["SAME_SYSTEM", "TOO_FAR", "UNREACHABLE", "UNKNOWN_SYSTEM",
   "NO_RETREAT_TARGET"]);
 const STOCK_FULL_REASONS = Object.freeze(["STOCK_CAP", "STOCK_ITEMS_LIMIT"]);
+const FUEL_RESERVE_FULL = "FUEL_RESERVE_FULL";
 const MAX_DETAIL = 120;
 const MS_DECIMALS = 100;
 const COUNTER_NAMES = Object.freeze(["dispatched", "localStarts", "started", "loaded", "emptyLoads", "delivered",
@@ -404,24 +406,60 @@ function createMiningService(deps) {
     return { ok: true, none: true };
   }
 
+  function stockInTx(tx, trip, stationId, at, deliver) {
+    const keys = Object.keys(deliver).sort();
+    if (keys.length === 0) return { ok: true };
+    const st = stationsNow();
+    if (!st.repository) return { ok: false, reason: "STATIONS_NOT_READY" };
+    const stock = st.repository.applyStockChange(tx, { stationId, key: S.dropKey(trip.tripId),
+      reason: S.DELIVERY_REASON, at, deltas: keys.map((k) => ({ itemKind: S.MINERAL_ITEM_KIND, itemKey: k,
+        delta: deliver[k] })) });
+    return stock.ok ? { ok: true } : { ...stock, stage: "stock" };
+  }
+
+  function iceConversionOf(trip, deliver) {
+    const fuel = typeof deps.getFuel === "function" ? call(deps.getFuel, null) : null;
+    if (!fuel || typeof fuel.iceYieldOf !== "function" || typeof fuel.creditIceInTx !== "function") return null;
+    const units = cargoUnits(deliver);
+    if (units < 1) return null;
+    const c = call(() => fuel.iceYieldOf(trip.beltSystemId, units), null);
+    return c && isId(c.iceUnits) && isId(c.isotopes) ? { fuel, iceUnits: c.iceUnits, isotopes: c.isotopes } : null;
+  }
+
+  function deliverWithIceInTx(tx, trip, stationId, at, deliver) {
+    const conv = iceConversionOf(trip, deliver);
+    if (conv !== null) {
+      const keep = withholdIce(deliver, conv.iceUnits);
+      const r = inSavepoint(tx, () => {
+        const stock = stockInTx(tx, trip, stationId, at, keep);
+        if (!stock.ok) return stock;
+        const credit = conv.fuel.creditIceInTx(tx, { factionId: trip.factionId, units: conv.isotopes, at },
+          `${S.dropKey(trip.tripId)}:fuel`);
+        if (!credit || credit.ok !== true) return { ...(credit || { ok: false }), stage: "fuel" };
+        if (credit.added === 0 && credit.duplicate !== true) {
+          return { ok: false, reason: FUEL_RESERVE_FULL, stage: "fuel" };
+        }
+        return { ok: true };
+      });
+      if (r.ok) return { ok: true, deliver: keep, isotopes: conv.isotopes };
+      if (r.stage !== "fuel") return r;
+    }
+    const plain = stockInTx(tx, trip, stationId, at, deliver);
+    return plain.ok ? { ok: true, deliver, isotopes: 0 } : plain;
+  }
+
   function deliverInTx(tx, trip, fleet, stationId, at, key, out) {
     const cargo = trip.cargo || {};
     const scaled = scaleCargo(cargo, trip.shipsAtLoad || 1, fleet.shipCount);
-    const keys = Object.keys(scaled.deliver).sort();
-    if (keys.length > 0) {
-      const st = stationsNow();
-      if (!st.repository) return { ok: false, reason: "STATIONS_NOT_READY" };
-      const stock = st.repository.applyStockChange(tx, { stationId, key: S.dropKey(trip.tripId),
-        reason: S.DELIVERY_REASON, at, deltas: keys.map((k) => ({ itemKind: S.MINERAL_ITEM_KIND, itemKey: k,
-          delta: scaled.deliver[k] })) });
-      if (!stock.ok) return { ...stock, stage: "stock" };
-    }
+    const dropped = deliverWithIceInTx(tx, trip, stationId, at, scaled.deliver);
+    if (!dropped.ok) return dropped;
+    const deliver = dropped.deliver;
     const rel = release(tx, fleet, [trip.returnOperationId, trip.outboundOperationId], key,
-      { to: "COMPLETED", result: { closedBy: "mining", delivered: cargoUnits(scaled.deliver) } });
+      { to: "COMPLETED", result: { closedBy: "mining", delivered: cargoUnits(deliver) } });
     if (!rel.ok) return rel;
-    const units = cargoUnits(scaled.deliver);
+    const units = cargoUnits(deliver);
     const moved = trips.transitionTrip(tx, { tripId: trip.tripId, expectedVersion: trip.version, from: S.RETURNING,
-      to: S.DELIVERED, patch: { phaseSeq: trip.phaseSeq + 1, deliveredStationId: stationId, delivered: scaled.deliver,
+      to: S.DELIVERED, patch: { phaseSeq: trip.phaseSeq + 1, deliveredStationId: stationId, delivered: deliver,
         lostUnits: trip.lostUnits + scaled.lostUnits, endedAt: at,
         endReason: cargoUnits(cargo) > 0 ? "DELIVERED" : "EMPTY" },
     totals: { tripsDelivered: 1, mineralUnits: units, lostMineralUnits: scaled.lostUnits } }, `${key}:deliver`);

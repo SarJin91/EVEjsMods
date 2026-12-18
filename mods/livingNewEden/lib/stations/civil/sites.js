@@ -25,7 +25,8 @@ function ownBandSystems(graph, factionId, band) {
   return out;
 }
 
-function pirateHomeSystems(graph, factionId, regionIds) {
+function pirateHomeSystems(graph, factionId, regionIds, territoryBySystem = false) {
+  if (territoryBySystem) return ownBandSystems(graph, factionId, PIRATE_BAND);
   const regions = (Array.isArray(regionIds) ? regionIds : []).filter(isId);
   let byKey = homeCache.get(graph);
   if (!byKey) {
@@ -50,7 +51,7 @@ function pirateCandidates(input, graph, excluded) {
   if (typeof graph.getSystemsInRegion !== "function") return { ok: false, reason: "GRAPH_NOT_READY" };
   if (!(input.homeRows instanceof Map)) return { ok: false, reason: "WORLD_NOT_READY" };
   const candidates = [];
-  for (const systemId of pirateHomeSystems(graph, input.factionId, input.homeRegionIds)) {
+  for (const systemId of pirateHomeSystems(graph, input.factionId, input.homeRegionIds, input.territoryBySystem)) {
     const row = input.homeRows.get(systemId);
     if (excluded.has(systemId) || !row) continue;
     if (row.controllerFactionId === input.factionId && row.occupationState === STABLE_STATE) {

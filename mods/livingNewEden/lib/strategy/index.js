@@ -36,6 +36,7 @@ const { invaderEmpoweredOverlay } = require("./ai/invaderEconomy");
 const { createReactiveService, EVENT_TYPE: SWEEP_EVENT, LEGACY_EVENT_TYPE: REACTIVE_EVENT } =
   require("./reactiveService");
 const { createTerritoryTrimService, TRIM_EVENT } = require("./territoryTrimService");
+const { createTerritoryRestoreService, RESTORE_EVENT } = require("./territoryRestoreService");
 const { buildPowerTable } = require("./ai/strength");
 const { OPERATION_KINDS_VERSION, OPERATION_KINDS_V1 } = require("./data/operationKinds");
 const { TARGET_SCORING_V1 } = require("./data/targetScoring");
@@ -99,8 +100,9 @@ function parseActiveFactions(text) {
   return value.split(",").map((p) => Number(p.trim()));
 }
 
-function resolveActiveFactions(registry, text, max, enabledFlags) {
-  const wanted = parseActiveFactions(text);
+function resolveActiveFactions(registry, text, max, enabledFlags, droppedFactionIds = []) {
+  const parsed = parseActiveFactions(text);
+  const wanted = parsed === REGISTRY_ACTIVE ? parsed : parsed.filter((id) => !droppedFactionIds.includes(id));
   const flags = Array.isArray(enabledFlags) ? enabledFlags : [];
   if (wanted !== REGISTRY_ACTIVE) {
     for (const factionId of wanted) {
@@ -157,7 +159,9 @@ function startStrategy(deps) {
     }
     const logger = deps.logger && typeof deps.logger.log === "function" ? deps.logger : { log: noop };
     const settings = config.strategy;
-    const activeIds = parseCampaigns(settings.campaigns);
+    const galaxy = deps.galaxy && deps.galaxy.active ? deps.galaxy : null;
+    const registryData = galaxy ? galaxy.registryData : REGISTRY_DATA_V1;
+    const activeIds = galaxy ? [] : parseCampaigns(settings.campaigns);
     const strengthGroups = expandStrengthGroups(STRENGTH_GROUPS, null, capitalPowerOverlayOf(settings));
     const powerTable = buildPowerTable(strengthGroups);
     const registryCtx = {
@@ -169,13 +173,13 @@ function startStrategy(deps) {
       battleshipDoctrines: settings.battleshipDoctrines,
       battleshipPowerCalibrated: settings.battleshipPowerCalibrated === true, powerTable,
     };
-    let built = createFactionRegistry(REGISTRY_DATA_V1, registryCtx);
+    let built = createFactionRegistry(registryData, registryCtx);
     if (!built.ok) return { ok: false, reason: "STRATEGY_REGISTRY_INVALID", detail: built.detail };
     const act = resolveActiveFactions(built.registry, settings.activeFactions, settings.maxActiveFactions,
-      registryCtx.enabledFlags);
+      registryCtx.enabledFlags, galaxy ? galaxy.droppedFactionIds : []);
     if (!act.ok) return { ok: false, reason: "STRATEGY_ACTIVE_FACTIONS_INVALID", detail: act.detail };
     if (act.wanted !== REGISTRY_ACTIVE) {
-      built = createFactionRegistry(REGISTRY_DATA_V1, { ...registryCtx, activeFactionIds: act.wanted });
+      built = createFactionRegistry(registryData, { ...registryCtx, activeFactionIds: act.wanted });
       if (!built.ok) return { ok: false, reason: "STRATEGY_REGISTRY_INVALID", detail: built.detail };
     }
     const allianceSlots = createSlotBindings();
@@ -419,6 +423,32 @@ function startStrategy(deps) {
     }
     if (!Number.isSafeInteger(persistence.worldSeed)) Object.assign(ai, { state: "unavailable", reason: "NO_WORLD_SEED" });
     else wireAi();
+
+    const restore = { service: null, registration: null };
+    function wireRestore() {
+      const scheduler = deps.scheduler;
+      if (!galaxy || settings.trimRestoreEnabled !== true || !scheduler
+        || typeof scheduler.registerHandler !== "function" || typeof scheduler.enqueue !== "function") return;
+      const service = createTerritoryRestoreService({ store, journal: persistence.journal, persistence, config,
+        galaxy, scheduler, world: deps.world || null, graph: deps.graph || null,
+        getSovProjection: deps.getSovProjection, logger });
+      let r;
+      try {
+        r = scheduler.registerHandler(RESTORE_EVENT, service.handler, { maxPerPass: 1 });
+      } catch (err) {
+        r = { ok: false, reason: messageOf(err) };
+      }
+      if (r && r.ok) Object.assign(restore, { service, registration: r });
+      else log(`strategy: trim restore unavailable HANDLER_${(r && r.reason) || "no result"}`);
+    }
+    wireRestore();
+
+    function runRestoreBootstrap() {
+      if (!restore.service) return;
+      const b = restore.service.bootstrap(clock.now());
+      if (!b.ok) log(`strategy: trim restore bootstrap failed ${b.reason}${b.detail ? ` (${b.detail})` : ""}`);
+      else if (b.enqueued) log("strategy: trim restore enqueued");
+    }
     if (ai.state !== "on" && ai.reason !== "disabled_by_config") log(`strategy: ai ${ai.state} ${ai.reason}`);
 
     function aiStatus() {
@@ -487,6 +517,11 @@ function startStrategy(deps) {
         ai.trimRegistration = null;
       }
       if (ai.trim) ai.trim.stop();
+      if (restore.registration) {
+        unregisterQuietly(restore.registration);
+        restore.registration = null;
+      }
+      if (restore.service) restore.service.stop();
       if (ai.registration) {
         try {
           ai.registration.unregister();
@@ -578,6 +613,7 @@ function startStrategy(deps) {
       const parts = [...campaigns.values()].map((c) => (c.state === CAMPAIGN.OK
         ? `${c.campaignId}(${c.check.systems} systems, ecc ${c.check.eccentricity})` : `${c.campaignId}(${c.state})`));
       runBootstrap();
+      runRestoreBootstrap();
       log(`strategy: running factions=${registry.listFactions().length} active=${activeFactionIds.length} `
         + (s.state === "done" ? `created=${s.created} existing=${s.existing} orphans=${s.orphans}` : `seed=${s.state}`)
         + ` campaigns=${parts.length > 0 ? parts.join(",") : "none"}`);

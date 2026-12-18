@@ -60,7 +60,7 @@ function fakeVendor(records) {
   const seam = { ...real,
     setRoster(sid, list) {
       members.set(sid, list);
-      log.setRoster.push([sid, list.map((m) => m.character.sequential)]);
+      log.setRoster.push([sid, list.map((m) => (m ? m.character.sequential : undefined))]);
       return real.setRoster(sid, list);
     },
     repushSystem(sid) {
@@ -152,7 +152,7 @@ function boot(opts) {
     ...(opts.crewsConfig ? { crews: opts.crewsConfig } : {}),
     ...(opts.freeCorpsConfig ? { freeCorps: opts.freeCorpsConfig } : {}),
     ...(opts.npcVoicesConfig ? { npcVoices: opts.npcVoicesConfig } : {}) }, ctx, telemetry: opts.telemetry || null,
-    clock: opts.clock || { now: () => 0 }, setTimer: (fn, ms) => { const t = { ms, cancelled: false,
+    logger: opts.logger || null, clock: opts.clock || { now: () => 0 }, setTimer: (fn, ms) => { const t = { ms, cancelled: false,
       fn() { t.cancelled = true; fn(); }, cancel() { t.cancelled = true; }, hasRef: () => false };
     timers.push(t); return t; } });
   assert.strictEqual(started.ok, true, JSON.stringify(started));
@@ -470,12 +470,160 @@ module.exports = ({ test }) => {
     }
   });
 
+  function overloadBoot(opts = {}) {
+    const clock = { t: 1000000, now() { return this.t; } };
+    const fleets = new Map([[NULL_A, [fleet(FACTION, null, 2)]], [NULL_B, [fleet(FACTION, null, 3)]]]);
+    const env = boot({ clock, fleets, ...opts,settings: { overloadRefreshMs: 15000, ...opts.settings } });
+    const runs = [];
+    const stamp = () => {
+      for (const t of env.timers) if (t.at === undefined) t.at = clock.t + t.ms;
+    };
+    const advance = (ms) => {
+      const end = clock.t + ms;
+      for (;;) {
+        const next = env.timers.filter((t) => !t.cancelled).sort((a, b) => a.at - b.at)[0];
+        if (!next || next.at > end) break;
+        clock.t = next.at;
+        const before = env.lp.getStatus().passes;
+        next.fn();
+        if (env.lp.getStatus().passes > before) runs.push(clock.t);
+        stamp();
+      }
+      clock.t = end;
+    };
+    stamp();
+    return { ...env, clock, runs, advance, stamp };
+  }
+
+  test("LPO1 governor always refuses, player in a system: the pilots are in Local within nudgeDelayMs + deferRetryMs, "
+    + "the next passes come at overloadRefreshMs, deferrals count only the held passes", () => {
+    try {
+      const env = overloadBoot({ settings: { refreshMs: 2000 } });
+      env.governor.admit = false;
+      env.advance(4000);
+      assert.deepStrictEqual(env.vendor.localOf(NULL_A), [91000001, 91000002]);
+      env.advance(60000);
+      assert.ok(env.runs.length >= 4, JSON.stringify(env.runs));
+      const gaps = env.runs.slice(1).map((at, i) => at - env.runs[i]);
+      assert.deepStrictEqual([...new Set(gaps)], [15000]);
+      const st = env.lp.getStatus();
+      assert.deepStrictEqual([st.overloadPasses, st.passes, st.errors], [env.runs.length, env.runs.length, 0]);
+      const held = st.deferrals;
+      assert.ok(held > 0);
+      assert.deepStrictEqual(env.lp.runPassNow(), { ok: false, reason: "DEFERRED" });
+      assert.strictEqual(env.lp.getStatus().deferrals, held + 1);
+      env.clock.t = env.runs[env.runs.length - 1] + 15000;
+      assert.deepStrictEqual(env.lp.runPassNow(), { ok: true });
+      assert.strictEqual(env.lp.getStatus().deferrals, held + 1, "an executed pass is not a deferral");
+      env.lp.stop("test");
+    } finally {
+      seamModule._resetForTest();
+    }
+  });
+
+  test("LPO2 system change under a refusal: the new system gets its list within deferRetryMs, the old one is cleared, "
+    + "then the overloadRefreshMs rhythm is back", () => {
+    try {
+      const env = overloadBoot();
+      env.governor.admit = false;
+      env.advance(1000);
+      assert.deepStrictEqual(env.vendor.localOf(NULL_A), [91000001, 91000002]);
+      env.presenceState.observed = [NULL_B];
+      env.listeners.observed[0](NULL_B);
+      env.stamp();
+      env.advance(3000);
+      assert.strictEqual(env.vendor.localOf(NULL_B).length, 3);
+      assert.deepStrictEqual(env.vendor.localOf(NULL_A), []);
+      assert.deepStrictEqual(env.vendor.log.repush, [NULL_A, NULL_A, NULL_B]);
+      env.advance(14999);
+      assert.strictEqual(env.runs.length, 2);
+      env.advance(1);
+      assert.strictEqual(env.runs.length, 3);
+      env.lp.stop("test");
+    } finally {
+      seamModule._resetForTest();
+    }
+  });
+
+  test("LPO3 under a refusal no pass without a player in a normal system; overloadRefreshMs 0 = no pass at all", () => {
+    try {
+      const empty = overloadBoot({ presenceState: { observed: [] } });
+      empty.governor.admit = false;
+      empty.advance(60000);
+      empty.presenceState.observed = [WH];
+      empty.advance(60000);
+      assert.deepStrictEqual([empty.runs.length, empty.reads.length, empty.vendor.log.setRoster.length], [0, 0, 0]);
+      empty.presenceState.observed = [NULL_A];
+      empty.advance(3000);
+      assert.strictEqual(empty.runs.length, 1, "a player arrives");
+      empty.lp.stop("test");
+      const off = overloadBoot({ settings: { overloadRefreshMs: 0 } });
+      off.governor.admit = false;
+      off.advance(61000);
+      const st = off.lp.getStatus();
+      assert.deepStrictEqual([off.runs.length, off.vendor.log.setRoster.length, st.deferrals, st.overloadPasses],
+        [0, 0, 21, 0], "first try at 1 s, then one per deferRetryMs");
+      off.lp.stop("test");
+    } finally {
+      seamModule._resetForTest();
+    }
+  });
+
+  test("LPO5 under a refusal the pilots show within deferRetryMs after the corporations become ready, not after "
+    + "overloadRefreshMs", async () => {
+    try {
+      const w = world();
+      let ready = false;
+      let resolveReady;
+      const whenReady = new Promise((resolve) => { resolveReady = resolve; });
+      const env = overloadBoot({ world: w, virtualCorps: { whenReady: () => whenReady,
+        listPilotCandidates: () => (ready ? { ok: true, version: 1, candidates: w.candidates }
+          : { ok: false, reason: "NOT_READY" }) } });
+      env.governor.admit = false;
+      env.advance(5000);
+      assert.deepStrictEqual([env.runs.length, env.vendor.localOf(NULL_A)], [1, []]);
+      ready = true;
+      resolveReady();
+      await whenReady;
+      await new Promise((resolve) => setImmediate(resolve));
+      env.stamp();
+      env.advance(3000);
+      assert.deepStrictEqual(env.vendor.localOf(NULL_A), [91000001, 91000002]);
+      env.lp.stop("test");
+    } finally {
+      seamModule._resetForTest();
+    }
+  });
+
+  test("LPO4 admitted passes keep refreshMs and enlist crews; a pass under a refusal shows the seats without "
+    + "requestEnlist", () => {
+    try {
+      const fleets = new Map([[NULL_A, [{ ...fleet(FACTION, CORP, 2), fleetId: "f-1" },
+        { ...fleet(FACTION, null, 2), fleetId: "f-2" }]]]);
+      const crews = fakeCrews(new Map([["f-1", [91000001, 91000003]]]));
+      const env = overloadBoot({ fleets, crews, crewsConfig: CREWS_CONFIG });
+      env.governor.admit = false;
+      env.advance(1000);
+      assert.deepStrictEqual(env.vendor.localOf(NULL_A), [91000001, 91000003]);
+      assert.deepStrictEqual(crews.log.requests, []);
+      env.governor.admit = true;
+      env.advance(45000);
+      assert.deepStrictEqual(env.runs.slice(1).map((at, i) => at - env.runs[i]), [15000, 15000, 15000]);
+      assert.deepStrictEqual(crews.log.requests, [["f-2"], ["f-2"], ["f-2"]]);
+      const st = env.lp.getStatus();
+      assert.deepStrictEqual([st.passes, st.overloadPasses, st.deferrals], [4, 1, 0]);
+      env.lp.stop("test");
+    } finally {
+      seamModule._resetForTest();
+    }
+  });
+
   test("LPC1 config: SCHEMA defaults, enabled=false -> disabled_by_config with zero timers and listeners, "
     + "warning per pool cap above system cap; registry wiring", () => {
     const r = resolveConfig({ modDir: MOD_DIR, env: {} });
     assert.strictEqual(r.ok, true);
     assert.deepStrictEqual(r.config.localPilots, { enabled: false, refreshMs: 15000, nudgeDelayMs: 1000,
-      deferRetryMs: 3000,
+      deferRetryMs: 3000, overloadRefreshMs: 15000,
       maxSystemsPerPass: 8, maxFleetsPerSystem: 64, shipsPerPilot: 1, maxPilotsPerFactionPerSystem: 100,
       maxPilotsPerSystem: 200, maxRepushPerPass: 8, maxPoolCharacters: 2048,
       xmppEnabled: true, xmppMaxBatchBytes: 32768, xmppReassertMs: 60000, xmppMaxReassertStanzasPerPass: 512,

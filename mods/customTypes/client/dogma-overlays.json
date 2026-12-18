@@ -4,5 +4,10 @@
     "enabled": "auto",
     "markerCapacityM3": 1,
     "excludedGroupIds": [29]
+  },
+  "outlandsFuelBay": {
+    "enabled": "auto",
+    "markerCapacityM3": 1,
+    "excludedGroupIds": [29]
   }
 }

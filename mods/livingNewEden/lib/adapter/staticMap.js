@@ -72,6 +72,10 @@ function toGate(row) {
   };
 }
 
+function inScopeOf(scope) {
+  return (id) => !inSpace(id, SYSTEM_ID_SPACES.known) || scope(id) === true;
+}
+
 function readStaticMapFrom(worldData, band, options = {}) {
   if (!worldData || typeof worldData.ensureLoaded !== "function") {
     return { ok: false, reason: "STATIC_SHAPE_DRIFT", detail: "worldData.ensureLoaded" };
@@ -93,10 +97,15 @@ function readStaticMapFrom(worldData, band, options = {}) {
   if (solarSystems.length === 0) return { ok: false, reason: "STATIC_TABLE_EMPTY", detail: "solarSystems" };
   if (stargates.length === 0) return { ok: false, reason: "STATIC_TABLE_EMPTY", detail: "stargates" };
   try {
-    const systems = solarSystems.map((row) => toSystem(row, band));
-    const gates = stargates.map(toGate);
+    let systems = solarSystems.map((row) => toSystem(row, band));
+    let gates = stargates.map(toGate);
     if (!gates.some((gate) => gate.toSystemId > 0)) {
       return { ok: false, reason: "STATIC_SHAPE_DRIFT", detail: "stargates.destinationSolarSystemID" };
+    }
+    if (options && typeof options.scope === "function") {
+      const inScope = inScopeOf(options.scope);
+      systems = systems.filter((system) => inScope(system.id));
+      gates = gates.filter((gate) => inScope(gate.fromSystemId) && inScope(gate.toSystemId));
     }
     const mapNames = options && options.mapNames;
     const primary = mapNames && mapNames.ok === true ? mapNames : null;

@@ -1,6 +1,6 @@
 "use strict";
 
-const { premiumOf, splitPremium, payoutOf } = require("../../lossReplacement/insuranceRules");
+const { premiumOf, splitPremium, payoutOf, insuranceBlockedBy } = require("../../lossReplacement/insuranceRules");
 const { DAY_MS, MAX_ISK, POOL } = require("../../lossReplacement/schema");
 
 const END_REASON = Object.freeze({ NONE: 0, BANKRUPT: 1 });
@@ -15,7 +15,7 @@ const WALLET_RANGES = Object.freeze({ pilotIncomePermille: [0, 1000], pilotMineI
 const inRange = (v, [min, max]) => Number.isSafeInteger(v) && v >= min && v <= max;
 const intOf = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
 
-function populationLossSettingsOf(config) {
+function populationLossSettingsOf(config, getSurvival) {
   const L = config && config.lossReplacement;
   if (!L || L.enabled !== true) return null;
   const P = L.population;
@@ -27,7 +27,8 @@ function populationLossSettingsOf(config) {
   return Object.freeze({ ...Object.fromEntries(FLAG_KEYS.map((k) => [k, P[k] === true])),
     ...Object.fromEntries(Object.keys(INT_RANGES).map((k) => [k, P[k]])),
     insurance: Object.freeze(Object.fromEntries(Object.keys(INSURANCE_RANGES).map((k) => [k, I[k]]))),
-    wallet: walletSettingsOf(P), bankruptNews: P.bankruptcyEnabled === true && P.bankruptNewsEnabled === true });
+    wallet: walletSettingsOf(P), bankruptNews: P.bankruptcyEnabled === true && P.bankruptNewsEnabled === true,
+    ...(typeof getSurvival === "function" ? { insuranceBlocked: insuranceBlockedBy(getSurvival) } : {}) });
 }
 
 function walletSettingsOf(P) {

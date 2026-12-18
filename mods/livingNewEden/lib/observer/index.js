@@ -16,6 +16,7 @@ const { VIEW_ID: FACTION_OVERVIEW_ID, buildFactionOverviewView } = require("./vi
 const { VIEW_ID: SYSTEM_CARD_ID, buildSystemCardView } = require("./views/systemCard");
 const { VIEW_ID: SYSTEM_INTERIOR_ID, buildSystemInteriorView } = require("./views/systemInterior");
 const { VIEW_ID: EFFECTIVE_CONFIG_ID, buildEffectiveConfigView } = require("./views/effectiveConfig");
+const { VIEW_ID: SURVIVAL_ID, buildSurvivalView } = require("./views/survival");
 const { SCHEMA } = require("../../config");
 
 const ASSET_FILES = Object.freeze([
@@ -116,6 +117,9 @@ function startObserver(deps) {
       ["telemetry", buildTelemetryView({ ctx })],
       ["journal", buildJournalView({ ctx, config: settings, onJournalMs: (ms) => { journalLastMs = ms; } })],
       [MODULE_COST_ID, buildModuleCostView({ ctx })],
+      [SURVIVAL_ID, buildSurvivalView({ getSurvival: () => ctx.survival || null, getStore: () => persistenceStore(ctx),
+        getTelemetry: () => ctx.telemetry || null, config,
+        clock: ctx.clock && typeof ctx.clock.now === "function" ? ctx.clock : { now } })],
     ];
     if (settings.galaxyEnabled === true) builtins.push(["galaxy", buildGalaxyView({ views, config: settings })]);
     if (ctx.virtualCorps && typeof ctx.virtualCorps.listIdentities === "function") {

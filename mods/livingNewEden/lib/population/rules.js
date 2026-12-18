@@ -411,7 +411,9 @@ function hop(p, rs, nowMs, S, rng, table, opts) {
 function fastForward(p, rs, nowMs, S, table, opts) {
   const hops = Math.max(1, Math.floor((nowMs - p.sinceAt) / S.hopMeanMs));
   if (!rs || !rs.route || rs.route[rs.at] !== p.systemId) {
-    return { next: arrive(p, p.destId, p.systemId, table, S, null, nowMs, opts), hops, at: 0, arrived: true };
+    const tripCap = Number.isSafeInteger(S.maxTripJumps) && S.maxTripJumps >= 1 ? S.maxTripJumps : 1;
+    return { next: arrive(p, p.destId, p.systemId, table, S, null, nowMs, opts), hops: Math.min(hops, tripCap), at: 0,
+      arrived: true };
   }
   const last = rs.route.length - 1;
   const at = Math.min(last, rs.at + hops);

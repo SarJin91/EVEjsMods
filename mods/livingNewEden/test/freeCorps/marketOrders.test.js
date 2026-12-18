@@ -124,7 +124,7 @@ function marketCfg(over = {}) {
 }
 
 function pumpOf(opened, { clock, vendor, S, market, contracts, counters = {}, mode = "RUN", withMarket = true,
-  marketSeams = () => ({ ok: true }) }) {
+  marketSeams = () => ({ ok: true }), getSurvival = null }) {
   const pump = createContractPump({ store: opened.store, outbox: outboxModule.createFreeCorpOutboxRepository(),
     contracts: contracts || contractModule.createFreeCorpContractRepository(), corps: createFreeCorpRepository(), clock,
     nowMs: () => 0, adapter: () => vendor.adapter, seams: () => ({ ok: true }), goods: () => CT.GOODS.goods,
@@ -132,7 +132,7 @@ function pumpOf(opened, { clock, vendor, S, market, contracts, counters = {}, mo
     bump: (name, n = 1) => { counters[name] = (counters[name] || 0) + n; }, metric: () => {}, log: () => {},
     setTimer: () => ({ cancel() {}, hasRef: () => false }), S,
     retention: { ventureRetentionMs: 7 * 86400000, pruneBatch: 50 }, mode,
-    ...(withMarket ? { market, marketSeams } : {}) });
+    ...(withMarket ? { market, marketSeams } : {}), ...(getSurvival ? { getSurvival } : {}) });
   return { pump, counters };
 }
 
@@ -273,6 +273,38 @@ module.exports = ({ test, skip }) => {
         assert.deepStrictEqual([c.channel, c.state, vendor.creates.length, vendor.orders.size],
           ["CONTRACT", "OPEN", 1, 0]);
         assert.deepStrictEqual([counters.ctMarketSkipNoIsk, counters.ctIssued], [1, 1]);
+      });
+    });
+  });
+
+  test("empire-market channel: a type hidden at the station keeps the contract before the share roll", async () => {
+    const base = { contractKey: "fcc:2:1", kind: "WTS", lotIsk: 5000000, priceIsk: 4000000, quantity: 1000,
+      corpIsk: 100000000, openForCorp: 0, openAtStation: 0, M: marketCfg(), seamOk: true, durationOk: true };
+    const today = chooseChannel(base);
+    assert.strictEqual(today.reason, "MARKET");
+    assert.deepStrictEqual(chooseChannel({ ...base, visibleOk: true }), today);
+    assert.deepStrictEqual(chooseChannel({ ...base, visibleOk: () => true }), today);
+    assert.deepStrictEqual(chooseChannel({ ...base, visibleOk: () => { throw new Error("rules broke"); } }), today);
+    assert.deepStrictEqual(chooseChannel({ ...base, visibleOk: false }),
+      { channel: "CONTRACT", reason: "EMPIRE_MARKET" });
+    assert.deepStrictEqual(chooseChannel({ ...base, visibleOk: () => false,
+      M: marketCfg({ marketSharePermille: 0 }) }), { channel: "CONTRACT", reason: "EMPIRE_MARKET" });
+    assert.strictEqual(chooseChannel({ ...base, visibleOk: false, seamOk: false }).reason, "SEAM");
+    if (!driver.ok) return;
+    await withStoreAsync(driver, (opened) => {
+      const { S } = CT.planned(opened);
+      const clock = createManualClock(H.T0 + 1000);
+      const vendor = marketVendor();
+      const asked = [];
+      const survival = { marketVisibleAt: (stationId, typeId) => { asked.push([stationId, typeId]); return false; } };
+      const { pump, counters } = pumpOf(opened, { clock, vendor, S, market: marketCfg(),
+        getSurvival: () => survival });
+      return pump.runNow().then((r) => {
+        assert.strictEqual(r.issued, "issued", JSON.stringify(r));
+        const c = CT.ctRows(opened)[0];
+        assert.deepStrictEqual([c.channel, vendor.orders.size, vendor.creates.length], ["CONTRACT", 0, 1]);
+        assert.deepStrictEqual(asked, [[c.station_id, c.type_id]]);
+        assert.deepStrictEqual([counters.fcMarketEmpireContract, counters.ctMarketSkipShare], [1, undefined]);
       });
     });
   });

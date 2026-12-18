@@ -130,6 +130,7 @@ async function stepAccepted(deps, offer, station) {
     stacks: plan.stacks,
   };
   if (isMarket) payload.flag = 4;
+  if (deps.fuel === true) payload.fuel = true;
   if (oreEntry !== null) {
     const eff = tradeCfg.oreRefineEfficiencyPermille;
     payload.ore = {
@@ -163,6 +164,7 @@ function acceptVendorVoid(deps, offer, station, iss, filled) {
     flag: 4,
     vendorVoid: { quantity: filled },
   };
+  if (deps.fuel === true) payload.fuel = true;
   const started = startIntake(deps, offer, now, S.intakeOutboxKey(offer.offerId), payload);
   if (started) return started;
   return { action: "PLAN", plan: { action: "PLAN", stacks: [], short: 0 }, short: 0, vendorVoid: true };
@@ -226,6 +228,8 @@ async function stepIntake(deps, offer) {
     metric(telemetry, "trade.seamError", 1);
     return { action: "ERROR", reason: "VENDOR_VOID_PLAN_INVALID" };
   }
+  const fuelSink = !isOre && plan && plan.fuel === true && deps.fuelSink
+    && typeof deps.fuelSink.creditDeliveryInTx === "function" ? deps.fuelSink : null;
 
   const pre = store.transaction("trade.intake.precheck", (db) => {
     const curRes = offers.getOffer(db, offer.offerId);
@@ -239,7 +243,7 @@ async function stepIntake(deps, offer) {
     let detail = null;
     if (orePlan !== null) {
       detail = orePrecheck(db, stationRow.station_id, orePlan, plan.stacks, itemCount, limits);
-    } else {
+    } else if (fuelSink === null) {
       const stockItem = getStockItem(db, stationRow.station_id, stockKindOf(offer), offer.itemKey);
       const have = stockItem ? stockItem.quantity : 0;
       const noHeadroom = limits.maxStockQuantity - have <= 0;
@@ -362,6 +366,17 @@ async function stepIntake(deps, offer) {
       const oreQ = r.portions * orePlan.portionSize;
       settle(S.DELIVERED, "DELIVERED", { deliveredQuantity: oreQ });
       return { outcome: "DELIVERED", q: oreQ, ore: { portions: r.portions, remainder: r.remainder, cut: r.cut } };
+    }
+
+    if (fuelSink !== null) {
+      const credited = fuelSink.creditDeliveryInTx(db, { factionId: current.factionId, units: voided, at: now },
+        `${intakeKey}:fuel`);
+      if (credited && credited.ok === true) {
+        settle(S.DELIVERED, "DELIVERED", { deliveredQuantity: voided });
+        return { outcome: "DELIVERED", q: voided, fuel: true };
+      }
+      log(logger, `[tradeExecutor] INTAKE ${offer.offerId}: fuel reserve refused`
+        + ` (${(credited && credited.reason) || "no result"}) - stock`);
     }
 
     const internalStationId = stationRow.station_id;

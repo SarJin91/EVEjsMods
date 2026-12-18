@@ -9,6 +9,7 @@ const TRADE = require("../economy/trade/schema");
 const SALVAGE_ANOMALY = require("../events/salvage/schema");
 const { TABLE_NAME: IDENTITIES_TABLE } = require("../virtualCorps/schema");
 const { TABLE_NAME: SCHEDULER_TABLE } = require("../scheduler/schema");
+const { listCorpsOutsideMap, closeCorps } = require("../freeCorps/mapScope");
 const { ORGS_TABLE: AFF_ORGS_TABLE, PILOTS_TABLE: AFF_PILOTS_TABLE } = require("../affiliation/schema");
 
 const ACTION = Object.freeze({
@@ -21,6 +22,7 @@ const ACTION = Object.freeze({
 });
 
 const SEQUENCE_TABLE = "sqlite_sequence";
+const CORP_TABLES = Object.freeze(["world_free_corps", "world_free_corp_wh_homes", "world_free_corp_members"]);
 
 const TABLE_POLICY = Object.freeze({
   [META_TABLE]: ACTION.KEEP,
@@ -191,6 +193,7 @@ const TABLE_POLICY = Object.freeze({
   world_faction_tower_modules: ACTION.WIPE,
   world_faction_tower_cooldowns: ACTION.WIPE,
   world_guard_posts: ACTION.WIPE,
+  world_fuel_reserves: ACTION.WIPE,
   [AFF_ORGS_TABLE]: ACTION.PARTIAL_AFFILIATION,
   [AFF_PILOTS_TABLE]: ACTION.PARTIAL_AFFILIATION,
 });
@@ -291,7 +294,12 @@ function gameOf(db, present) {
   return game;
 }
 
-function planReset(db) {
+/**
+ * @param {object} db
+ * @param {{isOnMap?:(systemId:number) => boolean}} [options] the map the new world is made for; without it every free
+ *   corporation stays
+ */
+function planReset(db, { isOnMap = null } = {}) {
   try {
     const names = tableNames(db);
     if (!names.includes(META_TABLE)) {
@@ -321,7 +329,8 @@ function planReset(db) {
         identities.total += Number(r.n);
       }
     }
-    return { ok: true, schemaVersion: version.version, tables, identities, game: gameOf(db, present) };
+    const corpsOffMap = isOnMap && CORP_TABLES.every((name) => present.has(name)) ? listCorpsOutsideMap(db, isOnMap) : [];
+    return { ok: true, schemaVersion: version.version, tables, identities, game: gameOf(db, present), corpsOffMap };
   } catch (err) {
     return { ok: false, reason: "READ_FAILED", detail: messageOf(err) };
   }
@@ -352,6 +361,7 @@ function applyReset(db, plan, opts) {
   if (!Number.isSafeInteger(now) || now < 0) return { ok: false, reason: "RESET_FAILED", detail: `now=${now}` };
   const deleted = {};
   let transitioned = 0;
+  let corpsClosed = 0;
   try {
     db.transaction(() => {
       db.pragma("defer_foreign_keys = ON");
@@ -391,12 +401,16 @@ function applyReset(db, plan, opts) {
         deleted[t.name] = info.changes;
       }
       clearAffiliationOrphans(db, new Set(plan.tables.map((t) => t.name)), now);
+      corpsClosed = closeCorps(db, plan.corpsOffMap, now);
+      if (corpsClosed !== plan.corpsOffMap.length) {
+        throw new PlanDrift(`world_free_corps: closed ${corpsClosed}, plan ${plan.corpsOffMap.length}`);
+      }
     }).immediate();
   } catch (err) {
     if (err instanceof PlanDrift) return { ok: false, reason: "PLAN_DRIFT", detail: err.message };
     return { ok: false, reason: "RESET_FAILED", detail: messageOf(err) };
   }
-  return { ok: true, deleted, transitioned };
+  return { ok: true, deleted, transitioned, corpsClosed };
 }
 
 module.exports = { ACTION, TABLE_POLICY, FUTURE_TABLES, planReset, applyReset };

@@ -174,6 +174,11 @@ function hasWormholeEdges(leg) {
   return Boolean(leg && leg.v === LEG_VERSION_WH && Array.isArray(leg.wormholeEdges) && leg.wormholeEdges.length > 0);
 }
 
+function gateJumpsOf(leg) {
+  const jumps = leg.systems.length - 1;
+  return hasWormholeEdges(leg) ? jumps - leg.wormholeEdges.length : jumps;
+}
+
 function crossAt(leg, i) {
   return leg.departAt + (i + 1) * leg.jumpMs;
 }
@@ -208,4 +213,4 @@ function wormholeCut(leg, transits) {
 }
 
 module.exports = { LEG_VERSION, LEG_VERSION_WH, LEG_MODES, IN_FLIGHT, estimateWarpDurationMs, jumpMsForComposition,
-  validateLegShape, buildLeg, positionAt, hasWormholeEdges, crossAt, gateSegments, wormholeCut };
+  validateLegShape, buildLeg, positionAt, hasWormholeEdges, gateJumpsOf, crossAt, gateSegments, wormholeCut };

@@ -186,7 +186,13 @@ function judgeFaction(input) {
     return result(VERDICT.WAITING, `Waiting: ${w.text}${w.arg ? ` (${w.arg})` : ""}.`, blocks, waits);
   }
   if (memory === null) {
-    const until = Number.isFinite(x.nextReviewAt) ? ` (in ~${fmtDuration(x.nextReviewAt - now)})` : "";
+    const load = x.governorHold === true ? " — server under load" : "";
+    let until = "";
+    if (Number.isFinite(x.nextReviewAt) && x.nextReviewAt < now) {
+      until = ` (overdue ~${fmtDuration(now - x.nextReviewAt)}${load})`;
+    } else if (Number.isFinite(x.nextReviewAt)) {
+      until = ` (in ~${fmtDuration(x.nextReviewAt - now)})`;
+    }
     return result(VERDICT.WAITING, `Waiting for the first review after start${until}.`, blocks, waits);
   }
   return result(VERDICT.WAITING, "The review found nothing to do.", blocks, waits);

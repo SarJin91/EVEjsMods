@@ -1,0 +1,9 @@
+"use strict";
+
+const TRIGLAVIANS = 500026;
+const DEATHLESS_CIRCLE = 500029;
+
+const UNCHANGED_FACTION_IDS = Object.freeze([TRIGLAVIANS]);
+const ZARZAKH_FACTION_IDS = Object.freeze([DEATHLESS_CIRCLE]);
+
+module.exports = { UNCHANGED_FACTION_IDS, ZARZAKH_FACTION_IDS };

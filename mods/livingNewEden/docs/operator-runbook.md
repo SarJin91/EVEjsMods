@@ -152,7 +152,9 @@ The HTTPS transport was checked only by reading the code. Try it with a test web
 ## 8. Offline tools (server stopped)
 
 - `tools/compactWorld.js`: compacts the database. Run it first without `--apply`.
-- `tools/resetWorld.js`: resets the mod world. Run it first without `--apply`.
+- `tools/resetWorld.js`: resets the mod world. Run it first without `--apply`. For a new world on a galaxy of the Create
+  New Eden mod add `--galaxy <galaxy.json>`: it closes free corporations with a home outside that galaxy. Without it
+  they stay, and the mod refuses to start the world on that galaxy.
 - With `--apply` both tools make a `world.sqlite.pre-*` copy themselves (`--backup-dir <dir>` for another folder).
 - `tools/compactWorld.js --list-backups` and `--prune-backups [--keep <n>] [--apply]` manage those copies.
 - `tools/retentionStats.js`: row and byte counts of the queue and journal, read only.

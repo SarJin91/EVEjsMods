@@ -82,6 +82,8 @@ function createTradeExecutor(deps) {
     stationAskDrain = null,
     getTreasury = null,
     getHubs = null,
+    getSurvival = null,
+    getFuel = null,
     market = null,
     regionOf = null,
   } = deps;
@@ -164,6 +166,35 @@ function createTradeExecutor(deps) {
   const hubMaxJumps = Number.isSafeInteger(tradeCfg.marketSellHubMaxJumps) && tradeCfg.marketSellHubMaxJumps >= 0
     ? tradeCfg.marketSellHubMaxJumps : 0;
   const hubCounters = { market: 0, contract: 0, deferred: 0, unavailable: 0 };
+  const empireMarketOn = Boolean(config.survival && config.survival.market
+    && config.survival.market.enabled === true);
+  const marketVisibleOf = () => {
+    if (!empireMarketOn || typeof getSurvival !== "function") return null;
+    let survival = null;
+    try {
+      survival = getSurvival();
+    } catch (_err) {
+      survival = null;
+    }
+    if (!survival || typeof survival.marketVisibleAt !== "function") return null;
+    return (npcStationId, typeId) => survival.marketVisibleAt(npcStationId, typeId);
+  };
+  const fuelSinkOf = () => {
+    try {
+      return typeof getFuel === "function" ? getFuel() : null;
+    } catch (_err) {
+      return null;
+    }
+  };
+  const isFuelOffer = (offer) => {
+    if (!offer || offer.itemKind !== S.ITEM_KIND_PI || isSell(offer)) return false;
+    const fuel = fuelSinkOf();
+    try {
+      return Boolean(fuel) && typeof fuel.isFuelType === "function" && fuel.isFuelType(offer.typeId) === true;
+    } catch (_err) {
+      return false;
+    }
+  };
   let hubUnavailableLogged = false;
   const hubRouteOf = (station) => {
     let hubs = null;
@@ -520,6 +551,7 @@ function createTradeExecutor(deps) {
         return publicFee;
       };
 
+      const marketVisible = marketVisibleOf();
       for (const offer of plannedOffers) {
         if (state === STATE.STOPPED) break;
         try {
@@ -545,9 +577,17 @@ function createTradeExecutor(deps) {
           }
           const channelOpts = { buyOrdersEnabled, contractsEnabled, marketReady,
             marketDown: marketSteps.isDown() || marketSteps.isTripped(), hullBuyOrdersEnabled,
-            commodityBuyOrdersEnabled, sellOrdersEnabled };
+            commodityBuyOrdersEnabled: commodityBuyOrdersEnabled || isFuelOffer(offer), sellOrdersEnabled,
+            ...(marketVisible ? { marketVisible } : {}) };
           const channel = chooseChannel(offer, station,
             sellAtHub === undefined ? channelOpts : { ...channelOpts, sellAtHub });
+          if (marketVisible && channel === S.CHANNEL_CONTRACT) {
+            const openOpts = { ...channelOpts, marketVisible: null };
+            if (chooseChannel(offer, station, sellAtHub === undefined ? openOpts : { ...openOpts, sellAtHub })
+              === S.CHANNEL_MARKET) {
+              metric(telemetry, "trade.empireMarketContract", 1);
+            }
+          }
           if (sellAtHub !== undefined) {
             if (channel === S.CHANNEL_MARKET) {
               hubCounters.market += 1;
@@ -849,7 +889,7 @@ function createTradeExecutor(deps) {
           try {
             const station = acceptedStations.get(offer.stationId);
             const r = await stepAccepted({ store, journal, offers, adapter, config, clock, telemetry, logger, catalog,
-              oreMissSeen }, offer, station);
+              oreMissSeen, fuel: isFuelOffer(offer) }, offer, station);
             if (r.action === "PLAN") {
               intakesThisPass += 1;
               metric(telemetry, "trade.accepted", 1);
@@ -887,8 +927,8 @@ function createTradeExecutor(deps) {
               else if (r.action === "RETRY") failed = true;
               else if (r.action === "ERROR") { failed = true; errors += 1; }
             } else {
-              const r = await stepIntake({ store, journal, offers, adapter, config, clock, telemetry, logger, catalog },
-                offer);
+              const r = await stepIntake({ store, journal, offers, adapter, config, clock, telemetry, logger, catalog,
+                fuelSink: fuelSinkOf() }, offer);
               if (r.action === "DELIVERED") {
                 intakesThisPass += 1;
               } else if (r.action === "RETRY") {
@@ -1030,7 +1070,7 @@ function createTradeExecutor(deps) {
         patch: { expiresAt, channel: S.CHANNEL_MARKET },
         allowHullMarket: offer.itemKind === S.ITEM_KIND_HULL && hullBuyOrdersEnabled,
         allowCommodityMarket: (offer.itemKind === S.ITEM_KIND_MOON || offer.itemKind === S.ITEM_KIND_PI)
-          && commodityBuyOrdersEnabled,
+          && (commodityBuyOrdersEnabled || isFuelOffer(offer)),
         allowSellMarket: sell && sellOrdersEnabled,
       }, transitionKey(offer.offerId, offer.stateSeq + 1, S.ISSUING));
       if (!transRes.ok) throw new IssuingRollback(transRes);

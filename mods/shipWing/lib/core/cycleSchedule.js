@@ -59,13 +59,14 @@ function createTickBudget(limit) {
   let deferred = 0;
   let deferredBefore = 0;
   return {
-    take(nowMs) {
+    take(nowMs, owed = false) {
       if (nowMs !== tickAt) {
         tickAt = nowMs;
         deferredBefore = deferred;
         used = 0;
         deferred = 0;
       }
+      if (owed === true) return true;
       if (used < max) {
         used += 1;
         return true;

@@ -37,10 +37,70 @@ function journalKeys(driver, file) {
 module.exports = ({ test, skip }) => {
   const driver = loadDriver();
   const name = "RW4 resetWorld CLI: dry-run unchanged, lock -> 2, --apply backup quick_check ok, backup exists -> 2";
+  const mapName = "RW5 resetWorld --galaxy: free corporations outside the galaxy are closed, their members are free; "
+    + "without it and inside the galaxy they stay open";
   if (!driver.ok) {
-    skip(name, `better-sqlite3 unavailable (${driver.detail})`);
+    for (const n of [name, mapName]) skip(n, `better-sqlite3 unavailable (${driver.detail})`);
     return;
   }
+  test(mapName, () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lne-rw-"));
+    const file = path.join(tmp, "world.sqlite");
+    const galaxy = path.join(tmp, "galaxy.json");
+    const lines = [];
+    let at = NOW;
+    const run = (...argv) => main({ argv: ["--db", file, "--no-vacuum", ...argv], env: {}, now: () => (at += 1000), driver,
+      print: (l) => lines.push(l) });
+    const withDb = (fn) => {
+      const db = new driver.Database(file);
+      try {
+        return fn(db);
+      } finally {
+        db.close();
+      }
+    };
+    const corps = () => withDb((db) => db.prepare("SELECT corp_id, state, open, end_reason FROM world_free_corps "
+      + "ORDER BY corp_id").raw().all());
+    try {
+      seedDbFile(driver, file, { migrations: MIGRATIONS, seed: 1 });
+      fs.writeFileSync(galaxy, JSON.stringify({ systems: [{ id: 30000001 }], pochven: [{ id: 30000002 }] }));
+      withDb((db) => {
+        const add = db.prepare("INSERT INTO world_free_corps (corp_id, archetype, state, open, name, ticker, sec_band, "
+          + "home_system_id, home_station_id, race_faction_id, members_target, isk, seed, name_attempt, next_at, "
+          + "founded_at, updated_at, version, ceo_character_id, ceo_source_corporation_id) "
+          + "VALUES (?, 'miner', ?, 1, ?, ?, 'highsec', ?, 60000001, 500001, 3, 0, 1, 0, 1, 1, 1, 1, ?, ?)");
+        add.run(1, "ACTIVE", "Inside", "IN1", 30000001, null, null);
+        add.run(2, "ACTIVE", "Pochven", "IN2", 30000002, null, null);
+        add.run(3, "ACTIVE", "Outside", "OUT1", 30000142, null, null);
+        add.run(4, "FOUNDING", "New Outside", "OUT2", 30000142, 9001, 98000009);
+        add.run(5, "ACTIVE", "Hole", "OUT3", 30000001, null, null);
+        db.prepare("INSERT INTO world_free_corp_wh_homes (corp_id, j_system_id, staging_system_id, open, founded_at, "
+          + "updated_at, version) VALUES (?, ?, ?, 1, 1, 1, 1)").run(5, 31000005, 30000142);
+        db.prepare("INSERT INTO world_free_corp_members (character_id, origin_corp_id, corp_id, state, "
+          + "vendor_corporation_id, moves, joined_at, left_at, updated_at, version) "
+          + "VALUES (9002, 1, 3, 'MEMBER', 98000003, 1, 1, 1, 1, 1)").run();
+      });
+      const before = corps();
+      assert.strictEqual(run("--apply"), EXIT.OK, lines.join("\n"));
+      assert.deepStrictEqual(corps(), before);
+      assert.strictEqual(run("--galaxy", path.join(tmp, "missing.json"), "--apply"), EXIT.REFUSED);
+      assert.strictEqual(run("--galaxy", galaxy), EXIT.OK, lines.join("\n"));
+      assert.ok(lines.some((l) => /outside the galaxy: 3$/.test(l)), lines.join("\n"));
+      assert.deepStrictEqual(corps(), before);
+
+      assert.strictEqual(run("--galaxy", galaxy, "--apply"), EXIT.OK, lines.join("\n"));
+      assert.deepStrictEqual(corps(), [[1, "ACTIVE", 1, null], [2, "ACTIVE", 1, null],
+        [3, "DISSOLVED", 0, "HOME_OUTSIDE_MAP"], [4, "REFUSED", 0, "HOME_OUTSIDE_MAP"],
+        [5, "DISSOLVED", 0, "HOME_OUTSIDE_MAP"]]);
+      withDb((db) => {
+        assert.deepStrictEqual(db.prepare("SELECT character_id, state, corp_id FROM world_free_corp_members "
+          + "ORDER BY character_id").raw().all(), [[9001, "FREE", null], [9002, "FREE", null]]);
+        assert.strictEqual(db.prepare("SELECT open FROM world_free_corp_wh_homes").pluck().get(), 0);
+      });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
   test(name, () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lne-rw-"));
     const file = path.join(tmp, "world.sqlite");

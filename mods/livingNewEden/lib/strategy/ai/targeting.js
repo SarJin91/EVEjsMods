@@ -200,6 +200,8 @@ function scoreCandidate(snapshot, params, facts, systemId, jumps) {
   };
   const neighbours = snapshot.neighbors(systemId) || [];
   const region = snapshot.regionOf(systemId);
+  const home = typeof snapshot.isHomeSystem === "function" ? snapshot.isHomeSystem(systemId)
+    : region !== null && snapshot.entry.homeRegionIds.includes(region);
   const penalty = Math.max(w.strengthPenaltyCap, Math.floor(facts.enemyStrength / w.strengthUnit) * w.strengthPer1000);
   const economyBonus = (facts.hostileController && !facts.captureAllowed && facts.sys && facts.sys.richnessPermille)
     ? Math.floor(w.hostileEconomyPer1000 * (facts.sys.richnessPermille || 0) / 1000)
@@ -216,7 +218,7 @@ function scoreCandidate(snapshot, params, facts, systemId, jumps) {
     + (facts.hostileController ? hostileW : 0)
     + w.adjacentOwn * neighbours.filter(own).length
     + w.hostileStation * (facts.sys ? facts.sys.hostileStations : 0)
-    + (region !== null && snapshot.entry.homeRegionIds.includes(region) ? w.homeRegion : 0)
+    + (home ? w.homeRegion : 0)
     + (facts.fresh ? 0 : w.unknownIntel) + penalty
     + (facts.sys && facts.sys.observed ? w.playerObserved : 0)
     + economyBonus

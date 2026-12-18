@@ -114,7 +114,7 @@ function capsuleerInsuranceOf(deps, config, S, service) {
   if (!corps) return { insurance: null, note: "unavailable:no_corps" };
   try {
     return { insurance: createCapsuleerInsurance({ insurance: S.insurance, corps, maxIskBalance,
-      getGraph: deps.getGraph, bump: service.bump }), note: "on" };
+      getGraph: deps.getGraph, bump: service.bump, getSurvival: deps.getSurvival }), note: "on" };
   } catch (err) {
     return { insurance: null, note: `unavailable:${messageOf(err)}` };
   }
@@ -237,6 +237,7 @@ function startLossReplacement(deps) {
       const r = actorTotalsInTx(tx, fromDayOf(S.retentionDays + 1), ACTOR.FACTION);
       return r.ok ? { ok: true, sinceDays: S.retentionDays + 1, totals: r.totals } : r;
     }
+    const insuranceBlocked = rules.insuranceBlockedBy(deps.getSurvival);
     const labels = () => lossView.labelsOf(sharedTexts());
     const getViewData = () => {
       if (stopped) return lossView.buildLossView(null, { state: "off", labels: labels() });
@@ -249,7 +250,7 @@ function startLossReplacement(deps) {
       return lossView.buildLossView(snapshot, { state: "on", labels: labels(), pageRows: S.view.pageRows,
         regionName: (id) => (graph && typeof graph.getRegionName === "function" ? graph.getRegionName(id) : null),
         brokeCorps: S.capsuleers.enabled === true ? capsuleerStatus().brokeCorps : null,
-        walletIncome: wallets ? wallets.income : null });
+        walletIncome: wallets ? wallets.income : null, insurance: insuranceBlocked() ? "off - outlands" : null });
     };
     const view = lossView.registerLossView({ views: deps.views || null, log: (line) => logger.log(line),
       cacheKey: () => `lr${stopped ? "x" : Math.floor(clock.now() / S.passMs)}`, getData: getViewData });

@@ -22,17 +22,22 @@ function orbitOf(ctx) {
   return ctx.attackOrbitMeters > 0 ? { orbitMeters: ctx.attackOrbitMeters } : {};
 }
 
+function strictOf(ctx) {
+  return ctx.strictOrders ? { strictOrder: true } : {};
+}
+
 function validAttackers(list) {
   return Array.isArray(list) && list.every((a) => a && isId(a.entityId) && (a.targetId === 0 || isId(a.targetId))
     && a.entityId !== a.targetId);
 }
 
 function validSyncExtras(input) {
-  const { factionId, profileFlag, replaceOrders, counterPriority, attackOrbitMeters } = input;
+  const { factionId, profileFlag, replaceOrders, strictOrders, counterPriority, attackOrbitMeters } = input;
   return (factionId === undefined || factionId === 0 || isId(factionId))
     && (attackOrbitMeters === undefined || isId(attackOrbitMeters))
     && (profileFlag === undefined || typeof profileFlag === "boolean")
     && (replaceOrders === undefined || typeof replaceOrders === "boolean")
+    && (strictOrders === undefined || typeof strictOrders === "boolean")
     && (counterPriority === undefined || RESPONDER_PRIORITIES.includes(counterPriority));
 }
 
@@ -355,7 +360,7 @@ function createNpcHostility(deps) {
     const r = safeCall(() => scene.engage(systemId, { attackerId, targetId, engagementKind,
       targetEngaged: target !== null || targetAttacker !== null, targetStrayFlag: strayFlags.has(targetId),
       attackerStrayFlag: strayFlags.has(attackerId), targetProfileFlag: profileFlagOf(targetId),
-      replaceOrder: ctx.replaceOrders, ...orbitOf(ctx) }));
+      replaceOrder: ctx.replaceOrders, ...strictOf(ctx), ...orbitOf(ctx) }));
     if (!r || r.ok !== true || !r.borrow) {
       refuse(out, attackerId, targetId, (r && r.reason) || "NO_RESULT");
       return;
@@ -416,7 +421,7 @@ function createNpcHostility(deps) {
     }
     const r = safeCall(() => scene.engage(entry.systemId, { attackerId: entry.entityId, targetId: entry.targetId,
       engagementKind: entry.engagementKind, targetEngaged: true, refreshTarget: seen.target !== "ok",
-      replaceOrder: ctx.replaceOrders, ...orbitOf(ctx) }));
+      replaceOrder: ctx.replaceOrders, ...strictOf(ctx), ...orbitOf(ctx) }));
     if (!r || r.ok !== true) {
       releaseAttackerEntry(entry.entityId);
       refuse(out, entry.entityId, entry.targetId, (r && r.reason) || "NO_RESULT");
@@ -632,7 +637,13 @@ function createNpcHostility(deps) {
     if (stopped) return STOPPED;
     const { systemId, selfFactionId, center, rangeMeters, probeEntityId, excludeIds, ids } = input || {};
     const byIds = ids !== undefined;
+    const skipSiteContent = input ? input.skipSiteContent : undefined;
     if (!isId(systemId) || !isId(probeEntityId) || !Array.isArray(excludeIds)) return INVALID_INPUT;
+    if (skipSiteContent !== undefined && typeof skipSiteContent !== "boolean") return INVALID_INPUT;
+    const targetFactionIds = input.targetFactionIds;
+    if (targetFactionIds !== undefined && !(Array.isArray(targetFactionIds) && targetFactionIds.every(isId))) {
+      return INVALID_INPUT;
+    }
     if (byIds ? !validIds(ids) || !(selfFactionId === undefined || selfFactionId === 0 || isId(selfFactionId))
       : !isId(selfFactionId)) {
       return INVALID_INPUT;
@@ -642,7 +653,8 @@ function createNpcHostility(deps) {
     try {
       const common = { probeEntityId, excludeIds, excludeKinds: sceneExcludeKinds,
         maxScanEntities: settings.maxScanEntities, responderKinds: settings.responderKinds || [],
-        responderSiteContent: settings.responderSiteContent === true };
+        responderSiteContent: settings.responderSiteContent === true,
+        ...(skipSiteContent === undefined ? {} : { skipSiteContent }) };
       const read = scene.readCandidates(systemId, byIds ? { onlyIds: ids, ...common }
         : { center, rangeMeters, ...common });
       if (!read || read.ok !== true) return { ok: false, reason: (read && read.reason) || "NO_RESULT" };
@@ -670,7 +682,9 @@ function createNpcHostility(deps) {
         return { ok: true, hostiles: usable.map((c) => ({ entityId: c.entityId, distanceMeters: c.distanceMeters,
           factionId: c.factionId, attackingId: c.attackingId })).sort(byIdsOrder) };
       }
-      return { ok: true, hostiles: rankHostiles(usable, selfFactionId, isHostile, settings.maxCandidates) };
+      const wanted = targetFactionIds === undefined ? null : new Set(targetFactionIds);
+      const ranked = wanted === null ? usable : usable.filter((c) => c.attackingId > 0 || wanted.has(c.factionId));
+      return { ok: true, hostiles: rankHostiles(ranked, selfFactionId, isHostile, settings.maxCandidates) };
     } catch (err) {
       return { ok: false, reason: "SCAN_FAILED", detail: messageOf(err) };
     } finally {
@@ -691,7 +705,7 @@ function createNpcHostility(deps) {
     if (settings.attackerTargetsEnabled === true) out.cascaded = [];
     const ctx = { out, budget: { left: settings.maxResponsesPerSync }, deferred: [],
       replaceOrders: input.replaceOrders === true, counterPriority: input.counterPriority || "attackerFirst",
-      attackOrbitMeters: input.attackOrbitMeters || 0 };
+      attackOrbitMeters: input.attackOrbitMeters || 0, strictOrders: input.strictOrders === true };
     syncCtx = ctx;
     try {
       const plan = ledger.planSync(ownerKey, attackers);
@@ -772,6 +786,13 @@ function createNpcHostility(deps) {
     return strayFlags.has(entityId);
   }
 
+  function ownerOf(entityId) {
+    const attacker = ledger.attackers.get(entityId);
+    if (attacker) return attacker.ownerKey;
+    const info = ledger.memberInfo(entityId);
+    return info ? info.ownerKey : null;
+  }
+
   function getStatus() {
     return Object.freeze({ state: stopped ? "stopped" : "ready", attackers: ledger.attackers.size,
       targets: ledger.targets.size, owners: ledger.owners(), responders: responderCount(),
@@ -788,7 +809,7 @@ function createNpcHostility(deps) {
   }
 
   return Object.freeze({ scan, sync, releaseOwner, releaseSystem, ownsFlag, isHostile: (a, b) => isHostile(a, b),
-    getStatus, stop });
+    getStatus, stop, ownerOf });
 }
 
 module.exports = { createNpcHostility };

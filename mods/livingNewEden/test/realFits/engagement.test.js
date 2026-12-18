@@ -3,6 +3,8 @@
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
+const { createRequire } = require("node:module");
 
 const { planEngagement } = require("../../lib/realFits/engagement");
 const { createRealFits } = require("../../lib/realFits/runtime");
@@ -14,7 +16,7 @@ const liveProfiles = require("../../lib/adapter/data/liveProfiles");
 const { SRC, runChase, effectiveProfile } = require("./vendorCombatScene");
 
 const CFG = Object.freeze({ enabled: true, rangePermille: 700, lockPermille: 900, minMeters: 500, maxMeters: 40000,
-  afterburnerSpeedPermille: 2500, microwarpSpeedPermille: 5000 });
+  afterburnerSpeedPermille: 2500, microwarpSpeedPermille: 5000, microwarpSignaturePermille: 6000 });
 const FRIGATE = Object.freeze({ lockMeters: 45000, speed: 360, mass: 1.1e6, inertia: 3.2, prop: 2 });
 const VENDOR_PROFILE = Object.freeze({ movementMode: "orbit", orbitDistanceMeters: 5000, followRangeMeters: 5000,
   useChasePropulsion: false, useSdeChaseVelocity: false, cruiseSpeedMetersPerSecond: 500,
@@ -87,6 +89,9 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(planOf([]), { ok: false, reason: "NO_WEAPON" });
     assert.deepStrictEqual(planOf([weapon(0)]), { ok: false, reason: "NO_WEAPON" });
     assert.deepStrictEqual(planOf([weapon(2600)], { speed: 0 }), { ok: false, reason: "NO_SPEED" });
+    assert.strictEqual(short.chaseSignaturePermille, 6000);
+    assert.strictEqual(planOf([weapon(2600)], { prop: 1 }).chaseSignaturePermille, 1000);
+    assert.strictEqual(planOf([weapon(2600)], { prop: 0 }).chaseSignaturePermille, 1000);
   });
 
   test("ENG2 the game's own NPC loop: a 2600 m weapon never fires from the vendor orbit of 5000 m; with the plan the "
@@ -198,7 +203,7 @@ module.exports = ({ test }) => {
         },
         applyEngagement: (id, plan) => {
           applied.push([id, plan.chaseSpeed]);
-          return { ok: true };
+          return id === 7 ? { ok: true, signature: "SIGNATURE_LOCKED" } : { ok: true };
         },
       };
       assert.deepStrictEqual(rf.startPilots({ ok: true, seam }), { ok: true, skills: "wrapped" });
@@ -208,7 +213,8 @@ module.exports = ({ test }) => {
       hooks.onSpawned({ itemID: 10, broken: true }, { itemID: 10 });
       const s = rf.stats();
       return { lines: lines.filter((l) => l.startsWith("realFits engagement")), applied, measures,
-        counts: [s["engagement.set"], s["engagement.skipped"], s["engagement.errors"]] };
+        counts: [s["engagement.set"], s["engagement.skipped"], s["engagement.errors"]],
+        signatureSkipped: s["engagement.signatureSkipped"] };
     };
     const on = build(CFG);
     assert.deepStrictEqual(on.applied, [[7, 900], [8, 900]]);
@@ -216,6 +222,8 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(on.counts, [2, 1, 1]);
     assert.strictEqual(on.lines.length, 2, on.lines.join("\n"));
     assert.ok(on.lines[0].includes("fitKey=f1 range=2600"));
+    assert.ok(on.lines[0].endsWith(" signatureSkipped=SIGNATURE_LOCKED"), on.lines[0]);
+    assert.strictEqual(on.signatureSkipped, 1);
     const off = build({ ...CFG, enabled: false });
     assert.deepStrictEqual([off.applied, off.measures, off.counts], [[], 0, [0, 0, 0]]);
   });
@@ -228,4 +236,76 @@ module.exports = ({ test }) => {
       assert.ok(/module\.exports = \{[\s\S]*getControllerByEntityID,/.test(read("space", "npc", "npcRegistry.js")));
       assert.ok(read("space", "runtime", "shipMotionKinematics.js").includes("_npcSdeChaseMaxVelocityMetersPerSecond"));
     });
+
+  test("ENG8 signature of a microwarpdrive fit: own value outside chase, 6x in chase, recalculated values become the "
+    + "new base, a copy of the read value is no new base, a second plan changes only the factor", () => {
+    const { game, plan } = engagedController({});
+    const seam = createFitPilotSeam({ requireGame: game.requireGame });
+    const ship = { itemID: PILOT, signatureRadius: 40, _npcSdeChaseVelocityMode: "cruise" };
+    assert.deepStrictEqual(seam.applyEngagement(PILOT, plan, ship), { ok: true });
+    assert.strictEqual(ship.signatureRadius, 40);
+    ship._npcSdeChaseVelocityMode = "chase";
+    assert.strictEqual(ship.signatureRadius, 240);
+    ship.signatureRadius = 50;
+    assert.strictEqual(ship.signatureRadius, 300);
+    const seen = ship.signatureRadius;
+    ship.signatureRadius = seen;
+    assert.strictEqual(ship.signatureRadius, 300);
+    assert.strictEqual({ ...ship }.signatureRadius, 300);
+    const getter = Object.getOwnPropertyDescriptor(ship, "signatureRadius").get;
+    assert.deepStrictEqual(seam.applyEngagement(PILOT, plan, ship), { ok: true });
+    assert.strictEqual(Object.getOwnPropertyDescriptor(ship, "signatureRadius").get, getter);
+    assert.strictEqual(ship.signatureRadius, 300);
+    assert.deepStrictEqual(seam.applyEngagement(PILOT, { ...plan, chaseSignaturePermille: 1000 }, ship), { ok: true });
+    assert.strictEqual(ship.signatureRadius, 50);
+    ship._npcSdeChaseVelocityMode = "cruise";
+    assert.strictEqual(ship.signatureRadius, 50);
+
+    const afterburner = { itemID: PILOT, signatureRadius: 40, _npcSdeChaseVelocityMode: "chase" };
+    assert.deepStrictEqual(seam.applyEngagement(PILOT, planOf([weapon(2600)], { prop: 1 }), afterburner), { ok: true });
+    assert.strictEqual(Object.getOwnPropertyDescriptor(afterburner, "signatureRadius").value, 40);
+  });
+
+  test("ENG9 vendor facts: the NPC loop switches the entity between chase and cruise, and the game's own turret "
+    + "formula hits a chasing microwarpdrive pilot more often with the bloom than without", () => {
+    const loop = fs.readFileSync(path.join(SRC, "space", "npc", "npcBehaviorLoop.js"), "utf8");
+    assert.ok(loop.includes("entity._npcSdeChaseVelocityMode = normalizedMode;"));
+    assert.ok(loop.includes('const normalizedMode = mode === "chase" ? "chase" : "cruise";'));
+    const { resolveTurretShot } = loadTurrets();
+    const { game, plan } = engagedController({});
+    const seam = createFitPilotSeam({ requireGame: game.requireGame });
+    const pirate = { itemID: PILOT, signatureRadius: 40, radius: 20, _npcSdeChaseVelocityMode: "chase",
+      position: { x: 10000, y: 0, z: 0 }, velocity: { x: 0, y: 1800, z: 0 } };
+    const player = { itemID: TARGET, radius: 20, position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 } };
+    const shot = () => resolveTurretShot({ attackerEntity: player, targetEntity: pirate, randomValue: 0.5,
+      weaponSnapshot: { rawShotDamage: { em: 0, thermal: 0, kinetic: 10, explosive: 0 }, trackingSpeed: 0.05,
+        optimalSigRadius: 40, optimalRange: 20000, falloff: 5000 } }).chanceToHit;
+    assert.deepStrictEqual(seam.applyEngagement(PILOT, { ...plan, chaseSignaturePermille: 1000 }, pirate), { ok: true });
+    const plain = shot();
+    assert.deepStrictEqual(seam.applyEngagement(PILOT, plan, pirate), { ok: true });
+    const bloomed = shot();
+    assert.ok(bloomed > plain && bloomed > 0.5 && plain < 0.01, `${plain} -> ${bloomed}`);
+  });
 };
+
+function loadTurrets() {
+  const file = path.join(SRC, "space", "combat", "laserTurrets.js");
+  const native = createRequire(file);
+  const standIns = {
+    "common/random.js": { random: () => 0.5 },
+    "space/combat/weaponDogma.js": { DEFAULT_TURRET_OPTIMAL_SIG_RADIUS: 40000 },
+    "space/combat/damage.js": {
+      normalizeDamageVector: (v) => ({ em: 0, thermal: 0, kinetic: 0, explosive: 0, ...v }),
+      sumDamageVector: (v) => v.em + v.thermal + v.kinetic + v.explosive,
+    },
+  };
+  const localRequire = (request) => {
+    if (request === "path") return path;
+    const rel = path.relative(SRC, native.resolve(request)).split(path.sep).join("/");
+    return standIns[rel] || native(request);
+  };
+  const mod = { exports: {} };
+  vm.compileFunction(fs.readFileSync(file, "utf8"), ["exports", "require", "module", "__filename", "__dirname"],
+    { filename: file })(mod.exports, localRequire, mod, file, path.dirname(file));
+  return mod.exports;
+}

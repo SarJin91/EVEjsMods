@@ -17,10 +17,36 @@ database (a fleet far from players is a row, not a ship in space), and battles
 far from players are settled by the mod's own resolver. Some effects are
 visible in the game.
 
-Version 0.8.0, for EveJS 261130.2. Runs on Node 24 and newer.
+Version 0.9.0, for EveJS 261130.2. Runs on Node 24 and newer.
 
 ## Changes
 
+- 0.9.0: plays on the galaxy of the Create New Eden mod. Routes and the status
+  page map show only that galaxy, Pochven and wormhole space; each faction
+  starts in its new capital and guards gates more strongly near it. Nothing to
+  set: high-sec, low-sec and null-sec all get an owner. Trade hubs, gank
+  systems and starter systems of NPC pilots come from that galaxy too, unless
+  you set them yourself. It needs a new world. On a world made for another map,
+  or with a galaxy this version cannot read, every service that writes to the
+  saved world stays off (only backups still run): its factions, fleets, pilots
+  and corporations do not change, and the console line `galaxy: ...` gives the
+  reason. Without that mod nothing changes.
+  Also in 0.9.0, on any map:
+  - Pilots of NPC fits from killmails fly with a character name of their
+    faction, and pirate pilots show red (outlaw) in the overview, also after
+    the scene around them went to sleep and woke up.
+  - Fitted pirates with a microwarpdrive get its signature bloom while they
+    chase you, so drones and turrets hit them as they should.
+  - With `npcHostility.enabled`, empire navy ships that no other driver
+    commands attack pirates near them. Ships already fighting a player, ships
+    of live LNE battles and garrisons, and ships commanded by other mods keep
+    their orders.
+  - On a generated galaxy the start stations of a faction spread over its
+    systems, and the territory trim no longer shrinks factions to their
+    capital. Systems a world already lost that way come back once at the next
+    start, but only those nobody has taken since
+    (`strategy.trimRestoreEnabled`, on).
+  - The first save of a large pilot population is several times faster.
 - 0.8.0: factions build many more stations: the old low caps no longer stop
   them, a build starts with half of the materials in stock, and a faction with
   no other site builds in its own quiet systems (`construction.fillEnabled`,
@@ -205,7 +231,10 @@ prints it from the command line.
 Run with the server stopped, from the EveJS folder:
 
 - `node mods/livingNewEden/tools/resetWorld.js [--dry-run|--apply]` resets the
-  mod's world state (makes a backup first).
+  mod's world state (makes a backup first). Free corporations stay. When the new
+  world is for a galaxy of the Create New Eden mod, add `--galaxy <file>` with
+  its `galaxy.json` (in `mods/createNewEden` of the server data directory): free
+  corporations with a home outside that galaxy are closed.
 - `node mods/livingNewEden/tools/compactWorld.js [--dry-run|--apply]` compacts
   the mod database (with a backup).
 - `node mods/livingNewEden/tools/retentionStats.js` shows table sizes (read only).
@@ -249,6 +278,30 @@ is consistent for both EveJS and the mod.
 matching features on: `!front` (war state here), `!jobs` (front job board),
 `!map` (link to the mod map on the status page), `!board` (the job board
 window), `!settings` (mod settings panel, allowed characters only).
+
+## Outlands survival rules
+
+When the Outlands mod runs, the mod reads its rules and follows some of them
+for NPC factions and virtual pilots. Without Outlands nothing changes. The
+status page view `survival` (`/api/views/survival`) shows the contract state,
+the rules in use with their values, the isotope reserves of all factions and
+the counters of what the rules cost the world.
+
+| Outlands rule | What LNE does | Config keys |
+| --- | --- | --- |
+| Gate fuel | Virtual fleets pay isotopes per gate jump from the faction reserve; factions buy isotopes, ice miners and buy offers refill it; a fleet without enough isotopes waits, except retreats, trips home and the roles in `survival.fuel.unrefusedRoles`, which travel, pay what the reserve has and count the rest as shortfall | `survival.fuel.*` |
+| Fuel bay | Wrecks of NPC ships carry isotopes for the bay size in jumps | `survival.fuel.*` |
+| Empire market | NPC trade only uses the stations where Outlands shows the item | `survival.market.enabled` |
+| Insurance block | No LNE insurance payouts while Outlands blocks insurance | `survival.enabled` |
+| Gate toll (ISK) | Not applied: LNE fleets do not pay it; the log says so once each time the toll turns on | none |
+| Repair cost x10 | Not applied: virtual losses are settled by the battle model, not by repairs | none |
+| Industry cost x1000 | Not applied: faction production has its own costs and limits | none |
+| Medical clone | Not applied: virtual pilots have no clones | none |
+| Outlands stations | Not applied: NPC factions keep their own stations and markets | none |
+| Full NPC loot | Not applied: LNE wrecks keep their own loot rules | none |
+
+`survival.enabled` off turns all of it off; `survival.refreshMs` sets how
+often the rules are read again.
 
 ## Known limits
 

@@ -85,7 +85,7 @@ function register(ctx) {
   test("preset-default-manifest: preset first with recommended, two fields on top, contiguous groups, 8 preset fields on", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(MOD_ROOT, "evejs-launcher.mod.json"), "utf8"));
     const fields = manifest.settings.fields;
-    assert.strictEqual(fields.length, 65);
+    assert.strictEqual(fields.length, 67);
     assert.strictEqual(fields[0].id, "preset");
     assert.strictEqual(fields[0].default, "recommended");
     assert.deepStrictEqual(fields.filter((f) => f.advanced !== true).map((f) => f.id), ["preset", "enabled"]);

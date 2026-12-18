@@ -153,6 +153,85 @@ module.exports = ({ test }) => {
       + "counted", "drones read"]]);
   });
 
+  test("DH7 real movement code: the target warps off or cloaks and several movement ticks run. Without the hook the "
+    + "drone flies straight on; with it the drone orbits its ship, for the pilot's drones and the twins' drones", () => {
+    const escapes = {
+      warp(f) {
+        Object.assign(f.rat, { mode: "WARP", targetPoint: { x: 1e12, y: 0, z: 0 }, effectStamp: -200, warpFactor: 3,
+          warpMinRange: 0, warpDistance: 0, followRange: 0 });
+      },
+      cloak(f) {
+        assert.strictEqual(f.scene.queueCloakChange(f.rat, () => {
+          f.scene.stopAllFollowers(f.rat);
+          f.rat.isCloaked = 1;
+          f.rat.cloakMode = 1;
+        }), true);
+      },
+    };
+    for (const [name, escape] of Object.entries(escapes)) {
+      for (const command of [null, "shipWing"]) {
+        const bare = fight(false, command);
+        escape(bare);
+        const from = { position: { ...bare.drone.position } };
+        runDestinyTicks(bare.scene, 5);
+        assert.notStrictEqual(bare.drone.targetEntityID, SHIP, `${name}: the game alone does not send it home`);
+        assert.ok(distance(bare.drone, from) > 15000, `${name}: the game alone: far away`);
+
+        const fixed = fight(true, command);
+        escape(fixed);
+        runDestinyTicks(fixed.scene, 2);
+        assert.deepStrictEqual([fixed.drone.mode, fixed.drone.targetEntityID, fixed.drone.orbitDistance,
+          fixed.drone.speedFraction], ["ORBIT", SHIP, 1000, CRUISE], name);
+        const before = distance(fixed.drone, fixed.ship);
+        runDestinyTicks(fixed.scene, 5);
+        assert.ok(distance(fixed.drone, fixed.ship) < before, `${name}: on the way home`);
+        assert.deepStrictEqual(fixed.hook.stats(), { ordered: 1, errors: 0 }, name);
+      }
+    }
+  });
+
+  test("DH8 a warp or cloak of the drone's own ship, or of a target with no drone on it, gives no order", () => {
+    const f = fight(true);
+    f.scene.stopAllFollowers(f.ship);
+    const other = add(f.scene, { itemID: OTHER_RAT, kind: "ship", mass: 1e8, position: { x: 27000, y: 0, z: 0 } });
+    f.scene.stopAllFollowers(other);
+    runDestinyTicks(f.scene, 1);
+    assert.deepStrictEqual([f.drone.targetEntityID, f.hook.stats()], [RAT, { ordered: 0, errors: 0 }]);
+    const home = fight(true);
+    home.scene.orbitShipEntity(home.drone, SHIP, 1000, {});
+    runDestinyTicks(home.scene, 1);
+    home.ship.mode = "WARP";
+    home.scene.stopAllFollowers(home.ship);
+    assert.deepStrictEqual(home.hook.stats(), { ordered: 0, errors: 0 });
+    const wrapped = home.Scene.prototype.stopAllFollowers;
+    assert.strictEqual(home.hook.uninstall(), true);
+    assert.notStrictEqual(home.Scene.prototype.stopAllFollowers, wrapped, "uninstall restores the follower stop");
+  });
+
+  test("DH9 uninstall while a later wrapper of another mod sits on top: both buried wrappers only pass the call on, "
+    + "for a removal and for a warp", () => {
+    for (const name of ["stopAllFollowers", "unregisterDynamicEntity"]) {
+      const f = fight(true);
+      const calls = [];
+      for (const method of ["unregisterDynamicEntity", "stopAllFollowers"]) {
+        const below = f.Scene.prototype[method];
+        f.Scene.prototype[method] = function otherMod(...args) {
+          calls.push(method);
+          return below.apply(this, args);
+        };
+      }
+      assert.strictEqual(f.hook.uninstall(), false, name);
+      if (name === "stopAllFollowers") f.rat.mode = "WARP";
+      const result = name === "stopAllFollowers" ? f.scene.stopAllFollowers(f.rat)
+        : f.scene.unregisterDynamicEntity(f.rat, {});
+      if (name === "unregisterDynamicEntity") assert.strictEqual(result, f.rat, name);
+      runDestinyTicks(f.scene, 1);
+      assert.ok(calls.includes(name), name);
+      assert.deepStrictEqual([f.drone.targetEntityID === SHIP, f.hook.stats()], [false, { ordered: 0, errors: 0 }],
+        name);
+    }
+  });
+
   test("DH5 lostOrbit: true only for a drone that moves otherwise with nothing queued, toward a target in space that "
     + "is not in warp", () => {
     const access = createDroneAccess({ deps: {}, config: {} });

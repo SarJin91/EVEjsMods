@@ -5,7 +5,7 @@ const { KIND_APPLY } = require("../persistence/journal");
 const { MAX_ID_LENGTH, FLEET_ROLES } = require("./schema");
 const { STATE: EVENT_STATE } = require("../scheduler/schema");
 const { jumpMsForComposition, buildLeg, positionAt, validateLegShape, LEG_VERSION_WH, hasWormholeEdges,
-  gateSegments, wormholeCut } = require("./travel");
+  gateJumpsOf, gateSegments, wormholeCut } = require("./travel");
 const { createWormholeTransits } = require("./wormholeTransits");
 const { entryOf } = require("./grid/entry");
 
@@ -52,6 +52,7 @@ const COUNTER_NAMES = Object.freeze(["planned", "replanned", "retreats", "arriva
   "routeTooFar", "routeUnreachable", "routeAdviceRefusedTooFar", "routeAdviceRefusedNoPath",
   "routeAdviceRefusedNoPathTooFar", "replanAdviceHalted",
   "routeAdvisedSoft", "routeAdviceSoftKept",
+  "legCostErrors", "legCostRetreatOverride",
   ...ADVICE_ROLE_COUNTERS]);
 const ADVICE_DETAILS = Object.freeze(["FORTRESS_AVOID", "TRANSIT_RISK"]);
 const INTERCEPT_KEYS = Object.freeze(["at", "expectedVersion", "fleetId", "legSeq", "systemIndex"]);
@@ -118,6 +119,7 @@ function createTravel(deps) {
   const departureGuards = [];
   const departureListeners = [];
   const routeAdvisors = [];
+  const legCostHooks = [];
 
   function metric(kind, name, value) {
     if (!telemetry || typeof telemetry[kind] !== "function") return;
@@ -370,6 +372,11 @@ function createTravel(deps) {
           ...(o.markRefitPending === true ? { refitPending: true } : {}) } }, idempotencyKey);
       if (!moved.ok) return moved;
       if (moved.duplicate) return { ok: true, duplicate: true, journalId: moved.journalId };
+      if (legCostHooks.length > 0 && !IN_FLIGHT.includes(fleet.state)) {
+        const charged = chargeLeg(tx, mode, fleet, { start, target, legSeq, at, key: idempotencyKey,
+          gateJumps: gateJumpsOf(leg) });
+        if (!charged.ok) return charged;
+      }
       let operationActivated = false;
       if (fleet.state === "PLANNED" && fleet.operationId !== null) {
         const op = repository.getOperation(tx, fleet.operationId);
@@ -690,6 +697,43 @@ function createTravel(deps) {
       active = false;
       const i = departureGuards.indexOf(fn);
       if (i >= 0) departureGuards.splice(i, 1);
+    } };
+  }
+
+  function chargeLeg(tx, mode, fleet, part) {
+    const leg = Object.freeze({ mode, fleetId: fleet.fleetId, factionId: fleet.factionId, fleetRole: fleet.fleetRole,
+      composition: fleet.composition, gateJumps: part.gateJumps, startSystemId: part.start,
+      targetSystemId: part.target, homeSystemId: fleet.homeSystemId === undefined ? null : fleet.homeSystemId,
+      legSeq: part.legSeq, at: part.at, key: part.key });
+    for (const fn of legCostHooks.slice()) {
+      let r;
+      try {
+        r = fn(tx, leg);
+      } catch (err) {
+        if (!tx || tx.inTransaction === false) throw err;
+        bump("legCostErrors");
+        continue;
+      }
+      if (r && r.ok === true) continue;
+      if (mode === MODE_RETREAT) {
+        bump("legCostRetreatOverride");
+        continue;
+      }
+      return { ok: false, reason: r && typeof r.reason === "string" ? r.reason : "LEG_COST_REFUSED",
+        ...(r && r.detail !== undefined ? { detail: r.detail } : {}) };
+    }
+    return { ok: true };
+  }
+
+  function addLegCostHook(fn) {
+    if (typeof fn !== "function") return { ok: false, reason: "INVALID_HOOK" };
+    legCostHooks.push(fn);
+    let active = true;
+    return { ok: true, remove() {
+      if (!active) return;
+      active = false;
+      const i = legCostHooks.indexOf(fn);
+      if (i >= 0) legCostHooks.splice(i, 1);
     } };
   }
 
@@ -1423,7 +1467,7 @@ function createTravel(deps) {
 
   return Object.freeze({ planInTx, releaseFromBattleInTx, requestRefitInTx, interceptInTx, stageInPlaceInTx,
     planTravel, retreat, getPosition, positionAt, handlers,
-    addArrivalListener, addDepartureGuard, addDepartureListener, addRouteAdvisor, getCounters, stop, isStopped: () => stopped, refitMode: () => refitMode().mode });
+    addArrivalListener, addDepartureGuard, addDepartureListener, addRouteAdvisor, addLegCostHook, getCounters, stop, isStopped: () => stopped, refitMode: () => refitMode().mode });
 }
 
 module.exports = { createTravel, OUTCOME, REFIT_MODE, arrivalKey, refitKey, opDoneKey, refitSeekKey, RETREAT_SKIP_REASONS };

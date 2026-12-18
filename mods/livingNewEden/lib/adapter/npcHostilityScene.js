@@ -2,6 +2,9 @@
 
 const { attackLockFields } = require("./attackLock");
 const { isEngaged } = require("./engagementMark");
+const { createArmedCheck } = require("./npcArmed");
+const { navyFactionOfProfile } = require("./empireNavyCatalog");
+const { LIVE_OPERATOR_KIND } = require("./data/liveProfiles");
 
 const MAX_DETAIL = 120;
 const ORDER_MARKER = "lneHostility";
@@ -26,7 +29,8 @@ const REQUIRED_FUNCTIONS = Object.freeze({
 });
 
 const SEAM_METHODS = Object.freeze(["readCandidates", "inspect", "engage", "releaseAttacker", "releaseTarget",
-  "readResponder", "respond", "releaseResponder"]);
+  "readResponder", "respond", "releaseResponder", "readArmedNpcs"]);
+const EQUIPMENT_PATH = "space/npc/npcEquipment";
 const RESPONDER_RUNTIME_KIND = "nativeCombat";
 const RESPONDER_PRIORITIES = Object.freeze(["attackerFirst", "playerFirst"]);
 
@@ -124,9 +128,26 @@ function clearTarget(controller, id) {
   if (toPositiveInt(controller.currentTargetID) === id) controller.currentTargetID = 0;
 }
 
+function isSiteContent(entity) {
+  return entity.dungeonMaterializedSiteContent === true || toPositiveInt(entity.dungeonSiteInstanceID) > 0;
+}
+
+function profileIdOf(controller) {
+  const snapshot = controller.definitionSnapshot;
+  const profile = snapshot && typeof snapshot === "object" && snapshot.profile && typeof snapshot.profile === "object"
+    ? snapshot.profile : null;
+  const id = String((profile && profile.profileID) || controller.profileID || "").trim();
+  return id || null;
+}
+
 function isPlayerEntity(entity) {
   if (!entity || entity.nativeNpc === true || String(entity.npcEntityType || "").trim() !== "") return false;
   return toPositiveInt(entity.session && entity.session.characterID) > 0 || toPositiveInt(entity.characterID) > 0;
+}
+
+function targetsPlayer(scene, controller) {
+  const id = toPositiveInt(controller.currentTargetID);
+  return id > 0 && isPlayerEntity(scene.getEntityByID(id));
 }
 
 function isResponderEligible(entity, controller, liveKind, opts) {
@@ -223,7 +244,23 @@ function validScanOpts(o) {
   return (byIds || (pointOf(o.center) !== null && Number.isFinite(o.rangeMeters) && o.rangeMeters > 0))
     && isPositiveInt(o.probeEntityId) && isIdList(o.excludeIds)
     && Array.isArray(o.excludeKinds) && o.excludeKinds.every((k) => typeof k === "string")
-    && isPositiveInt(o.maxScanEntities);
+    && isPositiveInt(o.maxScanEntities)
+    && (o.skipSiteContent === undefined || typeof o.skipSiteContent === "boolean");
+}
+
+function validArmedOpts(o) {
+  return Boolean(o) && typeof o === "object" && isPositiveInt(o.maxScanEntities)
+    && Array.isArray(o.excludeKinds) && o.excludeKinds.every((k) => typeof k === "string")
+    && typeof o.skipSiteContent === "boolean";
+}
+
+function equipmentOf(requireGame) {
+  try {
+    const loaded = requireGame(EQUIPMENT_PATH);
+    return loaded && loaded.ok === true && loaded.exports ? loaded.exports : null;
+  } catch (_err) {
+    return null;
+  }
 }
 
 function validBorrowKind(value) {
@@ -255,6 +292,7 @@ function createNpcHostilityScene({ requireGame, attackLock, dormancyGuard }) {
       if (!env.ok) return env;
       const { scene, mods } = env;
       const skipped = { concord: 0, capital: 0, warp: 0, scope: 0, kind: 0, own: 0, far: 0, cap: 0 };
+      if (opts.skipSiteContent === true) skipped.site = 0;
       const probe = scene.getEntityByID(opts.probeEntityId);
       const byIds = Array.isArray(opts.onlyIds);
       if (!probe || (!byIds && !(scene.dynamicEntities instanceof Map))) return { ok: true, candidates: [], skipped };
@@ -307,6 +345,10 @@ function createNpcHostilityScene({ requireGame, attackLock, dormancyGuard }) {
           skipped.kind += 1;
           continue;
         }
+        if (opts.skipSiteContent === true && isSiteContent(entity)) {
+          skipped.site += 1;
+          continue;
+        }
         out.push({ entityId, position, distanceMeters: Math.round(distance), liveKind, hasFlag: hasAllowKey(controller),
           ownOrder: isOwnOrder(orderOf(controller)), vendorFactionId: factionOf(mods, entity),
           ownerId: toPositiveInt(entity.ownerID), corporationId: toPositiveInt(entity.corporationID),
@@ -349,6 +391,7 @@ function createNpcHostilityScene({ requireGame, attackLock, dormancyGuard }) {
     const attackerStray = Boolean(input && input.attackerStrayFlag === true);
     const targetProfileFlag = Boolean(input && input.targetProfileFlag === true);
     const replaceOrder = Boolean(input && input.replaceOrder === true);
+    const strictOrder = !replaceOrder && Boolean(input && input.strictOrder === true);
     if (!isPositiveInt(systemId) || !isPositiveInt(attackerId) || !isPositiveInt(targetId) || attackerId === targetId
       || typeof engagementKind !== "string" || engagementKind.trim() === "" || typeof targetEngaged !== "boolean") {
       return INVALID_INPUT;
@@ -373,9 +416,10 @@ function createNpcHostilityScene({ requireGame, attackLock, dormancyGuard }) {
         return { ok: false, reason: "FOREIGN_FLAG" };
       }
       const current = orderOf(ac);
-      if (!replaceOrder && current !== null && !isOwnOrder(current) && !isNavyOrder(current)) {
+      if (!replaceOrder && current !== null && !isOwnOrder(current) && (strictOrder || !isNavyOrder(current))) {
         return { ok: false, reason: "FOREIGN_ORDER" };
       }
+      if (strictOrder && current === null && targetsPlayer(scene, ac)) return BUSY_PLAYER;
       if (Object.isFrozen(ac) || (!targetEngaged && Object.isFrozen(tc))) return { ok: false, reason: "FROZEN" };
 
       let targetBorrow = null;
@@ -641,7 +685,89 @@ function createNpcHostilityScene({ requireGame, attackLock, dormancyGuard }) {
     }
   };
 
-  return { readCandidates, inspect, engage, releaseAttacker, releaseTarget, readResponder, respond, releaseResponder };
+  let armedCheck = null;
+  const armedCheckOf = () => {
+    if (armedCheck === null) {
+      const check = createArmedCheck(equipmentOf(requireGame));
+      if (check.available) armedCheck = check;
+      return check;
+    }
+    return armedCheck;
+  };
+
+  const readArmedNpcs = (systemId, opts) => {
+    if (!isPositiveInt(systemId) || !validArmedOpts(opts)) return INVALID_INPUT;
+    try {
+      const env = resolveEnv(systemId);
+      if (!env.ok) return env;
+      const armed = armedCheckOf();
+      if (!armed.available) {
+        return { ok: false, reason: "SEAM_UNAVAILABLE", detail: `${EQUIPMENT_PATH}.getNpcWeaponModules` };
+      }
+      const { scene, mods } = env;
+      const skipped = { concord: 0, capital: 0, warp: 0, kind: 0, site: 0, ambient: 0, unarmed: 0, cap: 0 };
+      if (!(scene.dynamicEntities instanceof Map)) return { ok: true, ships: [], skipped };
+      const ships = [];
+      let seen = 0;
+      for (const entity of scene.dynamicEntities.values()) {
+        if (seen >= opts.maxScanEntities) {
+          skipped.cap += 1;
+          break;
+        }
+        seen += 1;
+        if (!entity || entity.nativeNpc !== true || entity.kind !== "ship") continue;
+        if (entity.capitalNpc === true) {
+          skipped.capital += 1;
+          continue;
+        }
+        if (isConcord(entity)) {
+          skipped.concord += 1;
+          continue;
+        }
+        if (String(entity.mode || "").trim().toUpperCase() === "WARP") {
+          skipped.warp += 1;
+          continue;
+        }
+        const entityId = toPositiveInt(entity.itemID);
+        const position = pointOf(entity.position);
+        if (!entityId || position === null) continue;
+        const controller = mods.npc.getControllerByEntityID(entityId);
+        if (!controller) continue;
+        if (String(controller.runtimeKind || "").trim() !== RESPONDER_RUNTIME_KIND) {
+          skipped.ambient += 1;
+          continue;
+        }
+        const liveKind = kindOf(controller) || null;
+        if (liveKind !== null && opts.excludeKinds.includes(liveKind)) {
+          skipped.kind += 1;
+          continue;
+        }
+        if (opts.skipSiteContent && isSiteContent(entity)) {
+          skipped.site += 1;
+          continue;
+        }
+        if (!armed.isArmed(entity)) {
+          skipped.unarmed += 1;
+          continue;
+        }
+        const profileId = profileIdOf(controller);
+        const order = orderOf(controller);
+        ships.push({ entityId, position, liveKind, profileId, ownerId: toPositiveInt(entity.ownerID),
+          corporationId: toPositiveInt(entity.corporationID), vendorFactionId: factionOf(mods, entity),
+          navyFactionId: navyFactionOfProfile(profileId),
+          foreignOrder: order !== null && !isOwnOrder(order),
+          lneSide: liveKind === LIVE_OPERATOR_KIND || hasAllowKey(controller),
+          playerTarget: targetsPlayer(scene, controller) });
+      }
+      ships.sort((a, b) => a.entityId - b.entityId);
+      return { ok: true, ships, skipped };
+    } catch (err) {
+      return { ok: false, reason: "READ_FAILED", detail: messageOf(err) };
+    }
+  };
+
+  return { readCandidates, inspect, engage, releaseAttacker, releaseTarget, readResponder, respond, releaseResponder,
+    readArmedNpcs };
 }
 
 module.exports = { MODULE_PATHS, REQUIRED_FUNCTIONS, SEAM_METHODS, ORDER_MARKER, HOSTILITY_KIND,

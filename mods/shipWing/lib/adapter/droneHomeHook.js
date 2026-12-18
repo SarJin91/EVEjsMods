@@ -5,6 +5,7 @@ const { ORBIT_TARGET, WING_DRONE_COMMAND } = require("./droneAccess");
 const WRAPPED = Symbol.for("shipWing.droneHome");
 const CONSUMER = "droneHome";
 const METHOD = "unregisterDynamicEntity";
+const ESCAPE_METHOD = "stopAllFollowers";
 const SCENE_MODULE = "space/runtime/solarSystemScene";
 const SCENE_EXPORT = "SolarSystemScene";
 const DRONE_MODULE = "services/drone/droneRuntime";
@@ -32,6 +33,7 @@ function createDroneHomeHook(deps) {
   const counters = { ordered: 0, errors: 0 };
   let saved = null;
   let wrapper = null;
+  let active = false;
 
   function failed(err) {
     counters.errors += 1;
@@ -97,6 +99,33 @@ function createDroneHomeHook(deps) {
     }
   }
 
+  function afterEscape(scene, followers) {
+    for (const drone of followers) {
+      try {
+        if (scene.getEntityByID(drone.itemID) === drone && sendHome(scene, drone)) counters.ordered += 1;
+      } catch (err) {
+        failed(err);
+      }
+    }
+  }
+
+  function wrap(name, made) {
+    const base = proto[name];
+    const descriptor = Object.getOwnPropertyDescriptor(proto, name) || null;
+    for (const symbol of Object.getOwnPropertySymbols(base)) made[symbol] = base[symbol];
+    made[WRAPPED] = true;
+    Object.defineProperty(proto, name, { value: made, writable: true, configurable: true,
+      enumerable: descriptor ? descriptor.enumerable : false });
+    return { name, made, descriptor };
+  }
+
+  function restore(entry) {
+    if (proto[entry.name] !== entry.made) return false;
+    if (entry.descriptor) Object.defineProperty(proto, entry.name, entry.descriptor);
+    else delete proto[entry.name];
+    return true;
+  }
+
   function install() {
     const ready = isObj(proto) && isObj(drones) && typeof drones.resolveDroneMovementProfile === "function"
       && typeof drones.resolveDroneOrbitDistance === "function"
@@ -104,31 +133,49 @@ function createDroneHomeHook(deps) {
         .every((name) => typeof proto[name] === "function");
     if (!ready) return { ok: false, reason: "DRONE_HOME_SEAM_UNAVAILABLE" };
     if (wrapper || proto[METHOD][WRAPPED] === true) return { ok: false, reason: "DRONE_HOME_ALREADY_INSTALLED" };
-    const base = proto[METHOD];
-    const descriptor = Object.getOwnPropertyDescriptor(proto, METHOD) || null;
-    const made = function shipWingDroneHome(entity) {
-      const followers = collect(this, entity);
-      const result = base.apply(this, arguments);
-      if (followers.length > 0) afterRemoval(this, entity, followers);
-      return result;
-    };
-    for (const symbol of Object.getOwnPropertySymbols(base)) made[symbol] = base[symbol];
-    made[WRAPPED] = true;
+    const removal = proto[METHOD];
+    let removing = 0;
+    const entries = [];
+    active = true;
     try {
-      Object.defineProperty(proto, METHOD, { value: made, writable: true, configurable: true,
-        enumerable: descriptor ? descriptor.enumerable : false });
+      entries.push(wrap(METHOD, function shipWingDroneHome(entity) {
+        if (!active) return removal.apply(this, arguments);
+        const followers = collect(this, entity);
+        removing += 1;
+        let result;
+        try {
+          result = removal.apply(this, arguments);
+        } finally {
+          removing -= 1;
+        }
+        if (followers.length > 0) afterRemoval(this, entity, followers);
+        return result;
+      }));
+      const escape = proto[ESCAPE_METHOD];
+      if (typeof escape === "function" && escape[WRAPPED] !== true) {
+        // Warp and cloak reach the followers only through this call; a removal is handled by its own wrapper.
+        entries.push(wrap(ESCAPE_METHOD, function shipWingDroneHomeEscape(leader) {
+          if (!active) return escape.apply(this, arguments);
+          const followers = removing > 0 ? [] : collect(this, leader);
+          const result = escape.apply(this, arguments);
+          if (followers.length > 0) afterEscape(this, followers);
+          return result;
+        }));
+      }
     } catch (_err) {
+      entries.reverse().forEach(restore);
       return { ok: false, reason: "DRONE_HOME_INSTALL_FAILED" };
     }
-    saved = descriptor;
-    wrapper = made;
+    saved = entries;
+    wrapper = entries[0].made;
     return { ok: true };
   }
 
   function uninstall() {
-    if (!wrapper || proto[METHOD] !== wrapper) return false;
-    if (saved) Object.defineProperty(proto, METHOD, saved);
-    else delete proto[METHOD];
+    if (!wrapper) return false;
+    active = false;
+    if (proto[METHOD] !== wrapper) return false;
+    saved.slice().reverse().forEach(restore);
     wrapper = null;
     saved = null;
     return true;
@@ -153,4 +200,4 @@ function installDroneHomeHookFromGame(gameAdapter, deps = {}) {
   return installed.ok ? { ok: true, hook } : { ok: false, reason: installed.reason };
 }
 
-module.exports = { WRAPPED, CONSUMER, METHOD, createDroneHomeHook, installDroneHomeHookFromGame };
+module.exports = { WRAPPED, CONSUMER, METHOD, ESCAPE_METHOD, createDroneHomeHook, installDroneHomeHookFromGame };
