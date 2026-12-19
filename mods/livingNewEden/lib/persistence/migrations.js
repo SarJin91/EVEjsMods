@@ -95,7 +95,7 @@ const { upPlayerWelcome, upClientDataNotice } = require("../playerSetup/schema")
 const { upFactionPos } = require("../factionPos/schema");
 const { upGuardPosts } = require("../guardPosts/schema");
 const { upFuelReserves, upFleetFuel } = require("../economy/fuel/schema");
-const { upFuelDepots, upFuelDepotDeliveredUnits } = require("../economy/fuelDepots/schema");
+const { upFuelDepots, upFuelDepotDeliveredUnits, upFuelDepotSalesBuyerKinds } = require("../economy/fuelDepots/schema");
 const { upMaterialFlows, upMaterialTrades } = require("../economy/materials/schema");
 const { upFreeTradeRuns, upFreeTradeRunEnded } = require("../freeCorps/tradeRunSchema");
 
@@ -967,6 +967,11 @@ const MIGRATIONS = Object.freeze([
     version: 165,
     name: "fleet-fuel",
     up: upFleetFuel,
+  }),
+  Object.freeze({
+    version: 166,
+    name: "fuel-depot-sale-buyer-kinds",
+    up: upFuelDepotSalesBuyerKinds,
   }),
 ]);
 

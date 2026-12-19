@@ -1,0 +1,210 @@
+{
+  "schemaVersion": 3,
+  "id": "createNewEden",
+  "displayName": "Create New Eden",
+  "version": "0.6.1",
+  "description": "Lets you play on a new star map. You generate a spiral galaxy, look at it in a preview page and approve it, in the World Saves mod or with a command line tool. With the galaxy setting on, the server and the game client use its stargates, security, factions, distances and routes, in memory only. The star map shows only the new galaxy, Pochven and Zarzakh. Everything is off by default.",
+  "kind": "loader",
+  "supportedBackends": [
+    "native",
+    "docker"
+  ],
+  "activation": {
+    "strategy": "loader_rename"
+  },
+  "restart": "game_server",
+  "compatibility": {
+    "evejsVersions": [
+      "261130.2"
+    ]
+  },
+  "settings": {
+    "schemaVersion": 1,
+    "files": [
+      {
+        "id": "settings",
+        "base": "mod",
+        "path": "settings.json",
+        "format": "json"
+      }
+    ],
+    "fields": [
+      {
+        "id": "enabled",
+        "label": {
+          "en": "Create New Eden",
+          "pl": "Create New Eden"
+        },
+        "description": {
+          "en": "Turns the whole mod on. Off = the mod installs nothing in the game. Env: EVEJS_CREATE_NEW_EDEN_ENABLED. Default: off.",
+          "pl": "Włącza cały mod. Wyłączone = mod niczego nie instaluje w grze. Env: EVEJS_CREATE_NEW_EDEN_ENABLED. Domyślnie: wyłączone."
+        },
+        "group": {
+          "en": "Create New Eden",
+          "pl": "Create New Eden"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "enabled"
+        ]
+      },
+      {
+        "id": "galaxyEnabled",
+        "label": {
+          "en": "Play on the approved galaxy",
+          "pl": "Gra na zatwierdzonej galaktyce"
+        },
+        "description": {
+          "en": "The server and the game client play on the galaxy that you approved with tools/galaxy.js. Without an approved galaxy the normal New Eden stays. Env: EVEJS_CREATE_NEW_EDEN_GALAXY_ENABLED. Default: off.",
+          "pl": "Serwer i klient gry używają galaktyki zatwierdzonej w tools/galaxy.js. Bez zatwierdzonej galaktyki zostaje zwykłe New Eden. Env: EVEJS_CREATE_NEW_EDEN_GALAXY_ENABLED. Domyślnie: wyłączone."
+        },
+        "group": {
+          "en": "Galaxy",
+          "pl": "Galaktyka"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "galaxyEnabled"
+        ]
+      },
+      {
+        "id": "outsideShiftLy",
+        "label": {
+          "en": "Distance of the other systems",
+          "pl": "Odsunięcie pozostałych systemów"
+        },
+        "description": {
+          "en": "Light years by which all systems that are not in the galaxy are moved away, so jump drives, cynos and bridges cannot reach them. Env: EVEJS_CREATE_NEW_EDEN_OUTSIDE_SHIFT_LY. Default: 1000.",
+          "pl": "O ile lat świetlnych odsunąć wszystkie systemy spoza galaktyki, żeby napędy skokowe, cyno i mosty do nich nie sięgały. Env: EVEJS_CREATE_NEW_EDEN_OUTSIDE_SHIFT_LY. Domyślnie: 1000."
+        },
+        "group": {
+          "en": "Galaxy",
+          "pl": "Galaktyka"
+        },
+        "type": "number",
+        "default": 1000,
+        "minimum": 100,
+        "maximum": 10000,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "outsideShiftLy"
+        ]
+      },
+      {
+        "id": "outsideMinGapLy",
+        "label": {
+          "en": "Smallest safe distance",
+          "pl": "Najmniejsza bezpieczna odległość"
+        },
+        "description": {
+          "en": "The galaxy stays off when a system outside it is closer than this number of light years. The longest jump range in the game is 10. Env: EVEJS_CREATE_NEW_EDEN_OUTSIDE_MIN_GAP_LY. Default: 20.",
+          "pl": "Galaktyka nie włączy się, gdy jakiś system spoza niej leży bliżej niż tyle lat świetlnych. Najdłuższy zasięg skoku w grze to 10. Env: EVEJS_CREATE_NEW_EDEN_OUTSIDE_MIN_GAP_LY. Domyślnie: 20."
+        },
+        "group": {
+          "en": "Galaxy",
+          "pl": "Galaktyka"
+        },
+        "type": "number",
+        "default": 20,
+        "minimum": 11,
+        "maximum": 1000,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "outsideMinGapLy"
+        ]
+      },
+      {
+        "id": "wormholeSkipCapitals",
+        "label": {
+          "en": "No wormholes in capitals",
+          "pl": "Bez wormhole w stolicach"
+        },
+        "description": {
+          "en": "Random wormholes do not lead to the capitals of the factions. Env: EVEJS_CREATE_NEW_EDEN_WORMHOLE_SKIP_CAPITALS. Default: on.",
+          "pl": "Losowe wormhole nie prowadzą do stolic frakcji. Env: EVEJS_CREATE_NEW_EDEN_WORMHOLE_SKIP_CAPITALS. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Galaxy",
+          "pl": "Galaktyka"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "wormholeSkipCapitals"
+        ]
+      },
+      {
+        "id": "maxClientPayloadBytes",
+        "label": {
+          "en": "Client code size limit",
+          "pl": "Limit rozmiaru kodu klienta"
+        },
+        "description": {
+          "en": "The mod does not send its client code when the packed code is larger than this number of bytes. All mods share 256 KB in the login message. Env: EVEJS_CREATE_NEW_EDEN_MAX_CLIENT_PAYLOAD_BYTES. Default: 32768.",
+          "pl": "Mod nie wysyła swojego kodu klienta, gdy spakowany kod jest większy niż ta liczba bajtów. Wszystkie mody dzielą 256 KB w wiadomości logowania. Env: EVEJS_CREATE_NEW_EDEN_MAX_CLIENT_PAYLOAD_BYTES. Domyślnie: 32768."
+        },
+        "group": {
+          "en": "Game client",
+          "pl": "Klient gry"
+        },
+        "type": "number",
+        "default": 32768,
+        "minimum": 1,
+        "maximum": 49152,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "maxClientPayloadBytes"
+        ]
+      },
+      {
+        "id": "maxClientDataBytes",
+        "label": {
+          "en": "Galaxy data size limit",
+          "pl": "Limit rozmiaru danych galaktyki"
+        },
+        "description": {
+          "en": "The client part stays off when the packed galaxy data is larger than this number of bytes. 800 systems need about 35 KB. The data is sent after the login, not in the login message. Env: EVEJS_CREATE_NEW_EDEN_MAX_CLIENT_DATA_BYTES. Default: 98304.",
+          "pl": "Część klienta zostaje wyłączona, gdy spakowane dane galaktyki są większe niż ta liczba bajtów. 800 systemów to około 35 KB. Dane idą po zalogowaniu, nie w wiadomości logowania. Env: EVEJS_CREATE_NEW_EDEN_MAX_CLIENT_DATA_BYTES. Domyślnie: 98304."
+        },
+        "group": {
+          "en": "Game client",
+          "pl": "Klient gry"
+        },
+        "type": "number",
+        "default": 98304,
+        "minimum": 1,
+        "maximum": 1048576,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "maxClientDataBytes"
+        ]
+      }
+    ]
+  },
+  "updates": {
+    "provider": "github",
+    "repository": "SarJin91/EVEjsMods",
+    "asset": "createNewEden-{version}.zip",
+    "channel": "stable",
+    "tagPrefix": "createNewEden-v",
+    "preserveFiles": [
+      ".env"
+    ]
+  }
+}

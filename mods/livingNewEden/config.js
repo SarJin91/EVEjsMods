@@ -15315,6 +15315,21 @@ const SCHEMA = deepFreeze([
     "Internal: fuel stations in those systems one faction fuel purchase buys from, cheapest first"),
   fuelDepotsRow("visits.holdMs", "VISITS_HOLD_MS", "integer", 120000, 0, 3600000,
     "Internal: time a fleet spends at a fuel station before it continues; spread over the jumps of the leg"),
+  fuelDepotsRow("npcBuys.maxUnitPricePermille", "NPC_BUYS_MAX_UNIT_PRICE_PERMILLE", "integer", 1500, 1000, 10000,
+    "Internal: with payers.enabled an NPC buyer skips a player fuel station whose unit price is above this share of "
+    + "the isotope price (per mille)"),
+  fuelDepotsRow("npcBuys.maxDailyIskPerOwner", "NPC_BUYS_MAX_DAILY_ISK_PER_OWNER", "integer", 50000000, 0,
+    Number.MAX_SAFE_INTEGER, "Internal: with payers.enabled the ISK NPC buyers pay the fuel stations of one player "
+      + "per UTC day; 0 = NPC buyers never buy there"),
+  fuelDepotsRow("npcBuys.maxDailyIskGalaxy", "NPC_BUYS_MAX_DAILY_ISK_GALAXY", "integer", 500000000, 0,
+    Number.MAX_SAFE_INTEGER, "Internal: with payers.enabled the ISK NPC buyers pay all player fuel stations per UTC "
+      + "day; 0 = NPC buyers never buy there"),
+  {
+    key: "payers.enabled", type: "boolean", default: false, env: `${ENV_PREFIX}PAYERS_ENABLED`,
+    origin: "NPC fuel costs are paid from the wallet of the fleet owner: a capsuleer fleet pays from its "
+      + "corporation, not from the faction treasury and reserve; NPC purchases at player fuel stations obey the "
+      + "fuelDepots.npcBuys limits; off = every fleet pays from its faction as before",
+  },
   {
     key: "i18n.language", type: "string", default: "auto", env: `${ENV_PREFIX}LANGUAGE`, check: "i18nLanguage",
     origin: "Language of chat replies; auto = the client language, else one of the catalog languages",

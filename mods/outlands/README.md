@@ -13,7 +13,7 @@ Outlands needs the blueprintResearch mod: the launcher enables Outlands only tog
 - **What you see:** survival rules for a harsh New Eden: fast industry, your own deployable stations, stargate fuel, fog of war, a visited-only map and full risk of loss (insurance, full loot, clones and skill points).
 - **Where:** in space and at your stations; the **My stations** window lists the stations you deployed.
 - **What to turn on:** the mod in the launcher together with **Blueprint Research**, **Custom Types** and **Custom Types client data**, then restart the server. Best on a new world.
-- **Check:** a stargate jump asks for fuel from the fuel bay. Test build.
+- **Check:** in a frigate or bigger, a stargate jump asks for fuel from the fuel bay (capsules, shuttles and corvettes jump free). Test build.
 
 ## Industry speed
 

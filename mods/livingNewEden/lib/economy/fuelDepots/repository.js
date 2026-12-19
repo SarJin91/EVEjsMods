@@ -105,6 +105,11 @@ function createFuelDepotsRepository(deps) {
       deleteClosed: db.prepare(`DELETE FROM ${T} WHERE sale_id = ? AND state IN ('DONE','CANCELLED')`),
       inRangeStates: db.prepare(`SELECT * FROM ${T} WHERE sale_id >= ? AND sale_id < ?
         AND state IN (SELECT value FROM json_each(?)) ORDER BY sale_id LIMIT ?`),
+      npcSpentGalaxy: db.prepare(`SELECT COALESCE(SUM(isk_total), 0) AS isk FROM ${T}
+        WHERE ${S.NPC_DAY_INDEX_WHERE} AND created_at >= ? AND state <> '${S.CANCELLED}'`),
+      npcSpentOwner: db.prepare(`SELECT COALESCE(SUM(s.isk_total), 0) AS isk FROM ${D} d
+        JOIN ${T} s ON s.depot_id = d.depot_id WHERE d.owner_character_id = ? AND s.buyer_kind <> 'player'
+        AND s.created_at >= ? AND s.state <> '${S.CANCELLED}'`),
     };
     cache.set(db, s);
     return s;
@@ -496,7 +501,18 @@ function createFuelDepotsRepository(deps) {
     return { ok: true, deleted: p.deleted, more: scan.rows.length >= limit };
   }
 
-  return Object.freeze({ openDepotInTx, setPriceInTx, setStateInTx, getDepotInTx, getOpenByAnchorInTx,
+  function npcSpentSinceInTx(tx, spec) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    const s0 = spec || {};
+    if (!isTime(s0.since) || !isId(s0.ownerCharacterId)) return invalid("npcSpent");
+    const s = stmts(tx);
+    const galaxy = Number(s.npcSpentGalaxy.get(toBind(s0.since)).isk);
+    const owner = Number(s.npcSpentOwner.get(toBind(s0.ownerCharacterId), toBind(s0.since)).isk);
+    return { ok: true, galaxyIsk: galaxy, ownerIsk: owner };
+  }
+
+  return Object.freeze({ npcSpentSinceInTx, openDepotInTx, setPriceInTx, setStateInTx, getDepotInTx,
+    getOpenByAnchorInTx,
     listBySystemInTx, listOpenInTx, listOpenInSystemsInTx, listByOwnerInTx, listRecentDoneByDepotInTx, listSalesByDepotStateInTx,
     listOpenDueSalesAfterInTx, listSalesByPrefixInTx, getSaleInTx, insertSaleInTx, transitionSaleInTx, listDueSalesInTx,
     pruneClosedSalesInTx, listLiveDepotsAfterInTx, listClosedSalesBeforeInTx, deleteClosedSalesInTx,

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Create New Eden</title><link rel="stylesheet" href="style.css"></head><body>
+<header><h1 data-text="title"></h1>
+<div class="group" id="kind" role="group"><button type="button" id="normal" data-text="normal"></button>
+<button type="button" id="spiral" data-text="spiral"></button></div><p data-text="intro"></p></header>
+<aside id="settings"><h2 data-text="seed"></h2>
+<div class="seed"><input type="text" id="seed" maxlength="40" spellcheck="false" autocomplete="off"></div>
+<button type="button" id="again" class="main wide" data-text="again"></button>
+<h2 data-text="settings"></h2><div id="basic"></div>
+<details><summary data-text="more"></summary><div id="more"></div></details>
+<button type="button" id="reset" data-text="reset"></button></aside>
+<main><canvas id="map"></canvas><div id="status" role="status" hidden></div>
+<div id="plainMap" hidden><strong data-text="normal"></strong><p data-text="plainText"></p></div></main>
+<aside id="info"><div id="maps" hidden></div>
+<h2 data-map-text="colorsTitle"></h2><div id="colors"></div>
+<h2 data-map-text="layersTitle"></h2><div id="layers"></div>
+<h2 data-map-text="factionsTitle"></h2><div id="factions"></div>
+<h2 data-map-text="zonesTitle"></h2><div id="zones"></div>
+<h2 data-map-text="factsTitle"></h2><dl id="facts"></dl></aside>
+<footer><div id="history" role="group"></div><button type="button" id="back" data-text="back"></button>
+<button type="button" id="next" class="main" disabled data-text="next"></button></footer>
+<div id="tip" hidden></div>
+<script src="data.js"></script><script src="map.js"></script><script src="host.js"></script>
+<script src="wizard.js"></script></body></html>

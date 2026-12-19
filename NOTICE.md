@@ -124,6 +124,21 @@ Own code. Seams read from EveJS sources (AGPL-3.0-only); no third-party code.
 | customTypes (this repository) | own code | Read-only catalog API of the accepted packs. |
 | modItemsBrowser client window | own code | Neocom button and window patterns of shipWing and outlands. |
 
+## createNewEden
+
+| Source | Licence | Used for |
+|---|---|---|
+| outlands (this repository) | MIT / own code | Loader, settings, client delivery, galaxy map probe and test runner patterns (see `mods/createNewEden/CREDITS.md`). |
+| EveJS | AGPL-3.0-only | Wraps two exported readers of reference data, the start station of new characters and the school profile in memory. EveJS modules are only read, never copied. |
+| carbonengine/pathfinder | MIT | Route planner behavior checked against its public source; no code copied. |
+| EVE Online static data (CCP Games) | CCP terms | Source of `data/universe.json`. |
+
+## worldSaves
+
+| Source | Licence | Used for |
+|---|---|---|
+| — | own code | No code of other projects and no packages; needs only Node.js. |
+
 ## X-Eve Living Universe MIT notice
 
 The following notice covers the code in `mods/livingNewEden` that is ported or

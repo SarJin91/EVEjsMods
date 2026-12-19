@@ -8,6 +8,7 @@ const { createFuelWindow } = require("./window");
 const S = require("./schema");
 const { textsFor, textsOfLang } = require("../../i18n/index");
 const { MAX_LINE: NOTICE_MAX_LINE } = require("../../notices/schema");
+const { startPayers } = require("../payers");
 
 const START_FAILED = "FUEL_DEPOTS_START_FAILED";
 const DISABLED_REASON = "FUEL_DEPOTS_DISABLED";
@@ -18,6 +19,7 @@ const POSITIVE_KEYS = Object.freeze(["accessRangeMeters", "quoteTtlMs", "maxUnit
   "maxUnitPriceIsk", "maxDepotLines", "listLimit", "maxSaleAttempts", "retryBackoffMs", "quoteMinIntervalMs",
   "sweepIntervalMs", "sweepPageSize", "saleRetentionMs"]);
 const COUNT_KEYS = Object.freeze(["maxDepotsPerCharacter", "maxOpenDepots"]);
+const NPC_BUY_KEYS = Object.freeze(["maxUnitPricePermille", "maxDailyIskPerOwner", "maxDailyIskGalaxy"]);
 const FACADE_METHODS = Object.freeze(["openDepot", "setPrice", "closeDepot", "quote", "confirm", "viewForCharacter",
   "ownerView", "describeItem", "pilotSystemOf", "listOpenNear", "planStopBuyInTx", "noteStranded",
   "planFactionBuysInTx", "clearStranded", "pendingReserveBuysInTx", "onSaleSettled", "getStatus", "stop"]);
@@ -78,10 +80,21 @@ function settingsRefusal(C) {
     }
     if (!C.visits || !Number.isSafeInteger(C.visits.holdMs) || C.visits.holdMs < 0) return "fuelDepots.visits.holdMs";
   }
+  const N = C.npcBuys;
+  if (N) {
+    for (const key of NPC_BUY_KEYS) {
+      if (!Number.isSafeInteger(N[key]) || N[key] < 0) return `fuelDepots.npcBuys.${key}`;
+    }
+  }
   if (C.minUnitPriceIsk > C.maxUnitPriceIsk) {
     return `fuelDepots.minUnitPriceIsk ${C.minUnitPriceIsk} > fuelDepots.maxUnitPriceIsk ${C.maxUnitPriceIsk}`;
   }
   return null;
+}
+
+function maxSpendPermilleOf(config) {
+  const F = config && config.survival && config.survival.fuel;
+  return F && Number.isSafeInteger(F.maxSpendPermille) ? F.maxSpendPermille : 0;
 }
 
 function unitVolumeReader(adapter) {
@@ -309,7 +322,9 @@ function startFuelDepots(deps) {
     const service = createFuelDepotsService({ store, repo, scheduler, seam: s.seam, survival, settings: C, clock,
       quotes, unitVolumeOf: unitVolumeReader(deps.adapter), telemetry: deps.telemetry || null,
       log: (line) => logger.log(line), worldSeed,
-      getTreasury: typeof deps.getTreasury === "function" ? deps.getTreasury : null,
+      payers: startPayers({ config, journal: persistence.journal, clock,
+        getTreasury: typeof deps.getTreasury === "function" ? deps.getTreasury : null }),
+      maxSpendPermille: maxSpendPermilleOf(config),
       getFuel: typeof deps.getFuel === "function" ? deps.getFuel : null,
       readStanding: standingReader(deps.adapter) });
 

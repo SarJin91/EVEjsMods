@@ -2,6 +2,7 @@
 
 const { createFuelRepository } = require("./fuelRepository");
 const { createFuelService } = require("./fuelService");
+const { startPayers } = require("../payers");
 const S = require("./schema");
 
 const messageOf = (err) => String((err && err.message) || err);
@@ -28,8 +29,9 @@ function createFuel(deps) {
     return { ok: true, fuel: null, reason: "PERSISTENCE_UNAVAILABLE" };
   }
   const repository = createFuelRepository({ journal });
+  const getTreasury = typeof deps.getTreasury === "function" ? deps.getTreasury : () => deps.treasury || null;
   const service = createFuelService({ survival, journal, repository, fleetRepository: fleets.repository, scheduler,
-    getTreasury: typeof deps.getTreasury === "function" ? deps.getTreasury : () => deps.treasury || null, config,
+    getTreasury, config, payers: startPayers({ config, journal, clock, getTreasury }),
     telemetry: deps.telemetry || null, adapter: deps.adapter || null,
     getTrade: typeof deps.getTrade === "function" ? deps.getTrade : null,
     getStations: typeof deps.getStations === "function" ? deps.getStations : null,

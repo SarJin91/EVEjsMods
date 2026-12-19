@@ -1,0 +1,22 @@
+{
+  "image": "evejs-local",
+  "worldVolume": "evejs-data",
+  "services": ["server", "market"],
+  "startedServices": ["init", "server", "market"],
+  "freeSpaceReserveBytes": 10737418240,
+  "newWorldBytes": { "jita": 10737418240, "tranquility": 37580963840, "npc": 5368709120, "none": 1073741824 },
+  "buildTimeoutMs": { "database": 3600000, "market": 14400000 },
+  "dockerReadTimeoutMs": 15000,
+  "serverStartTimeoutMs": 1800000,
+  "agentWaitMs": 15000,
+  "localPorts": { "server": 26000, "market": 40110 },
+  "renameRetryMs": 10000,
+  "window": {
+    "quickCheckMs": 4000,
+    "measureMs": 300000,
+    "failedMeasureMs": 10000,
+    "detectTimeoutMs": 15000,
+    "idleExitMs": 1800000,
+    "galaxyProposals": 8
+  }
+}

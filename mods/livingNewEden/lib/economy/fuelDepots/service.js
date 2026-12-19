@@ -46,14 +46,27 @@ const refuse = (reason, extra) => ({ ok: false, reason, ...(extra || {}) });
 const moveKey = (saleId, stackItemId, flagId) => `${RECEIPT_PREFIX}${saleId}:move:${stackItemId}:${flagId}`;
 const consumeKey = (saleId, stackItemId) => `${RECEIPT_PREFIX}${saleId}:consume:${stackItemId}`;
 const walletKey = (saleId, step) => `${RECEIPT_PREFIX}${saleId}:${step}`;
-const isFactionSale = (sale) => sale.buyerKind === BUYER_FACTION;
-const lineKey = (sale, line) => (isFactionSale(sale) ? consumeKey(sale.saleId, line.stackItemId)
+const isNpcSale = (sale) => sale.buyerKind !== BUYER_PLAYER;
+const payerOfSale = (sale) => ({ kind: sale.buyerKind, id: sale.buyerId });
+const lineKey = (sale, line) => (isNpcSale(sale) ? consumeKey(sale.saleId, line.stackItemId)
   : moveKey(sale.saleId, line.stackItemId, line.flagId === undefined ? S.FLAG_FUEL_BAY : line.flagId));
 const isCount = (v) => Number.isSafeInteger(v) && v >= 0;
 const SALE_ID_PATTERN = /^[A-Za-z0-9:_-]+$/;
 const STOP_STREAM = "fuel-stop";
 const TREASURY_OFF = "TREASURY_OFF";
 const TREASURY_PREFIX = "TREASURY_";
+const PAYER_OFF = "PAYER_OFF";
+const PAYER_NONE = "none";
+const FLOW_FUEL = "fuel";
+const PERMANENT_PAYER_REASONS = Object.freeze(["NO_FUNDS", "PAYER_GONE", "PAYER_UNSUPPORTED", "PAYER_UNKNOWN"]);
+const PERMILLE = 1000;
+const DAY_MS = 86400000;
+const CAP_COUNTERS = Object.freeze({
+  price: "fuelDepots.npcBuys.capHit.price",
+  owner: "fuelDepots.npcBuys.capHit.owner",
+  galaxy: "fuelDepots.npcBuys.capHit.galaxy",
+});
+const NO_CAP = Object.freeze({ ok: true, iskLeft: Number.MAX_SAFE_INTEGER, cap: null });
 const clampInt = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(v)));
 const settledUnits = (sale) => (sale.deliveredUnits === null ? sale.units : Math.min(sale.units, sale.deliveredUnits));
 const settledIsk = (sale) => (sale.state === S.CANCELLED ? 0 : settledUnits(sale) * sale.unitPriceIsk);
@@ -62,7 +75,8 @@ function createFuelDepotsService(deps) {
   const { store, repo, scheduler, seam, survival, settings: C, clock, quotes } = deps;
   const log = typeof deps.log === "function" ? deps.log : () => {};
   const unitVolumeOf = typeof deps.unitVolumeOf === "function" ? deps.unitVolumeOf : () => null;
-  const getTreasury = typeof deps.getTreasury === "function" ? deps.getTreasury : () => null;
+  const payers = deps.payers && typeof deps.payers.debitInTx === "function" ? deps.payers : null;
+  const maxSpendPermille = Number.isSafeInteger(deps.maxSpendPermille) ? deps.maxSpendPermille : 0;
   const getFuel = typeof deps.getFuel === "function" ? deps.getFuel : () => null;
   const readStanding = typeof deps.readStanding === "function" ? deps.readStanding : null;
   const worldSeed = Number.isSafeInteger(deps.worldSeed) ? deps.worldSeed : null;
@@ -73,7 +87,7 @@ function createFuelDepotsService(deps) {
   const counters = { quotes: 0, quotesLimited: 0, confirmed: 0, done: 0, cancelled: 0, stepFailures: 0, stuck: 0,
     held: 0, resumed: 0, revived: 0, expired: 0, resumeRefused: 0, listenerErrors: 0, depotsClosed: 0,
     depotsPaused: 0, depotsReopened: 0, salesPruned: 0, receiptsRetired: 0,
-    saleJournalPruned: 0, saleEventsPruned: 0, tanksPruned: 0 };
+    saleJournalPruned: 0, saleEventsPruned: 0, tanksPruned: 0, npcCapHits: 0 };
   const quoteTracked = Math.max(1, (C.window && C.window.maxTrackedCharacters) || 1);
   const quoteLimiter = createRateLimiter({ cooldownMs: C.quoteMinIntervalMs, maxTracked: quoteTracked,
     maxPerMinute: quoteTracked * Math.max(1, Math.ceil(WINDOW_MS / Math.max(1, C.quoteMinIntervalMs))) });
@@ -689,6 +703,45 @@ function createFuelDepotsService(deps) {
     return found === null ? { ok: true, depot: null } : pickStop(s, found);
   }
 
+  const npcBuysOn = () => payers !== null && payers.enabled === true && Boolean(C.npcBuys);
+
+  function capHit(name) {
+    counters.npcCapHits += 1;
+    count(CAP_COUNTERS[name], 1);
+    return { ok: true, iskLeft: 0, cap: name };
+  }
+
+  function npcCapInTx(tx, depot, at, saleId) {
+    if (!npcBuysOn() || depot.kind !== S.KIND_PLAYER) return NO_CAP;
+    if (saleId.length > S.MAX_SALE_ID_LENGTH || !SALE_ID_PATTERN.test(saleId)) return NO_CAP;
+    const prior = repo.getSaleInTx(tx, saleId);
+    if (!prior.ok) return prior;
+    if (prior.sale) return NO_CAP;
+    const L = C.npcBuys;
+    const unit = call(() => survival.isotopeUnitIsk(), null);
+    if (!(unit > 0) || depot.unitPriceIsk * PERMILLE > L.maxUnitPricePermille * unit) return capHit("price");
+    const spent = repo.npcSpentSinceInTx(tx, { since: at - (at % DAY_MS), ownerCharacterId: depot.ownerCharacterId });
+    if (!spent.ok) return spent;
+    const ownerLeft = L.maxDailyIskPerOwner - spent.ownerIsk;
+    const galaxyLeft = L.maxDailyIskGalaxy - spent.galaxyIsk;
+    if (ownerLeft < depot.unitPriceIsk) return capHit("owner");
+    if (galaxyLeft < depot.unitPriceIsk) return capHit("galaxy");
+    return { ok: true, iskLeft: Math.min(ownerLeft, galaxyLeft), cap: null };
+  }
+
+  function stopPayerInTx(tx, s) {
+    const faction = Object.freeze({ kind: BUYER_FACTION, id: s.factionId });
+    if (payers === null) return { ok: true, payer: faction, budgetIsk: s.budgetIsk };
+    const p = payers.resolveFleetPayerInTx(tx, { fleetId: s.fleetId, factionId: s.factionId });
+    if (!p || p.ok !== true) return p || refuse("PAYER_UNKNOWN");
+    if (p.payer.kind === PAYER_NONE) return { ok: true, payer: null, budgetIsk: 0 };
+    if (p.payer.kind === BUYER_FACTION) return { ok: true, payer: faction, budgetIsk: s.budgetIsk };
+    if (!S.BUYER_KINDS.includes(p.payer.kind)) return { ok: true, payer: null, budgetIsk: 0 };
+    const b = payers.readInTx(tx, p.payer, s.at);
+    if (!b || b.ok !== true) return b || refuse("PAYER_READ_FAILED");
+    return { ok: true, payer: p.payer, budgetIsk: Math.floor((b.balance * maxSpendPermille) / PERMILLE) };
+  }
+
   function planStopBuyInTx(tx, spec) {
     try {
       if (stopped || !fuelOn() || !fleetsOn()) return { ok: true, stop: null };
@@ -696,21 +749,27 @@ function createFuelDepotsService(deps) {
       if (!validStop(s)) return refuse("INVALID_INPUT");
       const saleId = stopSaleIdOf(s);
       if (saleId === null) return { ok: true, stop: null, reason: "SALE_ID_UNFIT" };
+      const payer = stopPayerInTx(tx, s);
+      if (!payer.ok || payer.payer === null) return payer.ok ? { ok: true, stop: null } : payer;
       const found = stopDepotOf(tx, s);
       if (!found.ok || found.depot === null) return found.ok ? { ok: true, stop: null } : found;
       const depot = found.depot;
       const dueAt = s.departAt + found.index * s.jumpMs;
       const stop = { depotId: depot.depotId, systemId: depot.systemId, dueAt, saleId: null, units: 0 };
+      const cap = npcCapInTx(tx, depot, s.at, saleId);
+      if (!cap.ok) return cap;
+      if (cap.cap !== null) return { ok: true, stop: Object.freeze(stop) };
       const stock = stockOf(depot.anchorId, depot.reservedUnits);
       const available = stock.ok && stock.typeId !== null ? stock.available : 0;
-      const units = Math.min(Math.max(0, s.capacity - s.tank), Math.floor(s.budgetIsk / depot.unitPriceIsk),
+      const budget = Math.min(payer.budgetIsk, cap.iskLeft);
+      const units = Math.min(Math.max(0, s.capacity - s.tank), Math.floor(budget / depot.unitPriceIsk),
         available, C.maxUnitsPerSale);
       if (units < 1) {
         count(available < 1 ? "fuelDepots.stops.noStock" : "fuelDepots.stops.noFunds", 1);
         return { ok: true, stop: Object.freeze(stop) };
       }
-      const ins = repo.insertSaleInTx(tx, { saleId, depotId: depot.depotId, buyerKind: BUYER_FACTION,
-        buyerId: s.factionId, buyerShipId: null, typeId: stock.typeId, units, unitPriceIsk: depot.unitPriceIsk,
+      const ins = repo.insertSaleInTx(tx, { saleId, depotId: depot.depotId, buyerKind: payer.payer.kind,
+        buyerId: payer.payer.id, buyerShipId: null, typeId: stock.typeId, units, unitPriceIsk: depot.unitPriceIsk,
         at: s.at, nextStepAt: dueAt }, S.saleInsertKey(saleId));
       if (!ins.ok) return ins;
       if (!ins.sale) return refuse("SALE_LOST");
@@ -858,7 +917,11 @@ function createFuelDepotsService(deps) {
       if (left < 1 || sales >= C.fleets.maxDepotsPerPurchase) break;
       const stock = stockOf(depot.anchorId, depot.reservedUnits);
       const available = stock.ok && stock.typeId !== null ? stock.available : 0;
-      const take = Math.min(left, Math.floor(budget / depot.unitPriceIsk), available, C.maxUnitsPerSale);
+      const cap = npcCapInTx(tx, depot, s.at, S.reserveSaleId(s.factionId, s.dueAt, depot.depotId));
+      if (!cap.ok) return cap;
+      if (cap.cap !== null) continue;
+      const take = Math.min(left, Math.floor(Math.min(budget, cap.iskLeft) / depot.unitPriceIsk), available,
+        C.maxUnitsPerSale);
       if (take < 1) continue;
       const r = insertReserveSaleInTx(tx, s, depot, stock.typeId, take);
       if (!r.ok) return r;
@@ -948,7 +1011,7 @@ function createFuelDepotsService(deps) {
     const lines = stock.lines.map((l) => ({ ...l, units: Math.max(0, l.units - (claimed.get(l.itemId) || 0)) }))
       .filter((l) => l.units > 0);
     if (lines.reduce((n, l) => n + l.units, 0) < sale.units) return null;
-    if (isFactionSale(sale)) return consumePlan(lines, sale.units);
+    if (isNpcSale(sale)) return consumePlan(lines, sale.units);
     const volume = call(() => unitVolumeOf(sale.typeId), null);
     if (!(volume > 0) || !isId(sale.buyerShipId)) return null;
     const room = seamCall("readShipFuelRoom", sale.buyerId, sale.buyerShipId, volume);
@@ -1009,7 +1072,7 @@ function createFuelDepotsService(deps) {
     if (pending.length === 0) return { ok: true, deliveredUnits: delivered };
     const failed = (r, permanent, extra = 0) => ({ ...r, permanent, deliveredUnits: delivered + extra });
     if (goneDepot(depot)) return failed(refuse(DEPOT_GONE), true);
-    if (isFactionSale(sale)) return consumeLines(sale, pending, delivered);
+    if (isNpcSale(sale)) return consumeLines(sale, pending, delivered);
     const volume = call(() => unitVolumeOf(sale.typeId), null);
     if (!(volume > 0)) return failed(refuse("VOLUME_UNKNOWN"), false);
     const room = seamCall("readShipFuelRoom", sale.buyerId, sale.buyerShipId, volume);
@@ -1038,49 +1101,42 @@ function createFuelDepotsService(deps) {
 
   async function settleDelivered(sale, depot) {
     const units = settledUnits(sale);
-    const faction = isFactionSale(sale);
+    const npc = isNpcSale(sale);
     if (units > 0) {
       const payout = await wallet(sale, depot, "payout", depot.ownerCharacterId, units * sale.unitPriceIsk,
-        faction ? null : sale.buyerId);
+        npc ? null : sale.buyerId);
       if (!payout || payout.ok !== true) return payout || refuse("WALLET_NO_RESULT");
     }
     if (units === sale.units) return { ok: true };
-    if (faction) return treasuryRefund(sale, (sale.units - units) * sale.unitPriceIsk);
+    if (npc) return payerRefund(sale, (sale.units - units) * sale.unitPriceIsk);
     const refund = await wallet(sale, depot, "refund", sale.buyerId, (sale.units - units) * sale.unitPriceIsk,
       depot.ownerCharacterId);
     return refund || refuse("WALLET_NO_RESULT");
   }
 
-  function treasuryOf() {
-    const t = call(() => getTreasury(), null);
-    return t && typeof t.settleMarketInTx === "function" && typeof t.readMarketSettledInDb === "function"
-      && typeof t.refundMarketBuyInTx === "function" ? t : null;
-  }
+  const permanentPayerReason = (reason) => PERMANENT_PAYER_REASONS.includes(reason)
+    || (reason.startsWith(TREASURY_PREFIX) && reason !== TREASURY_OFF);
 
-  function treasuryCharge(sale) {
-    const treasury = treasuryOf();
-    if (treasury === null) return refuse(TREASURY_OFF, { permanent: false });
-    const r = write("fuelDepots.treasury.charge", (db) => treasury.settleMarketInTx(db, { factionId: sale.buyerId,
-      salesIsk: 0, buysIsk: sale.iskTotal, at: now() }, walletKey(sale.saleId, "charge")));
+  function payerCharge(sale) {
+    if (payers === null) return refuse(PAYER_OFF, { permanent: false });
+    const r = write("fuelDepots.payer.charge", (db) => payers.debitInTx(db, payerOfSale(sale),
+      { isk: sale.iskTotal, at: now(), flow: FLOW_FUEL }, walletKey(sale.saleId, "charge")));
     if (r.ok === true) return { ok: true };
-    const reason = String(r.reason || "TREASURY_SETTLE_FAILED");
-    return refuse(reason, { permanent: reason.startsWith(TREASURY_PREFIX) && reason !== TREASURY_OFF,
-      detail: r.detail });
+    const reason = String(r.reason || "PAYER_DEBIT_FAILED");
+    return refuse(reason, { permanent: permanentPayerReason(reason), detail: r.detail });
   }
 
-  function treasuryRefund(sale, isk) {
-    const treasury = treasuryOf();
-    if (treasury === null) return refuse(TREASURY_OFF, { permanent: false });
-    const r = write("fuelDepots.treasury.refund", (db) => treasury.refundMarketBuyInTx(db, { factionId: sale.buyerId,
-      isk, at: now() }, walletKey(sale.saleId, "charge"), walletKey(sale.saleId, "refund")));
+  function payerRefund(sale, isk) {
+    if (payers === null) return refuse(PAYER_OFF, { permanent: false });
+    const r = write("fuelDepots.payer.refund", (db) => payers.refundInTx(db, payerOfSale(sale),
+      { isk, at: now(), flow: FLOW_FUEL }, walletKey(sale.saleId, "charge"), walletKey(sale.saleId, "refund")));
     if (r.ok === true) return { ok: true };
-    return refuse(String(r.reason || "TREASURY_SETTLE_FAILED"), { permanent: false, detail: r.detail });
+    return refuse(String(r.reason || "PAYER_REFUND_FAILED"), { permanent: false, detail: r.detail });
   }
 
-  function factionChargeOf(sale) {
-    const treasury = treasuryOf();
-    if (treasury === null) return refuse(TREASURY_OFF, { permanent: false });
-    const r = read("fuelDepots.treasury.chargeRead", (db) => treasury.readMarketSettledInDb(db,
+  function npcChargeOf(sale) {
+    if (payers === null) return refuse(PAYER_OFF, { permanent: false });
+    const r = read("fuelDepots.payer.chargeRead", (db) => payers.readChargeInDb(db, payerOfSale(sale),
       walletKey(sale.saleId, "charge")));
     if (!r.ok) return { ...r, permanent: false };
     if (r.mode !== "ready") return refuse(TREASURY_OFF, { permanent: false });
@@ -1102,18 +1158,20 @@ function createFuelDepotsService(deps) {
     if (!depot) return refuse("DEPOT_NOT_FOUND", { permanent: true });
     if (depot.kind !== S.KIND_PLAYER) return refuse("DEPOT_KIND_UNSUPPORTED", { permanent: true });
     if (goneDepot(depot)) return refuse(DEPOT_GONE, { permanent: true });
-    if (S.isReserveSale(sale.saleId)) return null;
+    const route = S.saleRouteOf(sale.saleId);
+    if (route === S.ROUTE_RESERVE) return null;
+    if (route !== S.ROUTE_TANK) return refuse("SALE_ROUTE_UNKNOWN", { permanent: true });
     const tank = fleetTankOf(sale);
     return tank.ok ? null : tank;
   }
 
-  function chargeFaction(sale, depot) {
-    const prior = factionChargeOf(sale);
+  function chargeNpc(sale, depot) {
+    const prior = npcChargeOf(sale);
     if (!prior.ok) return prior;
     const gone = factionStopGone(sale, depot);
     if (gone !== null) return prior.applied ? { ...gone, applied: true } : gone;
     if (prior.applied) return { ok: true, planNeeded: true };
-    const charge = treasuryCharge(sale);
+    const charge = payerCharge(sale);
     return charge.ok ? { ok: true, planNeeded: true } : charge;
   }
 
@@ -1121,7 +1179,7 @@ function createFuelDepotsService(deps) {
     const units = settledUnits(sale);
     if (units < 1) return { ok: true };
     const fuel = call(() => getFuel(), null);
-    if (S.isReserveSale(sale.saleId)) {
+    if (S.saleRouteOf(sale.saleId) === S.ROUTE_RESERVE) {
       if (!fuel || typeof fuel.creditDeliveryInTx !== "function") return refuse("FUEL_RESERVE_UNAVAILABLE");
       return fuel.creditDeliveryInTx(db, { factionId: sale.buyerId, units, at }, walletKey(sale.saleId, "credit"));
     }
@@ -1133,9 +1191,9 @@ function createFuelDepotsService(deps) {
   }
 
   async function act(sale, depot) {
-    if (isFactionSale(sale)) {
-      if (sale.state === S.RESERVED) return chargeFaction(sale, depot);
-      if (sale.state === S.REFUNDING) return treasuryRefund(sale, sale.iskTotal);
+    if (isNpcSale(sale)) {
+      if (sale.state === S.RESERVED) return chargeNpc(sale, depot);
+      if (sale.state === S.REFUNDING) return payerRefund(sale, sale.iskTotal);
       if (!depot) return refuse("DEPOT_NOT_FOUND", { permanent: true });
       if (sale.state === S.CHARGED) return deliver(sale, depot);
       return settleDelivered(sale, depot);
@@ -1201,7 +1259,7 @@ function createFuelDepotsService(deps) {
       if (!t.ok) return t;
       if (!t.sale) return refuse("SALE_LOST");
       if (t.duplicate) return { ok: true, sale: t.sale, duplicate: true, stuck: null };
-      if (isFactionSale(sale) && sale.state === S.CHARGED && t.sale.state === S.DELIVERED) {
+      if (isNpcSale(sale) && sale.state === S.CHARGED && t.sale.state === S.DELIVERED) {
         const c = creditTankInTx(db, t.sale, at);
         if (!c || c.ok !== true) return c || refuse("FUEL_TANK_NO_RESULT");
       }
@@ -1347,9 +1405,9 @@ function createFuelDepotsService(deps) {
     if (sale.state === S.CHARGED && sale.failReason === DELIVERY_UNKNOWN && !receiptsReadable(sale)) return null;
     const stale = sale.state === S.RESERVED && sale.failReason !== CHARGE_APPLIED
       && at - sale.createdAt > C.quoteTtlMs;
-    const faction = isFactionSale(sale);
-    const expire = stale && faction && factionChargeOf(sale).applied === false;
-    return { sale, revive: event === EVENT_DEAD, expire, markExpired: stale && !faction };
+    const npc = isNpcSale(sale);
+    const expire = stale && npc && npcChargeOf(sale).applied === false;
+    return { sale, revive: event === EVENT_DEAD, expire, markExpired: stale && !npc };
   }
 
   function expireOneInTx(tx, sale, at) {

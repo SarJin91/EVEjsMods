@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 3,
+  "id": "worldSaves",
+  "displayName": "World Saves",
+  "version": "0.3.0",
+  "description": "Saves your whole world and brings it back: characters, items, structures, mod data and the market. It can also build a new world, on a spiral galaxy when the Create New Eden mod is installed, and delete saves that you do not need. It works for a server in Docker and for a server in a local folder on Windows. This mod is a separate program, so there is nothing to turn on here: open the mod folder and double-click WorldSaves.bat. A page opens in your browser, in English or Polish. Keep the console window open while you use it. Needs Node.js 20 or newer (https://nodejs.org). Every save takes as much disk space as the world.",
+  "kind": "settings",
+  "supportedBackends": [
+    "native",
+    "docker"
+  ],
+  "activation": {
+    "strategy": "package"
+  },
+  "restart": "none",
+  "updates": {
+    "provider": "github",
+    "repository": "SarJin91/EVEjsMods",
+    "asset": "worldSaves-{version}.zip",
+    "channel": "stable",
+    "tagPrefix": "worldSaves-v",
+    "preserveFiles": [
+      "worldSaves.config.json"
+    ]
+  },
+  "compatibility": {
+    "evejsVersions": [
+      "261130.2"
+    ]
+  }
+}

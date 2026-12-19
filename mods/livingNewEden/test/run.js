@@ -1024,6 +1024,7 @@ const TEST_FILES = [
   "./economy/fuelDepots/schema.test.js",
   "./economy/fuelDepots/service.test.js",
   "./economy/fuelDepots/fleetStops.test.js",
+  "./economy/payers/payers.test.js",
   "./economy/fuelDepots/window.test.js",
   "./economy/fuelDepots/fuelClient.test.js",
   "./economy/treasuryLosses.test.js",

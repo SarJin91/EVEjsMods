@@ -26,6 +26,8 @@ const { createFuelRepository } = require("../../../lib/economy/fuel/fuelReposito
 const FS = require("../../../lib/economy/fuel/schema");
 const { startFuelDepots } = require("../../../lib/economy/fuelDepots");
 const S = require("../../../lib/economy/fuelDepots/schema");
+const { startPayers } = require("../../../lib/economy/payers");
+const { CAPSULEER_FACTION_ID } = require("../../../lib/strategy/data/capsuleers");
 const { seedDbFile } = require("../../_support/dbTemplate");
 const { loadSecurityBand } = require("../../graph/fixtures/staticMap.fixture");
 const { S: SYS, rawWorld } = require("../../graph/fixtures/routeMap.fixture");
@@ -56,9 +58,9 @@ const CONFIG = Object.freeze({
   observer: {},
 });
 
-function resolved(fleetsOn) {
+function resolved(fleetsOn, extraEnv) {
   return config.resolveConfig({ modDir: MOD_DIR, env: { EVEJS_LNE_FUEL_DEPOTS_ENABLED: "1",
-    EVEJS_LNE_FUEL_DEPOTS_FLEETS_ENABLED: fleetsOn ? "1" : "0" } }).config;
+    EVEJS_LNE_FUEL_DEPOTS_FLEETS_ENABLED: fleetsOn ? "1" : "0", ...(extraEnv || {}) } }).config;
 }
 
 function loadDriver() {
@@ -76,8 +78,8 @@ function fixtureGraph() {
   return Object.freeze({ ...built.graph, ...finder.publicApi });
 }
 
-function fakeSurvival() {
-  return { fuelOn: () => true, isotopeUnitIsk: () => 10, fuelTypeIds: () => [ISOTOPE],
+function fakeSurvival(isotopeIsk) {
+  return { fuelOn: () => true, isotopeUnitIsk: () => isotopeIsk || 10, fuelTypeIds: () => [ISOTOPE],
     unitsPerJumpForComposition: (comp) => comp.reduce((n, e) => n + e.count, 0) * PER_SHIP };
 }
 
@@ -182,7 +184,7 @@ module.exports = ({ test, skip }) => {
     const o = opts || {};
     const clock = o.clock || createManualClock(START_MS);
     const ids = createIdGenerator({ clock, rng: createRng(o.seed || 5) });
-    const cfg = resolved(o.fleetsOn !== false);
+    const cfg = resolved(o.fleetsOn !== false, o.env);
     const journal = createJournal({ clock, maxPayloadBytes: 8192, maxRows: 500 });
     const sr = startScheduler({ config: CONFIG, persistence: { ok: true, store: opened.store }, clock, ids,
       nowMs: () => 0 });
@@ -195,17 +197,17 @@ module.exports = ({ test, skip }) => {
     const telemetry = { count: (name, n) => { counts[name] = (counts[name] || 0) + n; } };
     const env = { store: opened.store, scheduler: sr.scheduler, fleets: fr.fleets, journal, clock, counts,
       fuel: null, depots: null, service: null };
-    const survival = fakeSurvival();
-    const fd = startFuelDepots({ config: { fuelDepots: cfg.fuelDepots }, persistence: { ok: true,
-      store: opened.store, journal, worldSeed: opened.worldSeed }, clock, scheduler: sr.scheduler,
-    getSurvival: () => survival, adapter: o.game.adapter, telemetry, getTreasury: () => o.treasury.api,
-    getFuel: () => env.fuel });
+    const survival = fakeSurvival(o.isotopeIsk);
+    const fd = startFuelDepots({ config: { fuelDepots: cfg.fuelDepots, survival: cfg.survival, payers: cfg.payers },
+      persistence: { ok: true, store: opened.store, journal, worldSeed: opened.worldSeed }, clock,
+      scheduler: sr.scheduler, getSurvival: () => survival, adapter: o.game.adapter, telemetry,
+      getTreasury: () => o.treasury.api, getFuel: () => env.fuel });
     if (!fd.ok) throw new Error(JSON.stringify(fd));
     env.depots = fd.fuelDepots;
     env.service = fd.service;
     const fuel = createFuel({ fleets: fr.fleets, survival, scheduler: sr.scheduler, store: opened.store, journal,
       config: { survival: cfg.survival, fleets: CONFIG.fleets, graph: { routeMaxJumps: 40 },
-        fuelDepots: cfg.fuelDepots }, clock, telemetry, getTreasury: () => o.treasury.api,
+        fuelDepots: cfg.fuelDepots, payers: cfg.payers }, clock, telemetry, getTreasury: () => o.treasury.api,
       getDepotChannel: () => env.depots, getTrade: () => o.trade || null, getStations: () => o.stations || null });
     if (!fuel.ok) throw new Error(JSON.stringify(fuel));
     env.fuel = fuel.fuel;
@@ -232,18 +234,18 @@ module.exports = ({ test, skip }) => {
     return env;
   }
 
-  function fleetWithTank(env, tag, tankUnits) {
-    const created = env.fleets.createFleet({ factionId: FACTION, currentSystemId: SYS.N0, homeSystemId: SYS.N9,
+  function fleetWithTank(env, tag, tankUnits, factionId = FACTION) {
+    const created = env.fleets.createFleet({ factionId, currentSystemId: SYS.N0, homeSystemId: SYS.N9,
       fleetRole: "invasion", composition: COMPOSITION }, `${tag}:create`);
     if (!created.ok) throw new Error(JSON.stringify(created));
-    const op = env.fleets.createOperation({ operationType: "invasion", factionId: FACTION, originSystemId: SYS.N0,
+    const op = env.fleets.createOperation({ operationType: "invasion", factionId, originSystemId: SYS.N0,
       targetSystemId: SYS.N9, objective: "capture", fleets: [{ fleetId: created.fleetId, expectedVersion: 1 }] },
     `${tag}:op`);
     if (!op.ok) throw new Error(JSON.stringify(op));
     const repo = createFuelRepository({ journal: env.journal });
     env.tx((db) => {
-      const seeded = repo.seedIfMissingInTx(db, { factionId: FACTION, units: 1000, at: START_MS },
-        FS.seedKey(FACTION));
+      const seeded = repo.seedIfMissingInTx(db, { factionId, units: 1000, at: START_MS },
+        FS.seedKey(factionId));
       assert.ok(seeded.ok, JSON.stringify(seeded));
       if (tankUnits !== null) {
         const w = repo.writeTankInTx(db, { fleetId: created.fleetId, units: tankUnits, capacity: CAPACITY,
@@ -266,8 +268,8 @@ module.exports = ({ test, skip }) => {
 
   const tankOf = (env, fleetId) => env.rows(`SELECT * FROM ${FS.FLEET_TANKS_TABLE} WHERE fleet_id = ?`, fleetId)[0];
   const salesOf = (env) => env.rows(`SELECT * FROM ${S.SALES_TABLE} ORDER BY sale_id`);
-  const reserveUnits = (env) => env.rows(`SELECT units FROM ${FS.RESERVES_TABLE} WHERE faction_id = ?`,
-    FACTION)[0].units;
+  const reserveUnits = (env, factionId = FACTION) => env.rows(`SELECT units FROM ${FS.RESERVES_TABLE} `
+    + "WHERE faction_id = ?", factionId)[0].units;
 
   function plan(env, fleetId, key) {
     const r = env.fleets.planTravel({ fleetId, targetSystemId: SYS.N7, constraints: AVOID }, key);
@@ -643,6 +645,113 @@ module.exports = ({ test, skip }) => {
       assert.strictEqual(lines.filter((l) => l.includes("fleet tanks are not dropped")).length, 1);
       again.fuel.stop();
       env.fleets.repository.setDestroyedListener(null);
+      env.stop();
+    });
+  });
+
+  const CORP_SLOT = 3;
+  const CORP_ISK = 10000000;
+  const WALLET_ISOTOPE_ISK = 500;
+  const PAYERS_ON = Object.freeze({ EVEJS_LNE_PAYERS_ENABLED: "1" });
+
+  function capsuleerFleet(env, tag, tankUnits) {
+    const fleetId = fleetWithTank(env, tag, tankUnits, CAPSULEER_FACTION_ID);
+    env.tx((db) => {
+      db.prepare("INSERT INTO world_capsuleer_corps (corp_slot, faction_id, name, ticker, state, base_system_id, "
+        + "base_station_id, race_faction_id, isk_balance, fleets_bought, seed, founded_at, created_at, updated_at, "
+        + "version) VALUES (?, ?, 'Test Corp', 'TST', 'ACTIVE', ?, 60000001, 500001, ?, 0, 1, ?, ?, ?, 1)")
+        .run(CORP_SLOT, CAPSULEER_FACTION_ID, SYS.N9, CORP_ISK, START_MS, START_MS, START_MS);
+      db.prepare("INSERT INTO world_capsuleer_trips (trip_id, idempotency_key, kind, corp_slot, fleet_id, "
+        + "origin_system_id, base_system_id, state, phase_seq, watch_round, kills, isk_earned, dispatched_at, "
+        + "created_at, updated_at, version) VALUES (?, ?, 'rat', ?, ?, ?, ?, 'OUTBOUND', 0, 0, 0, 0, ?, ?, ?, 1)")
+        .run(`${tag}-trip`, `${tag}-trip`, CORP_SLOT, fleetId, SYS.N0, SYS.N9, START_MS, START_MS, START_MS);
+    });
+    return fleetId;
+  }
+
+  const corpIsk = (env) => env.rows("SELECT isk_balance FROM world_capsuleer_corps WHERE corp_slot = ?",
+    CORP_SLOT)[0].isk_balance;
+  const saleRow = (env, saleId) => env.rows(`SELECT * FROM ${S.SALES_TABLE} WHERE sale_id = ?`, saleId)[0];
+
+  needs("fleet-stops: with payers on a capsuleer fleet pays the leg remainder and the station sale from its "
+    + "corporation wallet; the faction treasury and reserve stay as they were", async () => {
+    await withStore(async (openNew) => {
+      const game = fakeGame();
+      game.addDepot(7002, SYS.N5, 90000002, 1000);
+      const treasury = fakeTreasury();
+      const env = boot(openNew(), { graph: fixtureGraph(), game, treasury, env: PAYERS_ON,
+        isotopeIsk: WALLET_ISOTOPE_ISK });
+      openDepots(env, game);
+      const fleetId = capsuleerFleet(env, "fs13", PER_JUMP * 1.5);
+      const r = plan(env, fleetId, "fs13:plan");
+      const saleId = S.fleetSaleId(CAPSULEER_FACTION_ID, fleetId, r.legSeq);
+      const planned = saleRow(env, saleId);
+      assert.deepStrictEqual([planned.buyer_kind, planned.buyer_id], ["capsuleer", CORP_SLOT]);
+      const legIsk = Math.ceil(PER_JUMP * 1.5 * WALLET_ISOTOPE_ISK);
+      assert.strictEqual(corpIsk(env), CORP_ISK - legIsk);
+      await env.settle(() => saleRow(env, saleId).state === S.DONE);
+      const sale = saleRow(env, saleId);
+      assert.deepStrictEqual([sale.state, CORP_ISK - legIsk - corpIsk(env), treasury.balance, treasury.keys.size,
+        reserveUnits(env, CAPSULEER_FACTION_ID), tankOf(env, fleetId).units, game.wallets.get(90000002)],
+      [S.DONE, sale.isk_total, TREASURY_ISK, 0, 1000, CAPACITY, CAPACITY * PRICE]);
+      env.stop();
+    });
+  });
+
+  needs("fleet-stops: with payers on the daily ISK cap of a station owner stops the next NPC buy there and counts "
+    + "the cap hit", async () => {
+    await withStore(async (openNew) => {
+      const game = fakeGame();
+      game.addDepot(7002, SYS.N5, 90000002, 1000);
+      const env = boot(openNew(), { graph: fixtureGraph(), game, treasury: fakeTreasury(),
+        isotopeIsk: WALLET_ISOTOPE_ISK,
+        env: { ...PAYERS_ON, EVEJS_LNE_FUEL_DEPOTS_NPC_BUYS_MAX_DAILY_ISK_PER_OWNER: String(CAPACITY * PRICE) } });
+      openDepots(env, game);
+      plan(env, fleetWithTank(env, "fs14a", PER_JUMP * 1.5), "fs14a:plan");
+      plan(env, fleetWithTank(env, "fs14b", PER_JUMP * 1.5), "fs14b:plan");
+      assert.deepStrictEqual([salesOf(env).map((s) => s.isk_total), env.counts["fuelDepots.npcBuys.capHit.owner"]],
+        [[CAPACITY * PRICE], 1]);
+      env.stop();
+    });
+  });
+
+  needs("fleet-stops: with payers on an NPC fleet skips a station priced above the isotope price cap", async () => {
+    await withStore(async (openNew) => {
+      const game = fakeGame();
+      game.addDepot(7002, SYS.N5, 90000002, 1000);
+      const env = boot(openNew(), { graph: fixtureGraph(), game, treasury: fakeTreasury(), env: PAYERS_ON });
+      openDepots(env, game);
+      plan(env, fleetWithTank(env, "fs15", PER_JUMP * 1.5), "fs15:plan");
+      assert.deepStrictEqual([salesOf(env).length, env.counts["fuelDepots.npcBuys.capHit.price"]], [0, 1]);
+      env.stop();
+    });
+  });
+
+  needs("fleet-stops: a capsuleer wallet charge whose step write was lost is refunded after the fleet dies and the "
+    + "corporation balance ends unchanged", async () => {
+    await withStore(async (openNew) => {
+      const game = fakeGame();
+      game.addDepot(7002, SYS.N5, 90000002, 1000);
+      const treasury = fakeTreasury();
+      const env = boot(openNew(), { graph: fixtureGraph(), game, treasury, env: PAYERS_ON,
+        isotopeIsk: WALLET_ISOTOPE_ISK });
+      openDepots(env, game);
+      const fleetId = capsuleerFleet(env, "fs16", PER_JUMP);
+      const r = plan(env, fleetId, "fs16:plan");
+      const saleId = S.fleetSaleId(CAPSULEER_FACTION_ID, fleetId, r.legSeq);
+      const before = corpIsk(env);
+      const isk = saleRow(env, saleId).isk_total;
+      const payers = startPayers({ config: { payers: { enabled: true } }, journal: env.journal, clock: env.clock });
+      const charged = env.tx((db) => payers.debitInTx(db, { kind: "capsuleer", id: CORP_SLOT },
+        { isk, at: START_MS, flow: "fuel" }, `lne-fdep:${saleId}:charge`));
+      assert.ok(charged.ok, JSON.stringify(charged));
+      assert.strictEqual(corpIsk(env), before - isk);
+      destroyFleet(env, fleetId);
+      await env.settle(() => saleRow(env, saleId).state === S.CANCELLED);
+      const refunds = env.rows(`SELECT count(*) AS n FROM ${JOURNAL_TABLE} WHERE idempotency_key = ?`,
+        `lne-fdep:${saleId}:refund`)[0].n;
+      assert.deepStrictEqual([saleRow(env, saleId).state, corpIsk(env), refunds, treasury.balance],
+        [S.CANCELLED, before, 1, TREASURY_ISK]);
       env.stop();
     });
   });

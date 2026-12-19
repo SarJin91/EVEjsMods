@@ -65,6 +65,8 @@ client data** still runs on your own PC, next to your EVE client.
 | [blueprintResearch](mods/blueprintResearch/README.md) | 0.6.9 | Blueprint research: scanning and destroying NPCs gives research points for the items they fly and fit; at 100% the character claims the blueprint original. Test build. |
 | [outlands](mods/outlands/README.md) | 0.10.1 | Survival rules: fast industry, deployable player stations, stargate fuel, fog of war, a visited-only map and full risk of loss. Needs blueprintResearch; best on a new world. Test build. |
 | [modItemsBrowser](mods/modItemsBrowser/README.md) | 0.1.0 | A game window that lists every item added by mods through Custom Types, with filters, a preview and Show Info. Needs Custom Types 1.8.0. Test build. |
+| [createNewEden](mods/createNewEden/README.md) | 0.6.1 | Builds a new star map for a new world: a spiral galaxy from real systems with regions, stargates and security. Works with livingNewEden 0.9.0+. Test build. |
+| [worldSaves](mods/worldSaves/README.md) | 0.3.0 | A local page to save the world, load a save and start a new world (also on a spiral galaxy) with automatic saves before every change. Test build. |
 | [blueprintDrops](mods/blueprintDrops/README.md) | 1.0.3 | NPC wrecks can hold blueprints; optional pirate resonators and faction loot. |
 | [posAnywhere](mods/posAnywhere/README.md) | 1.0.1 | Control towers (POS) anchor anywhere in space, not only at moons, and two towers may stand at one moon. Force fields may not overlap. |
 | [npcWeaponDisruption](mods/npcWeaponDisruption/README.md) | 1.0.1 | Guidance disruptors work on the hull missiles of ordinary NPCs, and a disrupted NPC stops firing from outside its shortened weapon range. |

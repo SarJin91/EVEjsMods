@@ -14,7 +14,7 @@ const KIND_PLAYER = "player";
 const KIND_FACTION = "faction";
 const KINDS = Object.freeze([KIND_PLAYER, KIND_FACTION]);
 const ANCHOR_KINDS = Object.freeze(["mobile_depot", "faction_pos"]);
-const BUYER_KINDS = Object.freeze(["player", "faction", "freeCorp"]);
+const BUYER_KINDS = Object.freeze(["player", "faction", "freeCorp", "capsuleer", "popCorp"]);
 
 const OPEN = "OPEN";
 const PAUSED = "PAUSED";
@@ -72,6 +72,24 @@ const reserveSalePrefix = (factionId) => `${RESERVE_SALE_PREFIX}${factionId}:`;
 const reserveSaleId = (factionId, dueAt, depotId) => `${reserveSalePrefix(factionId)}${dueAt}:${depotId}`;
 const PENDING_RESERVE_STATES = Object.freeze([RESERVED, CHARGED]);
 const isReserveSale = (saleId) => typeof saleId === "string" && saleId.startsWith(RESERVE_SALE_PREFIX);
+
+const ROUTE_PLAYER = "player";
+const ROUTE_TANK = "tank";
+const ROUTE_RESERVE = "reserve";
+const ROUTE_NONE = "none";
+const SALE_ROUTES = Object.freeze([
+  Object.freeze({ prefix: "p:", route: ROUTE_PLAYER }),
+  Object.freeze({ prefix: FLEET_SALE_PREFIX, route: ROUTE_TANK }),
+  Object.freeze({ prefix: RESERVE_SALE_PREFIX, route: ROUTE_RESERVE }),
+  Object.freeze({ prefix: "c:", route: ROUTE_NONE }),
+  Object.freeze({ prefix: "pc:", route: ROUTE_NONE }),
+]);
+
+function saleRouteOf(saleId) {
+  if (typeof saleId !== "string") return null;
+  const hit = SALE_ROUTES.find((r) => saleId.startsWith(r.prefix));
+  return hit ? hit.route : null;
+}
 
 function fleetIdOfSale(saleId) {
   if (typeof saleId !== "string" || !saleId.startsWith(FLEET_SALE_PREFIX)) return null;
@@ -137,6 +155,45 @@ function upFuelDepotDeliveredUnits(db) {
     CHECK (delivered_units IS NULL OR delivered_units >= 0);`);
 }
 
+const SALE_COLUMNS = "sale_id, depot_id, buyer_kind, buyer_id, buyer_ship_id, type_id, units, unit_price_isk, "
+  + "isk_total, state, fail_reason, delivery_plan, attempts, next_step_at, created_at, updated_at, version, "
+  + "delivered_units";
+const NPC_DAY_INDEX_WHERE = "buyer_kind <> 'player'";
+
+function upFuelDepotSalesBuyerKinds(db) {
+  const rebuilt = `${SALES_TABLE}_v166`;
+  const before = Number(db.prepare(`SELECT COUNT(*) AS n FROM ${SALES_TABLE}`).get().n);
+  db.exec(`CREATE TABLE ${rebuilt} (
+    sale_id         TEXT PRIMARY KEY,
+    depot_id        INTEGER NOT NULL,
+    buyer_kind      TEXT NOT NULL CHECK (buyer_kind IN ('player','faction','freeCorp','capsuleer','popCorp')),
+    buyer_id        INTEGER NOT NULL CHECK (buyer_id > 0),
+    buyer_ship_id   INTEGER NULL,
+    type_id         INTEGER NOT NULL CHECK (type_id > 0),
+    units           INTEGER NOT NULL CHECK (units >= 1),
+    unit_price_isk  INTEGER NOT NULL CHECK (unit_price_isk >= 1),
+    isk_total       INTEGER NOT NULL CHECK (isk_total >= 1),
+    state           TEXT NOT NULL CHECK (state IN ('RESERVED','CHARGED','DELIVERED','DONE','REFUNDING','CANCELLED')),
+    fail_reason     TEXT NULL,
+    delivery_plan   TEXT NULL,
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    next_step_at    INTEGER NOT NULL,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    version         INTEGER NOT NULL CHECK (version >= 1),
+    delivered_units INTEGER NULL CHECK (delivered_units IS NULL OR delivered_units >= 0)
+  ) STRICT;
+  INSERT INTO ${rebuilt} (${SALE_COLUMNS}) SELECT ${SALE_COLUMNS} FROM ${SALES_TABLE};
+  DROP TABLE ${SALES_TABLE};
+  ALTER TABLE ${rebuilt} RENAME TO ${SALES_TABLE};
+  CREATE INDEX ${SALES_TABLE}_open ON ${SALES_TABLE} (next_step_at) WHERE state NOT IN ('DONE','CANCELLED');
+  CREATE INDEX ${SALES_TABLE}_depot ON ${SALES_TABLE} (depot_id, state);
+  CREATE INDEX ${SALES_TABLE}_closed ON ${SALES_TABLE} (updated_at) WHERE state IN ('DONE','CANCELLED');
+  CREATE INDEX ${SALES_TABLE}_npc_day ON ${SALES_TABLE} (created_at) WHERE ${NPC_DAY_INDEX_WHERE};`);
+  const after = Number(db.prepare(`SELECT COUNT(*) AS n FROM ${SALES_TABLE}`).get().n);
+  if (after !== before) throw new Error(`fuel depot sales rebuild kept ${after} of ${before} rows`);
+}
+
 module.exports = {
   DEPOTS_TABLE,
   SALES_TABLE,
@@ -189,6 +246,14 @@ module.exports = {
   reserveSaleId,
   PENDING_RESERVE_STATES,
   isReserveSale,
+  ROUTE_PLAYER,
+  ROUTE_TANK,
+  ROUTE_RESERVE,
+  ROUTE_NONE,
+  SALE_ROUTES,
+  saleRouteOf,
+  NPC_DAY_INDEX_WHERE,
   upFuelDepots,
   upFuelDepotDeliveredUnits,
+  upFuelDepotSalesBuyerKinds,
 };

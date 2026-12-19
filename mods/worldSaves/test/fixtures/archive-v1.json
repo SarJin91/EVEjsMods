@@ -1,0 +1,28 @@
+{
+  "season": {
+    "schema": "evejs.season.v1",
+    "name": "fixture",
+    "kind": "manual",
+    "createdAt": "2026-12-17T07:26:00.000Z",
+    "interrupted": false,
+    "image": {
+      "commit": "fixture-commit",
+      "evejs": "261130.2",
+      "mods": {
+        "outlands": "0.8.6"
+      }
+    },
+    "content": {
+      "files": 3,
+      "dirs": 4,
+      "bytes": 43,
+      "diskBytes": 32768,
+      "digest": "50e3a4a2e1f627763bceb3d65debe8321d3ad1f44e3f138188a9b3da385b2f74"
+    }
+  },
+  "files": {
+    "gameStore/gamestore.sqlite": "fixture world",
+    "market/market.sqlite": "fixture market",
+    "mods/livingNewEden/world.sqlite": "fixture mod data"
+  }
+}

@@ -19,6 +19,11 @@ const ICE_READ_FAILED = "ICE_READ_FAILED";
 const ICE_UNREADABLE = "ICE_UNREADABLE";
 const ICE_READER_MISSING = "ICE_READER_MISSING";
 const ICE_SOURCE = "ice";
+const WALLET_FACTION = "faction";
+const WALLET_NONE = "none";
+const WALLET_FLOW = "fuel";
+const WALLET_NO_FUNDS = "NO_FUNDS";
+const WALLET_KEY_PREFIX = "lne-pay:fuel:";
 const DEFAULT_MAX_ICE_FAILURES = (SCHEMA.find((r) => r.key === "trade.localResourcesMaxFailures") || {}).default;
 const LIVE_STATES = Object.freeze(FLEET_STATES.filter((st) => st !== DESTROYED_STATE));
 const METRICS = Object.freeze({
@@ -58,6 +63,8 @@ function createFuelService(deps) {
   const { survival, journal, repository, fleetRepository, config } = deps;
   const scheduler = deps.scheduler || null;
   const getTreasury = typeof deps.getTreasury === "function" ? deps.getTreasury : () => null;
+  const payers = deps.payers && deps.payers.enabled === true && typeof deps.payers.debitInTx === "function"
+    ? deps.payers : null;
   const telemetry = deps.telemetry && typeof deps.telemetry.count === "function" ? deps.telemetry : null;
   const F = config.survival.fuel;
   const listLimit = config.fleets.maxListLimit;
@@ -358,21 +365,73 @@ function createFuelService(deps) {
     return d.paid;
   }
 
+  function walletPayerInTx(tx, leg) {
+    if (payers === null) return null;
+    try {
+      const r = payers.resolveFleetPayerInTx(tx, { fleetId: leg.fleetId, factionId: leg.factionId });
+      if (!r || r.ok !== true) {
+        noteError(`FUEL_PAYER_FAILED: ${(r && r.reason) || "no result"}`);
+        return null;
+      }
+      return r.payer.kind === WALLET_FACTION || r.payer.kind === WALLET_NONE ? null : r.payer;
+    } catch (err) {
+      noteError(`FUEL_PAYER_FAILED: ${messageOf(err)}`);
+      return null;
+    }
+  }
+
+  function walletKeyOf(leg) {
+    return `${WALLET_KEY_PREFIX}${leg.fleetId}:${Number.isSafeInteger(leg.legSeq) ? leg.legSeq : `t${leg.at}`}`;
+  }
+
+  function walletCost(tx, leg, units, payer) {
+    if (!isTime(leg.at) || !isFleetId(leg.fleetId)) return { ok: true };
+    const unitIsk = survival.isotopeUnitIsk();
+    if (!(unitIsk > 0)) {
+      count("noPrice");
+      return { ok: true };
+    }
+    const isk = Math.ceil(units * unitIsk);
+    if (!Number.isSafeInteger(isk) || isk < 1) return { ok: true };
+    let d;
+    try {
+      d = payers.debitInTx(tx, payer, { isk, at: leg.at, flow: WALLET_FLOW }, walletKeyOf(leg));
+    } catch (err) {
+      d = { ok: false, reason: `DEBIT_FAILED: ${messageOf(err)}` };
+    }
+    if (d && d.ok === true) {
+      totals.charged += 1;
+      count("charged");
+      count("units", units);
+      return { ok: true };
+    }
+    if (d && d.reason === WALLET_NO_FUNDS && !exempt(leg)) {
+      totals.refused += 1;
+      count("refused");
+      return { ok: false, reason: S.GATE_FUEL_SHORT, detail: `isk=${isk} payer=${payer.kind}:${payer.id}` };
+    }
+    if (!d || d.reason !== WALLET_NO_FUNDS) noteError((d && d.reason) || "FUEL_PAYER_NO_RESULT");
+    return { ok: true };
+  }
+
   function tankLegCost(tx, leg, perJump, need) {
     const capacity = Math.min(S.MAX_UNITS, perJump * FD.fleets.tankJumps);
+    const payer = walletPayerInTx(tx, leg);
     const g = repository.getTankInTx(tx, leg.fleetId);
     if (!g.ok) {
       noteError(g.reason);
-      return reserveCost(tx, leg, Math.min(need, S.MAX_UNITS));
+      return payer === null ? reserveCost(tx, leg, Math.min(need, S.MAX_UNITS)) : walletCost(tx, leg,
+        Math.min(need, S.MAX_UNITS), payer);
     }
     let tank = g.tank ? Math.min(g.tank.units, capacity) : capacity;
-    if (tank < capacity && leg.homeSystemId !== null && leg.startSystemId === leg.homeSystemId) {
+    if (payer === null && tank < capacity && leg.homeSystemId !== null && leg.startSystemId === leg.homeSystemId) {
       tank += refillAtHomeInTx(tx, leg, capacity - tank);
     }
     const startTank = tank;
     const fromTank = Math.min(tank, need);
     if (need > fromTank) {
-      const rest = reserveCost(tx, leg, Math.min(need - fromTank, S.MAX_UNITS));
+      const units = Math.min(need - fromTank, S.MAX_UNITS);
+      const rest = payer === null ? reserveCost(tx, leg, units) : walletCost(tx, leg, units, payer);
       if (!rest.ok) return rest;
     }
     tank -= fromTank;
@@ -396,6 +455,8 @@ function createFuelService(deps) {
     if (tankActive() && isFleetId(leg.fleetId) && isTime(leg.at) && Number.isSafeInteger(perJump)) {
       return tankLegCost(tx, leg, perJump, need);
     }
+    const payer = isFleetId(leg.fleetId) ? walletPayerInTx(tx, leg) : null;
+    if (payer !== null) return walletCost(tx, leg, Math.min(need, S.MAX_UNITS), payer);
     return reserveCost(tx, leg, Math.min(need, S.MAX_UNITS));
   }
 
