@@ -23,7 +23,8 @@ const COUNTER_NAMES = Object.freeze(["dispatched", "localLoads", "loaded", "deli
   "ignored", "orphansReleased", "dispatchRefused", "reconcileExhausted", "replenished", "replenishHulls",
   "tributeDispatched", "tributeDelivered", "tributeDeliveredUnits", "tributeLost",
   "tributeForfeited",
-  "nudgeSkippedIntercepted"]);
+  "nudgeSkippedIntercepted", "tradeDispatched", "tradeDelivered", "tradeLost", "tradeCancelled",
+  "tradeUnpaid"]);
 const DUE_KEYS = Object.freeze(["convoyId", "phaseSeq", "round"]);
 const NUDGE_KEYS = Object.freeze(["at", "fleetId", "legSeq", "state"]);
 const SAVEPOINT_ABORT = Symbol("logistics-savepoint-abort");
@@ -145,7 +146,17 @@ function createLogisticsService(deps) {
     return { ok: true, station: s, good: Boolean(s && s.ownerFactionId === factionId && s.state === STATION_ONLINE) };
   }
 
-  function destOwnerOf(purpose, factionId) {
+  function tradesNow() {
+    const t = deps.trades;
+    return t && typeof t.buyerOfInTx === "function" ? t : null;
+  }
+
+  function destOwnerOf(purpose, factionId, tx, ref) {
+    if (purpose === S.TRADE_PURPOSE) {
+      const t = tradesNow();
+      const buyer = t ? call(() => t.buyerOfInTx(tx, ref), null) : null;
+      return isId(buyer) ? buyer : null;
+    }
     if (purpose !== S.TRIBUTE_PURPOSE) return factionId;
     const r = typeof deps.tributeRecipientOf === "function" ? call(() => deps.tributeRecipientOf(factionId), null)
       : null;
@@ -292,7 +303,7 @@ function createLogisticsService(deps) {
       if (!site.good) return { ok: false, reason: "DEST_INVALID", detail: site.reason };
       destSystemId = site.systemId;
     } else {
-      const owner = destOwnerOf(spec.purpose, spec.factionId);
+      const owner = destOwnerOf(spec.purpose, spec.factionId, tx, { idempotencyKey });
       if (owner === null) return { ok: false, reason: "DEST_INVALID", detail: "NO_RECIPIENT" };
       const dst = stationOf(tx, repository, spec.destStationId, owner);
       if (!dst.ok) return dst;
@@ -313,6 +324,9 @@ function createLogisticsService(deps) {
     }
     if (spec.purpose === S.TRIBUTE_PURPOSE && !spec.items.every((it) => it && it.itemKind === "mineral")) {
       return { ok: false, reason: "CARGO_INVALID", detail: "TRIBUTE_ITEM" };
+    }
+    if (spec.purpose === S.TRADE_PURPOSE && !spec.items.every((it) => it && it.itemKind === "mineral")) {
+      return { ok: false, reason: "CARGO_INVALID", detail: "TRADE_ITEM" };
     }
     const vol = cargoVolume(plan);
     if (!vol.ok) return vol;
@@ -380,6 +394,11 @@ function createLogisticsService(deps) {
       totals: to === S.CONVOY_LOST ? { convoysLost: 1, unitsLost: lost } : { convoysAborted: 1 } }, `${key}:end`);
     if (!moved.ok) return moved;
     out.lostUnits = lost;
+    if (convoy.purpose === S.TRADE_PURPOSE && tradesNow()) {
+      const t = tradesNow().onConvoyEndedInTx(tx, { convoyId: convoy.convoyId, lost: to === S.CONVOY_LOST, at });
+      if (!t || !t.ok) return { ...(t || { ok: false, reason: "TRADE_FAILED" }), stage: "trade.end" };
+      if (t.trade) out.trade = t.trade;
+    }
     if (to === S.CONVOY_LOST && convoy.purpose === CONSTRUCTION_PURPOSE) {
       const { repository } = stationsNow();
       if (repository) {
@@ -396,7 +415,7 @@ function createLogisticsService(deps) {
     return { ok: true };
   }
 
-  function deliverInTx(tx, convoy, fleet, stationId, at, key, out) {
+  function deliverInTx(tx, convoy, fleet, stationId, at, key, out, toReceiver) {
     const cargo = convoy.cargo || {};
     const scaled = scaleCargo(cargo, convoy.carriersAtLoad || 1, carriersOf(fleet.composition));
     const deltas = toDeltas(scaled.deliver, 1);
@@ -434,6 +453,12 @@ function createLogisticsService(deps) {
     if (!moved.ok) return moved;
     out.delivered = units;
     out.lostUnits = scaled.lostUnits;
+    if (convoy.purpose === S.TRADE_PURPOSE && tradesNow()) {
+      const t = tradesNow().onConvoyDeliveredInTx(tx, { convoyId: convoy.convoyId, stationId, delivered: units, at,
+        toReceiver: toReceiver === true });
+      if (!t || !t.ok) return { ...(t || { ok: false, reason: "TRADE_FAILED" }), stage: "trade.deliver" };
+      if (t.trade) out.trade = t.trade;
+    }
     return { ok: true };
   }
 
@@ -533,11 +558,11 @@ function createLogisticsService(deps) {
     let toReceiver = false;
     if (site.isSite) facts.destOk = site.good;
     else {
-      const owner = destOwnerOf(convoy.purpose, convoy.factionId);
+      const owner = destOwnerOf(convoy.purpose, convoy.factionId, tx, { convoyId: convoy.convoyId });
       const dst = stationOf(tx, st.repository, convoy.destStationId, owner === null ? convoy.factionId : owner);
       if (!dst.ok) return dst;
       facts.destOk = dst.good;
-      if (convoy.purpose === S.TRIBUTE_PURPOSE) {
+      if (convoy.purpose === S.TRIBUTE_PURPOSE || convoy.purpose === S.TRADE_PURPOSE) {
         toReceiver = dst.good && owner !== null;
         if (!toReceiver) {
           facts.destOk = Boolean(dst.station && dst.station.ownerFactionId === convoy.factionId
@@ -620,8 +645,8 @@ function createLogisticsService(deps) {
         return r.ok ? { ok: true, ...out } : r;
       }
       case ACTION.DELIVER: {
-        const r = deliverInTx(tx, convoy, fleet, convoy.destStationId, at, key, out);
-        if (r.ok && facts.toReceiver === true) out.tributeDelivered = true;
+        const r = deliverInTx(tx, convoy, fleet, convoy.destStationId, at, key, out, facts.toReceiver === true);
+        if (r.ok && facts.toReceiver === true && convoy.purpose === S.TRIBUTE_PURPOSE) out.tributeDelivered = true;
         if (r.ok) return { ok: true, ...out };
         if (STOCK_FULL_REASONS.includes(r.reason)) {
           out.action = ACTION.LOSE;
@@ -683,6 +708,22 @@ function createLogisticsService(deps) {
       bump("tributeDeliveredUnits", v.delivered || 0);
     }
     if (v.purpose === S.TRIBUTE_PURPOSE && v.action === ACTION.LOSE) bump("tributeLost");
+    if (v.trade) {
+      const t = v.trade;
+      const pair = `${t.units} ${t.itemKey} ${t.buyerFactionId}<-${t.sellerFactionId}`;
+      if (t.state === "DELIVERED") {
+        bump("tradeDelivered");
+        log(`materials: trade ${t.tradeId} delivered ${pair} settled ${t.settledIsk}`);
+      } else if (t.state === "UNPAID") {
+        bump("tradeUnpaid");
+        log(`materials: trade ${t.tradeId} unpaid ${t.endReason} ${pair} price ${t.priceIsk} - treasury off, `
+          + "settles when it is back");
+      } else {
+        bump(t.state === "LOST" ? "tradeLost" : "tradeCancelled");
+        log(`materials: trade ${t.tradeId} ${t.state === "LOST" ? "lost" : "cancelled"} ${t.endReason} ${pair}`
+          + ` refunded ${t.refunded}`);
+      }
+    }
     if (v.site) noteConstruction(v.site);
     if (v.siteLost) noteConstruction(v.siteLost);
     if (v.reason === "TIMEOUT") bump("timeouts");

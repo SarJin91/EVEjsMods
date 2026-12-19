@@ -341,7 +341,7 @@ module.exports = ({ test, skip }) => {
           assert.strictEqual(ctx.telemetry, null);
           assert.strictEqual(ctx.observer, null);
           assert.ok(logger.lines.includes(
-            "services: stopped (shutdown:SIGTERM) observer,chatterAi,npcVoices,loyalty,salvage,invasions,siege,trade,construction,logistics,production,mining,stations,strategy,battle,standings,liberation,occupation,wrecks,wormholes,fleets,scheduler,presence,world,graph,governor,"
+            "services: stopped (shutdown:SIGTERM) observer,chatterAi,npcVoices,loyalty,salvage,invasions,siege,trade,construction,logistics,production,mining,startForces,stations,strategy,battle,standings,liberation,occupation,wrecks,wormholes,fleets,scheduler,presence,world,graph,governor,"
               + "persistence,telemetry"),
             logger.lines.join("\n"));
         } finally {
@@ -378,6 +378,9 @@ module.exports = ({ test, skip }) => {
       assert.deepStrictEqual(st.getStatus().services.map((s) => s.state),
         ["disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled",
           "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled",
+          "disabled",
+          "disabled",
+          "disabled",
           "disabled",
           "disabled",
           "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled", "disabled",
@@ -499,6 +502,32 @@ module.exports = ({ test, skip }) => {
     assert.ok(ctx.trade && ctx.logistics, "later services running");
     assert.strictEqual(strategyDeps.getTrade(), ctx.trade);
     assert.strictEqual(strategyDeps.getLogistics(), ctx.logistics);
+  });
+
+  test("S8 world off or failed: materials still starts and trade gets its shared local resources view", () => {
+    const defaults = resolveConfig({ settings: {}, envFile: {}, modDir: MOD_DIR, env: {} }).config;
+    for (const worldCase of ["disabled", "failed"]) {
+      const base = fakeStarters([], () => ({ ok: true, worldSeed: 7, store: { close() {} } }));
+      let tradeDeps = null;
+      const starters = { ...base,
+        startWorld: () => ({ ok: false, reason: "WORLD_START_FAILED" }),
+        startTrade: (deps) => {
+          tradeDeps = deps;
+          return { ok: true, trade: { stop() {}, getMode: () => "off" } };
+        } };
+      const config = { ...plainConfig(), materials: { ...defaults.materials, enabled: false },
+        trade: { ...defaults.trade, enabled: true, localResourcesEnabled: true } };
+      if (worldCase === "disabled") config.modules.world = { enabled: false };
+      const adapter = { ...fakeAdapter(), readLocalResources: () => ({ ok: true, systems: new Map() }) };
+      const ctx = { config, adapter, modDir: MOD_DIR, logger: spyLogger() };
+      const registry = createServiceRegistry({ logger: spyLogger(), starters, clock: createManualClock(1000) });
+      registry.startAll(ctx);
+      assert.ok(tradeDeps, `${worldCase}: trade started`);
+      const materials = tradeDeps.getMaterials();
+      assert.ok(materials && typeof materials.getLocalResources === "function", `${worldCase}: materials running`);
+      assert.ok(materials.getLocalResources(), `${worldCase}: shared local resources view`);
+      registry.stopAll("test");
+    }
   });
 
   test("LCA3-S1 flags on: the chatterAi definition hands the buckets of both "

@@ -73,10 +73,13 @@ function createMiningService(deps) {
   anomalySitesPerSystem: M.anomalySitesPerSystem, siteSaturation: M.siteSaturation,
   refineYieldPermille: M.refineYieldPermille });
   const rates = createMiningRates(M);
+  const factors = mineralFactors(M);
   const bands = scaleBands(Object.fromEntries(S.YIELD_SEC_CLASSES.map((c) => {
     const band = deps.industryCatalog.oreBand(c);
     return [c, band ? band.mineralsPerMillionM3 : null];
-  }).filter(([, b]) => b)), mineralFactors(M));
+  }).filter(([, b]) => b)), factors);
+  const MAT = config.materials || {};
+  const systemMixOn = MAT.enabled === true && MAT.systemMixEnabled !== false;
   const machineParams = Object.freeze({ maxWatchRounds: M.maxWatchRounds });
   const counters = Object.fromEntries(COUNTER_NAMES.map((n) => [n, 0]));
   const belts = new Map();
@@ -131,6 +134,39 @@ function createMiningService(deps) {
     }
     bump("beltsFallback");
     return M.defaultBeltsPerSystem;
+  }
+
+  let materialsMissingLogged = false;
+
+  function materialsNow() {
+    if (!systemMixOn || typeof deps.getMaterials !== "function") return null;
+    const m = call(deps.getMaterials, null);
+    return m && typeof m.mixForSystem === "function" ? m : null;
+  }
+
+  function loadBandsOf(trip) {
+    if (!systemMixOn) return { bands, mixSource: null };
+    const materials = materialsNow();
+    if (materials === null) return { bands, mixSource: "BAND" };
+    const mix = call(() => materials.mixForSystem(trip.beltSystemId, trip.secClass), null);
+    if (!mix || mix.ok !== true || !mix.mineralsPerMillionM3 || typeof mix.mineralsPerMillionM3 !== "object") {
+      return { bands, mixSource: "BAND" };
+    }
+    return { bands: scaleBands({ [trip.secClass]: mix.mineralsPerMillionM3 }, factors), mixSource: "SYSTEM" };
+  }
+
+  function noteMix(source) {
+    const materials = materialsNow();
+    if (materials !== null && typeof materials.noteMix === "function") {
+      call(() => materials.noteMix(source), null);
+      return;
+    }
+    if (source !== "BAND") return;
+    metric("count", "materials.mix.band", 1);
+    if (!materialsMissingLogged) {
+      materialsMissingLogged = true;
+      log("mining: materials service unavailable - loads use the ore band mix");
+    }
   }
 
   function richnessOf(systemId) {
@@ -641,9 +677,11 @@ function createMiningService(deps) {
         const controlled = ctl.controlled === true;
         const shiftMs = Math.max(0, trip.miningEndsAt - (trip.miningStartedAt === null ? trip.miningEndsAt
           : trip.miningStartedAt));
+        const source = controlled ? loadBandsOf(trip) : null;
         const load = controlled ? computeLoad({ composition: fleet.composition, shiftMs,
-          richnessPermille: trip.richnessPermille, secClass: trip.secClass }, yieldParams, rates, bands)
+          richnessPermille: trip.richnessPermille, secClass: trip.secClass }, yieldParams, rates, source.bands)
           : EMPTY_LOAD;
+        if (source && source.mixSource !== null) out.mixSource = source.mixSource;
         const rel = release(tx, fleet, [trip.outboundOperationId], key, { to: "COMPLETED",
           result: { closedBy: "mining", oreUnits: load.oreM3 } });
         if (!rel.ok) return rel;
@@ -707,6 +745,7 @@ function createMiningService(deps) {
         bump("loaded");
         if (v.empty) bump("emptyLoads");
         if (v.boosted > 0) bump("boostedLoads");
+        if (v.mixSource) noteMix(v.mixSource);
         break;
       case ACTION.RESEEK: bump("reseek"); break;
       case ACTION.ABORT: bump("aborted"); break;

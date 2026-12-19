@@ -40,7 +40,7 @@ function logisticsConfig(enabled = true) {
 const graphService = (graph) => ({ whenReady: () => Promise.resolve({ ok: true, graph }),
   getGraph: () => ({ ok: true, graph }) });
 
-async function boot(opened, shared, enabled = true, registryExtra = {}) {
+async function boot(opened, shared, enabled = true, registryExtra = {}, logisticsExtra = {}) {
   const cfg = logisticsConfig(enabled);
   const journal = createJournal({ clock: shared.clock, maxPayloadBytes: 16384, maxRows: 500 });
   const sr = startScheduler({ config: cfg, persistence: { ok: true, store: opened.store }, clock: shared.clock,
@@ -65,7 +65,7 @@ async function boot(opened, shared, enabled = true, registryExtra = {}) {
   const lines = [];
   const lr = startLogistics({ config: cfg, persistence, clock: shared.clock, ids: shared.ids, scheduler: sr.scheduler,
     fleets: fr.fleets, strategy: { registry }, getStations: () => holder.stations, views,
-    logger: { log: (l) => lines.push(l) } });
+    logger: { log: (l) => lines.push(l) }, ...logisticsExtra });
   const tx = (fn) => {
     const r = opened.store.transaction("test", fn);
     assert.ok(r.ok, JSON.stringify(r));
@@ -366,7 +366,7 @@ module.exports = ({ test, skip }) => {
       quantity: units }], "MINERALS_TO_FACTORY");
     assert.deepStrictEqual([fits.ok, fits.state], [true, "TO_SOURCE"], JSON.stringify(fits));
     env.logistics.stop("test");
-  }, { fresh: true }));
+  }));
 
   needsDriver("TA2 TRIBUTE to the ONLINE receiver station (local LOAD) -> DELIVERED once "
     + "(receiver + cargo, payer - cargo, replayed step STALE); same target as MINERALS_TO_FACTORY -> DEST_INVALID; "
@@ -405,7 +405,7 @@ module.exports = ({ test, skip }) => {
     assert.deepStrictEqual([counters.tributeDelivered, counters.tributeDeliveredUnits, counters.tributeLost],
       [1, 3000, 0]);
     env.logistics.stop("test");
-  }, { fresh: true }));
+  }));
 
   needsDriver("TA3 tribute: the receiver station destroyed while IN_TRANSIT -> REDIRECT, the cargo "
     + "delivered home (payer station), nothing to the receiver, tributeLost 0", () => H.withStore(driver,
@@ -437,7 +437,7 @@ module.exports = ({ test, skip }) => {
       assert.deepStrictEqual([counters.tributeDelivered, counters.tributeDeliveredUnits, counters.tributeLost],
         [0, 0, 0]);
       env.logistics.stop("test");
-    }, { fresh: true }));
+    }));
 };
 
 Object.assign(module.exports, { harness: Object.freeze({ boot, addStation, putStock, newConvoyFleet, fleetOf,

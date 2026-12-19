@@ -132,6 +132,12 @@ module.exports = ({ test, skip }) => {
       assert.deepStrictEqual(inv.fleets.groups.map((g) => [g.factionId, g.role, g.state, g.fleets, g.ships]),
         [[FACTION_A, "invasion", "IDLE", 1, 3]]);
       assert.deepStrictEqual([inv.fleets.fleetsTotal, inv.fleets.shipsTotal, inv.fleets.truncated], [1, 3, false]);
+      assert.deepStrictEqual([inv.fleets.station, inv.fleets.gate, inv.fleets.other, inv.fleets.heldByGovernor],
+        [1, 0, 0, false], "an IDLE fleet stands at a station");
+      const heldCard = buildSystemCardView({ ctx: env.ctx, store: env.store, clock: shared.clock,
+        getGovernor: () => ({ admits: (cls) => cls !== "OPERATIONAL" }), factionNames: new Map(), settings: SETTINGS,
+        nowMs: () => 0 });
+      assert.strictEqual(heldCard.getData({ param: S.N5 }).fleets.heldByGovernor, true);
       assert.strictEqual(inv.operations.rows.length, 1);
       const row = inv.operations.rows[0];
       assert.deepStrictEqual([row.type, row.objective, row.state, row.factionId, row.originSystemId, row.fleets, row.ships,

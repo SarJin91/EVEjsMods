@@ -6,14 +6,10 @@ const os = require("os");
 const path = require("path");
 const Module = require("module");
 
-const { createCareerStandingCorpMemo, fixedUpstream, FINGERPRINTS: CORP_FP, sha1Lf } = require("../lib/careerStandingCorpMemo");
-const { LEGACY_CAREER_STANDING } = require("./fixtures/careerStanding261108");
 const { createReprocessingReceiptRetire, FINGERPRINTS: RETIRE_FP, HOOK_NAME } = require("../lib/reprocessingReceiptRetire");
 const { fingerprintFunctions } = require("../lib/blueprintOwnerRead");
 
 const COMPOSE = path.resolve(__dirname, "../../../compose.yaml");
-const CHARACTER_ID = 90000001;
-const CORP_IDS = [1000125, 1000127, 500001];
 
 function functionBody(text, name) {
   const lf = String(text).replace(/\r\n/g, "\n");
@@ -27,32 +23,6 @@ function functionBody(text, name) {
 function writeFile(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
-}
-
-function careerTree(src, { standingText } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "hotpathCR-"));
-  const services = path.join(root, "server", "src", "services");
-  writeFile(path.join(services, "career", "careerStandingSources.js"),
-    standingText !== undefined ? standingText : src("services/career/careerStandingSources.js"));
-  writeFile(path.join(services, "career", "careerOwnerReads.js"), "\"use strict\";\n" +
-    `const IDS = ${JSON.stringify(CORP_IDS)};\nconst receipts = {};\n` +
-    "for (let i = 0; i < 12; i += 1) {\n" +
-    "  receipts[`mission-reward:${i}:standing`] = { createdAt: new Date(Date.UTC(2026, 10, 1 + i)).toISOString(),\n" +
-    `    result: { appliedChanges: [{ toID: ${CHARACTER_ID}, fromID: IDS[i % 3], rawChange: 0.2, standing: 1.5 }] } };\n` +
-    "}\nreceipts[\"gm-set:1\"] = { result: { appliedChanges: [] } };\n" +
-    "function readDurablePath() { return { standingOperationReceipts: receipts }; }\nmodule.exports = { readDurablePath };\n");
-  writeFile(path.join(services, "corporation", "corporationState.js"), "\"use strict\";\n" +
-    "const counter = { ensure: 0 };\nconst NPC = new Set([1000125, 1000127]);\nconst CORPORATIONS_TABLE = \"corporations\";\n" +
-    "function normalizePositiveInteger(value, fallback) {\n  const n = Math.trunc(Number(value));\n" +
-    "  return Number.isFinite(n) && n > 0 ? n : fallback;\n}\n" +
-    "function ensureCorporationsInitialized() { counter.ensure += 1; }\nfunction recoverAllianceAffiliations() {}\n" +
-    "const database = { read(table, p) {\n  const id = Number(String(p).split(\"/\").pop());\n" +
-    "  return NPC.has(id) ? { success: true, data: { corporationName: `c${id}`, isNPC: true, allianceID: 0 } } : { success: false };\n} };\n" +
-    "function cloneValue(v) { return JSON.parse(JSON.stringify(v)); }\nfunction normalizeCorporationRecord(r) { return r; }\n" +
-    "function getCorporationMemberCount(id) { return id % 7; }\n" +
-    functionBody(src("services/corporation/corporationState.js"), "getCorporationRecord") + "\n" +
-    "module.exports = { getCorporationRecord, counter };\n");
-  return { root, services };
 }
 
 function retireTree(src) {
@@ -86,107 +56,6 @@ function register(ctx) {
   const { test, src, listJs, loader, config, SERVER_SRC } = ctx;
   const quiet = Object.fromEntries(loader.POINTS.map((p) => [p.flag, false]));
   const base = { ...config, ...quiet, prewarmLocations: false };
-  const definition = { source: { kind: "corporation-standing", minimum: 0.5 } };
-
-  test("hotpathCareerReprocessing CR1 corporation memo: off 12 vendor calls, on 3, the same observe result, memo cleared after observe", () => {
-    const run = (flag) => withTree(careerTree(src, { standingText: LEGACY_CAREER_STANDING }), (tree) => {
-      const lines = [];
-      const state = loader.createState({ ...base, careerStandingCorpMemo: flag }, null, { log: (l) => lines.push(l) });
-      loader.installHook(state);
-      const standing = require(path.join(tree.services, "career", "careerStandingSources.js"));
-      const result = standing.observe(CHARACTER_ID, {}, definition, {});
-      const corps = require(path.join(tree.services, "corporation", "corporationState.js"));
-      const inScope = corps.counter.ensure;
-      const after = corps.getCorporationRecord(CORP_IDS[0]);
-      return { state, lines, standing, corps, result, inScope, after, afterCount: corps.counter.ensure };
-    });
-    const off = run(false);
-    assert.strictEqual(off.state.careerStandingMemo, null);
-    assert.strictEqual(off.standing.observe.__hotPathPerfCareerStanding, undefined);
-    assert.strictEqual(off.inScope, 12, "flag off: a vendor call on every change");
-    assert.strictEqual(loader.careerStandingStateText(off.state), "off");
-
-    const on = run(true);
-    assert.ok(on.standing.observe.__hotPathPerfCareerStanding, "observe wrapped");
-    assert.ok(on.corps.getCorporationRecord.__hotPathPerfCorpMemo, "getCorporationRecord wrapped");
-    assert.strictEqual(on.inScope, 3, "flag on: one vendor call per unique corporation");
-    assert.deepStrictEqual(on.result, off.result, "observe result unchanged");
-    assert.strictEqual(on.result.progress, 1);
-    assert.strictEqual(on.afterCount, 4, "outside observe: vendor (memo cleared)");
-    assert.deepStrictEqual(on.after, off.after);
-    assert.deepStrictEqual(on.state.careerStandingMemo.takeStats(), { observes: 1, calls: 12, vendorCalls: 3, hits: 9, parityChecks: 0 });
-    for (const symbol of loader.CAREER_STANDING_REQUIRED) assert.ok(on.state.patched.has(symbol), symbol);
-    on.state.gameSeen = true;
-    assert.strictEqual(loader.checkCareerReprocessingDrift(on.state), false);
-    assert.strictEqual(loader.careerStandingStateText(on.state), "on");
-    assert.ok(/^probe: passed \(2 /.test(loader.probeMessage(on.state)), loader.probeMessage(on.state));
-    assert.deepStrictEqual(on.lines.filter((l) => l.includes("WARN")), []);
-  });
-
-  test("hotpathCareerReprocessing CR2 parity: another memberCount = disabled:parity and a fresh result; changed text = drift, no wrapper", () => {
-    const lines = [];
-    const memo = createCareerStandingCorpMemo({ config: { careerStandingCorpMemoParityCheck: true }, log: (l) => lines.push(l) });
-    let n = 0;
-    const vendor = memo.wrapGetCorporationRecord(function getCorporationRecord(id) {
-      n += 1;
-      return { corporationID: id, isNPC: true, memberCount: n };
-    });
-    const observe = memo.wrapObserve(function observe() {
-      return [vendor(7), vendor(7)];
-    });
-    const [first, second] = observe();
-    assert.strictEqual(first.memberCount, 1);
-    assert.strictEqual(second.memberCount, 2, "returns the fresh vendor result");
-    assert.strictEqual(memo.status().disabledReason, "parity");
-    assert.ok(lines.some((l) => l.startsWith("WARN careerStandingCorpMemo disabled: parity")), lines.join("|"));
-    assert.strictEqual(observe()[1].memberCount, 4);
-
-    const real = LEGACY_CAREER_STANDING;
-    const drift = withTree(careerTree(src, { standingText: `${real}\n// changed\n` }), (tree) => {
-      const state = loader.createState({ ...base, careerStandingCorpMemo: true }, null, { log: () => {} });
-      loader.installHook(state);
-      const standing = require(path.join(tree.services, "career", "careerStandingSources.js"));
-      standing.observe(CHARACTER_ID, {}, definition, {});
-      const corps = require(path.join(tree.services, "corporation", "corporationState.js"));
-      return { state, standing, corps };
-    });
-    assert.strictEqual(drift.state.careerStandingMemo.status().disabledReason, "drift");
-    assert.strictEqual(drift.standing.observe.__hotPathPerfCareerStanding, undefined, "observe not wrapped");
-    assert.strictEqual(drift.corps.getCorporationRecord.__hotPathPerfCorpMemo, undefined, "getCorporationRecord not wrapped");
-    assert.strictEqual(drift.corps.counter.ensure, 12, "vendor");
-    assert.strictEqual(loader.careerStandingStateText(drift.state), "disabled:drift");
-    const fresh = createCareerStandingCorpMemo({ config: {}, log: () => {} });
-    assert.strictEqual(fresh.checkSource("careerStanding", real), true);
-    assert.strictEqual(fresh.checkSource("careerStanding", real.replace("corps.getCorporationRecord(", "corps.x(")), false);
-    assert.strictEqual(fresh.status().disabledReason, "drift");
-  });
-
-  test("hotpathCareerReprocessing CR3 261130.2 = obsolete: careerStandingSources.js removed, flag on = no wrappers and no DRIFT, WARN once", () => {
-    assert.ok(!fs.existsSync(path.join(SERVER_SRC, "services", "career", "careerStandingSources.js")), "careerStandingSources.js removed");
-    assert.strictEqual(fixedUpstream(""), false);
-    assert.strictEqual(fixedUpstream(LEGACY_CAREER_STANDING), false);
-    assert.strictEqual(sha1Lf(LEGACY_CAREER_STANDING), CORP_FP.careerStanding, "fixture = 261108.1 text");
-    const run = (flag) => withTree(careerTree(src, { standingText: LEGACY_CAREER_STANDING }), (tree) => {
-      fs.rmSync(path.join(tree.services, "career"), { recursive: true, force: true });
-      const lines = [];
-      const state = loader.createState({ ...base, careerStandingCorpMemo: flag }, null, { log: (l) => lines.push(l) });
-      loader.installHook(state);
-      const corps = require(path.join(tree.services, "corporation", "corporationState.js"));
-      const record = corps.getCorporationRecord(CORP_IDS[0]);
-      return { state, lines, corps, record, calls: corps.counter.ensure };
-    });
-    const off = run(false);
-    const on = run(true);
-    assert.deepStrictEqual(on.record, off.record);
-    assert.strictEqual(on.calls, off.calls);
-    assert.strictEqual(on.corps.getCorporationRecord.__hotPathPerfCorpMemo, undefined, "getCorporationRecord not wrapped");
-    assert.strictEqual(loader.careerStandingStateText(on.state), "disabled:obsolete");
-    assert.deepStrictEqual(on.lines.filter((l) => l.includes("careerStandingCorpMemo")),
-      ["WARN careerStandingCorpMemo disabled: obsolete (EveJS removed services/career/careerStandingSources.js)"]);
-    on.state.gameSeen = true;
-    assert.strictEqual(loader.checkCareerReprocessingDrift(on.state), false);
-    assert.ok(!/DRIFT/.test(loader.probeMessage(on.state)), loader.probeMessage(on.state));
-  });
 
   test("hotpathCareerReprocessing RR1 deferral: 3 retires = 0 vendor calls and success, timer = 1 call with the union without duplicates", () => {
     const run = (flag) => withTree(retireTree(src), (tree) => {
@@ -273,9 +142,7 @@ function register(ctx) {
     assert.deepStrictEqual(calls, [101, 2, 1, "not-an-array".length]);
   });
 
-  test("hotpathCareerReprocessing VF vendor facts: no career standing source left, one retire call, boot prune, fingerprints, compose", () => {
-    const standingUsers = listJs(SERVER_SRC).filter((f) => /careerStandingSources|careerOwnerSources/.test(fs.readFileSync(f, "utf8")));
-    assert.deepStrictEqual(standingUsers, [], "nothing loads the career standing sources");
+  test("hotpathCareerReprocessing VF vendor facts: one retire call, boot prune, fingerprints, compose", () => {
     const settlement = src("services/reprocessing/reprocessingSettlementState.js").replace(/\r\n/g, "\n");
     assert.strictEqual(settlement.split("reprocessingItemCustody.retireReceipts(").length - 1, 1, "one retire call");
     const reconcile = functionBody(settlement.replace(/^async function reconcileDurable/m, "function reconcileDurable"),
@@ -286,16 +153,12 @@ function register(ctx) {
       .map((f) => path.relative(SERVER_SRC, f).replace(/\\/g, "/")).sort();
     assert.deepStrictEqual(users, ["services/inventory/reprocessingItemCustody.js", "services/reprocessing/reprocessingSettlementState.js"]);
     for (const f of files) assert.ok(!fs.readFileSync(f, "utf8").includes("{ retireReceipts"), f);
-    assert.strictEqual(fingerprintFunctions(src("services/corporation/corporationState.js"), ["getCorporationRecord"])
-      .get("getCorporationRecord"), CORP_FP.corporationState.getCorporationRecord);
     assert.strictEqual(fingerprintFunctions(src("services/inventory/reprocessingItemCustody.js"), ["retireReceipts"])
       .get("retireReceipts"), RETIRE_FP.custody.retireReceipts);
     const st = fingerprintFunctions(settlement, Object.keys(RETIRE_FP.settlement));
     for (const [name, sha] of Object.entries(RETIRE_FP.settlement)) assert.strictEqual(st.get(name), sha, name);
     const compose = fs.readFileSync(COMPOSE, "utf8");
     for (const line of [
-      "      HOTPATH_CAREER_STANDING_CORP_MEMO: ${HOTPATH_CAREER_STANDING_CORP_MEMO:-0}",
-      "      HOTPATH_CAREER_STANDING_CORP_MEMO_PARITY: ${HOTPATH_CAREER_STANDING_CORP_MEMO_PARITY:-0}",
       "      HOTPATH_REPROCESSING_RECEIPT_RETIRE_DEFER: ${HOTPATH_REPROCESSING_RECEIPT_RETIRE_DEFER:-0}",
       "      HOTPATH_REPROCESSING_RECEIPT_RETIRE_DELAY_MS: ${HOTPATH_REPROCESSING_RECEIPT_RETIRE_DELAY_MS:-}",
       "      HOTPATH_REPROCESSING_RECEIPT_RETIRE_MAX_PENDING_KEYS: ${HOTPATH_REPROCESSING_RECEIPT_RETIRE_MAX_PENDING_KEYS:-}",

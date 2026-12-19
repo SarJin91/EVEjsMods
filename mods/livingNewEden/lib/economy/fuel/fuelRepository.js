@@ -6,8 +6,12 @@ const S = require("./schema");
 const TX_REQUIRED = Object.freeze({ ok: false, reason: "TX_REQUIRED" });
 const TABLE = defineTable({ name: S.RESERVES_TABLE, idColumn: "faction_id",
   columns: ["units", "spent_total", "bought_total", "shortfall_total", "updated_at"] });
+const TANKS = defineTable({ name: S.FLEET_TANKS_TABLE, idColumn: "fleet_id",
+  columns: ["units", "capacity_units", "updated_at"] });
+const MAX_FLEET_ID = 64;
 
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
+const isFleetId = (v) => typeof v === "string" && v !== "" && v.length <= MAX_FLEET_ID;
 const isTime = (v) => Number.isSafeInteger(v) && v >= 0;
 const isUnits = (v) => Number.isSafeInteger(v) && v >= 0 && v <= S.MAX_UNITS;
 const isKey = (v) => typeof v === "string" && v !== "";
@@ -19,6 +23,11 @@ function toReserve(row) {
   return Object.freeze({ factionId: Number(row.faction_id), units: Number(row.units),
     seededUnits: Number(row.seeded_units), spentTotal: Number(row.spent_total), boughtTotal: Number(row.bought_total),
     shortfallTotal: Number(row.shortfall_total), updatedAt: Number(row.updated_at), version: Number(row.version) });
+}
+
+function toTank(row) {
+  return Object.freeze({ fleetId: row.fleet_id, units: Number(row.units), capacity: Number(row.capacity_units),
+    updatedAt: Number(row.updated_at), version: Number(row.version) });
 }
 
 function createFuelRepository(deps) {
@@ -35,6 +44,12 @@ function createFuelRepository(deps) {
       insert: db.prepare(`INSERT INTO ${T} (faction_id, units, seeded_units, spent_total, bought_total, shortfall_total,
         updated_at, version) VALUES (?, ?, ?, 0, 0, 0, ?, 1)`),
       factions: db.prepare(`SELECT faction_id FROM ${T} ORDER BY faction_id`),
+      tankById: db.prepare(`SELECT * FROM ${S.FLEET_TANKS_TABLE} WHERE fleet_id = ?`),
+      insertTank: db.prepare(`INSERT INTO ${S.FLEET_TANKS_TABLE} (fleet_id, units, capacity_units, updated_at, version)
+        VALUES (?, ?, ?, ?, 1)`),
+      deleteTank: db.prepare(`DELETE FROM ${S.FLEET_TANKS_TABLE} WHERE fleet_id = ?`),
+      tanksAfter: db.prepare(`SELECT fleet_id FROM ${S.FLEET_TANKS_TABLE} WHERE fleet_id > ? ORDER BY fleet_id
+        LIMIT ?`),
     };
     cache.set(db, s);
     return s;
@@ -117,7 +132,68 @@ function createFuelRepository(deps) {
     return { ok: true, duplicate: r.duplicate === true, added, reserve: read(tx, s0.factionId) };
   }
 
-  return Object.freeze({ getInTx, listFactionIdsInTx, seedIfMissingInTx, debitInTx, creditInTx });
+  function readTank(db, fleetId) {
+    const row = stmts(db).tankById.get(fleetId);
+    return row ? toTank(row) : null;
+  }
+
+  function getTankInTx(tx, fleetId) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!isFleetId(fleetId)) return invalid("fleetId");
+    return { ok: true, tank: readTank(tx, fleetId) };
+  }
+
+  function writeTankInTx(tx, spec) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    const s0 = spec || {};
+    if (!isFleetId(s0.fleetId) || !isUnits(s0.capacity) || s0.capacity < 1 || !isUnits(s0.units)
+      || s0.units > s0.capacity || !isTime(s0.at)) return invalid("tank");
+    const row = readTank(tx, s0.fleetId);
+    if (!row) {
+      stmts(tx).insertTank.run(s0.fleetId, toBind(s0.units), toBind(s0.capacity), toBind(s0.at));
+      return { ok: true, units: s0.units, capacity: s0.capacity };
+    }
+    const u = updateWithVersion(tx, TANKS, s0.fleetId, row.version, { units: s0.units, capacity_units: s0.capacity,
+      updated_at: Math.max(row.updatedAt, s0.at) });
+    if (!u.ok) return u;
+    return { ok: true, units: s0.units, capacity: s0.capacity };
+  }
+
+  function creditTankInTx(tx, spec, key) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    const s0 = spec || {};
+    if (!isFleetId(s0.fleetId) || !isUnits(s0.units) || s0.units < 1 || !isTime(s0.at) || !isKey(key)) {
+      return invalid("tankCredit");
+    }
+    let added = 0;
+    const r = journal.applyOnce(tx, { key, aggregate: { type: S.TANK_AGGREGATE, id: s0.fleetId },
+      eventType: S.EVENT_TANK_CREDIT, payload: { fleetId: s0.fleetId, units: s0.units } }, (db) => {
+      const row = readTank(db, s0.fleetId);
+      if (!row) return { ok: true };
+      added = Math.max(0, Math.min(s0.units, row.capacity - row.units));
+      if (added === 0) return { ok: true };
+      return updateWithVersion(db, TANKS, s0.fleetId, row.version, { units: row.units + added,
+        updated_at: Math.max(row.updatedAt, s0.at) });
+    });
+    if (!r.ok) return unwrap(r);
+    return { ok: true, duplicate: r.duplicate === true, added, tank: readTank(tx, s0.fleetId) };
+  }
+
+  function deleteTankInTx(tx, fleetId) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!isFleetId(fleetId)) return invalid("fleetId");
+    return { ok: true, deleted: stmts(tx).deleteTank.run(fleetId).changes };
+  }
+
+  function listTankIdsAfterInTx(tx, after, limit) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (typeof after !== "string" || !Number.isSafeInteger(limit) || limit < 1) return invalid("listTankIdsAfter");
+    const rows = stmts(tx).tanksAfter.all(after, toBind(limit + 1));
+    return { ok: true, fleetIds: rows.slice(0, limit).map((r) => String(r.fleet_id)), truncated: rows.length > limit };
+  }
+
+  return Object.freeze({ getInTx, listFactionIdsInTx, seedIfMissingInTx, debitInTx, creditInTx, getTankInTx,
+    writeTankInTx, creditTankInTx, deleteTankInTx, listTankIdsAfterInTx });
 }
 
 const totalsCache = new WeakMap();

@@ -10,7 +10,7 @@ const { quoteSell } = require("../../lib/economy/trade/pricing");
 const { createTradeService } = require("../../lib/economy/trade/tradeService");
 const { buildTradeView } = require("../../lib/economy/trade/tradeView");
 const { reviewRowBound } = require("../../lib/strategy/reviewRows");
-const { createReviewService } = require("../../lib/strategy/reviewService");
+const { createReviewService, materialsParamsOf } = require("../../lib/strategy/reviewService");
 const { NOTE_DICTIONARY } = require("../../lib/strategy/activity/notes");
 const TS = require("../../lib/economy/trade/schema");
 const { HULL_GROUPS } = require("../../lib/fleets/schema");
@@ -346,5 +346,71 @@ module.exports = ({ test, skip }) => {
       assert.deepStrictEqual(data.factions[0].offers.map((o) => o.side).sort(), ["buy", "sell"]);
       assert.ok(view.cacheKey().endsWith("|w2"));
     });
+  });
+
+  const MAT = materialsParamsOf(config.resolveConfig({ modDir: MOD_DIR,
+    env: { EVEJS_LNE_MATERIALS_ENABLED: "1" } }).config);
+  const profileOf = (statuses) => ({ ok: true, items: Object.entries(statuses)
+    .map(([itemKey, status]) => ({ itemKey, status })) });
+  const shortMob = () => [MOB({ minerals: Object.fromEntries(MINERALS.filter((t) => t !== 34 && t !== 35)
+    .map((t) => [`type:${t}`, 1e9])), hulls: {} })];
+  const wtb = (r) => r.intents.filter((i) => i.type === "TRADE_OFFER" && i.side !== "sell"
+    && i.purpose === "mobilization");
+
+  test("RSO1 shortage-order: equal deficitPct, Pyerite CRITICAL -> Pyerite takes the only faction slot; no "
+    + "profile -> Tritanium (lower typeId) as before", () => {
+    const p = { ...params({ maxOpenOffersPerFaction: 1, ...NO_HULL_WTB }, { wts: false }), materials: MAT };
+    const plain = plan(snapshot({ stations: shortMob() }), p);
+    assert.deepStrictEqual(wtb(plain).map((o) => o.itemKey), ["type:34"], JSON.stringify(plain.notes));
+    const snap = Object.assign(snapshot({ stations: shortMob() }), { materials: profileOf({ "type:35": "CRITICAL",
+      "type:34": "BALANCED" }) });
+    const short = plan(snap, p);
+    assert.deepStrictEqual(wtb(short).map((o) => o.itemKey), ["type:35"], JSON.stringify(short.notes));
+    assert.ok(short.notes.includes("TRADE_FACTION_LIMIT"), JSON.stringify(short.notes));
+    assert.deepStrictEqual(plan(Object.assign(snapshot({ stations: shortMob() }), { materials: null }), p), plain);
+  });
+
+  test("RSO2 shortage-price: CRITICAL offer at unit x 1.3 (default premium 300), SHORT at x 1.15, never above "
+    + "capPriceMilli; shortagePermille and TRADE_SHORTAGE_PRICE on the offer", () => {
+    assert.strictEqual(MAT.premiumMaxPermille, 300);
+    const p = { ...params({ ...NO_HULL_WTB }, { wts: false }), materials: MAT };
+    const snap = Object.assign(snapshot({ stations: shortMob() }), { materials: profileOf({ "type:35": "CRITICAL",
+      "type:34": "SHORT" }) });
+    const r = plan(snap, p);
+    const by = Object.fromEntries(wtb(r).map((o) => [o.itemKey, o]));
+    assert.deepStrictEqual([by["type:35"].unitPriceMilli, by["type:35"].shortagePermille, by["type:35"].capPriceMilli],
+      [6500, 300, 10000], JSON.stringify(by["type:35"]));
+    assert.deepStrictEqual([by["type:34"].unitPriceMilli, by["type:34"].shortagePermille], [5750, 150]);
+    assert.strictEqual(by["type:35"].iskTotal, Math.floor((by["type:35"].quantity * 6500) / 1000));
+    assert.ok(r.notes.includes("TRADE_SHORTAGE_PRICE:type:35"), JSON.stringify(r.notes));
+    const capped = Object.assign(snapshot({ stations: shortMob(), trade: { quotes: { ...QUOTES,
+      "type:35": { ...buyQuote(5000), capMilli: 6000 } } } }), { materials: profileOf({ "type:35": "CRITICAL" }) });
+    const c = wtb(plan(capped, p)).find((o) => o.itemKey === "type:35");
+    assert.deepStrictEqual([c.unitPriceMilli, c.capPriceMilli], [6000, 6000], JSON.stringify(c));
+  });
+
+  test("RSO3 shortage-wts: with a profile WTS lists only SURPLUS minerals; Megacyte SHORT -> no Megacyte WTS", () => {
+    const withMob = [MOB({ minerals: Object.fromEntries(MINERALS.filter((t) => t !== 34).map((t) => [`type:${t}`, 1e9])),
+      hulls: {} }), station("npc-2", 30000002, { minerals: { "type:40": 3 * keepOf(40) } })];
+    const p = { ...params({ maxOffersPerReview: 8 }, { stockpile: true }), materials: MAT };
+    const plain = plan(snapshot({ stations: withMob }), p);
+    assert.deepStrictEqual(sells(plain).map((o) => o.itemKey), ["type:40"], JSON.stringify(plain.notes));
+    const short = plan(Object.assign(snapshot({ stations: withMob }), { materials: profileOf({ "type:40": "SHORT" }) }), p);
+    assert.deepStrictEqual(sells(short), [], JSON.stringify(sells(short)));
+    const surplus = plan(Object.assign(snapshot({ stations: withMob }),
+      { materials: profileOf({ "type:40": "SURPLUS" }) }), p);
+    assert.deepStrictEqual(sells(surplus).map((o) => o.itemKey), ["type:40"]);
+  });
+
+  test("RSO4 shortage-wts: profile with historyPending -> WTS identical to no profile", () => {
+    const withMob = [MOB({ minerals: Object.fromEntries(MINERALS.filter((t) => t !== 34).map((t) => [`type:${t}`, 1e9])),
+      hulls: {} }), station("npc-2", 30000002, { minerals: { "type:40": 3 * keepOf(40) } })];
+    const p = { ...params({ maxOffersPerReview: 8 }, { stockpile: true }), materials: MAT };
+    const plain = plan(snapshot({ stations: withMob }), p);
+    assert.deepStrictEqual(sells(plain).map((o) => o.itemKey), ["type:40"], JSON.stringify(plain.notes));
+    const pending = plan(Object.assign(snapshot({ stations: withMob }),
+      { materials: { ...profileOf({ "type:40": "BALANCED" }), historyPending: true } }), p);
+    const noSlot = (r) => sells(r).map(({ slot, ...o }) => o);
+    assert.deepStrictEqual(noSlot(pending), noSlot(plain), JSON.stringify(pending.notes));
   });
 };

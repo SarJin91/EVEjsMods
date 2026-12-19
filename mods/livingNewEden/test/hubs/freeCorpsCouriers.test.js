@@ -3,7 +3,7 @@
 const assert = require("node:assert");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { createManualClock } = require("../../lib/util/clock");
 const { planCourier, courierHubOf, rewardOf } = require("../../lib/freeCorps/couriers");
 const { chooseChannel } = require("../../lib/freeCorps/marketChannel");

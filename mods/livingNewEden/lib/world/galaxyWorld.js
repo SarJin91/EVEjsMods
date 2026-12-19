@@ -19,10 +19,12 @@ const MAP_TABLES = Object.freeze([STATE_TABLE_NAME, FACTIONS_TABLE_NAME, "virtua
   "world_npc_corps"]);
 const CORPS_DETAIL = "free corporations live outside this galaxy, run resetWorld.js with --galaxy";
 
+function mapTablesEmptyInTx(tx) {
+  return MAP_TABLES.every((table) => tx.prepare(`SELECT 1 AS n FROM ${table} LIMIT 1`).get() === undefined);
+}
+
 function seededRefusal(tx, isOnMap) {
-  if (MAP_TABLES.some((table) => tx.prepare(`SELECT 1 AS n FROM ${table} LIMIT 1`).get() !== undefined)) {
-    return { ok: false, reason: REASON.WITHOUT };
-  }
+  if (!mapTablesEmptyInTx(tx)) return { ok: false, reason: REASON.WITHOUT };
   return listCorpsOutsideMap(tx, isOnMap).length > 0 ? { ok: false, reason: REASON.WITHOUT, detail: CORPS_DETAIL } : null;
 }
 
@@ -57,4 +59,4 @@ function checkGalaxyWorld({ store, journal, galaxyHash, isOnMap }) {
     : { ok: false, reason: REASON.CHECK_FAILED, detail: String(value.reason) };
 }
 
-module.exports = { checkGalaxyWorld, MARKER_KEY, REASON };
+module.exports = { checkGalaxyWorld, mapTablesEmptyInTx, MARKER_KEY, REASON };

@@ -5,7 +5,7 @@ const workerThreads = require("node:worker_threads");
 const defaultLogger = require("./lib/log");
 const { presetLine } = require("./lib/settingsPreset");
 
-const MOD_VERSION = "0.9.0";
+const MOD_VERSION = "0.9.2";
 const MOD_DIR = __dirname;
 
 const INSTALL_FLAG = "__livingNewEdenLoaderInstalled";

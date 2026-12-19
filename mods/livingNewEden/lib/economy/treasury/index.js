@@ -24,6 +24,8 @@ function createUnavailableTreasury(reason, detail) {
     creditIncomeInTx: () => Object.freeze({ ok: false, reason: "TREASURY_OFF" }),
     creditMarketSalesInTx: () => Object.freeze({ ok: false, reason: "TREASURY_OFF" }),
     settleMarketInTx: () => Object.freeze({ ok: false, reason: "TREASURY_OFF" }),
+    readMarketSettledInDb: () => Object.freeze({ ok: true, mode: "off" }),
+    refundMarketBuyInTx: () => Object.freeze({ ok: false, reason: "TREASURY_OFF" }),
     readMarketAccountInDb: () => Object.freeze({ ok: true, mode: "off" }),
     readMercAccountInDb: () => Object.freeze({ ok: true, mode: "off" }),
     readUnpaidDaysInDb: () => Object.freeze({ ok: true, mode: "off" }),

@@ -138,7 +138,8 @@ function startJobBoard(deps) {
     }
     if (source !== null) {
       const published = adapter.publishBoardDelivery({ source: String(source),
-        maxOwnBytes: settings.maxClientPayloadBytes, log: logger });
+        maxOwnBytes: settings.maxClientPayloadBytes,
+        log: logger && { debug: (line) => logger.debug(line), warn: (line) => logger.log(line) } });
       if (published && published.ok === true) {
         delivery = published.delivery;
         payloadBytes = published.bytes;

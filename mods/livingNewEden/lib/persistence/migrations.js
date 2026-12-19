@@ -94,7 +94,10 @@ const { upCustomsSystemOwners, CUSTOMS_SYSTEM_OWNERS_MIGRATION, upCustomsOfficeS
 const { upPlayerWelcome, upClientDataNotice } = require("../playerSetup/schema");
 const { upFactionPos } = require("../factionPos/schema");
 const { upGuardPosts } = require("../guardPosts/schema");
-const { upFuelReserves } = require("../economy/fuel/schema");
+const { upFuelReserves, upFleetFuel } = require("../economy/fuel/schema");
+const { upFuelDepots, upFuelDepotDeliveredUnits } = require("../economy/fuelDepots/schema");
+const { upMaterialFlows, upMaterialTrades } = require("../economy/materials/schema");
+const { upFreeTradeRuns, upFreeTradeRunEnded } = require("../freeCorps/tradeRunSchema");
 
 const MAX_UINT32 = 0xFFFFFFFF;
 const META_TABLE = "lne_meta";
@@ -929,6 +932,41 @@ const MIGRATIONS = Object.freeze([
     version: 158,
     name: "fuel-reserves",
     up: upFuelReserves,
+  }),
+  Object.freeze({
+    version: 159,
+    name: "fuel-depots",
+    up: upFuelDepots,
+  }),
+  Object.freeze({
+    version: 160,
+    name: "fuel-depot-delivered-units",
+    up: upFuelDepotDeliveredUnits,
+  }),
+  Object.freeze({
+    version: 161,
+    name: "material-flow-days",
+    up: upMaterialFlows,
+  }),
+  Object.freeze({
+    version: 162,
+    name: "material-trades",
+    up: upMaterialTrades,
+  }),
+  Object.freeze({
+    version: 163,
+    name: "free-trade-runs",
+    up: upFreeTradeRuns,
+  }),
+  Object.freeze({
+    version: 164,
+    name: "free-trade-run-ended",
+    up: upFreeTradeRunEnded,
+  }),
+  Object.freeze({
+    version: 165,
+    name: "fleet-fuel",
+    up: upFleetFuel,
   }),
 ]);
 

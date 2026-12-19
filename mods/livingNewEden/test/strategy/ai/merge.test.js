@@ -5,7 +5,7 @@ const path = require("node:path");
 
 const { planMerges, MERGE_ROLES_ALLOWED } = require("../../../lib/strategy/ai/merge");
 const { reviewRowBound, MERGE_ROWS } = require("../../../lib/strategy/reviewRows");
-const { resolveConfig } = require("../../../config");
+const { resolveConfig } = require("../../_support/configCache");
 const { createManualClock } = require("../../../lib/util/clock");
 const { createRng } = require("../../../lib/util/rng");
 const { createIdGenerator } = require("../../../lib/util/ids");

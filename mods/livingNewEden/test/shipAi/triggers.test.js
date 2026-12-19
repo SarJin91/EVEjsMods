@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const S = require("../../lib/shipAi/schema");
 const { staticLineWith, formatIsk } = require("../../lib/shipAi/persona");
 const { TRIGGER_TEXT } = require("../../lib/shipAi/data/triggers");

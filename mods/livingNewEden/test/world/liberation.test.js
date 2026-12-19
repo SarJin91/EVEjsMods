@@ -14,7 +14,7 @@ const { planInfluenceDrop, effectiveScores, stableDrift, driftHours } =
   require("../../lib/world/occupation/influenceRules");
 const { createWorldStateRepository } = require("../../lib/world/worldStateRepository");
 const { createViewRegistry } = require("../../lib/observer/views");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { harness: H } = require("../battle/settlement.test");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");

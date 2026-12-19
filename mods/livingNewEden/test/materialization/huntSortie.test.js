@@ -19,7 +19,7 @@ const { startPlayerHunt } = require("../../lib/playerHunt");
 const { createHuntStep, COUNTER_NAMES } = require("../../lib/materialization/huntStep");
 const { createPhysicalBudget } = require("../../lib/materialization/physicalBudget");
 const { createLossTracker } = require("../../lib/materialization/lossTracker");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const START_MS = 1760000000000;

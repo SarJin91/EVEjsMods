@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { factionRgb } = require("../../lib/inGameMap/window/colors");
 const { createMapWindow } = require("../../lib/inGameMap/window/service");
 const { ADMISSION } = require("../../lib/telemetry/loadGovernor");

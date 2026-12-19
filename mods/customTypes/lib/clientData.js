@@ -107,7 +107,10 @@ function reconcile(dataDir, described, { fs = require("node:fs"), now = () => ne
 
 module.exports = {
   CLIENT_DATA_FORMAT,
+  CODE_LENGTH,
+  CODE_PREFIX,
   FILE_NAME,
+  FINGERPRINT_HEADER,
   describe,
   packChanges,
   reconcile,

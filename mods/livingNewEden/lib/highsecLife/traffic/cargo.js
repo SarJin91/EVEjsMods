@@ -4,13 +4,14 @@ const { deterministicUnit } = require("../../util/rng");
 const { TRAFFIC_METRICS } = require("../schema");
 const { HAULER_CARGO_STAGES, HAULER_CARGO } = require("../data/haulerCargo");
 const { createCargoBudget } = require("./cargoBudget");
-const { ORE_BAND_FAMILIES } = require("../../economy/prices/catalog");
+const { ORE_BAND_FAMILIES, MINERAL_MIX } = require("../../economy/prices/catalog");
 const { ORE_TYPES } = require("../../economy/data/oreTypes");
 
 const PERMILLE = 1000;
 const MINERAL_PREFIX = "min:";
 const ORE_PREFIX = "ore:";
 const ORE_FAMILY_OF = new Map(Object.values(ORE_TYPES).map((o) => [o.typeId, o.family]));
+const MINERAL_KEYS = new Set(MINERAL_MIX.parts.map((p) => p.itemKey));
 const MAX_DETAIL = 120;
 const CARGO_ROLES = Object.freeze(["HAULER", "UNDOCK"]);
 const STAGE = Object.freeze({ INBOUND: "INBOUND", TRANSIT: "TRANSIT", OUTBOUND: "OUTBOUND" });
@@ -59,7 +60,20 @@ function flowSharePermille(bonusPermille, flowIsk, refIsk) {
   return Math.floor((bonusPermille * Math.min(flowIsk, refIsk)) / refIsk);
 }
 
-function planCargo(ship, table, C, route) {
+function systemGoodsOf(goods, systemMix) {
+  if (!systemMix || systemMix.ok !== true || !Array.isArray(systemMix.ores)) return goods;
+  const ores = new Set(systemMix.ores);
+  const minerals = systemMix.mineralsPerMillionM3 && typeof systemMix.mineralsPerMillionM3 === "object"
+    ? systemMix.mineralsPerMillionM3 : {};
+  const kept = goods.filter((g) => {
+    if (ORE_FAMILY_OF.has(g.typeId)) return ores.has(g.typeId);
+    if (MINERAL_KEYS.has(`type:${g.typeId}`)) return minerals[`type:${g.typeId}`] > 0;
+    return true;
+  });
+  return kept.length > 0 ? kept : goods;
+}
+
+function planCargo(ship, table, C, route, systemMix = null) {
   if (!ship || typeof ship !== "object" || !CARGO_ROLES.includes(ship.role)) return { ok: false, reason: "NOT_HAULER" };
   const stage = stageOf(ship);
   const range = stage && table && table.stages ? table.stages[stage] : null;
@@ -73,7 +87,7 @@ function planCargo(ship, table, C, route) {
   const u2 = deterministicUnit(ship.entityId, ship.spawnedAt, "cargoType");
   const span = range.maxPermille - range.minPermille + 1;
   let fillPermille = Math.min(range.maxPermille, range.minPermille + Math.floor(u1 * span));
-  let typeId = pickGood(row.goods, u2).typeId;
+  let typeId = pickGood(systemGoodsOf(row.goods, systemMix), u2).typeId;
   let routed = false;
   if (route && typeof route === "object" && C.routeCargoEnabled === true) {
     const u3 = deterministicUnit(ship.entityId, ship.spawnedAt, "cargoRoute");
@@ -90,6 +104,12 @@ function planCargo(ship, table, C, route) {
   if (!(maxM3 > 0)) return { ok: false, reason: "ZERO_M3" };
   return { ok: true, stage, typeId, fillPermille, maxM3,
     ...(freighter ? { freighter: true } : {}), ...(routed ? { routed: true } : {}) };
+}
+
+function runCargoOf(ship) {
+  const run = ship && ship.tradeRun;
+  return run && Number.isSafeInteger(run.typeId) && run.typeId > 0
+    && Number.isSafeInteger(run.quantity) && run.quantity > 0 ? run : null;
 }
 
 function strongestRouteGood(routes) {
@@ -156,8 +176,17 @@ function createHaulerCargo(deps) {
     return strongestRouteGood(r.routes);
   }
 
+  function systemMixOf(ship) {
+    if (typeof deps.systemMixOf !== "function") return null;
+    try {
+      return deps.systemMixOf(ship.systemId);
+    } catch (_err) {
+      return null;
+    }
+  }
+
   function fill(ship, now) {
-    const plan = planCargo(ship, table, C, routeOf(ship));
+    const plan = planCargo(ship, table, C, routeOf(ship), systemMixOf(ship));
     if (!plan.ok) {
       if (plan.reason === "NO_PROFILE") bump("cargoNoProfile");
       else if (plan.reason === "ZERO_M3") bump("cargoZeroUnits");
@@ -173,7 +202,10 @@ function createHaulerCargo(deps) {
       return;
     }
     if (maxIsk < perShip) bump("cargoBudgetCut");
-    const r = scene.fillCargo(ship.systemId, ship.entityId, { typeId: plan.typeId, maxM3: plan.maxM3, maxIsk });
+    const run = runCargoOf(ship);
+    const r = scene.fillCargo(ship.systemId, ship.entityId, run
+      ? { typeId: run.typeId, maxM3: plan.maxM3, maxIsk, maxUnits: run.quantity }
+      : { typeId: plan.typeId, maxM3: plan.maxM3, maxIsk });
     if (!r || r.ok !== true) {
       refused(ship, now, r && r.reason ? r.reason : "NO_RESULT", r && r.detail);
       return;
@@ -187,7 +219,8 @@ function createHaulerCargo(deps) {
     pool.commit(ship.systemId, isk, now);
     bump("cargoFilled");
     if (freighter) bump("cargoFreighterFilled");
-    if (plan.routed === true) bump("routeCargo");
+    if (run) bump("tradeRunCargo");
+    else if (plan.routed === true) bump("routeCargo");
     bump("cargoUnits", added);
     bump("cargoIsk", isk);
     if (metric) soft(() => metric("count", TRAFFIC_METRICS.cargoFilled, 1));

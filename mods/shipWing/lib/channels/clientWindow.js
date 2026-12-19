@@ -3,6 +3,7 @@
 const { UI_CONTINUE, CLIENT_REFUSAL, ALL_VERBS } = require("../core/reasons");
 const { FLYING_STATES } = require("../core/states");
 const { ACTIVE_ORDER } = require("../core/twinRunning");
+const { DAMAGE_KEYS, toWire10 } = require("../core/dpsMath");
 
 const WIRE_VERSION = 2;
 const REPORT_PROTO = 1;
@@ -63,6 +64,11 @@ function shortText(value) {
 function shortTextOrNull(value) {
   const text = textOrNull(value);
   return text === null ? null : shortText(text);
+}
+
+function dpsWire(dps) {
+  const source = dps && typeof dps === "object" ? dps : {};
+  return DAMAGE_KEYS.map(([key]) => toWire10(source[key]));
 }
 
 function hpOrNull(value) {
@@ -295,6 +301,7 @@ function createClientWindowChannel(deps) {
     : null;
   const cargoOn = core.cargoOn === true && typeof core.cargoOf === "function" && typeof core.moveCargo === "function";
   const collectOn = cargoOn && core.collectOn === true && typeof core.collectCargo === "function";
+  const dpsOn = core.dpsOn === true && typeof core.dpsOf === "function";
   const uiPrefs = deps.uiPrefs && typeof deps.uiPrefs.get === "function" ? deps.uiPrefs : null;
   const loginOpenOn = uiPrefs !== null && config.clientWindowOpenAtLoginEnabled === true;
   const loginOpenDelayMs = Math.max(0, Number(config.clientWindowLoginOpenDelayMs) || 0);
@@ -396,6 +403,7 @@ function createClientWindowChannel(deps) {
     const hpMissing = snapshot.ships.filter((s) => FLYING_STATES.includes(s.state) && s.hp === null).length;
     if (hpMissing > 0) bump("snapshot.hpMissing", hpMissing);
     if (cargoOn) snapshot.cargo = true;
+    if (dpsOn) snapshot.dps = true;
     return snapshot;
   }
 
@@ -780,6 +788,37 @@ function createClientWindowChannel(deps) {
     return { ok: true, result };
   }
 
+  function getDps(charId) {
+    const refused = gate("GetDps", charId);
+    if (refused) return refused;
+    let view;
+    try {
+      view = core.dpsOf(charId);
+    } catch (err) {
+      debug(`client window: dpsOf failed - ${(err && err.message) || err}`);
+      view = null;
+    }
+    if (!view || view.ok !== true) {
+      const reason = view && typeof view.reason === "string" && view.reason !== "" ? view.reason : "INTERNAL";
+      bump(`dps.refused.${reason}`);
+      return { ok: true, result: { v: WIRE_VERSION, ok: false, reason, pending: 0, ships: [], retryMs: 0 } };
+    }
+    bump("dps.list");
+    const ships = (Array.isArray(view.ships) ? view.ships : []).map((s) => {
+      const drones = s.drones && typeof s.drones === "object" ? s.drones : {};
+      return { shipItemID: intOrNull(s.shipItemId) || 0, name: shortText(s.name), typeName: shortText(s.typeName),
+        state: String(s.state || ""), w: dpsWire(s.weapons), d: dpsWire(drones),
+        dn: Math.max(0, intOrNull(drones.n) || 0), dmax: Math.max(0, intOrNull(drones.max) || 0),
+        doff: s.dronesOff === true, noAmmo: Math.max(0, intOrNull(s.noAmmo) || 0),
+        skipped: Math.max(0, intOrNull(s.skipped) || 0), pending: s.pending === true };
+    });
+    const pending = Math.max(0, intOrNull(view.pending) || 0);
+    const total = view.total && typeof view.total === "object" ? view.total : {};
+    return { ok: true, result: { v: WIRE_VERSION, ok: true, reason: null, pending, ships,
+      total: { space: dpsWire(total.space), all: dpsWire(total.all) },
+      retryMs: pending > 0 ? Math.max(0, intOrNull(config.dpsRetryMs) || 0) : 0 } };
+  }
+
   function collectCargo(charId, input) {
     const refused = gate("CollectCargo", charId);
     if (refused) return refused;
@@ -1011,7 +1050,7 @@ function createClientWindowChannel(deps) {
   return Object.freeze({ getState, command, setDrones, setEngage, setFormation, report, open, onWingChanged, stats,
     stop, commandCount: () => seq, isListening: () => typeof unsubscribe === "function",
     ...(cargoOn ? { getCargo, moveCargo } : {}), ...(collectOn ? { collectCargo } : {}),
-    ...(setsOn ? { editWingSets } : {}) });
+    ...(setsOn ? { editWingSets } : {}), ...(dpsOn ? { getDps } : {}) });
 }
 
 module.exports = {

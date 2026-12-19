@@ -207,6 +207,9 @@ const COUNTER_NAMES = Object.freeze(["passes", "deferrals", "passTruncated", "pa
   "ctMarketOrphanVoidRetry", "ctMarketOrphanVoidDropped", "ctCourierSeamWait",
   "ctCourierHub", "ctCourierNpcTaken", "ctCourierNpcDelivered", "ctCourierNpcLost", "ctCourierNpcRewardIsk",
   "fcMarketHubContract", "fcMarketEmpireContract",
+  "tradeRunStarted", "tradeRunDelivered", "tradeRunLost", "tradeRunRefunded", "tradeRunSkipFull",
+  "tradeRunSkipPassBudget", "tradeRunSkipNoPair", "tradeRunSkipRefused", "tradeRunCloseFailed",
+  "tradeRunDropped", "tradeRunPruned", "tradeRunDeferred", "tradeRunSwept", "tradeRunSweptNoCorp", "tradeRunLiveLost",
   "whCorpsFounded", "whQuotaNoHome", "whQuotaRefused", "whQuotaWait", "whStockFull", "whStockCapped", "whHomeOrphan",
   "whHomeSwept", "whKindUnknown",
   "whHaulSold", "whHaulStagingSale", "whHaulNoCargo", "whHaulGone", "whHaulOffline", "whHaulRerouted",
@@ -244,7 +247,7 @@ const HISTOGRAM_NAMES = Object.freeze([HISTOGRAM_PASS_MS, HISTOGRAM_CHATTER_READ
   HISTOGRAM_KILLMAIL_CALL_MS, HISTOGRAM_CONTRACT_ISSUE_MS, HISTOGRAM_JOIN_CALL_MS, HISTOGRAM_STRUCTURE_CALL_MS]);
 
 const FACADE_METHODS = Object.freeze(["runPassNow", "getStatus", "stop", "residentsFor", "listMapMarks",
-  "chatterSpeakers", "ventureNews", "corpHomes"]);
+  "chatterSpeakers", "ventureNews", "corpHomes", "tradeRunsIn", "loseTradeRunLive"]);
 const SERVICE_STATE = Object.freeze({ STARTING: "starting", RUNNING: "running", STOPPED: "stopped" });
 const WORK_CLASS = "MAINTENANCE";
 

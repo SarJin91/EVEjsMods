@@ -4,8 +4,13 @@ const S = require("./schema");
 const { planIntake, issuerOf } = require("./executorRules");
 const { SCHEMA } = require("../../../config");
 const { refineOre } = require("./orePricing");
+const { createStationRepository } = require("../../stations/stationRepository");
+const { HULL_GROUPS } = require("../../fleets/schema");
 
 const STOCK_REFUSED = "STOCK_REFUSED";
+const STATIONS_NOT_READY = "STATIONS_NOT_READY";
+const STOCK_REFUSALS = new Set(["STOCK_CAP", "STOCK_ITEMS_LIMIT", "INSUFFICIENT_STOCK", "INVALID_INPUT",
+  "STATION_DESTROYED", "ROW_NOT_FOUND"]);
 const METRIC_ORE_REFINED = "trade.oreRefinedPortions";
 const METRIC_ORE_REMAINDER = "trade.oreRemainder";
 const METRIC_HULLS_DELIVERED = "trade.hullsDelivered";
@@ -34,6 +39,28 @@ const DEFAULT_STOCK_LIMITS = Object.freeze({
   maxDeltasPerChange: schemaDefault("stations.maxDeltasPerChange"),
 });
 const DEFAULT_ORE_EFFICIENCY = schemaDefault("trade.oreRefineEfficiencyPermille");
+const REPOSITORY_LIMIT_KEYS = Object.freeze(["maxPerSystem", "maxPerSystemPerFaction", "maxPerFaction", "maxStations",
+  "maxStockItemsPerStation", "maxStockQuantity", "maxDeltasPerChange"]);
+const localStockRepos = new WeakMap();
+
+function stockRepositoryOf(deps) {
+  const given = deps.stockRepository;
+  if (given && typeof given.applyStockChange === "function") return given;
+  const journal = deps.journal;
+  if (!journal || typeof journal !== "object") return null;
+  const cached = localStockRepos.get(journal);
+  if (cached) return cached;
+  const sc = (deps.config && deps.config.stations) || {};
+  const limits = Object.fromEntries(REPOSITORY_LIMIT_KEYS.map((k) => [k, sc[k] ?? schemaDefault(`stations.${k}`)]));
+  let repo = null;
+  try {
+    repo = createStationRepository({ journal, limits, isKnownFaction: () => false, hullGroups: HULL_GROUPS });
+  } catch (_err) {
+    return null;
+  }
+  localStockRepos.set(journal, repo);
+  return repo;
+}
 
 const isOreOffer = (offer) => Boolean(offer) && offer.itemKind === S.ITEM_KIND_ORE;
 const stockKindOf = (offer) => (offer && (offer.itemKind === S.ITEM_KIND_HULL || offer.itemKind === S.ITEM_KIND_MOON
@@ -275,6 +302,12 @@ async function stepIntake(deps, offer) {
     metric(telemetry, "trade.lost", 1);
     return { action: "LOST", reason: STOCK_REFUSED };
   }
+  const stockRepo = stockRepositoryOf(deps);
+  if (stockRepo === null) {
+    log(logger, `[tradeExecutor] INTAKE ${offer.offerId}: station stock not ready`);
+    return { action: "RETRY", reason: STATIONS_NOT_READY };
+  }
+  const stockKey = `${intakeKey}:stock`;
 
   const planCharacter = plan.ownerKind === S.ISSUER_KIND_CHARACTER;
   const ownerKind = planCharacter ? S.ISSUER_KIND_CHARACTER : S.ISSUER_KIND_CORPORATION;
@@ -330,6 +363,17 @@ async function stepIntake(deps, offer) {
       }, S.transitionKey(current.offerId, current.stateSeq + 1, to));
       if (!trRes || !trRes.ok) throw new IntakeRollback(trRes || { ok: false, reason: "TRANSITION_FAILED" });
     };
+    const stockIn = (stationId, deltas) => {
+      const r = stockRepo.applyStockChange(db, { stationId, key: stockKey, reason: S.STOCK_REASON_BUY_IN, at: now,
+        deltas });
+      if (r && r.ok === true && r.duplicate === true) {
+        throw new IntakeRollback({ ok: false, reason: "NESTED_KEY_REUSED", detail: stockKey });
+      }
+      if (!r || (r.ok !== true && !STOCK_REFUSALS.has(r.reason))) {
+        throw new IntakeRollback(r || { ok: false, reason: "STOCK_WRITE_FAILED" });
+      }
+      return r;
+    };
 
     const stationRow = getStationRow(db, plan.npcStationId);
     if (!stationRow || stationRow.state === "DESTROYED") {
@@ -354,11 +398,8 @@ async function stepIntake(deps, offer) {
         const detail = !r.ok ? `${r.reason}:${r.detail}` : (voided < orePlan.portionSize ? "ORE_BELOW_PORTION" : "STOCK_CAP");
         return { outcome: "LOST", reason: STOCK_REFUSED, detail };
       }
-      const oreStock = applyStockChangeInTx(db, {
-        stationId: stationRow.station_id,
-        at: now,
-        deltas: r.deltas.map((d) => ({ itemKind: "mineral", itemKey: d.itemKey, delta: d.delta })),
-      }, limits);
+      const oreStock = stockIn(stationRow.station_id,
+        r.deltas.map((d) => ({ itemKind: "mineral", itemKey: d.itemKey, delta: d.delta })));
       if (!oreStock.ok) {
         settle(S.LOST, STOCK_REFUSED);
         return { outcome: "LOST", reason: STOCK_REFUSED, detail: oreStock.reason };
@@ -388,11 +429,7 @@ async function stepIntake(deps, offer) {
       settle(S.LOST, STOCK_REFUSED);
       return { outcome: "LOST", reason: STOCK_REFUSED };
     }
-    const stockRes = applyStockChangeInTx(db, {
-      stationId: internalStationId,
-      at: now,
-      deltas: [{ itemKind: stockKind, itemKey: offer.itemKey, delta: q }],
-    }, limits);
+    const stockRes = stockIn(internalStationId, [{ itemKind: stockKind, itemKey: offer.itemKey, delta: q }]);
     if (!stockRes.ok) {
       settle(S.LOST, STOCK_REFUSED);
       return { outcome: "LOST", reason: STOCK_REFUSED, detail: stockRes.reason };
@@ -514,62 +551,6 @@ function getStationRow(db, npcStationId) {
 function getStockItem(db, stationId, itemKind, itemKey) {
   const stmt = db.prepare("SELECT * FROM world_station_stock WHERE station_id = ? AND item_kind = ? AND item_key = ?");
   return stmt.get(stationId, itemKind, itemKey);
-}
-
-function applyStockChangeInTx(db, change, L) {
-  const deltas = change.deltas;
-  const at = change.at;
-  if (!Array.isArray(deltas) || deltas.length === 0 || deltas.length > L.maxDeltasPerChange) {
-    return { ok: false, reason: "INVALID_INPUT", detail: "deltas" };
-  }
-
-  for (const d of deltas) {
-    if (!Number.isSafeInteger(d.delta) || d.delta === 0 || Math.abs(d.delta) > L.maxStockQuantity) {
-      return { ok: false, reason: "INVALID_INPUT", detail: "delta" };
-    }
-  }
-
-  const stockStmt = db.prepare("SELECT * FROM world_station_stock WHERE station_id = ? AND item_kind = ? AND item_key = ?");
-  const updateStmt = db.prepare("UPDATE world_station_stock SET quantity = ?, updated_at = ? WHERE station_id = ? AND item_kind = ? AND item_key = ?");
-  const insertStmt = db.prepare("INSERT INTO world_station_stock (station_id, item_kind, item_key, quantity, updated_at) VALUES (?, ?, ?, ?, ?)");
-  const deleteStmt = db.prepare("DELETE FROM world_station_stock WHERE station_id = ? AND item_kind = ? AND item_key = ?");
-  const stationUpdateStmt = db.prepare("UPDATE world_stations SET updated_at = ?, version = version + 1 WHERE station_id = ?");
-
-  let itemCountStmt = db.prepare("SELECT COUNT(*) AS n FROM world_station_stock WHERE station_id = ?");
-  let itemCount = itemCountStmt.get(change.stationId).n;
-
-  for (const d of deltas) {
-    const cur = stockStmt.get(change.stationId, d.itemKind, d.itemKey);
-    const have = cur ? cur.quantity : 0;
-    const next = have + d.delta;
-    if (next < 0) {
-      return { ok: false, reason: "INSUFFICIENT_STOCK", itemKind: d.itemKind, itemKey: d.itemKey, have, need: -d.delta };
-    }
-    if (next > L.maxStockQuantity) {
-      return { ok: false, reason: "STOCK_CAP", itemKind: d.itemKind, itemKey: d.itemKey, limit: L.maxStockQuantity };
-    }
-    if (!cur && next > 0) itemCount += 1;
-    if (cur && next === 0) itemCount -= 1;
-    if (itemCount > L.maxStockItemsPerStation) {
-      return { ok: false, reason: "STOCK_ITEMS_LIMIT", limit: L.maxStockItemsPerStation };
-    }
-  }
-
-  const atBind = at;
-  for (const d of deltas) {
-    const cur = stockStmt.get(change.stationId, d.itemKind, d.itemKey);
-    const next = (cur ? cur.quantity : 0) + d.delta;
-    if (next === 0) {
-      deleteStmt.run(change.stationId, d.itemKind, d.itemKey);
-    } else if (cur) {
-      updateStmt.run(next, atBind, change.stationId, d.itemKind, d.itemKey);
-    } else {
-      insertStmt.run(change.stationId, d.itemKind, d.itemKey, next, atBind);
-    }
-  }
-  stationUpdateStmt.run(atBind, change.stationId);
-
-  return { ok: true };
 }
 
 function metric(telemetry, name, value) {

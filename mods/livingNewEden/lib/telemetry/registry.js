@@ -7,6 +7,8 @@ const CHANNELS = Object.freeze(["tick", "gc", "process", "persistence", "journal
   "observer", "graph", "world", "presence", "fleets", "battle", "strategy",
   "logistics", "mining", "production", "salvage", "stations",
   "trade",
+  "materials",
+  "startForces",
   "virtualCorps",
   "sovProjection",
   "sovReconcile",
@@ -85,7 +87,8 @@ const CHANNELS = Object.freeze(["tick", "gc", "process", "persistence", "journal
   "welcome",
   "clientDataMail",
   "factionPos",
-  "survival"]);
+  "survival",
+  "fuelDepots"]);
 
 const NAME_RE = /^[a-zA-Z][a-zA-Z0-9]*(\.[a-zA-Z0-9_]+)+$/;
 const REJECTED = "telemetry.rejectedMetrics";

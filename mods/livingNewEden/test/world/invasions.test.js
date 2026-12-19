@@ -19,7 +19,7 @@ const { REGISTRY_DATA_V1, createFactionRegistry } = require("../../lib/strategy/
 const { createFactionRepository } = require("../../lib/strategy/factionRepository");
 const { startStrategy } = require("../../lib/strategy");
 const { createViewRegistry } = require("../../lib/observer/views");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { startScheduler } = require("../../lib/scheduler");
 const { startFleets } = require("../../lib/fleets");
 const { startStations } = require("../../lib/stations");
@@ -590,15 +590,27 @@ module.exports = ({ test, skip }) => {
     assert.strictEqual(defaults.config.invasions.pruneBatch, 50);
     const spawnRows = S.spawnRollRows(rowsBound(defaults.config.world.maxFactionsPerSystem));
     assert.strictEqual(spawnRows, 39, "11 fixed (spawn journal included) + 2 x 8 fleets + occupation 12");
+    assert.strictEqual(S.ROLL_CHAIN_PURGE_ROWS, 8, "4 DONE events + 4 roll journal entries per roll");
     const low = resolve({ EVEJS_LNE_PERSISTENCE_MAX_ROWS_PER_TRANSACTION: "60" });
-    assert.deepStrictEqual(spawnWarnings(low), ["one invasion spawn roll may write 89 rows > "
-      + "persistence.maxRowsPerTransaction=60 - invasions.pruneBatch clamped to 21"]);
-    assert.strictEqual(low.config.invasions.pruneBatch, 21);
+    assert.deepStrictEqual(spawnWarnings(low), ["one invasion spawn roll may write 97 rows > "
+      + "persistence.maxRowsPerTransaction=60 - invasions.pruneBatch clamped to 13"]);
+    assert.strictEqual(low.config.invasions.pruneBatch, 13);
     const tiny = resolve({ EVEJS_LNE_PERSISTENCE_MAX_ROWS_PER_TRANSACTION: "30" });
     assert.strictEqual(tiny.config.invasions.pruneBatch, 0, "the spawn alone exceeds the limit: no prune");
     assert.strictEqual(spawnWarnings(tiny).length, 1);
-    const fits = resolve({ EVEJS_LNE_PERSISTENCE_MAX_ROWS_PER_TRANSACTION: "89" });
+    const fits = resolve({ EVEJS_LNE_PERSISTENCE_MAX_ROWS_PER_TRANSACTION: "97" });
     assert.deepStrictEqual([spawnWarnings(fits), fits.config.invasions.pruneBatch], [[], 50]);
+    const conduitOn = { EVEJS_LNE_INVADER_ECONOMY_ENABLED: "1", EVEJS_LNE_INVADER_ECONOMY_HOME_POOL_ENABLED: "1",
+      EVEJS_LNE_INVADER_ECONOMY_CONDUIT_ENABLED: "1" };
+    const ie = resolve(conduitOn).config.invaderEconomy;
+    assert.strictEqual(ie.conduitEnabled, true);
+    const { INVADER_ECONOMY_FACTIONS } = require("../../lib/strategy/data/invaderEconomy");
+    const maxPool = Math.max(...Object.values(INVADER_ECONOMY_FACTIONS).map((p) => ie[p].conduitPoolFleetsPerSpawn));
+    const conduitRows = S.conduitSpawnRows(rowsBound(defaults.config.world.maxFactionsPerSystem), maxPool)
+      + S.ROLL_CHAIN_PURGE_ROWS;
+    const conduitAt = (rows) => resolve({ ...conduitOn, EVEJS_LNE_PERSISTENCE_MAX_ROWS_PER_TRANSACTION: String(rows) })
+      .config.invaderEconomy.conduitEnabled;
+    assert.deepStrictEqual([conduitAt(conduitRows - 1), conduitAt(conduitRows)], [false, true]);
     const off = resolve({ EVEJS_LNE_PERSISTENCE_MAX_ROWS_PER_TRANSACTION: "60", EVEJS_LNE_INVASIONS_ENABLED: "0" });
     assert.deepStrictEqual([spawnWarnings(off), off.config.invasions.pruneBatch], [[], 50]);
   });

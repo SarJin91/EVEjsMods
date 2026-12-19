@@ -342,8 +342,8 @@ module.exports = ({ test, skip }) => {
 
       const def = resolveConfig({ modDir: MOD_DIR, env: {} });
       assert.deepStrictEqual(def.config.population.live, { localEnabled: false, maxLocalPerSystem: 100,
-        trafficEnabled: false, trafficMode: "replace", cloneDelayMs: 1800000, ownMaxMs: 900000, maxEventAgeMs: 60000,
-        spawnGapMs: 15000, maxSpawnsPerSystemPass: 2,
+        localStates: "docked_or_owned", stationGuestsEnabled: true, maxGuestsPerStation: 50, trafficEnabled: false, trafficMode: "replace", cloneDelayMs: 1800000,
+        ownMaxMs: 900000, maxEventAgeMs: 60000, spawnGapMs: 15000, maxSpawnsPerSystemPass: 2,
         standingAggroEnabled: false, standingAggroRangeMeters: 100000, standingAggroMaxSystemsPerPass: 4,
         standingAggroMaxAttackers: 2, standingAggroMaxCandidates: 32, standingAggroHoldMs: 120000,
         standingAggroCooldownMs: 60000,

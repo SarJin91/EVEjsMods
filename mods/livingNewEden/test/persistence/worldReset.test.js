@@ -17,6 +17,7 @@ const { HULL_GROUPS } = require("../../lib/fleets/schema");
 const { createRepository: createIdentityRepository } = require("../../lib/virtualCorps/identityRepository");
 const { seedDbFile } = require("../_support/dbTemplate");
 const { STANDING_KEY_PREFIX, EVENT_STANDING_GRANT } = require("../../lib/economy/trade/schema");
+const FD = require("../../lib/economy/fuelDepots/schema");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const NOW = 1760000000000;
@@ -275,6 +276,27 @@ module.exports = ({ test, skip }) => {
       db.exec("CREATE TABLE x_unknown (id INTEGER PRIMARY KEY)");
       const refused = planReset(db);
       assert.deepStrictEqual([refused.ok, refused.reason, refused.detail], [false, "UNCLASSIFIED_TABLE", "x_unknown"]);
+    });
+  });
+
+  needsDriver("WR8 reset keeps fuel depot and sale rows unchanged, so an open sale still points at its own depot", () => {
+    withFile(driver, (file, open) => {
+      const db = open();
+      db.prepare(`INSERT INTO ${FD.DEPOTS_TABLE} (depot_id, kind, anchor_kind, anchor_id, system_id,
+        owner_character_id, faction_id, unit_price_isk, state, close_reason, stock_units, reserved_units,
+        sold_units_total, sold_isk_total, opened_at, updated_at, version)
+        VALUES (7, 'player', 'mobile_depot', 1001, 30000001, 90000001, NULL, 500, 'OPEN', NULL, NULL, 40, 0, 0, ?, ?, 2)`)
+        .run(NOW, NOW);
+      db.prepare(`INSERT INTO ${FD.SALES_TABLE} (sale_id, depot_id, buyer_kind, buyer_id, buyer_ship_id, type_id, units,
+        unit_price_isk, isk_total, state, fail_reason, delivery_plan, attempts, next_step_at, created_at, updated_at,
+        version) VALUES ('s-1', 7, 'player', 90000002, NULL, 16274, 40, 500, 20000, 'REFUNDING', NULL, NULL, 9, ?, ?, ?, 3)`)
+        .run(NOW, NOW, NOW);
+      const depots = all(db, `SELECT * FROM ${FD.DEPOTS_TABLE}`);
+      const sales = all(db, `SELECT * FROM ${FD.SALES_TABLE}`);
+      const reset = applyReset(db, planReset(db), { now: NOW });
+      assert.ok(reset.ok, JSON.stringify(reset));
+      assert.deepStrictEqual(all(db, `SELECT * FROM ${FD.DEPOTS_TABLE}`), depots);
+      assert.deepStrictEqual(all(db, `SELECT * FROM ${FD.SALES_TABLE}`), sales);
     });
   });
 

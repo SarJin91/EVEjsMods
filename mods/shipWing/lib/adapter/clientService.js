@@ -274,6 +274,22 @@ function createShipWingServiceClass(BaseService, channel, deps = {}) {
     });
   }
 
+  if (typeof channel.getDps === "function") {
+    Object.defineProperty(ShipWingService.prototype, "Handle_GetDps", {
+      configurable: true, writable: true,
+      value: function Handle_GetDps(_args, session) {
+        try {
+          const result = channel.getDps(characterIdOf(session));
+          if (result && result.ok) return toWire(result.result);
+          return refusalWire({ reason: (result && result.reason) || "INTERNAL", ships: [] });
+        } catch (err) {
+          debug("GetDps", err);
+          return refusalWire({ reason: "INTERNAL", ships: [] });
+        }
+      },
+    });
+  }
+
   if (typeof channel.editWingSets === "function") {
     Object.defineProperty(ShipWingService.prototype, "Handle_EditWingSets", {
       configurable: true, writable: true,

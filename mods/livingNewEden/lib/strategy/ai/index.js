@@ -12,6 +12,7 @@ const { planBeltRelease } = require("./beltRelease");
 const { planUnitPurchase } = require("./unitPurchase");
 const { planMineralSwap } = require("./mineralSwap");
 const { planLogistics } = require("./logistics");
+const { planMaterialTrade } = require("./materialTrade");
 const { planReplenish } = require("./replenish");
 const { planCapitalReplenish } = require("./capitalReplenish");
 const { planReplenishReturns, relabelNoStock } = require("./replenishReturn");
@@ -344,6 +345,7 @@ function decideReview(snapshot, params) {
     iskMinus(funded.affordable.isk, { isk: fees.used() + ((mining.cost && mining.cost.isk) || 0) })) };
     const logistics = planLogistics(rest, afterMining, params, produced, ledger, replenish);
     const trade = planTrade(rest, params, produced, logistics);
+    const materialTrade = planMaterialTrade(rest, params);
     const left = { ...afterMining, affordable: withIsk({ resourceUnits: afterMining.affordable.resourceUnits
       - logistics.cost.resourceUnits, reserveUnits: afterMining.affordable.reserveUnits - logistics.cost.reserveUnits },
     iskMinus(afterMining.affordable.isk, logistics.cost)) };
@@ -513,7 +515,7 @@ function decideReview(snapshot, params) {
       ...(Number.isSafeInteger(raids.tooStrong) ? { minerRaidTooStrong: raids.tooStrong } : {}),
       ...(Number.isSafeInteger(raids.reordered) ? { minerRaidReordered: raids.reordered } : {}),
       notes: relabelTradeFunding([...trim.notes, ...beltRelease.notes, ...upkeep.notes, ...relabelNoStock(replenish.notes, params), ...holdNotes, ...relief.notes, ...defense.notes, ...upgrades.notes, ...mining.notes,
-        ...ladderNotes, ...production.notes, ...industry.notes, ...swaps.notes, ...priority.notes, ...logistics.notes, ...wts.notes, ...nextNotes, ...rhythmNotes, ...garrison.notes,
+        ...ladderNotes, ...production.notes, ...industry.notes, ...swaps.notes, ...priority.notes, ...logistics.notes, ...materialTrade.notes, ...wts.notes, ...nextNotes, ...rhythmNotes, ...garrison.notes,
         ...counter.notes, ...assault.notes, ...pursuit.notes, ...raids.notes, ...brood.notes, ...pool.notes, ...swarm.notes, ...construction.notes, ...sentries.notes, ...towers.notes, ...hunts.notes, ...guardPosts.notes, ...posts.notes, ...escorts.notes,
         ...returns.notes,
         ...retire.notes,
@@ -528,7 +530,7 @@ function decideReview(snapshot, params) {
       ...(war ? { warChest: { dayBudget: war.dayBudget, room: war.room, spentToday: war.spentToday,
         ...(war.spentWindow !== undefined ? { spentWindow: war.spentWindow } : {}) } } : {}),
       intents: [...hk.intents, ...upkeep.intents, ...replenish.intents, ...relief.intents, ...defense.intents, ...upgrades.intents,
-        ...mining.intents, ...produced.intents, ...swaps.intents, ...logistics.intents,
+        ...mining.intents, ...produced.intents, ...swaps.intents, ...logistics.intents, ...materialTrade.intents,
         ...wts.intents, ...next.intents, ...garrison.intents, ...counter.intents, ...assault.intents, ...pursuit.intents, ...raids.intents, ...brood.intents, ...pool.intents, ...swarm.intents, ...construction.intents, ...sentries.intents, ...towers.intents, ...hunts.intents, ...guardPosts.intents, ...posts.intents,
         ...escorts.intents, ...wts.sells, ...returns.intents,
         ...retire.intents, ...replenishReturns.intents, ...release.intents, ...hqReturn.intents, ...patrols.intents,

@@ -7,7 +7,7 @@ const path = require("node:path");
 
 const { loadDriver, withStore } = require("../notices/storeHelper");
 const { seedDbFile } = require("../_support/dbTemplate");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { MIGRATIONS } = require("../../lib/persistence/migrations");
 const { openStore } = require("../../lib/persistence/store");
 const { TABLE_POLICY, ACTION } = require("../../lib/persistence/worldReset");

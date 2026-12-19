@@ -146,6 +146,9 @@ const CUSTOMS_SKYHOOK_GUARD = "customsOffices.skyhookGuard";
 const CUSTOMS_TAX_INCOME = "customsOffices.taxIncome";
 const REAL_FITS = "realFits";
 const REAL_FITS_PILOT_SLIM = "realFits.pilotSlim";
+const FUEL_DEPOTS = "fuelDepots";
+const FUEL_DEPOTS_WINDOW = "fuelDepots.window";
+const STATION_GUESTS = "stationGuests";
 
 const GAME_MODULES = Object.freeze([
   mod("services/ship/beyonceService", [
@@ -261,10 +264,12 @@ const GAME_MODULES = Object.freeze([
         "sites; graph reads ensureLoaded; trig bridge jump scope")),
     sym("getMovementAttributesForType", "export", [TRIG_BRIDGE], "trig bridge ship mass of the type"),
     sym("getStargatesForSystem", "export", ["sites", MATERIALIZATION, SENTRIES, GRID_ANCHORS, BOUNTY_REVENGE,
-      FACTION_POS], "sites; spawn anchor; sentry anchor; grid anchors; bounty revenge; faction tower anchor"),
+      FACTION_POS, FUEL_DEPOTS], "sites; spawn anchor; sentry anchor; grid anchors; bounty revenge; faction tower "
+      + "anchor; fuel station distance to gates, swapped for an empty list only inside the synchronous launch"),
     sym("getStationsForSystem", "export", ["sites", MATERIALIZATION, "capsuleers", SENTRIES, GRID_ANCHORS,
-      BOUNTY_REVENGE],
-    "sites; spawn anchor; capsuleer base; sentry anchor; grid anchors; bounty revenge"),
+      BOUNTY_REVENGE, FUEL_DEPOTS],
+    "sites; spawn anchor; capsuleer base; sentry anchor; grid anchors; bounty revenge; fuel station distance to "
+      + "stations, swapped for an empty list only inside the synchronous launch"),
     sym("getStationByID", "export", ["stations", TRADE_MARKET, LOYALTY_DOCK, HIGHSEC_TRAFFIC, SEASON_REWARDS],
       "buy order station_metadata; dock gate; highsec traffic undock point; "
       + "season reward station"),
@@ -312,10 +317,11 @@ const GAME_MODULES = Object.freeze([
     ...VENDOR_PAUSE.map((name) => sym(name, "prototypeMethod", [VENDOR_PAUSES],
       "faction gate defense vendor pause excuse of the governor", { wrap: true })),
     ...RUNTIME_SCENE.map((name) => sym(name, "prototypeMethod",
-      name === "getSceneForSession" ? [SENTRIES, CAPSULE_SWEEP, BOOKMARK_SITE_WARP, DSCAN_NAMES] : [],
-      "vendor fact; not used; sentry ammo access; capsule sweep board scene; bookmark warp scene; d-scan names scene")),
-    sym("getEntity", "prototypeMethod", [SENTRIES, SHIP_AI_TOOLS, TRIG_BRIDGE],
-      "sentry ammo access (entityQueries.js); ship sensors; trig bridge ship mass"),
+      name === "getSceneForSession" ? [SENTRIES, CAPSULE_SWEEP, BOOKMARK_SITE_WARP, DSCAN_NAMES, FUEL_DEPOTS] : [],
+      "vendor fact; not used; sentry ammo access; capsule sweep board scene; bookmark warp scene; d-scan names scene;"
+        + " fuel depot hull distance")),
+    sym("getEntity", "prototypeMethod", [SENTRIES, SHIP_AI_TOOLS, TRIG_BRIDGE, FUEL_DEPOTS],
+      "sentry ammo access (entityQueries.js); ship sensors; trig bridge ship mass; fuel depot hull distance"),
     sym("spawnDynamicInventoryEntity", "prototypeMethod", [SENTRY_FACTION],
       "sentry faction sentry entity (dynamicEntities.js), only after isSolarSystemSceneLoaded"),
     sym("isSolarSystemSceneLoaded", "prototypeMethod", [SALVAGE, MATERIALIZATION, SENTRIES, SENTRY_FACTION,
@@ -441,8 +447,8 @@ const GAME_MODULES = Object.freeze([
   mod("services/inventory/itemTypeRegistry", [
     sym("resolveItemByTypeID", "export", [SALVAGE, TRADE_CATALOG, SENTRY_FACTION, FREE_CORPS_CONTRACTS,
       FREE_CORPS_COURIERS, CONVOY_CARGO, KILLBOARD_PRICES, BOUNTY, TRIG_BRIDGE, HARVEST_RAID, HARVEST_RAID_SKYHOOK,
-      SENTRY_LOOK, POPULATION_HULLS, HIGHSEC_TRAFFIC_CARGO, REAL_FITS, FACTION_POS],
-    "item / fallback wreck types; trade catalog; sentry charge volume; portion; "
+      SENTRY_LOOK, POPULATION_HULLS, HIGHSEC_TRAFFIC_CARGO, REAL_FITS, FACTION_POS, FUEL_DEPOTS],
+    "item / fallback wreck types; trade catalog; sentry charge volume; portion; fuel volume in a ship hold; "
       + "courier volume; cargo hold type; basePrice; bounty hunters "
       + "boss loot type; trig bridge core type; harvest raid moon material; harvest raid skyhook reagent volume; "
       + "graphicID of the look type; population graphicID of the civilian hull pairs; "
@@ -502,6 +508,14 @@ const GAME_MODULES = Object.freeze([
     sym("Handle_ConeScan", "classPrototypeMethod", [SHIP_AI_DSCAN, DSCAN_NAMES],
       "ship-ai d-scan 360 (vendor filters); d-scan names: the last scan of a session", { wrap: true }),
     sym("_getSystemID", "classPrototypeMethod", [SHIP_AI_DSCAN], "ship-ai d-scan: the only `this` of ConeScan"),
+  ]),
+  mod("services/station/stationService", [
+    sym("StationService", "export", [STATION_GUESTS], "station guests: the service class"),
+    sym("Handle_GetGuests", "classPrototypeMethod", [STATION_GUESTS], "docked population pilots in the guest list",
+      { wrap: true, classExport: "StationService" }),
+  ], { factDir: "services/station" }),
+  mod("services/_shared/guestLists", [
+    sym("buildGuestWireList", "export", [STATION_GUESTS], "station guests: the vendor wire shape of one guest"),
   ]),
   mod("services/config/configService", [
     sym("Handle_GetMultiLocationsEx", "classPrototypeMethod", [DSCAN_NAMES],
@@ -617,10 +631,11 @@ const GAME_MODULES = Object.freeze([
       "position without conflict"),
   ]),
   mod("services/chat/sessionRegistry", [sym("getSessions", "export", ["presence", NPC_VOICES_SITE, SHIP_AI_TOOLS,
-    SHIP_AI_DB, JOB_BOARD, IN_GAME_MAP_WINDOW, FACTION_INCURSION_HUD], "presence source; "
+    SHIP_AI_DB, JOB_BOARD, IN_GAME_MAP_WINDOW, FACTION_INCURSION_HUD, FUEL_DEPOTS_WINDOW], "presence source; "
     + "site line; ship sensors; game data tools; "
-    + "OnLneBoardOpen; OnLneMapProbe; faction incursion HUD"),
-  sym("findSessionByCharacterID", "export", ["lneI18n"], "language of a notice or mail recipient")]),
+    + "OnLneBoardOpen; OnLneMapProbe; faction incursion HUD; OnLneFuelChanged"),
+  sym("findSessionByCharacterID", "export", ["lneI18n", FUEL_DEPOTS],
+    "language of a notice or mail recipient; fuel depot buyer in space")]),
   mod("services/market/marketTopology", [sym("getJumpCount", "export", [], "jump count (vendor fact)")]),
   mod("../bootstrap", [
     sym("bootWorld", "export", ["core"], "world boot", { firstLoad: true }),
@@ -698,9 +713,9 @@ const GAME_MODULES = Object.freeze([
     sym("isWarping", "export", [CAPITAL_FIGHTERS], "movement"),
   ]),
   mod("space/destiny/identity/interactionScope", [
-    sym("canEntitiesInteractLocally", "export", [CAPITAL_FIGHTERS, CAPITAL_FAX, CAPSULE_FX, NPC_HOSTILITY],
-      "scope (dungeon, abyss, AIR); FAX repair; capsule effect player sees the victim scope;"
-        + " npcHostility candidate scope"),
+    sym("canEntitiesInteractLocally", "export", [CAPITAL_FIGHTERS, CAPITAL_FAX, CAPSULE_FX, NPC_HOSTILITY,
+      FUEL_DEPOTS], "scope (dungeon, abyss, AIR); FAX repair; capsule effect player sees the victim scope;"
+        + " npcHostility candidate scope; fuel depot buyer and depot share a grid instance"),
     sym("buildChildEntityScopeMetadata", "export", [CAPSULE_FX], "capsule effect inherits the victim scope"),
   ]),
   mod("space/FireShow/showIdentity", [
@@ -802,7 +817,8 @@ const GAME_MODULES = Object.freeze([
       "write character record (definer); rename of the suffixed LNE characters"),
     sym("getActiveShipRecord", "export", [CAPSULE_SWEEP, TRIG_BRIDGE],
       "capsule sweep active ship around a board; trig bridge ship"),
-    sym("syncInventoryItemForSession", "export", [TRIG_BRIDGE], "trig bridge core void inventory sync"),
+    sym("syncInventoryItemForSession", "export", [TRIG_BRIDGE, FUEL_DEPOTS],
+      "trig bridge core void inventory sync; fuel depot sale inventory sync"),
   ]),
   mod("services/security/crimewatchRuntimeState", [
     sym("getCharacterState", "export", [SHIP_AI_TRIGGERS], "ship-ai crimewatch flags"),
@@ -957,9 +973,9 @@ const GAME_MODULES = Object.freeze([
     sym("getCorporationWalletDivision", "export", ["trade"], "Division record"),
   ]),
   mod("services/account/walletState", [
-    sym("adjustCharacterBalanceAsync", "export", ["tradeIssuers", LIBERATION_REWARDS, FREE_CORPS_COURIERS],
-      "character wallet fund/defund; ISK reward; courier reward"),
-    sym("getCharacterWallet", "export", ["tradeIssuers", LIBERATION_REWARDS, FREE_CORPS_COURIERS],
+    sym("adjustCharacterBalanceAsync", "export", ["tradeIssuers", LIBERATION_REWARDS, FREE_CORPS_COURIERS,
+      FUEL_DEPOTS], "character wallet fund/defund; ISK reward; courier reward; fuel depot charge, payout, refund"),
+    sym("getCharacterWallet", "export", ["tradeIssuers", LIBERATION_REWARDS, FREE_CORPS_COURIERS, FUEL_DEPOTS],
       "character balance; precheck"),
     sym("JOURNAL_ENTRY_TYPE", "export", [SHIP_AI_DB], "wallet_history type labels",
       { valueType: "object" }),
@@ -1013,11 +1029,14 @@ const GAME_MODULES = Object.freeze([
   ]),
   mod("services/inventory/itemStore", [
     sym("listContainerItems", "export", ["trade", SENTRY_FACTION, FREE_CORPS_CONTRACTS, FREE_CORPS_COURIERS,
-      SHIP_AI_DB, HARVEST_RAID, TRADE_MARKET_SELL, CIVIL_STRUCTURES, BOUNTY_REVENGE_SMB, FACTION_POS],
+      SHIP_AI_DB, HARVEST_RAID, TRADE_MARKET_SELL, CIVIL_STRUCTURES, BOUNTY_REVENGE_SMB, FACTION_POS, FUEL_DEPOTS],
       "hangar; sentry charges of "
       + "flag 27; CEO hangar; cargo / fitting; harvest raid Moon Material Bay; moon/PI sell escrow; civil structure "
-      + "items; ship maintenance bay of the hunted player"),
-    sym("consumeInventoryItemQuantityIdempotent", "export", [HARVEST_RAID], "harvest raid take of a Metenox stack"),
+      + "items; ship maintenance bay of the hunted player; fuel depot hold and buyer holds"),
+    sym("consumeInventoryItemQuantityIdempotent", "export", [HARVEST_RAID, FUEL_DEPOTS],
+      "harvest raid take of a Metenox stack; fuel depot stock take"),
+    sym("transferItemToOwnerLocationIdempotent", "export", [FUEL_DEPOTS], "fuel depot sale delivery to the buyer"),
+    sym("listSystemSpaceItems", "export", [FUEL_DEPOTS], "mobile depots in a system"),
     sym("updateInventoryItem", "export", [SENTRY_FACTION, SENTRIES, FACTION_POS],
       "sentry faction sentry anchored + online; sentry off-scene attrition damage; faction tower and battery "
       + "space state"),
@@ -1026,20 +1045,21 @@ const GAME_MODULES = Object.freeze([
       + "hangar; moon/PI sell escrow HANGAR; ship maintenance bay of the hunted player",
       { valueType: "object" }),
     sym("getItemMetadata", "export", [SALVAGE], "wreck item group/category/volume"),
-    sym("listOwnedItems", "export", [SHIP_AI_DB], "assets / find_item"),
+    sym("listOwnedItems", "export", [SHIP_AI_DB, FUEL_DEPOTS], "assets / find_item; own fuel stations in space"),
     sym("grantItemToOwnerLocationIdempotent", "export", ["tradeSell", SENTRY_FACTION, FREE_CORPS_CONTRACTS,
-      FREE_CORPS_COURIERS, SEASON_REWARDS, CIVIL_STRUCTURES, FACTION_POS],
+      FREE_CORPS_COURIERS, SEASON_REWARDS, CIVIL_STRUCTURES, FACTION_POS, FUEL_DEPOTS],
     "contract volume WTS grant; sentry faction sentry + ammo; season reward item; civil structure rigs; "
-    + "faction tower, fuel, batteries and ammo"),
+    + "faction tower, fuel, batteries and ammo; fuel from a faction depot"),
     sym("getIdempotentGrantReceipt", "export", ["tradeSell", SENTRY_FACTION, FREE_CORPS_CONTRACTS, FREE_CORPS_COURIERS,
-      HARVEST_RAID, SEASON_REWARDS, CIVIL_STRUCTURES, FACTION_POS], "contract volume WTS grant receipt; sentry ammo "
-      + "top-up receipt; harvest raid take receipt; season reward item receipt; civil structure rig receipt; "
-      + "abandoned faction tower receipts"),
+      HARVEST_RAID, SEASON_REWARDS, CIVIL_STRUCTURES, FACTION_POS, FUEL_DEPOTS], "contract volume WTS grant receipt; "
+      + "sentry ammo top-up receipt; harvest raid take receipt; season reward item receipt; civil structure rig "
+      + "receipt; abandoned faction tower receipts; fuel depot sale receipts"),
     sym("pruneIdempotentGrantReceipts", "export", [SENTRY_FACTION], "sentry receipt prune"),
-    sym("retireIdempotentGrantReceipts", "export", [CIVIL_STRUCTURES], "civil structure rig receipt retire"),
+    sym("retireIdempotentGrantReceipts", "export", [CIVIL_STRUCTURES, FUEL_DEPOTS],
+      "civil structure rig receipt retire; fuel depot move receipts of pruned sales"),
     sym("findItemById", "export", [LOYALTY_DOCK, SENTRIES, SENTRY_FACTION, PLAYER_SOV_GATE, CAPSULE_SWEEP,
-      SHIP_AI_TOOLS, SHIP_AI_DB, TRIG_BRIDGE, HARVEST_RAID, TRADE_MARKET_SELL, FACTION_POS],
-    "dock gate ship item; sentry sentry item; sentry faction sentry item; "
+      SHIP_AI_TOOLS, SHIP_AI_DB, TRIG_BRIDGE, HARVEST_RAID, TRADE_MARKET_SELL, FACTION_POS, FUEL_DEPOTS],
+    "dock gate ship item; sentry sentry item; sentry faction sentry item; fuel depot and its stacks; "
       + "type of a deployed item; capsule sweep capsule item; "
       + "moon/PI sell escrow stack"),
     sym("listStarbaseItems", "export", [SENTRIES, GRID_ANCHORS], "sentry sentry items; grid POS towers"),
@@ -1057,6 +1077,10 @@ const GAME_MODULES = Object.freeze([
       "receipt"),
     sym("custodyRef", "export", ["trade", FREE_CORPS_CONTRACTS, FREE_CORPS_COURIERS, TRIG_BRIDGE], "custody ref",
       { valueType: "object" }),
+  ]),
+  mod("services/inventory/mobileItemCustody", [
+    sym("deployFromShip", "export", [FUEL_DEPOTS], "end of the fuel station launch scope before the depot moves",
+      { wrap: true }),
   ]),
   mod("services/inventory/marketItemCustody", [
     sym("transferItem", "export", [TRADE_MARKET_SELL, FREE_CORPS_MARKET], "moon/PI sell escrow move"),
@@ -1125,7 +1149,19 @@ const GAME_MODULES = Object.freeze([
     sym("getBatteryAmmoCapacity", "export", [SENTRY_FACTION, FACTION_POS],
       "sentry ammo capacity of a faction sentry; faction tower battery ammo cap"),
   ]),
+  mod("services/ship/mobileDepotRuntime", [
+    ...["isMobileDepotDeployableType", "getMobileDepotStateFromItem", "isMobileDepotReinforced"]
+      .map((name) => sym(name, "export", [FUEL_DEPOTS], "fuel depot recognition and state")),
+    sym("hydrateMobileDepotEntityFromInventoryItem", "export", [FUEL_DEPOTS],
+      "fuel station look (slim graphicID) and global ball", { wrap: true }),
+    sym("launchMobileDepotFromShip", "export", [FUEL_DEPOTS],
+      "fuel station placement: own distance and per-system limit, then a scope without the 50 km rule",
+      { wrap: true }),
+    sym("MOBILE_DEPOT_CARGO_ACCESS_RANGE_METERS", "export", [], "vendor fact; fuel depot access range",
+      { valueType: "number" }),
+  ]),
   mod("services/fitting/liveFittingState", [
+    sym("buildShipResourceState", "export", [FUEL_DEPOTS], "fuel bay and cargo hold capacity of a buyer"),
     sym("isChargeCompatibleWithModule", "export", [SENTRY_FACTION, FACTION_POS],
       "sentry default ammo check; faction tower battery ammo check before grants"),
     ...["isShipFittingFlag", "isChargeItem", "isFittedModuleItem"]
@@ -1187,8 +1223,8 @@ const GAME_MODULES = Object.freeze([
     sym("readRegistry", "export", [BUILD_INPUTS], "build inputs: active packs (informational)"),
   ]),
   mod("services/baseService", [
-    sym("callMethod", "classPrototypeMethod", [JOB_BOARD, IN_GAME_MAP_WINDOW],
-      "lneBoardSvc base class; lneMapSvc base class"),
+    sym("callMethod", "classPrototypeMethod", [JOB_BOARD, IN_GAME_MAP_WINDOW, FUEL_DEPOTS_WINDOW],
+      "lneBoardSvc base class; lneMapSvc base class; lneFuelSvc base class"),
   ]),
   mod("services/planet/planetOrbitalState", [
     sym("listDefaultCustomsOfficesForSystem", "export", [CUSTOMS_OVERLAY],

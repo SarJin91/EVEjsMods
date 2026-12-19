@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const path = require("node:path");
 
 const { loadDriver, withStore } = require("../notices/storeHelper");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const killObservation = require("../../lib/adapter/killObservation");
 const { startFrontJobs, createUnavailableFrontJobs, FACADE_METHODS } = require("../../lib/frontJobs");
 const { applyContributionInTx } = require("../../lib/frontJobs/progress");

@@ -24,7 +24,7 @@ Most hulls have no Ship Maintenance Bay in the client's own data, so the client 
 
 Advanced / Docker: without the launcher package, close the client and run `mods/customTypes/client/ApplyClientData.bat apply` (see the smbForEveryShip README, section "Advanced / Docker").
 
-Version 0.8.8 is a test version. The mod is on as soon as it is turned on in the launcher (`enabled=true` by default), starts with the Recommended preset, and every feature has its own switch.
+Version 0.9.0 is a test version. The mod is on as soon as it is turned on in the launcher (`enabled=true` by default), starts with the Recommended preset, and every feature has its own switch.
 
 ## Warning: test servers first
 
@@ -135,6 +135,7 @@ Copies do not get: homefront weather, season bonuses, Abyssal effects, NPC EWAR 
 | `Crg` / `Crg-` | bar | Cargo window (`-` = open, click closes) |
 | `Mv` | Cargo window | Move to the target ship |
 | `Collect` / `Collect?` | Cargo window | Collect the cargo of all bay ships into your ship (`?` = armed, click again) |
+| `Dps` / `Dps-` | bar | DPS window (`dpsPanelEnabled`, `-` = open, click closes) |
 
 The server also sends the window state when the task of a copy changes: target, step, wait reason or the cargo fill by `clientHoldPushStepPct` percent (`clientWindowTaskPushEnabled`). The state row of a copy in space has a cargo bar (`hold`) once the copy knows its hold size (after its first mined ore). With `miningRealCargoEnabled` the bar shows the ore buffer of the copy, not the hold of the ship in the bay.
 
@@ -155,6 +156,28 @@ Log lines (prefix `[ShipWing]`):
 | `SHIPWING_UI:UNAVAILABLE:<reason>` | No client code: `LOAD_ORDER`, `HANDSHAKE_ALREADY_LOADED`, `HANDSHAKE_UNREADABLE`, `UNKNOWN_HANDSHAKE hash=...`, `SEAM_CHANGED`, `CLIENT_SOURCE`, `CONFLICTING_SOURCE`. |
 | `SHIPWING_UI:UNAVAILABLE:WAIT` (client log) | The client code got no session in 120 s and stopped. |
 | `SHIPWING_UI:UNAVAILABLE:COMPILE` (client log) | The client code did not compile or the payload is damaged; login goes on without it. A runtime error inside `wing.py` gives `SHIPWING_UI:UNAVAILABLE:DELIVERY` instead. |
+
+### DPS panel
+
+`dpsPanelEnabled=true` (off by default, also with the Recommended preset) adds the `Dps` button to the window bar. It needs `combatEnabled` and `dronesEnabled`; without them the start log has `dps panel NOT available - <reason>; no GetDps` and there is no button. The `ready` line ends with `dps=ok` (or `dps=off:<reason>`).
+
+The "Ship Wing DPS" window has one line per ship of the window (bay and space): name (hull), weapon DPS (`Wpn`), drones `Dr n/max` with their DPS, and the ship sum (`DPS`), with `no ammo` when a weapon has no charge; the second line splits the sum into EM / Th / Kin / Exp. At the bottom are the sums `In space` (copies in space) and `All`. The server computes every number the way a copy fires: from the ship's fit and charges, the owner's skills and implants and the system effects (wormholes too). The window asks again when it opens, on `Refresh` and when a ship of the window changes its state; ships the server had no time for (`dpsBudgetMs`) come later, the window asks again at most 5 times.
+
+- **Counted:** turrets (laser, projectile, hybrid), vorton projectors (main target only, no arcs), precursor weapons (base damage, no spool-up), missile launchers. Drones: the combat drones the copy would launch, up to `min(droneMaxPerCopy, max active drones)` and the bandwidth. Drones off for a copy (`D:0`) are shown with `off` and left out of the sums. Offline modules count as nothing.
+- **Not counted:** smartbombs, bombs, point defense, breacher pods, defender missiles, festival launchers, weapons the copy cannot fire (`skipped`), and short effects: overheat, command bursts, remote boosts and target painting.
+- **Tactical destroyers** are counted in their default mode, as the copy fires; a copy has no mode of its own.
+- **Differences from the fitting window of the game:** the fitting window shows only your active ship and uses the game client's numbers. For the same ship boarded and made active, weapon DPS differs only by rounding, except for a tactical destroyer in a mode other than the default, precursor weapons (the fitting window may show spool-up), vorton projectors (arcs) and smartbombs.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `dpsPanelEnabled` | `false` | The DPS panel. |
+| `dpsBudgetMs` | 15 | Time one DPS request may compute, ms (1..200); the other ships come as pending. |
+| `dpsCacheTtlMs` | 60000 | Reuse the DPS of a ship while its fit, skills, implants and system are unchanged and it is younger than this (0..600000, 0 = off). |
+| `dpsCacheMaxEntries` | 256 | Ships kept in the DPS cache (8..4096). |
+| `dpsRetryMs` | 500 | The window asks again for pending ships after this time (100..10000); it waits at least 1000 ms. |
+| `dpsMinIntervalMs` | 1000 | One full answer per pilot per this time; a request within it gets the same answer (0..60000). |
+
+Counters in the `telemetry` line: `dps.rpc`, `dps.ships`, `dps.partial`, `dps.cache.hit`/`miss`/`expired`, `dps.refused.<reason>`, `dps.error`; with `perfStatsEnabled` also `perf.rpc.GetDps.*`.
 
 ### HUD cards, space menu and Neocom
 
@@ -213,7 +236,7 @@ With `boardEnabled=true`, `!wing board [text]` or the `Brd` button boards your o
 
 ## Recommended preset
 
-One launcher setting, `preset` (`EVEJS_SHIPWING_PRESET`), at the top of the form: `recommended` (default) or `none`. `recommended` turns on 32 switches: `combatEnabled`, `activeModulesEnabled`, `activePropEnabled`, `logiEnabled`, `dronesEnabled`, `miningEnabled`, `commandMirrorEnabled`, `clientCardsEnabled`, `clientSpaceMenuEnabled`, `clientNeocomEnabled`, `wingSetsEnabled`, `boardEnabled`, `boardOrphanEnabled`, `boardBackCargoUnloadEnabled`, `miningRealCargoEnabled`, `cargoPanelEnabled`, `cargoCollectAllEnabled`, `combatMissilesEnabled`, `combatPrecursorEnabled`, `combatVortonEnabled`, `combatAreaEnabled`, `combatBreacherEnabled`, `combatBombsEnabled`, `combatReloadEnabled`, `logiCapTransferEnabled`, `ewarEnabled`, `burstEnabled`, `droneRepairEnabled`, `droneMiningEnabled`, `npcAggroEnabled`, `salvageEnabled` and `droneSalvageEnabled`; `none` leaves them off unless you set them yourself. Still off with the preset: `guardCargoMovesEnabled`, `perfStatsEnabled`, `clientProbeIntrospectEnabled`, `commandMirrorReturnEnabled`, `cargoOpenButtonEnabled`. `enabled` and `clientWindowEnabled` are not preset keys: both are on by default. Copies come from your Ship Maintenance Bay: also turn `smbForEveryShip` on in the launcher, fit an SMB rig on the host and enable **Custom Types client data** (see [Client data](#client-data)). A value you set yourself always wins over the preset, also an explicit `false`. The launcher form shows only `preset`, `enabled` and `clientWindowEnabled` on top; the main preset keys (the first seven, `cargoPanelEnabled` and `cargoCollectAllEnabled`) are in the advanced group "Wing features" and show the preset value (on), so switching one off and saving turns that feature off; the other preset keys have no form field and are switched off with their `EVEJS_SHIPWING_*` key in the mod's `.env` or the environment. The preset cannot be changed in game (`settings.override.json` ignores it with a warning); a change works after a server restart. With `enabled` on, the start log shows one line after the config warnings, for example `[ShipWing] preset recommended (default): 32 of 32 settings applied`, or `... 31 of 32 settings applied; set by the player: combatEnabled (settings.json)`. While `enabled` is off the preset adds no "has no effect while enabled is off" warnings, and a preset switch whose parent you turned off (for example `combatMissilesEnabled` with `combatEnabled=false`) adds no "has no effect" warning either.
+One launcher setting, `preset` (`EVEJS_SHIPWING_PRESET`), at the top of the form: `recommended` (default) or `none`. `recommended` turns on 32 switches: `combatEnabled`, `activeModulesEnabled`, `activePropEnabled`, `logiEnabled`, `dronesEnabled`, `miningEnabled`, `commandMirrorEnabled`, `clientCardsEnabled`, `clientSpaceMenuEnabled`, `clientNeocomEnabled`, `wingSetsEnabled`, `boardEnabled`, `boardOrphanEnabled`, `boardBackCargoUnloadEnabled`, `miningRealCargoEnabled`, `cargoPanelEnabled`, `cargoCollectAllEnabled`, `combatMissilesEnabled`, `combatPrecursorEnabled`, `combatVortonEnabled`, `combatAreaEnabled`, `combatBreacherEnabled`, `combatBombsEnabled`, `combatReloadEnabled`, `logiCapTransferEnabled`, `ewarEnabled`, `burstEnabled`, `droneRepairEnabled`, `droneMiningEnabled`, `npcAggroEnabled`, `salvageEnabled` and `droneSalvageEnabled`; `none` leaves them off unless you set them yourself. Still off with the preset: `guardCargoMovesEnabled`, `perfStatsEnabled`, `clientProbeIntrospectEnabled`, `commandMirrorReturnEnabled`, `cargoOpenButtonEnabled`, `dpsPanelEnabled`. `enabled` and `clientWindowEnabled` are not preset keys: both are on by default. Copies come from your Ship Maintenance Bay: also turn `smbForEveryShip` on in the launcher, fit an SMB rig on the host and enable **Custom Types client data** (see [Client data](#client-data)). A value you set yourself always wins over the preset, also an explicit `false`. The launcher form shows only `preset`, `enabled` and `clientWindowEnabled` on top; the main preset keys (the first seven, `cargoPanelEnabled` and `cargoCollectAllEnabled`) are in the advanced group "Wing features" and show the preset value (on), so switching one off and saving turns that feature off; the other preset keys have no form field and are switched off with their `EVEJS_SHIPWING_*` key in the mod's `.env` or the environment. The preset cannot be changed in game (`settings.override.json` ignores it with a warning); a change works after a server restart. With `enabled` on, the start log shows one line after the config warnings, for example `[ShipWing] preset recommended (default): 32 of 32 settings applied`, or `... 31 of 32 settings applied; set by the player: combatEnabled (settings.json)`. While `enabled` is off the preset adds no "has no effect while enabled is off" warnings, and a preset switch whose parent you turned off (for example `combatMissilesEnabled` with `combatEnabled=false`) adds no "has no effect" warning either.
 
 ## Configuration
 
@@ -281,11 +304,19 @@ State: `${EVEJS_DATA_ROOT}/mods/shipWing/wings.json` (Docker: volume `/var/lib/e
 1. In `docker/entrypoint.sh`, in **both** `--require` blocks, add `--require /app/mods/shipWing/loader.js \` before `--require /app/mods/moonOreAnomalies/loader.js \`. Living New Eden stays last. The position relative to `smbForEveryShip` does not matter: the launcher loads smbForEveryShip first (`requires`), the Docker list loads shipWing first, and both orders work.
 2. In `compose.yaml`, service `server`, `environment:`, add `EVEJS_SHIPWING_ENABLED: ${EVEJS_SHIPWING_ENABLED:-0}` (and the feature flags you want, for example `EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED: ${EVEJS_SHIPWING_CLIENT_WINDOW_ENABLED:-0}`), and `EVEJS_SHIPWING_PRESET: ${EVEJS_SHIPWING_PRESET:-none}` to keep the copy features off on that server unless the root `.env` sets `recommended`. Set them in the root `.env`. A compose default `:-0` keeps the switch off until the root `.env` turns it on; a key passed empty or not passed at all leaves the mod default (on).
 3. `docker compose build init`, then `docker compose up -d`.
-4. `docker compose logs server | grep ShipWing` should show `probe passed (...)`, `bootSweep cleared=0 keptLost=0`, `guards installed (...)`, `chat installed (!wing launch|return|status in Local)` and `ready v0.8.8 ...`.
+4. `docker compose logs server | grep ShipWing` should show `probe passed (...)`, `bootSweep cleared=0 keptLost=0`, `guards installed (...)`, `chat installed (!wing launch|return|status in Local)` and `ready v0.9.0 ...`.
 
 With `EVEJS_SHIPWING_ENABLED=0` the mod logs nothing and installs no hook.
 
 ## Changes
+
+### 0.9.0
+
+- New DPS panel (`dpsPanelEnabled`, off by default, needs combat and drones): the `Dps` button of the wing window opens a window with the weapon and drone DPS of every ship of the wing, split by damage type, and the sums in space and of all ships. The server computes the numbers the way the copies fire. See [DPS panel](#dps-panel).
+
+### 0.8.9
+
+- When the wing window code is left out of a login because the client login code would grow over 256 KB, the server log now says so once at the normal level (`client delivery skipped - signedFunc would be ... bytes`). Later skips stay at debug level.
 
 ### 0.8.8
 

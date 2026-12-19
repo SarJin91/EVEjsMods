@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { createCorpsService } = require("../../lib/population/corps/service");
 const { CORP_STATE, FOCUS } = require("../../lib/population/corps/schema");
 const { findCompose } = require("../config/composeKeys.test");

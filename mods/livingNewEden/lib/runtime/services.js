@@ -35,7 +35,9 @@ function startFuelSafely(ctx, logger) {
       scheduler: ctx.scheduler || null, store: persistence.store || null, journal: persistence.journal || null,
       config: ctx.config, clock: ctx.clock, telemetry: ctx.telemetry || null,
       getTreasury: () => ctx.treasury || null, adapter: ctx.adapter || null, getTrade: () => ctx.trade || null,
-      getStations: () => ctx.stations || null });
+      getStations: () => ctx.stations || null,
+      getRegistry: () => (ctx.strategy && ctx.strategy.registry) || null,
+      getDepotChannel: () => ctx.fuelDepots || null, log: (line) => logger.log(line) });
     if (started && started.ok === true) return started.fuel;
     logger.log(`fuel: off - ${(started && started.reason) || "no result"}`
       + `${started && started.detail ? ` (${started.detail})` : ""}`);
@@ -579,6 +581,15 @@ function unavailableHarvestRaid(starters, reason, detail) {
   }
 }
 
+function unavailableFuelDepots(starters, reason, detail) {
+  try {
+    return (starters.createUnavailableFuelDepots
+      || require("../economy/fuelDepots").createUnavailableFuelDepots)(reason, detail);
+  } catch (_err) {
+    return null;
+  }
+}
+
 function unavailableSentries(starters, reason, detail) {
   try {
     return (starters.createUnavailableSentries || require("../sentries").createUnavailableSentries)(reason, detail);
@@ -941,6 +952,9 @@ function buildDefaultServiceDefs(starters = {}) {
           getGovernor: () => ctx.governor || null, telemetry: ctx.telemetry || null });
         ctx.persistence = result || null;
         if (!result || !result.ok) return refusalOf(result);
+        const { recordWorldBirth } = require("../world/worldBirth");
+        ctx.worldBirth = recordWorldBirth({ store: result.store, journal: result.journal });
+        if (!ctx.worldBirth.ok) deps.logger.log(`persistence: world birth unknown ${ctx.worldBirth.reason}`);
         ctx.streams = createStreams(result.worldSeed);
         if (ctx.adapter && typeof ctx.adapter.setVendorTagStore === "function") {
           const { createVendorTagStore } = require("../persistence/vendorTags");
@@ -957,6 +971,7 @@ function buildDefaultServiceDefs(starters = {}) {
       onUnavailable(ctx, reason, detail) {
         if (ctx.adapter && typeof ctx.adapter.setVendorTagStore === "function") ctx.adapter.setVendorTagStore(null);
         if (!ctx.persistence || ctx.persistence.ok !== false) ctx.persistence = persistenceRefusal(reason, detail);
+        ctx.worldBirth = null;
         ctx.streams = null;
       },
     },
@@ -1457,6 +1472,7 @@ function buildDefaultServiceDefs(starters = {}) {
           getTransit: () => ctx.transit || null,
           getDevIndices: () => ctx.devIndices || null,
           getTreasury: () => ctx.treasury || null,
+          getMaterials: () => ctx.materials || null,
           getPrices: () => ctx.prices || null,
           getSentries: () => ctx.sentries || null,
           getFactionPos: () => ctx.factionPos || null,
@@ -1514,6 +1530,33 @@ function buildDefaultServiceDefs(starters = {}) {
       },
     },
     {
+      name: "startForces",
+      module: "strategy",
+      requires: ["persistence", "fleets", "strategy", "stations", "world"],
+      start(ctx, deps) {
+        const startStartForces = starters.startStartForces || require("../strategy/startForces").startStartForces;
+        const started = startStartForces({ config: ctx.config, persistence: ctx.persistence, clock: ctx.clock,
+          worldBirth: ctx.worldBirth || null, fleets: ctx.fleets || null, strategy: ctx.strategy || null,
+          stations: ctx.stations || null, world: ctx.world || null, graph: ctx.graph || null,
+          telemetry: ctx.telemetry || null, logger: deps.logger, setTimer: deps.setTimer,
+          virtualCorpFor: (f, role) => {
+            const vc = ctx.virtualCorps;
+            return vc && typeof vc.corporationForRole === "function" ? vc.corporationForRole(f, role) : null;
+          } });
+        if (!started || !started.ok) return refusalOf(started);
+        ctx.startForces = started.startForces;
+        return { ok: true };
+      },
+      stop(ctx, reason) {
+        const startForces = ctx.startForces;
+        ctx.startForces = null;
+        if (startForces && typeof startForces.stop === "function") startForces.stop(reason);
+      },
+      onUnavailable(ctx) {
+        ctx.startForces = null;
+      },
+    },
+    {
       name: "mining",
       module: "strategy",
       requires: ["persistence", "scheduler", "fleets", "world", "strategy", "stations"],
@@ -1523,7 +1566,8 @@ function buildDefaultServiceDefs(starters = {}) {
           scheduler: ctx.scheduler || null, fleets: ctx.fleets || null, world: ctx.world || null,
           strategy: ctx.strategy || null, graph: ctx.graph || null, getStations: () => ctx.stations || null,
           adapter: ctx.adapter || null, views: ctx.views || null, telemetry: ctx.telemetry || null,
-          logger: deps.logger, getGovernor: () => ctx.governor || null, getFuel: () => ctx.fuel || null });
+          logger: deps.logger, getGovernor: () => ctx.governor || null, getFuel: () => ctx.fuel || null,
+          getMaterials: () => ctx.materials || null });
         if (!started || !started.ok) return refusalOf(started);
         ctx.mining = started.mining;
         return { ok: true };
@@ -1574,7 +1618,8 @@ function buildDefaultServiceDefs(starters = {}) {
           ids: ctx.ids, scheduler: ctx.scheduler || null, fleets: ctx.fleets || null, strategy: ctx.strategy || null,
           graph: ctx.graph || null, getStations: () => ctx.stations || null, adapter: ctx.adapter || null,
           views: ctx.views || null, telemetry: ctx.telemetry || null, logger: deps.logger,
-          getGovernor: () => ctx.governor || null, getConstruction: () => ctx.construction || null });
+          getGovernor: () => ctx.governor || null, getConstruction: () => ctx.construction || null,
+          getTreasury: () => ctx.treasury || null });
         if (!started || !started.ok) return refusalOf(started);
         ctx.logistics = started.logistics;
         return { ok: true };
@@ -1641,6 +1686,29 @@ function buildDefaultServiceDefs(starters = {}) {
       },
     },
     {
+      name: "materials",
+      module: "strategy",
+      requires: ["strategy"],
+      start(ctx, deps) {
+        const startMaterials = starters.startMaterials || require("../economy/materials").startMaterials;
+        const started = startMaterials({ config: ctx.config, clock: ctx.clock, adapter: ctx.adapter || null,
+          world: ctx.world || null, telemetry: ctx.telemetry || null, logger: deps.logger,
+          getGraph: () => ctx.graph || null, getStations: () => ctx.stations || null, setTimer: deps.setTimer,
+          persistence: ctx.persistence || null, views: ctx.views || null });
+        if (!started || !started.ok) return refusalOf(started);
+        ctx.materials = started.materials;
+        return { ok: true };
+      },
+      stop(ctx, reason) {
+        const materials = ctx.materials;
+        ctx.materials = null;
+        if (materials && typeof materials.stop === "function") materials.stop(reason);
+      },
+      onUnavailable(ctx) {
+        ctx.materials = null;
+      },
+    },
+    {
       name: "trade",
       module: "strategy",
       requires: ["persistence", "strategy", "stations"],
@@ -1661,6 +1729,7 @@ function buildDefaultServiceDefs(starters = {}) {
           getHubs: () => ctx.hubs || null,
           getSurvival: () => ctx.survival || null,
           getFuel: () => ctx.fuel || null,
+          getMaterials: () => ctx.materials || null,
           modDir: ctx.modDir });
         if (!started || !started.ok) return refusalOf(started);
         ctx.trade = started.trade;
@@ -1775,6 +1844,31 @@ function buildDefaultServiceDefs(starters = {}) {
       onUnavailable(ctx, reason) {
         ctx.harvestRaid = unavailableHarvestRaid(starters,
           reason === "disabled_by_config" ? "HARVEST_RAID_DISABLED" : "HARVEST_RAID_UNAVAILABLE", reason);
+      },
+    },
+    {
+      name: "fuelDepots",
+      module: "strategy",
+      requires: ["persistence", "scheduler"],
+      start(ctx, deps) {
+        const startFuelDepots = starters.startFuelDepots || require("../economy/fuelDepots").startFuelDepots;
+        const started = startFuelDepots({ config: ctx.config, persistence: ctx.persistence, clock: ctx.clock,
+          scheduler: ctx.scheduler || null, adapter: ctx.adapter || null, getSurvival: () => ctx.survival || null,
+          getI18n: () => ctx.i18n || null, getGraph: () => ctx.graph || null, world: ctx.bootWorld || null,
+          getNotices: () => ctx.notices || null, telemetry: ctx.telemetry || null, views: ctx.views || null,
+          getTreasury: () => ctx.treasury || null, getFuel: () => ctx.fuel || null, logger: deps.logger });
+        if (!started || !started.ok) return refusalOf(started);
+        ctx.fuelDepots = started.fuelDepots;
+        return { ok: true };
+      },
+      stop(ctx) {
+        const fuelDepots = ctx.fuelDepots;
+        ctx.fuelDepots = unavailableFuelDepots(starters, "FUEL_DEPOTS_UNAVAILABLE", "stopped");
+        if (fuelDepots && typeof fuelDepots.stop === "function") fuelDepots.stop();
+      },
+      onUnavailable(ctx, reason) {
+        ctx.fuelDepots = unavailableFuelDepots(starters,
+          reason === "disabled_by_config" ? "FUEL_DEPOTS_DISABLED" : "FUEL_DEPOTS_UNAVAILABLE", reason);
       },
     },
     {
@@ -3372,6 +3466,7 @@ function buildDefaultServiceDefs(starters = {}) {
         const started = startHighsecLife({ config: ctx.config, clock: ctx.clock, logger: deps.logger,
           worldSeed: ctx.persistence ? ctx.persistence.worldSeed : undefined,
           getGraph: () => ctx.graph || null, getVirtualCorps: () => ctx.virtualCorps || null,
+          getMaterials: () => ctx.materials || null,
           listStations: (systemId) => (ctx.adapter && typeof ctx.adapter.listNpcStationsInSystem === "function"
             ? ctx.adapter.listNpcStationsInSystem(systemId) : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
           bloodlinesOf: (factionId) => {
@@ -3554,7 +3649,7 @@ function buildDefaultServiceDefs(starters = {}) {
           telemetry: ctx.telemetry || null, persistence: ctx.persistence, views: ctx.views || null,
           getGraph: () => (ctx.graph && typeof ctx.graph.getGraph === "function" ? ctx.graph.getGraph() : null),
           getVirtualCorps: () => ctx.virtualCorps || null, getGovernor: () => ctx.governor || null,
-          getAffiliation: () => ctx.affiliation || null,
+          getAffiliation: () => ctx.affiliation || null, getMaterials: () => ctx.materials || null,
           getRhythm: () => ctx.rhythm || null,
           listStations: (systemId) => (ctx.adapter && typeof ctx.adapter.listNpcStationsInSystem === "function"
             ? ctx.adapter.listNpcStationsInSystem(systemId) : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
@@ -3572,6 +3667,7 @@ function buildDefaultServiceDefs(starters = {}) {
           getWormholes: () => ctx.wormholes || null,
           getPrices: () => ctx.prices || null,
           getHubs: () => ctx.hubs || null,
+          getStations: () => ctx.stations || null, getTreasury: () => ctx.treasury || null,
           writeVirtualKillmail: (spec, eventId) => (ctx.adapter && typeof ctx.adapter.writeVirtualKillmail === "function"
             ? ctx.adapter.writeVirtualKillmail(spec, eventId) : { ok: false, reason: "ADAPTER_UNAVAILABLE" }),
           virtualKillmailSeams: () => (ctx.adapter && typeof ctx.adapter.virtualKillmailSeams === "function"
@@ -4239,9 +4335,11 @@ function buildDefaultServiceDefs(starters = {}) {
         if (!started || !started.ok) return refusalOf(started);
         ctx.population = started.population;
         attachPopulationMarket(ctx, deps);
+        attachPopulationStationGuests(ctx, deps);
         return { ok: true };
       },
       stop(ctx, reason) {
+        if (ctx.adapter && typeof ctx.adapter.clearStationGuests === "function") ctx.adapter.clearStationGuests();
         const population = ctx.population;
         ctx.population = require("../population").createUnavailablePopulation("POPULATION_UNAVAILABLE", "stopped");
         if (population && typeof population.stop === "function") population.stop(reason);
@@ -4934,9 +5032,38 @@ function attachPopulationMarket(ctx, deps) {
   const { createPopulationSalesWriter } = require("../economy/market/populationSales");
   const writer = createPopulationSalesWriter({ settings: M, telemetry: ctx.telemetry || null, logger: deps.logger,
     getTreasury: () => ctx.treasury || null, getStations: () => ctx.stations || null,
-    regionOf: (systemId) => pop.regionOfSystem(systemId) });
+    getMaterials: () => ctx.materials || null, regionOf: (systemId) => pop.regionOfSystem(systemId) });
   const r = pop.setMarketWriter(writer);
   if (!r || r.ok !== true) log(`market: population sales writer not attached - ${(r && r.reason) || "no result"}`);
+}
+
+function populationGuestsFor(ctx, max) {
+  return (stationId) => {
+    const pop = ctx.population;
+    const lp = ctx.localPilots;
+    if (!pop || typeof pop.dockedGuestsAt !== "function" || !lp || typeof lp.populationLeaseOf !== "function") {
+      return [];
+    }
+    const out = [];
+    for (const pilotId of pop.dockedGuestsAt(stationId, max)) {
+      const lease = lp.populationLeaseOf(pilotId);
+      const id = lease && lease.ok === true ? lease.characterId : null;
+      if (Number.isSafeInteger(id) && id > 0) out.push(id);
+    }
+    return out;
+  };
+}
+
+function attachPopulationStationGuests(ctx, deps) {
+  const L = ctx.config.population && ctx.config.population.live;
+  const adapter = ctx.adapter;
+  if (!L || L.stationGuestsEnabled !== true || L.localEnabled !== true || !(L.maxGuestsPerStation > 0)
+    || !adapter || typeof adapter.installStationGuests !== "function") return;
+  const r = adapter.installStationGuests({ guestsFor: populationGuestsFor(ctx, L.maxGuestsPerStation),
+    telemetry: ctx.telemetry || null });
+  if ((!r || r.ok !== true) && deps.logger && typeof deps.logger.log === "function") {
+    deps.logger.log(`population: station guests not attached - ${(r && r.reason) || "no result"}`);
+  }
 }
 
 function populationStandingFactions(factions = require("../strategy/data/factions").FACTIONS_V1) {

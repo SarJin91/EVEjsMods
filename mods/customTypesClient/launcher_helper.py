@@ -26,6 +26,9 @@ PROTOCOL = "evejs_launcher_mod_v1"
 DISPLAY_NAME = "Custom Types client data"
 CUSTOMTYPES_ID = "customTypes"
 SMB_ID = "smbForEveryShip"
+OUTLANDS_ID = "outlands"
+FUEL_BAY_SECTION = "outlandsFuelBay"
+FUEL_BAY_AUTO_ATTRIBUTE = "fuel_bay_overlay_auto"
 MANIFEST_FILE = "evejs-launcher.mod.json"
 TOOL_RELATIVE = Path("client") / "apply_client_data.py"
 OVERLAY_DEFAULTS_RELATIVE = Path("client") / "dogma-overlays.json"
@@ -159,11 +162,11 @@ def _blank(value: Any) -> bool:
     return value is None or (isinstance(value, str) and value.strip() == "")
 
 
-def overlay_defaults(customtypes_dir: Path | None) -> dict[str, Any]:
-    """markerCapacityM3 and excludedGroupIds of the customTypes overlay file, per key a fallback."""
+def overlay_defaults(customtypes_dir: Path | None, name: str = SMB_ID) -> dict[str, Any]:
+    """markerCapacityM3 and excludedGroupIds of one section of the customTypes overlay file, per key a fallback."""
     defaults = dict(FALLBACK_OVERLAY)
     document = read_json_object(customtypes_dir / OVERLAY_DEFAULTS_RELATIVE) if customtypes_dir else None
-    section = document.get("smbForEveryShip") if document else None
+    section = document.get(name) if document else None
     if not isinstance(section, dict):
         return defaults
     marker = _marker(section.get("markerCapacityM3"))
@@ -206,6 +209,23 @@ def smb_overlay(evejs_root: Path, defaults: dict[str, Any], tool: Any,
             groups = parsed_groups if parsed_groups is not None else groups
     return {"schema": 1, "smbForEveryShip": {"enabled": enabled, "markerCapacityM3": defaults["markerCapacityM3"],
                                              "excludedGroupIds": list(groups)}}
+
+
+def fuel_bay_overlay(evejs_root: Path, defaults: dict[str, Any], tool: Any,
+                     environ: dict[str, str] | None = None) -> dict[str, Any] | None:
+    """The fuel bay marker section for the client tool, None when off: on when outlands is installed, turned on
+    in the launcher and its settings (in-game panel override, settings.json) keep enabled, gateFuelEnabled and
+    gateFuelBayEnabled on. Leaving the section out when off keeps the overlay file of a client without outlands
+    as it was, so an update of this package alone needs no new apply."""
+    folder = locate_mod(evejs_root, OUTLANDS_ID)
+    if folder is None or not hasattr(tool, FUEL_BAY_AUTO_ATTRIBUTE):
+        return None
+    layers = tool.outlands_server_layers(folder, {} if environ is None else environ)
+    enabled, _source = tool.fuel_bay_overlay_auto(folder, layers)
+    if not enabled:
+        return None
+    return {"enabled": True, "markerCapacityM3": defaults["markerCapacityM3"],
+            "excludedGroupIds": list(defaults["excludedGroupIds"])}
 
 
 def client_key(path: str | Path) -> str:
@@ -262,7 +282,7 @@ def change_summary(status: dict[str, Any], overlay_fresh: bool) -> str:
     if not status.get("packsMatch") and not parts:
         parts.append("the custom item data changed")
     if not (status.get("overlayMatches") and overlay_fresh):
-        parts.append("the Ship Maintenance Bay size changed")
+        parts.append("the ship bay markers changed")
     if not status.get("formatMatches", True):
         parts.append("the client data tool changed")
     if not parts:
@@ -363,8 +383,11 @@ class Context:
             raise HelperFailure(OLD_TOOL)
 
     def overlay_bytes(self) -> bytes:
-        overlay = smb_overlay(self.evejs_root or Path(), overlay_defaults(self.customtypes), self.tool_module(),
-                              self.env)
+        root, tool = self.evejs_root or Path(), self.tool_module()
+        overlay = smb_overlay(root, overlay_defaults(self.customtypes), tool, self.env)
+        fuel_bay = fuel_bay_overlay(root, overlay_defaults(self.customtypes, FUEL_BAY_SECTION), tool, self.env)
+        if fuel_bay is not None:
+            overlay[FUEL_BAY_SECTION] = fuel_bay
         return (json.dumps(overlay, indent=2) + "\n").encode("utf-8")
 
     def overlay_fresh(self) -> bool:
@@ -401,8 +424,8 @@ class Context:
                 raise HelperFailure(CLOSE_CLIENT)
             if reason.startswith(SDE_REFUSAL):
                 raise HelperFailure(f"The EVE static data of this client build is missing ({reason}). The Ship "
-                                    f"Maintenance Bay sizes need it: run the EveJS setup once, or turn "
-                                    f"smbForEveryShip off in the launcher.")
+                                    f"Maintenance Bay and fuel bay markers need it: run the EveJS setup once, or "
+                                    f"turn smbForEveryShip and the outlands fuel bay off.")
             details = f" Details: {self.log}" if self.log else ""
             raise HelperFailure(f"The client data tool refused: {reason}.{details}")
 

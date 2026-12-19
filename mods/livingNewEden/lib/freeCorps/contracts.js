@@ -34,6 +34,42 @@ function bandRows(table, venture, corp) {
   return table && Array.isArray(table[corp.sec_band]) ? table[corp.sec_band] : null;
 }
 
+function knownRowsOf(table, venture, corp) {
+  const byType = new Map();
+  const first = [venture && venture.sec_band, corp && corp.sec_band];
+  const bands = [...first.filter((b) => typeof b === "string"),
+    ...Object.keys(table || {}).sort()];
+  for (const band of bands) {
+    for (const r of table && Array.isArray(table[band]) ? table[band] : []) {
+      if (r && isId(r.typeId) && !byType.has(r.typeId)) byType.set(r.typeId, r);
+    }
+  }
+  return byType;
+}
+
+function systemRowsOf(kind, goods, venture, corp, systemMix) {
+  if (!systemMix || systemMix.ok !== true || !goods) return null;
+  if (kind === "ORE") {
+    const ores = Array.isArray(systemMix.ores) ? new Set(systemMix.ores) : null;
+    if (ores === null) return null;
+    const rows = [...knownRowsOf(goods.ores, venture, corp).values()].filter((r) => ores.has(r.typeId));
+    return rows.length > 0 ? rows.sort((a, b) => a.typeId - b.typeId) : null;
+  }
+  const minerals = systemMix.mineralsPerMillionM3;
+  if (!minerals || typeof minerals !== "object") return null;
+  const rows = [];
+  for (const [typeId, r] of knownRowsOf(goods.minerals, venture, corp)) {
+    const weight = minerals[`type:${typeId}`];
+    if (isId(weight)) rows.push({ typeId, weight, unitPriceMilli: r.unitPriceMilli });
+  }
+  return rows.length > 0 ? rows.sort((a, b) => a.typeId - b.typeId) : null;
+}
+
+function goodsRowsOf(kind, goods, venture, corp, systemMix) {
+  return systemRowsOf(kind, goods, venture, corp, systemMix)
+    || bandRows(kind === "ORE" ? goods.ores : goods.minerals, venture, corp);
+}
+
 function raceOf(goods, factionId) {
   const race = goods.factionRace[String(factionId)];
   if (race !== undefined && goods.hulls[String(race)]) return String(race);
@@ -41,7 +77,7 @@ function raceOf(goods, factionId) {
   return keys.length > 0 ? String(keys[0]) : null;
 }
 
-function planContract({ corp, venture, identity, goods, S, payout, now }) {
+function planContract({ corp, venture, identity, goods, S, payout, now, systemMix = null }) {
   if (!venture || !ELIGIBLE.includes(venture.kind)) return refuse("NOT_ELIGIBLE");
   if (!identity || identity.state !== "LINKED" || !isId(identity.ceoCharacterId) || !isId(identity.corporationId)) {
     return refuse("NO_IDENTITY");
@@ -52,7 +88,7 @@ function planContract({ corp, venture, identity, goods, S, payout, now }) {
   let entry;
   if (venture.kind === "MINE") {
     kind = rng.nextInt(1, PERMILLE) <= S.mineralSharePermille ? "MINERAL" : "ORE";
-    entry = pickWeighted(rng, bandRows(kind === "ORE" ? goods.ores : goods.minerals, venture, corp));
+    entry = pickWeighted(rng, goodsRowsOf(kind, goods, venture, corp, systemMix));
   } else {
     kind = "HULL";
     const race = raceOf(goods, corp.race_faction_id);
@@ -158,4 +194,4 @@ function contractTexts({ typeName, quantity, corpName, ticker, contractKey }) {
 }
 
 module.exports = { planContract, priceLot, contractTexts, entryOf, backoffMs, pickWeighted, bandRows,
-  planGasContract };
+  goodsRowsOf, planGasContract };

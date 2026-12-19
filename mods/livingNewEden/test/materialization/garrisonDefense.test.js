@@ -23,7 +23,7 @@ const { createGarrisonStep, COUNTER_NAMES, GARRISON_STEP_METHODS } = require("..
 const { createPhysicalBudget } = require("../../lib/materialization/physicalBudget");
 const { createLossTracker } = require("../../lib/materialization/lossTracker");
 const { startWorld, createUnavailableWorld } = require("../../lib/world");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const START_MS = 1760000000000;

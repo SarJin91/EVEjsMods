@@ -129,11 +129,15 @@ function createPilotStore(capacity) {
     return [...set].sort((a, b) => a - b).slice(0, limit);
   }
 
-  function localIdsIn(systemId, limit) {
+  function localIdsIn(systemId, limit, filter) {
     const set = bySystem.get(systemId);
     if (!set || !(limit > 0)) return [];
     const out = [];
-    for (const id of set) if (cols.state[id] !== STATE.POD) out.push(id);
+    const pick = typeof filter === "function" ? filter : null;
+    for (const id of set) {
+      const st = cols.state[id];
+      if (st !== STATE.POD && (pick === null || pick(id, st) === true)) out.push(id);
+    }
     out.sort((a, b) => a - b);
     if (out.length > limit) out.length = limit;
     return out;

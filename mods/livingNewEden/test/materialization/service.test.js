@@ -7,7 +7,7 @@ const { startMaterialization, createUnavailableMaterialization, MATERIALIZATION_
 const { COUNTER_NAMES, collectRelationGroups, combatGroupsOf } = require("../../lib/materialization/service");
 const { startFleetExposure } = require("../../lib/fleetExposure");
 const { SEAM_METHODS } = require("../../lib/adapter/npcSpawn");
-const config = require("../../config");
+const config = require("../_support/configCache");
 const path = require("node:path");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");

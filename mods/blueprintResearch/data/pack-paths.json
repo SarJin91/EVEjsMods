@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "packs": {
+    "archaeology-relics": { "blueprintTypeIdMin": 341601, "blueprintTypeIdMax": 341603, "paths": ["loot"],
+      "note": "final archive of a Living New Eden archaeology trail" },
+    "fuel-station": { "blueprintTypeIdMin": 340561, "blueprintTypeIdMax": 340561, "paths": ["research", "shop"] },
+    "hangar-fleet-rigs": { "blueprintTypeIdMin": 341670, "blueprintTypeIdMax": 341697, "paths": ["research", "shop"] },
+    "heavy-sentries": { "blueprintTypeIdMin": 340526, "blueprintTypeIdMax": 340529, "paths": ["research", "shop"] },
+    "listening-post": { "blueprintTypeIdMin": 340521, "blueprintTypeIdMax": 340521, "paths": ["research", "shop"] },
+    "mobile-sentries": { "blueprintTypeIdMin": 340510, "blueprintTypeIdMax": 340513, "paths": ["research"] },
+    "officer-blueprints": { "blueprintTypeIdMin": 341000, "blueprintTypeIdMax": 341594, "paths": ["research"] },
+    "outlands-stations": { "blueprintTypeIdMin": 341701, "blueprintTypeIdMax": 341705, "paths": ["research", "shop"],
+      "types": { "341701": ["starter"] } },
+    "pi-blueprints": { "blueprintTypeIdMin": 340365, "blueprintTypeIdMax": 340435, "paths": ["research"] },
+    "planetary-drill": { "blueprintTypeIdMin": 340101, "blueprintTypeIdMax": 340216, "paths": ["research"] },
+    "research-blueprints": { "blueprintTypeIdMin": 342000, "blueprintTypeIdMax": 342622, "paths": ["research"] },
+    "research-blueprints-extra": { "blueprintTypeIdMin": 343000, "blueprintTypeIdMax": 344222, "paths": ["research"] },
+    "season-trophies": { "paths": [] },
+    "trig-bridge": { "blueprintTypeIdMin": 341641, "blueprintTypeIdMax": 341641, "paths": ["research", "shop"] }
+  }
+}

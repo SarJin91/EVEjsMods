@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { createAdapter } = require("../../lib/adapter");
 const { CONTRACT_KEY, readGalaxyContractFrom } = require("../../lib/adapter/galaxyContract");
 const { findServerSrcOnDisk, GAMESTORE_SEARCH_MAX_DEPTH } = require("../../lib/adapter/locator");
@@ -85,6 +85,9 @@ function openPersistence(config, driver, clock) {
   const adapter = { loadSqliteDriver: () => ({ ok: true, Database: driver.Database }),
     registerShutdownHook: () => ({ ok: true, unregister() {} }),
     onPersistenceOwnerLost: () => ({ ok: true, unsubscribe() {} }) };
+  const dbFile = path.join(config.dataDir, config.persistence.dbFile);
+  fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+  seedDbFile(driver, dbFile, { seed: 1 });
   const p = startPersistence({ config, adapter, clock, modDir: MOD_DIR, logger: { log() {}, logError() {} } });
   assert.strictEqual(p.ok, true, JSON.stringify(p.reason));
   return p;
@@ -208,6 +211,9 @@ module.exports = ({ test, skip }) => {
     };
     const start = (dir, season, work, globalObj = season ? globalWith(season) : {}) => {
       const config = configOf(path.join(tmp, dir));
+      const dbFile = path.join(config.dataDir, config.persistence.dbFile);
+      fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+      seedDbFile(driver, dbFile, { seed: 1 });
       const off = Object.fromEntries(Object.entries(config.modules).map(([name, m]) => [name, { ...m,
         enabled: ["persistence", "world", "strategy"].includes(name) }]));
       const lines = [];
@@ -294,6 +300,8 @@ module.exports = ({ test, skip }) => {
     });
     const rowsOf = (dir) => withDb(dir, (db) => TABLES.map((t) => db.prepare(`SELECT * FROM ${t}`).all()));
     const start = (dir, globalObj) => {
+      fs.mkdirSync(path.dirname(dbFileOf(dir)), { recursive: true });
+      seedDbFile(driver, dbFileOf(dir), { seed: 1 });
       const started = [];
       const defs = buildDefaultServiceDefs().map((def) => (def.name === "persistence" ? def : { ...def, stop() {},
         onUnavailable() {}, start(ctx) {

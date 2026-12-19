@@ -281,7 +281,7 @@ module.exports = ({ test, skip }) => {
     const { createWorldStateRepository } = require("../../../lib/world/worldStateRepository");
     const { createOccupationService } = require("../../../lib/world/occupation/occupationService");
     const { createAdapter } = require("../../../lib/adapter");
-    const { resolveConfig } = require("../../../config");
+    const { resolveConfig } = require("../../_support/configCache");
     const { createLoadGovernor, normalizeOptions } = require("../../../lib/telemetry/loadGovernor");
     const { governorOptionsFromConfig } = require("../../../lib/telemetry/governorService");
     const clock = { now: () => T0 };
@@ -356,7 +356,7 @@ module.exports = ({ test, skip }) => {
     const { createWorldStateRepository } = require("../../../lib/world/worldStateRepository");
     const { createOccupationService } = require("../../../lib/world/occupation/occupationService");
     const { createAdapter } = require("../../../lib/adapter");
-    const { resolveConfig } = require("../../../config");
+    const { resolveConfig } = require("../../_support/configCache");
     const { createLoadGovernor, normalizeOptions } = require("../../../lib/telemetry/loadGovernor");
     const { governorOptionsFromConfig } = require("../../../lib/telemetry/governorService");
     const clock = { now: () => T0 };
@@ -426,7 +426,7 @@ module.exports = ({ test, skip }) => {
   });
 
   needsDriver("TD5 config, reset, cursor: 12 keys, governorWorkClass = WORK_CLASS_ORDER, WIPE; cursor over log rows; vendor claim fault -> no fact, cursor stays", async () => {
-    const { SCHEMA, resolveConfig } = require("../../../config");
+    const { SCHEMA, resolveConfig } = require("../../_support/configCache");
     const { WORK_CLASS_ORDER } = require("../../../lib/telemetry/loadGovernor");
     assert.strictEqual(SCHEMA.filter((k) => k.key.startsWith("world.sovReconcile.")).length, 13);
     for (const wc of WORK_CLASS_ORDER) {
@@ -906,7 +906,7 @@ module.exports = ({ test, skip }) => {
   });
 
   needsDriver("TD7d maxRowRetries config: default 5, clamp 0->1", async () => {
-    const { resolveConfig } = require("../../../config");
+    const { resolveConfig } = require("../../_support/configCache");
     const MOD_DIR = path.resolve(__dirname, "..", "..", "..");
     
     const cfg1 = resolveConfig({ modDir: MOD_DIR });

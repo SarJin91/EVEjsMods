@@ -62,6 +62,8 @@ function createFreeCorpRepository() {
         + "WHERE corp_id = ? AND isk >= ?"),
       refund: db.prepare("UPDATE world_free_corps SET isk = isk + ?, updated_at = ?, version = version + 1 "
         + "WHERE corp_id = ?"),
+      runSettle: db.prepare("UPDATE world_free_corps SET isk = isk + ?, isk_earned = isk_earned + ?, "
+        + "isk_lost = isk_lost + ?, updated_at = ?, version = version + 1 WHERE corp_id = ?"),
       openBrief: db.prepare("SELECT corp_id, archetype, state, home_system_id FROM world_free_corps WHERE open = 1 "
         + "ORDER BY next_at, corp_id LIMIT ?"),
       home: db.prepare("SELECT COUNT(*) AS n FROM world_free_corps WHERE open = 1 AND home_system_id = ?"),
@@ -164,6 +166,23 @@ function createFreeCorpRepository() {
     if (!Number.isSafeInteger(row.isk + isk)) return invalid("isk");
     const info = s.refund.run(toBind(isk), toBind(at), toBind(corpId));
     return info.changes === 1 ? { ok: true, open: row.open === 1 } : { ok: false, reason: "NOT_FOUND" };
+  }
+
+  /** Books a trade run closed after its venture: ISK received plus the earned and lost statistics. */
+  function settleTradeRunInTx(tx, { corpId, isk, earned, lost, at } = {}) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    const count = (v) => Number.isSafeInteger(v) && v >= 0;
+    if (!isId(corpId) || !count(isk) || !count(earned) || !count(lost) || !isTime(at)) return invalid("run settle");
+    const s = stmts(tx);
+    const r = s.get.get(toBind(corpId));
+    if (!r) return { ok: false, reason: "NOT_FOUND" };
+    const row = rowOf(r);
+    if (!Number.isSafeInteger(row.isk + isk) || !Number.isSafeInteger(row.isk_earned + earned)
+      || !Number.isSafeInteger(row.isk_lost + lost)) {
+      return invalid("isk");
+    }
+    const info = s.runSettle.run(toBind(isk), toBind(earned), toBind(lost), toBind(at), toBind(corpId));
+    return info.changes === 1 ? { ok: true } : { ok: false, reason: "NOT_FOUND" };
   }
 
   function listOpenBriefInTx(tx, { limit } = {}) {
@@ -335,7 +354,7 @@ function createFreeCorpRepository() {
 
   return Object.freeze({ listDueInTx, statsInTx, getOpenInTx, getInTx, creditIskInTx, debitIskInTx, refundIskInTx, listOpenBriefInTx, countOpenInHomeInTx, nameOrTickerTakenInTx, insertFoundingInTx,
     activateInTx, refuseInTx, rescheduleInTx, advanceCorpInTx, mergePartnersInTx, adjustRecruitedInTx,
-    listCeoReleaseInTx, markCeoReleasedInTx, clearCeoInTx, listForViewInTx, countsForViewInTx });
+    listCeoReleaseInTx, markCeoReleasedInTx, clearCeoInTx, listForViewInTx, countsForViewInTx, settleTradeRunInTx });
 }
 
 const bankruptCache = new WeakMap();

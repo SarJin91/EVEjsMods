@@ -28,6 +28,7 @@ const { createFuelRepository } = require("../../lib/economy/fuel/fuelRepository"
 const { createFuelService } = require("../../lib/economy/fuel/fuelService");
 const { isotopesFromIce, withholdIce } = require("../../lib/economy/fuel/iceYield");
 const FS = require("../../lib/economy/fuel/schema");
+const { createMaterialsService } = require("../../lib/economy/materials/service");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const { S, FACTION_A, FACTION_B } = H;
@@ -92,8 +93,8 @@ function withSdeFactions(shared, factions) {
   return { ...shared, graph };
 }
 
-async function boot(opened, shared, controllers, adapter, miningOver, ownSpaces, getFuel) {
-  const cfg = miningConfig(miningOver);
+async function boot(opened, shared, controllers, adapter, miningOver, ownSpaces, getFuel, materials) {
+  const cfg = materials ? { ...miningConfig(miningOver), materials: materials.config } : miningConfig(miningOver);
   const journal = createJournal({ clock: shared.clock, maxPayloadBytes: 16384, maxRows: 500 });
   const sr = startScheduler({ config: cfg, persistence: { ok: true, store: opened.store }, clock: shared.clock,
     ids: shared.ids, nowMs: () => 0 });
@@ -120,7 +121,9 @@ async function boot(opened, shared, controllers, adapter, miningOver, ownSpaces,
     fleets: fr.fleets, world: fakeWorld(controllers), strategy: { registry }, graph: graphService(shared.graph),
     getStations: () => holder.stations, views, logger: { log: (l) => lines.push(l) },
     adapter: adapter || { readSystemBelts: (list) => ({ ok: true,
-      counts: new Map(list.map((id) => [id, BELTS.get(id) || 0])) }) }, getFuel });
+      counts: new Map(list.map((id) => [id, BELTS.get(id) || 0])) }) }, getFuel,
+    getMaterials: materials ? materials.getMaterials : undefined,
+    telemetry: materials && materials.telemetry ? materials.telemetry : undefined });
   assert.ok(mr.ok, JSON.stringify(mr));
   await Promise.resolve();
   await Promise.resolve();
@@ -697,4 +700,62 @@ module.exports = ({ test, skip }) => {
       assert.deepStrictEqual([r.ok, r.outcome, r.effect], [true, "FUEL_OFF", undefined]);
       assert.strictEqual(env.tx((db) => db.prepare("SELECT count(*) AS n FROM world_trade_offers").get().n), 0);
     }));
+
+  async function mixTrip(tag, materialsOn, preRead, materialsMissing) {
+    let out = null;
+    await H.withStore(driver, async (reopen) => {
+      out = await mixTripIn(reopen, tag, materialsOn, preRead, materialsMissing);
+    });
+    return out;
+  }
+
+  async function mixTripIn(reopen, tag, materialsOn, preRead, materialsMissing) {
+    const shared = H.sharedOf();
+    const counts = {};
+    const materials = createMaterialsService({ config: { materials: { ...DEFAULTS.materials, enabled: materialsOn },
+      trade: DEFAULTS.trade }, clock: shared.clock, logger: { log() {} },
+    telemetry: { count: (name, n = 1) => { counts[name] = (counts[name] || 0) + n; } },
+    readLocalResources: (ids) => ({ ok: true, systems: new Map(ids.map((id) => [id, { systemId: id, beltCount: 2,
+      poolSource: "ENRICHED", ores: [{ typeId: 1230, name: null }, { typeId: 1228, name: null }], ice: null,
+      anomaly: null }])) }),
+    getGraph: () => shared.graph });
+    if (preRead) materials.localResourcesFor([S.H1], { selfOnly: true });
+    const env = await boot(reopen(), shared, new Map([[S.H1, FACTION_A]]), undefined, undefined, undefined, undefined,
+      { config: { ...DEFAULTS.materials, enabled: materialsOn }, getMaterials: () => (materialsMissing ? null : materials),
+        telemetry: materialsMissing ? { count: (name, n = 1) => { counts[name] = (counts[name] || 0) + n; } } : null });
+    addStation(env, "st-h", S.H1, FACTION_A, shared.clock.now());
+    const d = dispatch(env, shared, `${tag}:d`, newMiner(env, tag, S.H1), S.H1);
+    assert.deepStrictEqual([d.ok, d.state], [true, "MINING"], JSON.stringify(d));
+    await settleAt(env, shared, tripOf(env, d.tripId).miningEndsAt);
+    const trip = tripOf(env, d.tripId);
+    assert.deepStrictEqual([trip.state, trip.secClass], ["DELIVERED", "highsec"]);
+    return { stock: stockOf(env, "st-h"), materials, counts, lines: env.lines };
+  }
+
+  needsDriver("MM1 materials system mix: a highsec system with only Veldspar and Scordite delivers no Megacyte; "
+    + "without materials or without a view the band delivers it and counts materials.mix.band", async () => {
+      const mixed = await mixTrip("mm1s", true, true);
+      assert.ok(mixed.stock["type:34"] > 0, JSON.stringify(mixed.stock));
+      assert.strictEqual(mixed.stock["type:40"] || 0, 0, JSON.stringify(mixed.stock));
+      assert.deepStrictEqual([mixed.materials.getStatus().mix, mixed.counts["materials.mix.system"]],
+        [{ system: 1, band: 0 }, 1]);
+      const off = await mixTrip("mm1o", false, true);
+      assert.ok(off.stock["type:40"] > 0, JSON.stringify(off.stock));
+      assert.deepStrictEqual(off.materials.getStatus().mix, { system: 0, band: 0 }, "materials off counts nothing");
+      const blind = await mixTrip("mm1b", true, false);
+      assert.ok(blind.stock["type:40"] > 0, JSON.stringify(blind.stock));
+      assert.deepStrictEqual(blind.stock, off.stock, "no view = the band load");
+      assert.deepStrictEqual([blind.materials.getStatus().mix, blind.counts["materials.mix.band"]],
+        [{ system: 0, band: 1 }, 1]);
+    });
+
+  needsDriver("MM2 materials on but the service is not running: the band delivers the load, "
+    + "mining counts materials.mix.band and logs it once", async () => {
+      const off = await mixTrip("mm2o", false, true);
+      const missing = await mixTrip("mm2m", true, true, true);
+      assert.deepStrictEqual(missing.stock, off.stock, "same load as the band");
+      assert.strictEqual(missing.counts["materials.mix.band"], 1, JSON.stringify(missing.counts));
+      assert.strictEqual(missing.lines.filter((l) => l.startsWith("mining: materials service unavailable")).length, 1,
+        missing.lines.join("\n"));
+    });
 };

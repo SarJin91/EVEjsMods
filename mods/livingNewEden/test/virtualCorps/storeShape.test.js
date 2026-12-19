@@ -4,6 +4,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 const { openStore } = require("../../lib/persistence/store");
+const { migratedMemoryDatabase } = require("../_support/memoryTemplate");
 const { MIGRATIONS } = require("../../lib/persistence/migrations");
 const { resolveSqliteDriver } = require("../../lib/adapter/sqliteDriver");
 const { findServerSrcOnDisk, GAMESTORE_SEARCH_MAX_DEPTH } = require("../../lib/adapter/locator");
@@ -21,7 +22,7 @@ function loadDriver() {
 }
 
 function openMemoryStore(driver) {
-  const opened = openStore({ filePath: ":memory:", openDatabase: () => new driver.Database(":memory:"),
+  const opened = openStore({ filePath: ":memory:", openDatabase: () => migratedMemoryDatabase(driver),
     exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5,
     randomSeed: () => 1, migrations: MIGRATIONS });
   assert.ok(opened.ok, JSON.stringify(opened));

@@ -333,12 +333,12 @@ test("Probe wraps a target from the require cache (cycle on first load)", () => 
   assert.ok(exp.getUniversePersistentLifecycleBoundary.__hotPathPerf);
 });
 
-test("Wallet authority helper with career/template/retention: infrastructure targets recognized, but the mod is silent", () => {
+test("Wallet authority helper with template/retention: infrastructure targets recognized, but the mod is silent", () => {
   const c = loadConfig({
-    env: { HOTPATH_CAREER_ABYSSAL_READ: "1", HOTPATH_TEMPLATE_READONLY: "1", HOTPATH_SCENE_RETENTION: "1", HOTPATH_DUNGEON_INDEX: "1" },
+    env: { HOTPATH_TEMPLATE_READONLY: "1", HOTPATH_SCENE_RETENTION: "1", HOTPATH_DUNGEON_INDEX: "1" },
     settingsPath: path.join(__dirname, "missing.json"),
   });
-  assert.strictEqual(c.careerAbyssalRead, true);
+  assert.strictEqual(c.templateReadOnlyView, true);
   const helper = createState(c, createRecorder(c, () => {}));
   const worker = { filename: path.join(SERVER_SRC, "services", "account", "walletAuthorityProcess.worker.js") };
   const walletState = { filename: path.join(SERVER_SRC, "services", "account", "walletState.js") };
@@ -358,19 +358,15 @@ test("Wallet authority helper with career/template/retention: infrastructure tar
     Module._load(path.join(SERVER_SRC, "services", "chat", "sessionRegistry"), walletState, false);
     Module._load(path.join(SERVER_SRC, "gameStore", "sqliteStore"), { filename: gameStoreFile }, false);
     assert.strictEqual(loaded.length, 3);
-    assert.strictEqual(helper.career.status().disabledReason, "obsolete", "gameStore target recognized, career system removed upstream");
-    assert.ok(!helper.patched.has("gameStore.readPersisted#gate"), "obsolete: gameStore not wrapped");
-    assert.ok(!helper.patched.has("sqliteStore.loadExistingTableObject#serve"), "obsolete: sqliteStore not wrapped");
     const cacheEntry = path.join(SERVER_SRC, "gameStore", "sqliteStore.js");
     assert.strictEqual(loader.patchFromCache(helper, worker, { [cacheEntry]: { loaded: true, exports: {} } }) >= 0, true);
     assert.strictEqual(helper.gameSeen, false, "infrastructure targets do not set gameSeen");
     assert.strictEqual(probeMessage(helper), null, "helper is silent: no DRIFT/probe");
     assert.strictEqual(loader.checkIndexDrift(helper), false, "no WARN dungeonIndex disabled: drift");
     assert.ok(!helper.index.status().disabledReason);
-    assert.strictEqual(loader.checkCareerDrift(helper), false);
     assert.strictEqual(loader.checkTemplateDrift(helper), false);
     assert.ok(/if \(!state\.gameSeen\) return;/.test(fs.readFileSync(path.join(__dirname, "..", "loader.js"), "utf8")));
-    for (const key of ["gameStore", "sqliteStore", "sessionRegistry", "vendorConfig", "configService", "careerAbyssal", "dungeonAuthority"]) {
+    for (const key of ["gameStore", "sqliteStore", "sessionRegistry", "vendorConfig", "configService", "dungeonAuthority"]) {
       assert.ok(!loader.GAME_TARGETS.has(key), key);
     }
     Module._load("node:path", { filename: path.join(SERVER_SRC, "space", "runtime.js") }, false);
@@ -1239,8 +1235,6 @@ test("P4 loader: flag off without pre-warm points; on = both in patched, no doub
 
 require("./hotpath05").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
 
-require("./hotpath06").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
-
 require("./hotpath07").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
 
 require("./hotpath08").register({ test, src, listJs, capture, config, loader, createRecorder, SERVER_SRC });
@@ -1312,6 +1306,9 @@ require("./hotpathDroneAttributeReuse").register({ test, src, loader, SERVER_SRC
 require("./hotpathReceiptOnlyWrite").register({ test, src, loader, SERVER_SRC });
 
 require("./hotpathFittingSnapshotShipScope").register({ test, loader, SERVER_SRC, listJs });
+
+require("./hotpathInteractionScopeAllocFree").register({ test, src, loader });
+require("./hotpathServerHealthDeflate").register({ test, loader });
 
 require("./i18n.test.js")({ test });
 

@@ -6,6 +6,7 @@ const { hullsOf } = require("./hulls");
 const { canMineIn, stationExemptionOf } = require("./miningControl");
 const { mineralCoverOf } = require("./miningCover");
 const { intelWithExtra, ttlOf } = require("./targeting");
+const { statusesOf, shortKeysOf, shortageShareOf } = require("../data/shortageProfile");
 
 const ACTIVE = "ACTIVE";
 const IDLE = "IDLE";
@@ -32,6 +33,18 @@ function refineryFleetsPermilleOf(m, P) {
   const c = Number.isSafeInteger(P.civilRefineryFleetsPermille) && P.civilRefineryFleetsPermille > 0
     ? P.civilRefineryFleetsPermille : 0;
   return n * c;
+}
+
+function shortageShareFnOf(snapshot, params) {
+  const MP = params.materials;
+  if (!MP || MP.preferShortage !== true || typeof snapshot.materialsMixOf !== "function") return null;
+  const keys = shortKeysOf(statusesOf(snapshot.materials));
+  if (keys.size === 0) return null;
+  const memo = new Map();
+  return (systemId) => {
+    if (!memo.has(systemId)) memo.set(systemId, shortageShareOf(snapshot.materialsMixOf(systemId), keys));
+    return memo.get(systemId);
+  };
 }
 
 function planMining(snapshot, supply, params, ledger) {
@@ -69,6 +82,7 @@ function planMining(snapshot, supply, params, ledger) {
   const rows = new Map(snapshot.systems.map((s) => [s.systemId, s]));
   const ownStations = P.ownStationSystemsEnabled === true ? new Set(stations) : null;
   const seen = new Set();
+  const shareOf = shortageShareFnOf(snapshot, params);
   const candidates = (m.sites || []).filter((site) => {
     if (!(site.richnessPermille > 0) || seen.has(site.systemId) || !fromStations.has(site.systemId)) return false;
     seen.add(site.systemId);
@@ -91,9 +105,10 @@ function planMining(snapshot, supply, params, ledger) {
     .map((s) => {
       const band = bandPermilleOf(P, s.secClass);
       return { systemId: s.systemId, richness: s.richnessPermille, band,
+        short: shareOf === null ? 0 : shareOf(s.systemId),
         score: scoreOf(s.richnessPermille, fromStations.get(s.systemId), P.distancePenaltyPermille, band) };
     })
-    .sort((a, b) => b.score - a.score || a.systemId - b.systemId)
+    .sort((a, b) => b.short - a.short || b.score - a.score || a.systemId - b.systemId)
     .slice(0, P.maxCandidateSystems);
   const dropNotes = [...(viaExtra && droppedHostile > 0 ? ["MINING_HOSTILE_INTEL"] : []),
     ...(droppedCooldown > 0 ? ["MINING_BELT_COOLDOWN"] : [])];
@@ -228,8 +243,9 @@ function planMining(snapshot, supply, params, ledger) {
     for (const c of candidates) {
       if (!dist.has(c.systemId) || (used.get(c.systemId) || 0) >= P.maxFleetsPerSystem) continue;
       const score = scoreOf(c.richness, dist.get(c.systemId), P.distancePenaltyPermille, c.band);
-      if (pick === null || score > pick.score || (score === pick.score && c.systemId < pick.systemId)) {
-        pick = { systemId: c.systemId, score };
+      if (pick === null || c.short > pick.short || (c.short === pick.short && (score > pick.score
+        || (score === pick.score && c.systemId < pick.systemId)))) {
+        pick = { systemId: c.systemId, score, short: c.short };
       }
     }
     if (pick === null) continue;

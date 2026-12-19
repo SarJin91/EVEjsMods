@@ -15,7 +15,7 @@ const { createIndustryIdentity } = require("../../lib/materialization/industryId
 const { buildLeg } = require("../../lib/fleets/travel");
 const { decideConvoyStep, ACTION: CONVOY_ACTION } = require("../../lib/economy/logistics/convoyMachine");
 const { decideStep, ACTION: TRIP_ACTION } = require("../../lib/economy/mining/tripMachine");
-const { resolveConfig, SCHEMA } = require("../../config");
+const { resolveConfig, SCHEMA } = require("../_support/configCache");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const { S, FACTION_A } = H;

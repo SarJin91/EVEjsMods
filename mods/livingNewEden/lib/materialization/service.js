@@ -234,6 +234,7 @@ function createMaterializationService(deps) {
     settings: pd.settings, heldSettings: pd.heldSettings || {}, capital,
     lossTracker: pd.lossTracker || createLossTracker({ maxPending: 0 }), lossImportOn: deps.lossImportOn === true,
     despawnAll: (systemId, ids) => despawnAll(systemId, ids), admits: (wc) => admits(wc),
+    admitsFloor: (key) => governorFloor(key), governorMode: () => governorMode(),
     getFleetExposure: pd.getFleetExposure, getFleets: pd.getFleets, getHuntScene: pd.getHuntScene,
     getBeltNavyScene: pd.getBeltNavyScene, worldSeed: pd.worldSeed, getOwnedFleetIds: () => ownedFleetIds(),
     ownerFactionIds: [...ownerFactions], ownerCorporationOf, invaderProfiles: S.invaderProfilesEnabled === true,
@@ -320,6 +321,18 @@ function createMaterializationService(deps) {
     } catch (_err) {
       return true;
     }
+  }
+
+  function governorFloor(key) {
+    const governor = safeCall(getGovernor);
+    if (!governor || typeof governor.admitsFloor !== "function") return { ok: false, reason: "NO_FLOOR" };
+    return governor.admitsFloor(key);
+  }
+
+  function governorMode() {
+    const governor = safeCall(getGovernor);
+    const policy = governor && typeof governor.getPolicy === "function" ? safeCall(() => governor.getPolicy()) : null;
+    return policy && typeof policy.mode === "string" ? policy.mode : null;
   }
 
   function newBattleWorkClass() {

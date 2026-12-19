@@ -6,7 +6,7 @@ const path = require("node:path");
 const { createNoticeRepository } = require("../../lib/notices/repository");
 const { startNotices } = require("../../lib/notices");
 const S = require("../../lib/notices/schema");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { loadDriver, withStore } = require("./storeHelper");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");

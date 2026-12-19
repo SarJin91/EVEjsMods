@@ -363,20 +363,24 @@ function createTravel(deps) {
     const built = buildLeg({ systems, departAt: at, jumpMs, graphVersion: found.graphVersion, mode, observed,
       ...wh.legPart });
     if (!built.ok) return built;
-    const leg = built.leg;
+    let leg = built.leg;
     const legSeq = fleet.legSeq + 1;
     return inSavepoint(tx, () => {
+      if (legCostHooks.length > 0 && !IN_FLIGHT.includes(fleet.state)) {
+        const charged = chargeLeg(tx, mode, fleet, { start, target, legSeq, at, key: idempotencyKey,
+          gateJumps: gateJumpsOf(leg), systems: leg.systems, departAt: leg.departAt, jumpMs: leg.jumpMs,
+          wormholes: hasWormholeEdges(leg) });
+        if (!charged.ok) return charged;
+        if (charged.holdMs > 0) {
+          leg = holdLeg(leg, charged.holdMs, { observed, constraints: input.constraints, found, at, mode }).leg;
+        }
+      }
       const moved = repository.transition(tx, { fleetId: fleet.fleetId, expectedVersion: fleet.version,
         from: fleet.state, to: TARGET_STATE[mode], patch: { currentSystemId: start, targetSystemId: target, route: leg,
           routeGraphVersion: found.graphVersion, nextActionAt: leg.arriveAt, legSeq,
           ...(o.markRefitPending === true ? { refitPending: true } : {}) } }, idempotencyKey);
       if (!moved.ok) return moved;
       if (moved.duplicate) return { ok: true, duplicate: true, journalId: moved.journalId };
-      if (legCostHooks.length > 0 && !IN_FLIGHT.includes(fleet.state)) {
-        const charged = chargeLeg(tx, mode, fleet, { start, target, legSeq, at, key: idempotencyKey,
-          gateJumps: gateJumpsOf(leg) });
-        if (!charged.ok) return charged;
-      }
       let operationActivated = false;
       if (fleet.state === "PLANNED" && fleet.operationId !== null) {
         const op = repository.getOperation(tx, fleet.operationId);
@@ -400,8 +404,9 @@ function createTravel(deps) {
         arrivalKey(fleet.fleetId, legSeq), { tx, chained: o.chained === true });
       if (!ev || ev.ok !== true) return { ok: false, reason: (ev && ev.reason) || "ENQUEUE_FAILED", stage: "arrival" };
       return { ok: true, duplicate: false, fleetId: fleet.fleetId, mode, from: fleet.state, legSeq,
-        departAt: leg.departAt, arriveAt: leg.arriveAt, jumps: systems.length - 1, jumpMs, baseJumpMs: base.baseJumpMs,
-        observed, version: moved.version, eventId: ev.duplicate ? ev.eventId : ev.event.eventId, operationActivated };
+        departAt: leg.departAt, arriveAt: leg.arriveAt, jumps: systems.length - 1, jumpMs: leg.jumpMs,
+        baseJumpMs: base.baseJumpMs, observed, version: moved.version,
+        eventId: ev.duplicate ? ev.eventId : ev.event.eventId, operationActivated };
     });
   }
 
@@ -704,7 +709,9 @@ function createTravel(deps) {
     const leg = Object.freeze({ mode, fleetId: fleet.fleetId, factionId: fleet.factionId, fleetRole: fleet.fleetRole,
       composition: fleet.composition, gateJumps: part.gateJumps, startSystemId: part.start,
       targetSystemId: part.target, homeSystemId: fleet.homeSystemId === undefined ? null : fleet.homeSystemId,
-      legSeq: part.legSeq, at: part.at, key: part.key });
+      legSeq: part.legSeq, at: part.at, key: part.key, systems: Object.freeze([...part.systems]),
+      departAt: part.departAt, jumpMs: part.jumpMs, wormholes: part.wormholes });
+    let holdMs = 0;
     for (const fn of legCostHooks.slice()) {
       let r;
       try {
@@ -714,7 +721,10 @@ function createTravel(deps) {
         bump("legCostErrors");
         continue;
       }
-      if (r && r.ok === true) continue;
+      if (r && r.ok === true) {
+        if (Number.isSafeInteger(r.holdMs) && r.holdMs > holdMs) holdMs = r.holdMs;
+        continue;
+      }
       if (mode === MODE_RETREAT) {
         bump("legCostRetreatOverride");
         continue;
@@ -722,7 +732,19 @@ function createTravel(deps) {
       return { ok: false, reason: r && typeof r.reason === "string" ? r.reason : "LEG_COST_REFUSED",
         ...(r && r.detail !== undefined ? { detail: r.detail } : {}) };
     }
-    return { ok: true };
+    return { ok: true, holdMs };
+  }
+
+  function holdLeg(leg, holdMs, ctx) {
+    const jumps = leg.systems.length - 1;
+    const hold = Math.max(0, clock.travelDurationMs(holdMs, { observed: ctx.observed }));
+    if (!(hold > 0) || jumps < 1) return { ok: true, leg };
+    const jumpMs = leg.jumpMs + Math.ceil(hold / jumps);
+    const wh = wormholePlan(ctx.constraints, ctx.found, ctx.at, jumpMs);
+    if (!wh.ok) return { ok: true, leg };
+    const built = buildLeg({ systems: [...leg.systems], departAt: leg.departAt, jumpMs,
+      graphVersion: ctx.found.graphVersion, mode: ctx.mode, observed: ctx.observed, ...wh.legPart });
+    return built.ok ? { ok: true, leg: built.leg } : { ok: true, leg };
   }
 
   function addLegCostHook(fn) {

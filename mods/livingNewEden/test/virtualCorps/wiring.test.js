@@ -9,6 +9,7 @@ const { buildFleetsView } = require("../../lib/fleets/fleetsView");
 const { startVirtualCorps } = require("../../lib/virtualCorps");
 const { resolveSqliteDriver } = require("../../lib/adapter/sqliteDriver");
 const { findServerSrcOnDisk, GAMESTORE_SEARCH_MAX_DEPTH } = require("../../lib/adapter/locator");
+const { migratedMemoryDatabase } = require("../_support/memoryTemplate");
 const path = require("node:path");
 const fs = require("node:fs");
 
@@ -511,7 +512,7 @@ async function testStoreFailureSuspendKeepsMaps() {
   if (!driverResult.ok) return;
   const { openStore } = require("../../lib/persistence/store");
   const { MIGRATIONS } = require("../../lib/persistence/migrations");
-  const opened = openStore({ filePath: ":memory:", openDatabase: () => new driverResult.Database(":memory:"),
+  const opened = openStore({ filePath: ":memory:", openDatabase: () => migratedMemoryDatabase(driverResult),
     exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5,
     randomSeed: () => 1, migrations: MIGRATIONS });
   assert.ok(opened.ok, JSON.stringify(opened));
@@ -566,7 +567,7 @@ function testStoreFailureClosedStore() {
   if (!driverResult.ok) return;
   const { openStore } = require("../../lib/persistence/store");
   const { MIGRATIONS } = require("../../lib/persistence/migrations");
-  const opened = openStore({ filePath: ":memory:", openDatabase: () => new driverResult.Database(":memory:"),
+  const opened = openStore({ filePath: ":memory:", openDatabase: () => migratedMemoryDatabase(driverResult),
     exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5,
     randomSeed: () => 1, migrations: MIGRATIONS });
   assert.ok(opened.ok, JSON.stringify(opened));

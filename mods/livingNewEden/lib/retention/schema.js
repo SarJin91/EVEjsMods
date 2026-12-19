@@ -16,7 +16,7 @@ function rangeEndOf(prefix) {
 }
 
 const DENY_PREFIXES = Object.freeze(["lne:", "strategy:react:", "sov:native:", "trade:", "stations:seed:",
-  "strategy:faction:seed:", "treasury:seed:", "battle:", "tribute:", "invasion"]);
+  "strategy:faction:seed:", "treasury:seed:", "battle:", "tribute:", "invasion", "world:birth:", "startForces:"]);
 
 const COUNTER_NAMES = Object.freeze(["passes", "scanned", "candidates", "deletedEvents", "deletedJournal",
   "skippedYoung", "skippedPattern", "skippedState", "skippedGuard", "truncated", "sweeps", "refused"]);

@@ -38,8 +38,17 @@ function invasionId(round) {
   return `inv-${round}`;
 }
 
+const ROLL_KEY_PREFIX = "invasion:roll:";
+const ROLL_KEY_RANGE_END = "invasion:roll;";
+const CONDUIT_ROLL_KEY_PREFIX = "invasion:conduit:roll:";
+const CONDUIT_ROLL_KEY_RANGE_END = "invasion:conduit:roll;";
+const ROLL_CHAIN_PURGE = 4;
+const ROLL_CHAIN_PURGE_ROWS = 2 * ROLL_CHAIN_PURGE;
+const ROLL_CHAIN_SCAN = 64;
+const ROLL_CHAIN_KEPT_INTERVALS = 2;
+
 function rollKey(round) {
-  return `invasion:roll:${round}`;
+  return `${ROLL_KEY_PREFIX}${round}`;
 }
 
 function conduitInvasionId(round) {
@@ -47,7 +56,7 @@ function conduitInvasionId(round) {
 }
 
 function conduitRollKey(round) {
-  return `invasion:conduit:roll:${round}`;
+  return `${CONDUIT_ROLL_KEY_PREFIX}${round}`;
 }
 
 function isConduitInvasionId(invasionId) {
@@ -181,6 +190,14 @@ module.exports = {
   FLEET_DISBAND_ROWS,
   conduitSpawnRows,
   HOLD_STATES,
+  ROLL_KEY_PREFIX,
+  ROLL_KEY_RANGE_END,
+  CONDUIT_ROLL_KEY_PREFIX,
+  CONDUIT_ROLL_KEY_RANGE_END,
+  ROLL_CHAIN_PURGE,
+  ROLL_CHAIN_PURGE_ROWS,
+  ROLL_CHAIN_SCAN,
+  ROLL_CHAIN_KEPT_INTERVALS,
   invasionId,
   rollKey,
   conduitInvasionId,

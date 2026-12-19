@@ -340,6 +340,7 @@ function startStrategy(deps) {
         getTransit: deps.getTransit || null,
         getDevIndices: deps.getDevIndices || null,
         getTreasury: deps.getTreasury || null,
+        getMaterials: deps.getMaterials || null,
         getPrices: deps.getPrices || null,
         getSentries: deps.getSentries || null,
         getFactionPos: deps.getFactionPos || null,
@@ -629,7 +630,7 @@ function startStrategy(deps) {
         factionNames,
         getAiMemory: (f) => (ai.service ? ai.service.getMemory(f) : null),
         getAiSeq: () => (ai.service ? ai.service.getSeq() : 0),
-        getTreasury: deps.getTreasury || null }));
+        getTreasury: deps.getTreasury || null, getMaterials: deps.getMaterials || null }));
       if (r && r.ok) viewHandles.push(r);
       else log(`strategy: view ${VIEW_ID} not registered - ${(r && r.reason) || "no result"}`);
       if (config.observer && config.observer.factionActivityEnabled === true) {

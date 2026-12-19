@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { loadDriver, withStore } = require("../notices/storeHelper");
 const { createJournal } = require("../../lib/persistence/journal");
 const { startEvents, unavailableEvents } = require("../../lib/events");

@@ -3,7 +3,7 @@
 const assert = require("node:assert");
 const path = require("node:path");
 
-const config = require("../../../config");
+const config = require("../../_support/configCache");
 const { LATEST_SCHEMA_VERSION } = require("../../../lib/persistence/migrations");
 const { TABLE_POLICY, ACTION } = require("../../../lib/persistence/worldReset");
 const { createClaimRepository } = require("../../../lib/strategy/capsuleers/claimRepository");

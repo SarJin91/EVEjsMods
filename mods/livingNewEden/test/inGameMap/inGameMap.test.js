@@ -3,7 +3,7 @@
 const assert = require("node:assert");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const format = require("../../lib/inGameMap/format");
 const { matchMapCommand } = require("../../lib/inGameMap/chat");
 const { startInGameMap, COMMAND_NAME } = require("../../lib/inGameMap");

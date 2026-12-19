@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { createJournal } = require("../../lib/persistence/journal");
 const { openStore } = require("../../lib/persistence/store");
 const { MIGRATIONS, LATEST_SCHEMA_VERSION } = require("../../lib/persistence/migrations");
@@ -579,6 +579,34 @@ module.exports = ({ test, skip }) => {
     const byId = Object.fromEntries(view.getData().factions.map((f) => [f.factionId, f.borderSystems]));
     assert.deepStrictEqual(byId, { [F]: 0, [F2]: null });
   });
+
+  needsDriver("TR-MR market refund: the charge key reads as settled, a refund the next day lowers the buy day's "
+    + "market_buys and the total, credits the balance once and leaves market_sales alone", () => H.withStore(driver,
+    async (reopen) => {
+      const shared = H.sharedOf();
+      const h = boot(reopen(), shared);
+      const at0 = Math.floor(shared.clock.now() / P) * P + 1000;
+      assert.ok(review(h, F, { at: at0, round: 1 }).res.ok);
+      const balance0 = rowOf(h, F).isk_balance;
+      const buy = h.tx((db) => h.treasury.settleMarketInTx(db, { factionId: F, salesIsk: 0, buysIsk: 100e6,
+        at: at0 + 5 }, "test:mr:charge"));
+      assert.ok(buy.ok, JSON.stringify(buy));
+      const seen = (key) => h.tx((db) => h.treasury.readMarketSettledInDb(db, key));
+      assert.deepStrictEqual([seen("test:mr:charge").found, seen("test:mr:none").found], [true, false]);
+      const refund = () => h.tx((db) => h.treasury.refundMarketBuyInTx(db, { factionId: F, isk: 40e6,
+        at: at0 + 5 + TS.DAY_MS }, "test:mr:charge", "test:mr:refund"));
+      assert.deepStrictEqual(refund(), { ok: true, duplicate: false, balanceIsk: balance0 - 60e6 });
+      assert.strictEqual(refund().duplicate, true);
+      const row = rowOf(h, F);
+      const byDay = Object.fromEntries(daysOf(h, F).map((d) => [d.day, d]));
+      const buyDay = byDay[TS.dayOf(at0 + 5)];
+      const refundDay = byDay[TS.dayOf(at0 + 5 + TS.DAY_MS)];
+      assert.deepStrictEqual([row.isk_balance, row.market_buys_total, row.market_sales_total, buyDay.market_buys,
+        buyDay.market_sales, refundDay.market_buys, refundDay.market_sales, refundDay.balance_end],
+      [balance0 - 60e6, 60e6, 0, 60e6, 0, 0, 0, balance0 - 60e6]);
+      h.treasury.stop();
+      assert.deepStrictEqual(seen("test:mr:charge"), { ok: true, mode: "off" });
+    }));
 
   needsDriver("EA5-5a readUnpaidDaysInDb: only the window days with unpaid > 0, bad input / no tx refused, stopped -> "
     + "off; facade and stub have DESERTERS_TREASURY_METHODS", () => H.withStore(driver, async (reopen) => {

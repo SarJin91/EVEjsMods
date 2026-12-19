@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { buildHubRegistry, nearestHubs } = require("../../lib/economy/hubs/registry");
 const { startHubs, createUnavailableHubs } = require("../../lib/economy/hubs");
 const { DROP, TIER } = require("../../lib/economy/hubs/schema");

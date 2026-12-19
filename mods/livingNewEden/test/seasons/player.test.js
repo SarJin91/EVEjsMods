@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const { resolveConfig, SCHEMA } = require("../../config");
+const { resolveConfig, SCHEMA } = require("../_support/configCache");
 const C = require("../../lib/seasons/command");
 const V = require("../../lib/seasons/view");
 const { hintOf } = require("../../lib/seasons/hint");

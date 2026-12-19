@@ -10,7 +10,11 @@ const VERDICT_LABEL = Object.freeze({ WORKING: "WORKING", WAITING: "WAITING", BL
 const OFFENSIVE_BRAKE_CODES = Object.freeze(["UPKEEP_UNPAID", "UPKEEP_RESERVE", "UPKEEP_SHIP_CAP", "FRONT_LIMIT",
   "INSUFFICIENT_RESOURCES"]);
 
-const PASSIVE_INTENTS = Object.freeze(["FACTION_TOUCH", "OBSERVE", "UPKEEP", "TERRITORY_MARK"]);
+const HULL_SUPPLY_CODES = Object.freeze(["PRODUCTION_NO_MINERALS", "PRODUCTION_PARTIAL", "PRODUCTION_MINERALS_SPENT",
+  "PRODUCTION_LINES_BUSY", "PRODUCTION_JOB_LIMIT"]);
+const MISSING_HULLS_CODE = "NO_HULLS";
+
+const PASSIVE_INTENTS =Object.freeze(["FACTION_TOUCH", "OBSERVE", "UPKEEP", "TERRITORY_MARK"]);
 
 const INTENT_LABELS = Object.freeze({
   LAUNCH: "operation launch",
@@ -19,6 +23,7 @@ const INTENT_LABELS = Object.freeze({
   MINE_RELEASE: "miner release",
   PRODUCE: "production order",
   CONVOY_DISPATCH: "convoy dispatch",
+  MATERIAL_TRADE: "mineral trade",
   BUILD_PLAN: "station build plan",
   REPLENISH: "fleet replenishment",
   REQUEST_REFIT: "fleet refit",
@@ -67,6 +72,18 @@ function groupNotes(notes) {
   }
   return out.map((e) => ({ code: e.code, arg: e.args.length > 0 ? e.args.join(", ") : null, category: e.category,
     text: e.text }));
+}
+
+function hullsWaitOnSupply(notes) {
+  const supplied = new Set();
+  const missing = new Set();
+  for (const note of Array.isArray(notes) ? notes : []) {
+    const d = describeNote(note);
+    if (d.arg === null) continue;
+    if (HULL_SUPPLY_CODES.includes(d.code)) supplied.add(d.arg);
+    else if (d.code === MISSING_HULLS_CODE) missing.add(d.arg);
+  }
+  return missing.size > 0 && [...missing].every((group) => supplied.has(group));
 }
 
 function result(code, sentence, blocks, waits) {
@@ -157,7 +174,9 @@ function judgeFaction(input) {
   }
 
   const working = activity > 0 || decision.length > 0;
-  const hard = blocks.filter((n) => !LOCAL_BLOCK_CODES.includes(n.code));
+  const supplyBound = hullsWaitOnSupply(memory ? memory.notes : []);
+  const hard = blocks.filter((n) => !LOCAL_BLOCK_CODES.includes(n.code)
+    && !(supplyBound && n.code === MISSING_HULLS_CODE));
   const ordered = [...hard, ...blocks.filter((n) => !hard.includes(n))];
   const shown = hard.length > 0 || !working ? ordered : [];
   if (shown.length > 0) {

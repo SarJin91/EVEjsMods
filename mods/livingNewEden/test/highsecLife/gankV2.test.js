@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { resolveConfig, SCHEMA } = require("../../config");
+const { resolveConfig, SCHEMA } = require("../_support/configCache");
 const { gankSettingsOf, GANK_V2_DEFAULTS, GANK_V2_KEYS } = require("../../lib/highsecLife/schema");
 const { findCompose, readCompose } = require("../config/composeKeys.test");
 const { planGank } = require("../../lib/highsecLife/gank/plan");

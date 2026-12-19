@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { findCompose } = require("../config/composeKeys.test");
 const { loadDriver } = require("../notices/storeHelper");
 const { createAlliancesService } = require("../../lib/population/alliances/service");

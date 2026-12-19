@@ -4,6 +4,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 const { openStore } = require("../../lib/persistence/store");
+const { migratedMemoryDatabase } = require("../_support/memoryTemplate");
 const { MIGRATIONS } = require("../../lib/persistence/migrations");
 const { resolveSqliteDriver } = require("../../lib/adapter/sqliteDriver");
 const { findServerSrcOnDisk, GAMESTORE_SEARCH_MAX_DEPTH } = require("../../lib/adapter/locator");
@@ -115,7 +116,7 @@ module.exports = ({ test, skip }) => {
   async () => {
     const driver = loadDriver();
     if (!driver || !driver.ok) return skip("C4 owner identity", "no sqlite driver");
-    const opened = openStore({ filePath: ":memory:", openDatabase: () => new driver.Database(":memory:"),
+    const opened = openStore({ filePath: ":memory:", openDatabase: () => migratedMemoryDatabase(driver),
       exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5,
       randomSeed: () => 1, migrations: MIGRATIONS });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -224,7 +225,7 @@ module.exports = ({ test, skip }) => {
     + "no 'seed complete', ready not resolved; the stop of an old facade leaves a newer start running", async () => {
     const driver = loadDriver();
     if (!driver || !driver.ok) return skip("VST1 virtualCorps stop", "no sqlite driver");
-    const opened = openStore({ filePath: ":memory:", openDatabase: () => new driver.Database(":memory:"),
+    const opened = openStore({ filePath: ":memory:", openDatabase: () => migratedMemoryDatabase(driver),
       exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5,
       randomSeed: () => 1, migrations: MIGRATIONS });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -275,7 +276,7 @@ module.exports = ({ test, skip }) => {
     + "never for a capsuleer saga", async () => {
     const driver = loadDriver();
     if (!driver || !driver.ok) return skip("FSS1 freeSagaSliceMs", "no sqlite driver");
-    const opened = openStore({ filePath: ":memory:", openDatabase: () => new driver.Database(":memory:"),
+    const opened = openStore({ filePath: ":memory:", openDatabase: () => migratedMemoryDatabase(driver),
       exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5,
       randomSeed: () => 1, migrations: MIGRATIONS });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -315,7 +316,7 @@ module.exports = ({ test, skip }) => {
     + "ensureCorporation(X); a second ensure -> duplicate; no source -> PLANNED + adopted false", async () => {
     const driver = loadDriver();
     if (!driver || !driver.ok) return skip("CEO4 ceo-reuse adoption", "no sqlite driver");
-    const opened = openStore({ filePath: ":memory:", openDatabase: () => new driver.Database(":memory:"),
+    const opened = openStore({ filePath: ":memory:", openDatabase: () => migratedMemoryDatabase(driver),
       exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5,
       randomSeed: () => 1, migrations: MIGRATIONS });
     assert.ok(opened.ok, JSON.stringify(opened));
@@ -388,7 +389,7 @@ module.exports = ({ test, skip }) => {
     + "decideProjection gains with the identity and skips without it", async () => {
     const driver = loadDriver();
     if (!driver || !driver.ok) return skip("VC-slot", "no sqlite driver");
-    const opened = openStore({ filePath: ":memory:", openDatabase: () => new driver.Database(":memory:"),
+    const opened = openStore({ filePath: ":memory:", openDatabase: () => migratedMemoryDatabase(driver),
       exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5,
       randomSeed: () => 1, migrations: MIGRATIONS });
     assert.ok(opened.ok, JSON.stringify(opened));

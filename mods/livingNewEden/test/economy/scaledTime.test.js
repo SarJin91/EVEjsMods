@@ -3,7 +3,7 @@
 const assert = require("node:assert");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const RECIPES = require("../../lib/economy/data/hullRecipes");
 const CAPITAL = require("../../lib/economy/data/capitalRecipes");
 const { createRecipeTable, recipeParamsOf } = require("../../lib/economy/production/recipes");

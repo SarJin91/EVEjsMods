@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const os = require("node:os");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { planFameBounty } = require("../../lib/fame/bounty");
 const { startFame } = require("../../lib/fame");
 const FS = require("../../lib/fame/schema");

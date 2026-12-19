@@ -759,6 +759,15 @@ function startHighsecLife(deps) {
       return lp && typeof lp.speakersOf === "function" ? lp.speakersOf(id) : { ok: false, reason: "NOT_RUNNING" };
     };
     const mf = miningFleetOf();
+    const RUNS = config.materials && config.materials.runs && config.materials.runs.liveEnabled === true
+      && typeof deps.getFreeCorps === "function" ? config.materials.runs : null;
+    const freeCorpsCall = (name, ...args) => {
+      const fc = soft(deps.getFreeCorps);
+      return fc && typeof fc[name] === "function" ? fc[name](...args) : { ok: false, reason: "NOT_RUNNING" };
+    };
+    const tradeRuns = RUNS ? { maxLivePerSystem: RUNS.maxLivePerSystem,
+      runsIn: (id, at) => freeCorpsCall("tradeRunsIn", Number(id), at),
+      onLost: (spec) => freeCorpsCall("loseTradeRunLive", spec) } : null;
     const made = createTraffic({ settings: TR, scene: seam, clock, rng: deps.rng, getPresence: deps.getPresence,
       describeSystem: (id) => systems.get(Number(id)) || null,
       wantedOf: (id, now) => {
@@ -778,6 +787,11 @@ function startHighsecLife(deps) {
       ...(typeof deps.getAffiliation === "function" ? { getAffiliation: deps.getAffiliation } : {}),
       ...(typeof deps.getNpcHostility === "function" ? { getNpcHostility: deps.getNpcHostility } : {}),
       ...(typeof deps.getHubs === "function" ? { getHubs: deps.getHubs } : {}),
+      ...(tradeRuns ? { tradeRuns } : {}),
+      ...(typeof deps.getMaterials === "function" ? { systemMixOf: (id) => {
+        const m = deps.getMaterials();
+        return m && typeof m.mixForSystem === "function" ? m.mixForSystem(Number(id)) : null;
+      } } : {}),
       ...(gankLiveWanted ? { maxGankHolds: GK.maxLiveGanksGlobal,
         isGankShip: (id) => Boolean(gank && typeof gank.isGankShip === "function" && gank.isGankShip(id)) } : {}) });
     if (!made.ok) return refuse(`${made.reason}:${made.detail}`);

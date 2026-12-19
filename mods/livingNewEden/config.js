@@ -55,6 +55,7 @@ const EXTRACTION_SCHEMA = require("./lib/economy/extraction/schema");
 const SITE_REINF_SCHEMA = require("./lib/siteReinforcements/schema");
 const { createCommodityCatalog } = require("./lib/economy/extraction/catalog");
 const COMMODITY_DATA = require("./lib/economy/data/commodities");
+const { UPKEEP_MATERIAL_DEFAULTS } = require("./lib/economy/data/upkeepMaterials");
 const { TARGET_SCORING_V1 } = require("./lib/strategy/data/targetScoring");
 const { BUILD_KIT_FAMILIES } = require("./lib/stations/data/buildKits");
 const { DEFAULT_SECURITY_BANDS: MINING_SECURITY_BANDS, parseSecurityBands } =
@@ -169,7 +170,8 @@ const { parsePatrolObjectKinds, parseCampPermille, isCampGatePolicy, PATROL_OBJE
   DEFENSE_WORK_CLASSES, DEFENSE_TRIGGERS, parseLneTargetSources, LNE_TARGET_SOURCES }
   = require("./lib/garrisonPatrol/schema");
 const { spawnRollRows: invasionSpawnRollRows, conduitSpawnRows: invasionConduitSpawnRows,
-  MAX_PACKAGE_FLEETS: INVASION_MAX_PACKAGE_FLEETS } = require("./lib/world/invasions/schema");
+  MAX_PACKAGE_FLEETS: INVASION_MAX_PACKAGE_FLEETS, ROLL_CHAIN_PURGE_ROWS: INVASION_ROLL_CHAIN_PURGE_ROWS }
+  = require("./lib/world/invasions/schema");
 const { PROFILES: INVADER_PROFILES } = require("./lib/world/invasions/data/invaderProfiles");
 const { INVADER_ECONOMY_FACTIONS } = require("./lib/strategy/data/invaderEconomy");
 const { PLAN_ROWS_CAP: SALVAGE_PLAN_ROWS_CAP, CLAIM_BASE_ROWS: SALVAGE_CLAIM_BASE_ROWS,
@@ -466,6 +468,13 @@ function guardPostsRow(name, envSuffix, type, def, min, max, origin) {
   const row = { key: `guardPosts.${name}`, type, default: def, env: `${ENV_PREFIX}GUARD_POSTS_${envSuffix}`,
     origin };
   if (type === "integer" || type === "number") Object.assign(row, { min, max, outOfRange: "clamp" });
+  return row;
+}
+
+function fuelDepotsRow(name, envSuffix, type, def, min, max, origin, check) {
+  const row = { key: `fuelDepots.${name}`, type, default: def, env: `${ENV_PREFIX}FUEL_DEPOTS_${envSuffix}`, origin };
+  if (type === "integer") Object.assign(row, { min, max, outOfRange: "clamp" });
+  if (check) row.check = check;
   return row;
 }
 
@@ -2480,6 +2489,11 @@ const SCHEMA = deepFreeze([
     origin: "Design: fleet roles that still jump without enough isotopes and pay what the faction has",
   },
   {
+    key: "survival.fuel.exemptKinds", type: "string", default: "hive", check: "factionKindList",
+    env: `${ENV_PREFIX}SURVIVAL_FUEL_EXEMPT_KINDS`,
+    origin: "Design: faction kinds that jump without isotopes (no treasury to buy them)",
+  },
+  {
     key: "survival.fuel.maxUnits", type: "integer", default: 1000000000, min: 1, max: 1000000000000,
     outOfRange: "clamp", env: `${ENV_PREFIX}SURVIVAL_FUEL_MAX_UNITS`,
     origin: "Design: largest isotope stock of one faction (units)",
@@ -2507,6 +2521,317 @@ const SCHEMA = deepFreeze([
   {
     key: "survival.market.enabled", type: "boolean", default: true, env: `${ENV_PREFIX}SURVIVAL_MARKET_ENABLED`,
     origin: "Design: NPC trade follows the Outlands empire market rule when it is on",
+  },
+  {
+    key: "startForces.enabled", type: "boolean", default: true, env: `${ENV_PREFIX}START_FORCES_ENABLED`,
+    origin: "Feature flag: a new world gets the starting fleets of its factions once",
+  },
+  {
+    key: "startForces.kinds", type: "string", default: "empire,pirate", check: "factionKindList",
+    env: `${ENV_PREFIX}START_FORCES_KINDS`,
+    origin: "Design: faction kinds that get starting fleets on a new world",
+  },
+  {
+    key: "startForces.maxWorldAgeMs", type: "integer", default: 604800000, min: 0, max: 2592000000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}START_FORCES_MAX_WORLD_AGE_MS`,
+    origin: "Design: oldest world (time since its birth record) that still gets starting fleets (ms)",
+  },
+  {
+    key: "startForces.invasionFleets", type: "integer", default: 2, min: 0, max: 8, outOfRange: "clamp",
+    env: `${ENV_PREFIX}START_FORCES_INVASION_FLEETS`,
+    origin: "Hypothesis (calibration): invasion fleets of one faction at the start",
+  },
+  {
+    key: "startForces.stationGarrisons", type: "integer", default: 1, min: 0, max: 1, outOfRange: "clamp",
+    env: `${ENV_PREFIX}START_FORCES_STATION_GARRISONS`,
+    origin: "Design: garrison fleets per station system outside the capital (one fleet of a role per system)",
+  },
+  {
+    key: "startForces.gateGarrisons", type: "integer", default: 2, min: 0, max: 8, outOfRange: "clamp",
+    env: `${ENV_PREFIX}START_FORCES_GATE_GARRISONS`,
+    origin: "Hypothesis (calibration): garrison fleets in systems next to the capital held by the faction",
+  },
+  {
+    key: "startForces.patrolFleets", type: "integer", default: 2, min: 0, max: 8, outOfRange: "clamp",
+    env: `${ENV_PREFIX}START_FORCES_PATROL_FLEETS`,
+    origin: "Hypothesis (calibration): patrol fleets of one faction at the start",
+  },
+  {
+    key: "startForces.maxJumpsFromCapital", type: "integer", default: 5, min: 1, max: 15, outOfRange: "clamp",
+    env: `${ENV_PREFIX}START_FORCES_MAX_JUMPS_FROM_CAPITAL`,
+    origin: "Design: farthest system from the capital (gate jumps) that gets a starting patrol",
+  },
+  {
+    key: "startForces.compositionScale", type: "integer", default: 1, min: 1, max: 4, outOfRange: "clamp",
+    env: `${ENV_PREFIX}START_FORCES_COMPOSITION_SCALE`,
+    origin: "Hypothesis (calibration): multiplier of the ship counts of the doctrine templates",
+  },
+  {
+    key: "startForces.capitalsPerFaction", type: "integer", default: 2, min: 0, max: 6, outOfRange: "clamp",
+    env: `${ENV_PREFIX}START_FORCES_CAPITALS_PER_FACTION`,
+    origin: "Hypothesis (calibration): capital ships in the capital garrison of one faction",
+  },
+  {
+    key: "startForces.capitalClasses", type: "string", default: "dreadnought,carrier,force_auxiliary",
+    check: "capitalClassList", env: `${ENV_PREFIX}START_FORCES_CAPITAL_CLASSES`,
+    origin: "Design: capital classes of the starting capital ships, used in turn",
+  },
+  {
+    key: "startForces.capitalKinds", type: "string", default: "empire,pirate", check: "factionKindList",
+    env: `${ENV_PREFIX}START_FORCES_CAPITAL_KINDS`,
+    origin: "Design: faction kinds whose capital garrison gets capital ships",
+  },
+  {
+    key: "startForces.maxFleetsTotal", type: "integer", default: 200, min: 0, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}START_FORCES_MAX_FLEETS_TOTAL`,
+    origin: "Design: starting fleets of all factions together (the highest faction IDs lose fleets first)",
+  },
+  {
+    key: "startForces.maxUpkeepIncomePermille", type: "integer", default: 250, min: 0, max: 1000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}START_FORCES_MAX_UPKEEP_INCOME_PERMILLE`,
+    origin: "Design: largest share of the lowest daily faction income the starting fleets may cost in upkeep "
+      + "(per mille)",
+  },
+  {
+    key: "startForces.worldSeedPollMs", type: "integer", default: 1000, min: 100, max: 60000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}START_FORCES_WORLD_SEED_POLL_MS`,
+    origin: "Design: how often the starting forces check whether the world control seed has finished",
+  },
+  {
+    key: "materials.enabled", type: "boolean", default: false, env: `${ENV_PREFIX}MATERIALS_ENABLED`,
+    origin: "Feature flag: the materials service warms the ore views of faction systems and gives the system mix",
+  },
+  {
+    key: "materials.systemMixEnabled", type: "boolean", default: true, env: `${ENV_PREFIX}MATERIALS_SYSTEM_MIX_ENABLED`,
+    origin: "Design: faction mining loads use the ore mix of the mined system (only with materials.enabled)",
+  },
+  {
+    key: "materials.includeAnomalies", type: "boolean", default: true,
+    env: `${ENV_PREFIX}MATERIALS_INCLUDE_ANOMALIES`,
+    origin: "Design: ore anomalies of a system count in its ore mix",
+  },
+  {
+    key: "materials.unlistedOreSharePermille", type: "integer", default: 50, min: 0, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_UNLISTED_ORE_SHARE_PERMILLE`,
+    origin: "Hypothesis (calibration): weight of a system ore that the security band does not list (per mille)",
+  },
+  {
+    key: "materials.profile.refreshMs", type: "integer", default: 900000, min: 60000, max: 86400000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}MATERIALS_PROFILE_REFRESH_MS`,
+    origin: "Design: interval of the ore view warm-up of faction systems and of the faction mineral profile (ms)",
+  },
+  {
+    key: "materials.profile.windowDays", type: "integer", default: 7, min: 1, max: 30, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_PROFILE_WINDOW_DAYS`,
+    origin: "Design: days of the material flow ledger shown per faction and mineral",
+  },
+  {
+    key: "materials.profile.maxSystemsPerFaction", type: "integer", default: 64, min: 1, max: 4096,
+    outOfRange: "clamp", env: `${ENV_PREFIX}MATERIALS_PROFILE_MAX_SYSTEMS_PER_FACTION`,
+    origin: "Budget: controlled systems per faction whose ore mix decides which minerals it can mine",
+  },
+  {
+    key: "materials.profile.shortCoverPermille", type: "integer", default: 800, min: 0, max: 100000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}MATERIALS_PROFILE_SHORT_COVER_PERMILLE`,
+    origin: "Hypothesis (calibration): mined plus imported per use (per mille) below which a mineral is short",
+  },
+  {
+    key: "materials.profile.criticalCoverPermille", type: "integer", default: 300, min: 0, max: 100000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}MATERIALS_PROFILE_CRITICAL_COVER_PERMILLE`,
+    origin: "Hypothesis (calibration): mined plus imported per use (per mille) below which a mineral is critical",
+  },
+  {
+    key: "materials.profile.surplusDays", type: "integer", default: 14, min: 0, max: 365, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_PROFILE_SURPLUS_DAYS`,
+    origin: "Hypothesis (calibration): days of use in stock above which a mineral the faction mines is a surplus",
+  },
+  {
+    key: "materials.profile.minHistoryDays", type: "integer", default: 3, min: 1, max: 30, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_PROFILE_MIN_HISTORY_DAYS`,
+    origin: "Hypothesis (calibration): ledger days a faction needs before a mineral can be a surplus (1 = no wait)",
+  },
+  {
+    key: "materials.ledger.enabled", type: "boolean", default: true, env: `${ENV_PREFIX}MATERIALS_LEDGER_ENABLED`,
+    origin: "Design: daily ledger of station stock flows from the journal (only with materials.enabled)",
+  },
+  {
+    key: "materials.ledger.passMs", type: "integer", default: 60000, min: 1000, max: 3600000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_LEDGER_PASS_MS`,
+    origin: "Design: interval of the material flow ledger pass (ms)",
+  },
+  {
+    key: "materials.ledger.maxEntriesPerPass", type: "integer", default: 512, min: 1, max: 4096, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_LEDGER_MAX_ENTRIES_PER_PASS`,
+    origin: "Budget: stock change journal entries read per ledger pass",
+  },
+  {
+    key: "materials.ledger.scanWindow", type: "integer", default: 20000, min: 100, max: 1000000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_LEDGER_SCAN_WINDOW`,
+    origin: "Budget: journal_id range scanned per ledger pass",
+  },
+  {
+    key: "materials.ledger.retentionDays", type: "integer", default: 30, min: 1, max: 365, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_LEDGER_RETENTION_DAYS`,
+    origin: "Design: days of material flow rows kept; older days are pruned one batch per pass",
+  },
+  {
+    key: "materials.ledger.viewMaxRows", type: "integer", default: 500, min: 1, max: 5000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_LEDGER_VIEW_MAX_ROWS`,
+    origin: "Budget: faction and mineral rows in the materials observer panel",
+  },
+  {
+    key: "materials.ledger.catchUpPasses", type: "integer", default: 8, min: 1, max: 64, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_LEDGER_CATCH_UP_PASSES`,
+    origin: "Budget: ledger passes per tick while the cursor is behind the journal head",
+  },
+  {
+    key: "materials.ledger.catchUpBudgetMs", type: "integer", default: 25, min: 1, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_LEDGER_CATCH_UP_BUDGET_MS`,
+    origin: "Budget: time per tick for extra catch-up ledger passes (ms)",
+  },
+  {
+    key: "materials.ledger.lagWarnPercent", type: "integer", default: 70, min: 1, max: 100, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_LEDGER_LAG_WARN_PERCENT`,
+    origin: "Design: ledger lag age, as a percent of retention.minAgeMs, that logs one warning",
+  },
+  {
+    key: "materials.offers.premiumMaxPermille", type: "integer", default: 300, min: 0, max: 1000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}MATERIALS_OFFERS_PREMIUM_MAX_PERMILLE`,
+    origin: "Hypothesis (calibration): price premium of a faction buy offer for a critical mineral (half for short)",
+  },
+  {
+    key: "materials.mining.preferShortage", type: "boolean", default: true,
+    env: `${ENV_PREFIX}MATERIALS_MINING_PREFER_SHORTAGE`,
+    origin: "Design: faction miners pick belt systems whose ore mix gives the minerals the faction lacks; "
+      + "works only with materials.systemMixEnabled on",
+  },
+  {
+    key: "materials.trade.enabled", type: "boolean", default: false, env: `${ENV_PREFIX}MATERIALS_TRADE_ENABLED`,
+    origin: "Feature flag: a faction short of a mineral buys it from a non-hostile faction with a surplus and the "
+      + "seller ships it with a logistics convoy; off = no new agreements, open ones still finish",
+  },
+  {
+    key: "materials.trade.periodMs", type: "integer", default: 3600000, min: 60000, max: 604800000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}MATERIALS_TRADE_PERIOD_MS`,
+    origin: "Design: length of the bucket in the agreement key; one agreement per buyer, seller and mineral per bucket",
+  },
+  {
+    key: "materials.trade.maxAgreementsPerReview", type: "integer", default: 1, min: 0, max: 8, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_TRADE_MAX_AGREEMENTS_PER_REVIEW`,
+    origin: "Performance budget: new agreements a buyer signs in one strategy review",
+  },
+  {
+    key: "materials.trade.maxOpenPerFaction", type: "integer", default: 2, min: 1, max: 16, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_TRADE_MAX_OPEN_PER_FACTION`,
+    origin: "Design: open agreements of one faction, counted apart as buyer and as seller",
+  },
+  {
+    key: "materials.trade.agreeTtlMs", type: "integer", default: 21600000, min: 600000, max: 604800000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}MATERIALS_TRADE_AGREE_TTL_MS`,
+    origin: "Design: an agreement the seller has not shipped in this time is cancelled and the buyer is refunded",
+  },
+  {
+    key: "materials.trade.minLotUnits", type: "integer", default: 10000, min: 1, max: 100000000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}MATERIALS_TRADE_MIN_LOT_UNITS`,
+    origin: "Hypothesis (calibration): smallest mineral lot worth a convoy trip",
+  },
+  {
+    key: "materials.trade.maxSellerStations", type: "integer", default: 4, min: 1, max: 32, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_TRADE_MAX_SELLER_STATIONS`,
+    origin: "Performance budget: online stations read per candidate seller when a buyer looks for a lot",
+  },
+  {
+    key: "materials.trade.maxSellers", type: "integer", default: 8, min: 1, max: 64, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_TRADE_MAX_SELLERS`,
+    origin: "Performance budget: surplus factions a buyer checks in one review",
+  },
+  {
+    key: "materials.trade.urgentShipPermille", type: "integer", default: 500, min: 0, max: 1000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}MATERIALS_TRADE_URGENT_SHIP_PERMILLE`,
+    origin: "Design: share of agreeTtlMs after which the seller ships an agreed trade before factory, construction "
+      + "and tribute convoys; 0 = every agreed trade goes first at once, bounded only by maxOpenPerFaction, "
+      + "1000 = always last",
+  },
+  {
+    key: "materials.runs.enabled", type: "boolean", default: false, env: `${ENV_PREFIX}MATERIALS_RUNS_ENABLED`,
+    origin: "Feature flag: free hauler and industrialist corps buy a surplus mineral from one faction and sell it "
+      + "to a short faction, hostile pairs included; off = no new runs, open ones still close",
+  },
+  {
+    key: "materials.runs.maxOpen", type: "integer", default: 64, min: 1, max: 4096, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_RUNS_MAX_OPEN`,
+    origin: "Performance budget: trade runs of free corps open at the same time",
+  },
+  {
+    key: "materials.runs.maxStartsPerPass", type: "integer", default: 4, min: 1, max: 64, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_RUNS_MAX_STARTS_PER_PASS`,
+    origin: "Performance budget: trade runs started in one free corps pass",
+  },
+  {
+    key: "materials.runs.sweepPerPass", type: "integer", default: 8, min: 1, max: 64, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_RUNS_SWEEP_PER_PASS`,
+    origin: "Performance budget: open trade runs of already closed ventures settled in one free corps pass",
+  },
+  {
+    key: "materials.runs.marginPermille", type: "integer", default: 150, min: 0, max: 1000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_RUNS_MARGIN_PERMILLE`,
+    origin: "Hypothesis (calibration): smallest shortage premium (per mille) that makes a trade run worth it",
+  },
+  {
+    key: "materials.runs.maxJumps", type: "integer", default: 15, min: 1, max: 64, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_RUNS_MAX_JUMPS`,
+    origin: "Design: gate jumps from the corp home within which both stations of a trade run must lie",
+  },
+  {
+    key: "materials.runs.lossRiskScalePermille", type: "integer", default: 1000, min: 0, max: 10000,
+    outOfRange: "clamp", env: `${ENV_PREFIX}MATERIALS_RUNS_LOSS_RISK_SCALE_PERMILLE`,
+    origin: "Hypothesis (calibration): scale of the route risk that decides whether a trade run is lost (per mille)",
+  },
+  {
+    key: "materials.runs.refundToSource", type: "boolean", default: true,
+    env: `${ENV_PREFIX}MATERIALS_RUNS_REFUND_TO_SOURCE`,
+    origin: "Design: goods a buyer cannot take go back to the nearest online station of the selling faction",
+  },
+  {
+    key: "materials.runs.liveEnabled", type: "boolean", default: false,
+    env: `${ENV_PREFIX}MATERIALS_RUNS_LIVE_ENABLED`,
+    origin: "Feature flag: a trade run passing an observed highsec system shows up as a civilian hauler carrying its "
+      + "goods (cargo needs highsecLife traffic cargo on, else it flies empty); destroying it loses the run and "
+      + "costs the corp a full venture loss",
+  },
+  {
+    key: "materials.runs.maxLivePerSystem", type: "integer", default: 2, min: 1, max: 16, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_RUNS_MAX_LIVE_PER_SYSTEM`,
+    origin: "Performance budget: trade run haulers in one system, inside the civilian traffic limits",
+  },
+  {
+    key: "materials.upkeepDraw.enabled", type: "boolean", default: false,
+    env: `${ENV_PREFIX}MATERIALS_UPKEEP_DRAW_ENABLED`,
+    origin: "Feature flag: every paid upkeep period takes minerals for ammunition, repairs and fuel from the "
+      + "faction stations, per ship; a missing mineral only deepens the shortage, no penalty",
+  },
+  {
+    key: "materials.upkeepDraw.maxStationsPerPeriod", type: "integer", default: 2, min: 1, max: 8,
+    outOfRange: "clamp", env: `${ENV_PREFIX}MATERIALS_UPKEEP_DRAW_MAX_STATIONS_PER_PERIOD`,
+    origin: "Performance budget: faction stations with the largest stock drawn from in one upkeep charge",
+  },
+  {
+    key: "materials.upkeepDraw.tritaniumPerShipPerPeriod", type: "integer",
+    default: UPKEEP_MATERIAL_DEFAULTS.tritanium, min: 0, max: 1000000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_UPKEEP_DRAW_TRITANIUM_PER_SHIP_PER_PERIOD`,
+    origin: "Hypothesis (calibration): tritanium one fleet ship uses in one upkeep period",
+  },
+  {
+    key: "materials.upkeepDraw.pyeritePerShipPerPeriod", type: "integer",
+    default: UPKEEP_MATERIAL_DEFAULTS.pyerite, min: 0, max: 1000000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_UPKEEP_DRAW_PYERITE_PER_SHIP_PER_PERIOD`,
+    origin: "Hypothesis (calibration): pyerite one fleet ship uses in one upkeep period",
+  },
+  {
+    key: "materials.upkeepDraw.mexallonPerShipPerPeriod", type: "integer",
+    default: UPKEEP_MATERIAL_DEFAULTS.mexallon, min: 0, max: 1000000, outOfRange: "clamp",
+    env: `${ENV_PREFIX}MATERIALS_UPKEEP_DRAW_MEXALLON_PER_SHIP_PER_PERIOD`,
+    origin: "Hypothesis (calibration): mexallon one fleet ship uses in one upkeep period",
   },
   {
     key: "transit.enabled", type: "boolean", default: false, env: `${ENV_PREFIX}TRANSIT_ENABLED`,
@@ -8213,6 +8538,15 @@ const SCHEMA = deepFreeze([
     "Ships of one presence fleet at most (the fair share gives each fleet 1 before any gets 2)"),
   fleetExposureRow("presence.maxShipsPerSystem", "PRESENCE_MAX_SHIPS_PER_SYSTEM", "integer", 24, 0, 256,
     "presence ships of one system at most (0 = no presence), inside the physical budget"),
+  fleetExposureRow("presence.playerFloor.enabled", "PRESENCE_PLAYER_FLOOR_ENABLED", "boolean", true, undefined,
+    undefined, "In OVERLOADED and SHED a garrison at a station in the system of a player in space still gets ships "
+      + "when the governor floor grants it; false = no presence ship at all while the governor holds new work"),
+  fleetExposureRow("presence.playerFloor.maxFleetsPerSystem", "PRESENCE_PLAYER_FLOOR_MAX_FLEETS_PER_SYSTEM", "integer",
+    1, 0, 3, "Floor garrisons shown in one system at once (0 = none)"),
+  fleetExposureRow("presence.playerFloor.maxShips", "PRESENCE_PLAYER_FLOOR_MAX_SHIPS", "integer", 3, 1, 32,
+    "Ships of one floor garrison at most (also capped by presence.maxShipsPerFleet)"),
+  fleetExposureRow("presence.playerFloor.minGapMs", "PRESENCE_PLAYER_FLOOR_MIN_GAP_MS", "integer", 60000, 10000,
+    600000, "Minimum time between two floor grants in one system"),
   fleetExposureRow("presence.maxNewShipsPerPass", "PRESENCE_MAX_NEW_SHIPS_PER_PASS", "integer", 12, 1, 64,
     "presence ships spawned in one pump pass"),
   fleetExposureRow("presence.scanIntervalMs", "PRESENCE_SCAN_INTERVAL_MS", "integer", 5000, 1000, 600000,
@@ -9036,6 +9370,16 @@ const SCHEMA = deepFreeze([
   governorRow("vendorPauseExcusePerMinute", "VENDOR_PAUSE_EXCUSE_PER_MINUTE", "integer", 6, 0, 60,
     "Excused samples per 60 s; above it the sample stays unchanged (a real overload is not hidden)"
       + " 0 = none"),
+  {
+    key: "governor.playerFloor.enabled", type: "boolean", default: true,
+    env: `${ENV_PREFIX}GOVERNOR_PLAYER_FLOOR_ENABLED`,
+    origin: "A player's system still gets a little work in OVERLOADED and SHED, so Local is not full while space"
+      + " is empty; false = OVERLOADED and SHED admit nothing for it",
+  },
+  governorRow("playerFloor.perMinute", "PLAYER_FLOOR_PER_MINUTE", "integer", 2, 0, 30,
+    "Work items granted to player systems per 60 s across the server in OVERLOADED and SHED; 0 = off"),
+  governorRow("playerFloor.maxP95Ms", "PLAYER_FLOOR_MAX_P95_MS", "number", 1000, 600, 5000,
+    "At or above this tick p95 the server is unplayable and the floor grants nothing"),
   observerRow("enabled", "ENABLED", "boolean", true, undefined, undefined,
     "On by default; read-only, not Danger (creates nothing in the game)",
     ["Web observer page", "Serves a read-only page about the mod's state at http://127.0.0.1:26410/ in your "
@@ -11566,6 +11910,14 @@ const SCHEMA = deepFreeze([
   populationRow("live.maxLocalPerSystem", "LIVE_MAX_LOCAL_PER_SYSTEM", "integer", 100, 0, 500,
     "population pilots in the Local of one system (also capped by the room of "
     + "localPilots.maxPilotsPerSystem)"),
+  populationRow("live.localStates", "LIVE_LOCAL_STATES", "string", "docked_or_owned", undefined, undefined,
+    "docked_or_owned = only docked pilots and pilots flying a ship right now in Local, all = every pilot "
+    + "in the system except pods", "populationLocalStates"),
+  populationRow("live.stationGuestsEnabled", "LIVE_STATION_GUESTS_ENABLED", "boolean", true, undefined, undefined,
+    "docked population pilots of Local in the guest list of their station (needs population.live.localEnabled), "
+    + "off = the vendor guest list bit for bit"),
+  populationRow("live.maxGuestsPerStation", "LIVE_MAX_GUESTS_PER_STATION", "integer", 50, 0, 200,
+    "population pilots added to the guest list of one station"),
   populationRow("live.trafficEnabled", "LIVE_TRAFFIC_ENABLED", "boolean", false, undefined, undefined,
     "feature flag of the pilot ships (needs population.enabled, population.near.enabled and "
     + "highsecLife.traffic.enabled, W200), off = the traffic bit for bit"),
@@ -14883,6 +15235,86 @@ const SCHEMA = deepFreeze([
     "Internal: longest fight of a guard on the grid after its tower is gone; it takes no new targets in that time"),
   guardPostsRow("anchorAggressionMs", "ANCHOR_AGGRESSION_MS", "integer", 60000, 1000, 3600000,
     "Internal: time after a hit on the tower in which the guard treats the shooter as hostile"),
+  fuelDepotsRow("enabled", "ENABLED", "boolean", false, undefined, undefined,
+    "Internal: fuel depots in space that sell isotopes without docking; off = no quotes or sales, open sales wait "
+    + "untouched"),
+  fuelDepotsRow("accessRangeMeters", "ACCESS_RANGE_METERS", "integer", 2500, 100, 100000,
+    "Internal: hull to hull distance from a depot within which a pilot may buy"),
+  fuelDepotsRow("quoteTtlMs", "QUOTE_TTL_MS", "integer", 60000, 5000, 3600000,
+    "Internal: time a fuel quote stays valid for confirmation"),
+  fuelDepotsRow("quoteMinIntervalMs", "QUOTE_MIN_INTERVAL_MS", "integer", 1000, 100, 60000,
+    "Internal: least time between two fuel quotes of one character"),
+  fuelDepotsRow("maxUnitsPerSale", "MAX_UNITS_PER_SALE", "integer", 100000, 1, 100000000,
+    "Internal: most isotope units one sale may carry"),
+  fuelDepotsRow("minUnitPriceIsk", "MIN_UNIT_PRICE_ISK", "integer", 1, 1, 1000000000,
+    "Internal: lowest price per unit an owner may set"),
+  fuelDepotsRow("maxUnitPriceIsk", "MAX_UNIT_PRICE_ISK", "integer", 100000, 1, 1000000000,
+    "Internal: highest price per unit an owner may set"),
+  fuelDepotsRow("maxDepotsPerCharacter", "MAX_DEPOTS_PER_CHARACTER", "integer", 3, 0, 100,
+    "Internal: open fuel depots one character may run"),
+  fuelDepotsRow("maxOpenDepots", "MAX_OPEN_DEPOTS", "integer", 2000, 0, 100000,
+    "Internal: open fuel depots in the whole world"),
+  fuelDepotsRow("maxDepotLines", "MAX_DEPOT_LINES", "integer", 64, 1, 1000,
+    "Internal: most cargo stacks one delivery may draw on"),
+  fuelDepotsRow("listLimit", "LIST_LIMIT", "integer", 10, 1, 100,
+    "Internal: depots shown in one list reply"),
+  fuelDepotsRow("whereMaxJumps", "WHERE_MAX_JUMPS", "integer", 5, 0, 50,
+    "Internal: jumps searched when a pilot asks for the nearest depots"),
+  fuelDepotsRow("maxSaleAttempts", "MAX_SALE_ATTEMPTS", "integer", 5, 1, 20,
+    "Internal: tries of one sale step before the sale is cancelled or refunded"),
+  fuelDepotsRow("retryBackoffMs", "RETRY_BACKOFF_MS", "integer", 15000, 1000, 3600000,
+    "Internal: first delay before a failed sale step is tried again; it doubles with each try"),
+  fuelDepotsRow("sweepIntervalMs", "SWEEP_INTERVAL_MS", "integer", 600000, 60000, 86400000,
+    "Internal: time between sweeps that pick up stalled sales and close depots whose object is gone"),
+  fuelDepotsRow("sweepPageSize", "SWEEP_PAGE_SIZE", "integer", 200, 1, 5000,
+    "Internal: sales and depots read per sweep"),
+  fuelDepotsRow("saleRetentionMs", "SALE_RETENTION_MS", "integer", 604800000, 3600000, 31536000000,
+    "Internal: time a finished or cancelled sale is kept before it is pruned"),
+  fuelDepotsRow("look.typeIds", "LOOK_TYPE_IDS", "string", "340560", undefined, undefined,
+    "Internal: comma list of fuel station types that get the large look and the system-wide ball", "typeIdList"),
+  fuelDepotsRow("look.graphicId", "LOOK_GRAPHIC_ID", "integer", 2007, 0, 100000,
+    "Internal: model of a fuel station in space (slim graphicID); 0 = the model of the source type"),
+  fuelDepotsRow("look.global", "LOOK_GLOBAL", "boolean", true, undefined, undefined,
+    "Internal: a fuel station is a global ball, in the overview of the whole system and a warp target without probes"),
+  fuelDepotsRow("look.refreshMax", "LOOK_REFRESH_MAX", "integer", 500, 0, 10000,
+    "Internal: most fuel stations in scenes loaded before the start that get the look once at start; 0 = none"),
+  fuelDepotsRow("placement.anywhere", "PLACEMENT_ANYWHERE", "boolean", true, undefined, undefined,
+    "Internal: a fuel station may be launched near stargates and stations, down to placement.minSurfaceMeters"),
+  fuelDepotsRow("placement.minSurfaceMeters", "PLACEMENT_MIN_SURFACE_METERS", "integer", 5000, 0, 50000,
+    "Internal: least distance from the placed fuel station (2500 m ahead of the ship) to a stargate or station "
+    + "surface"),
+  fuelDepotsRow("placement.maxPerSystem", "PLACEMENT_MAX_PER_SYSTEM", "integer", 10, 0, 1000,
+    "Internal: most fuel stations in space in one system; a launch above it is refused; 0 = no limit"),
+  fuelDepotsRow("window.enabled", "WINDOW_ENABLED", "boolean", true, undefined, undefined,
+    "Internal: the Fuel stations window in the client (client code part and lneFuelSvc); off = no window"),
+  fuelDepotsRow("window.minCallIntervalMs", "WINDOW_MIN_CALL_INTERVAL_MS", "integer", 2000, 250, 60000,
+    "Internal: least time between two list or nearby reads of one character in the Fuel stations window"),
+  fuelDepotsRow("window.maxClientPayloadBytes", "WINDOW_MAX_CLIENT_PAYLOAD_BYTES", "integer", 24576, 4096, 49152,
+    "Internal: largest packed client code of the Fuel stations window; larger = no window"),
+  fuelDepotsRow("window.recentSales", "WINDOW_RECENT_SALES", "integer", 5, 0, 20,
+    "Internal: last sales shown per own depot in the Fuel stations window"),
+  fuelDepotsRow("window.mineLimit", "WINDOW_MINE_LIMIT", "integer", 20, 1, 100,
+    "Internal: own fuel stations listed under My stations, the current system first, then by jumps"),
+  fuelDepotsRow("window.mineScanLimit", "WINDOW_MINE_SCAN_LIMIT", "integer", 200, 1, 5000,
+    "Internal: own fuel stations in space read for My stations before the nearest ones are picked"),
+  fuelDepotsRow("window.maxTrackedCharacters", "WINDOW_MAX_TRACKED_CHARACTERS", "integer", 2000, 16, 65536,
+    "Internal: characters the Fuel stations window remembers for its call limits"),
+  fuelDepotsRow("fleets.enabled", "FLEETS_ENABLED", "boolean", false, undefined, undefined,
+    "Faction fleets carry a fuel tank and stop at a fuel station on their route to buy isotopes; off = jumps draw "
+    + "fuel from the faction reserve as before"),
+  fuelDepotsRow("fleets.tankJumps", "FLEETS_TANK_JUMPS", "integer", 4, 0, 20,
+    "Internal: jumps of fuel a fleet tank holds; 0 = no tank"),
+  fuelDepotsRow("fleets.refuelBelowPermille", "FLEETS_REFUEL_BELOW_PERMILLE", "integer", 500, 0, 1000,
+    "Internal: a fleet stops to refuel once its tank falls below this share of capacity (per mille) or holds less "
+    + "than one jump"),
+  fuelDepotsRow("fleets.minOwnerStanding", "FLEETS_MIN_OWNER_STANDING", "integer", -5, -10, 10,
+    "Internal: least standing of a fuel station owner towards the faction for its fleets to stop there"),
+  fuelDepotsRow("fleets.maxSystemsPerFaction", "FLEETS_MAX_SYSTEMS_PER_FACTION", "integer", 8, 1, 64,
+    "Internal: systems with a fleet refused a jump for fuel that the faction remembers for its next fuel purchase"),
+  fuelDepotsRow("fleets.maxDepotsPerPurchase", "FLEETS_MAX_DEPOTS_PER_PURCHASE", "integer", 3, 1, 16,
+    "Internal: fuel stations in those systems one faction fuel purchase buys from, cheapest first"),
+  fuelDepotsRow("visits.holdMs", "VISITS_HOLD_MS", "integer", 120000, 0, 3600000,
+    "Internal: time a fleet spends at a fuel station before it continues; spread over the jumps of the leg"),
   {
     key: "i18n.language", type: "string", default: "auto", env: `${ENV_PREFIX}LANGUAGE`, check: "i18nLanguage",
     origin: "Language of chat replies; auto = the client language, else one of the catalog languages",
@@ -15079,6 +15511,14 @@ const CHECKS = Object.freeze({
       const parts = value.split(",").map((p) => p.trim());
       return parts.length <= 32 && parts.every((p) => /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(p) && !p.includes(".."))
         && new Set(parts).size === parts.length;
+    },
+  }),
+  typeIdList: Object.freeze({
+    expected: "a comma list of 1-32 distinct type IDs (positive integers)",
+    test: (value) => {
+      const parts = value.split(",").map((p) => p.trim());
+      return parts.length <= 32 && parts.every((p) => /^\d+$/.test(p) && Number.isSafeInteger(Number(p)) && Number(p) > 0)
+        && new Set(parts.map(Number)).size === parts.length;
     },
   }),
   factionIdList: Object.freeze({
@@ -15469,6 +15909,10 @@ const CHECKS = Object.freeze({
   populationTrafficMode: Object.freeze({
     expected: "replace|mix",
     test: (value) => value === "replace" || value === "mix",
+  }),
+  populationLocalStates: Object.freeze({
+    expected: "docked_or_owned|all",
+    test: (value) => value === "docked_or_owned" || value === "all",
   }),
   highsecLifeHubSystemIds: Object.freeze({
     expected: "1..16 distinct positive system ids separated by commas (the first is the prime hub)",
@@ -16280,6 +16724,11 @@ function resolveConfig(input) {
     warnings.push(`capsuleers fleets capped by maxFleetsTotal=${cap.maxFleetsTotal} (maxCorps x maxFleetsPerCorp = `
       + `${capFleets})`);
   }
+  const sf = config.startForces;
+  if (sf.enabled === true && sf.maxFleetsTotal > config.limits.maxVirtualFleets / 2) {
+    warnings.push(`startForces.maxFleetsTotal=${sf.maxFleetsTotal} above half of limits.maxVirtualFleets=`
+      + `${config.limits.maxVirtualFleets} - starting fleets leave little room for the rest`);
+  }
   const capFleetRoom = config.limits.maxVirtualFleets - cap.minFleetHeadroom;
   if (cap.fleetBudgetEnabled !== true && capFleets > capFleetRoom) {
     warnings.push(`capsuleer fleets may exhaust limits.maxVirtualFleets - enable capsuleers.fleetBudgetEnabled `
@@ -16849,6 +17298,12 @@ function resolveConfig(input) {
   if (uc.iskTopUpEnabled === true && (!treasuryOn || uc.enabled !== true)) {
     warnings.push("upkeep.iskTopUpEnabled without treasury.enabled, modules.strategy or upkeep.enabled - the ISK "
       + "top-up of the resource units does nothing");
+  }
+  const upkeepDraw = config.materials && config.materials.upkeepDraw;
+  if (upkeepDraw && upkeepDraw.enabled === true && (config.materials.enabled !== true || uc.enabled !== true
+    || config.modules.strategy.enabled !== true)) {
+    warnings.push("materials.upkeepDraw.enabled without materials.enabled, upkeep.enabled or modules.strategy - "
+      + "fleet upkeep takes no minerals");
   }
   if (ty.warRoomRollingEnabled === true && ty.pressureEnabled !== true) {
     warnings.push("treasury.warRoomRollingEnabled without treasury.pressureEnabled - the war room is not used");
@@ -17886,7 +18341,8 @@ function resolveConfig(input) {
   }
   const ic = config.invasions;
   if (ic.enabled === true && config.occupation.enabled === true) {
-    const spawnRows = invasionSpawnRollRows(occupationRowsBound(config.world.maxFactionsPerSystem));
+    const spawnRows = invasionSpawnRollRows(occupationRowsBound(config.world.maxFactionsPerSystem))
+      + INVASION_ROLL_CHAIN_PURGE_ROWS;
     const maxTxRows = config.persistence.maxRowsPerTransaction;
     if (spawnRows + ic.pruneBatch > maxTxRows) {
       const clamped = Math.max(0, maxTxRows - spawnRows);
@@ -17935,7 +18391,8 @@ function resolveConfig(input) {
       }
     }
     const maxPool = Math.max(...Object.values(INVADER_ECONOMY_FACTIONS).map((p) => ie[p].conduitPoolFleetsPerSpawn));
-    const conduitRows = invasionConduitSpawnRows(occupationRowsBound(config.world.maxFactionsPerSystem), maxPool);
+    const conduitRows = invasionConduitSpawnRows(occupationRowsBound(config.world.maxFactionsPerSystem), maxPool)
+      + INVASION_ROLL_CHAIN_PURGE_ROWS;
     if (conduitRows > config.persistence.maxRowsPerTransaction) {
       warnings.push(`one conduit spawn may write ${conduitRows} rows > persistence.maxRowsPerTransaction=`
         + `${config.persistence.maxRowsPerTransaction} - invaderEconomy.conduitEnabled refused (false)`);

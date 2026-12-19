@@ -4,6 +4,8 @@ const VIEW_ID = "factions";
 const VIEW_ORDER = 50;
 const WORK_CLASS = "MAINTENANCE";
 const STABLE = "STABLE";
+const SHORTAGE_STATUSES = Object.freeze(["CRITICAL", "SHORT"]);
+const MAX_SHORTAGES = 3;
 
 function call(obj, name) {
   try {
@@ -40,6 +42,28 @@ function buildFactionsView(deps) {
       return 0;
     }
   };
+
+  const materials = () => {
+    try {
+      const m = typeof deps.getMaterials === "function" ? deps.getMaterials() : null;
+      return m && typeof m.profileOf === "function" ? m : null;
+    } catch (_err) {
+      return null;
+    }
+  };
+
+  function shortagesOf(m, factionId) {
+    if (!m) return null;
+    let p;
+    try {
+      p = m.profileOf(factionId);
+    } catch (_err) {
+      return null;
+    }
+    if (!p || p.ok !== true || !Array.isArray(p.items)) return null;
+    return p.items.filter((i) => SHORTAGE_STATUSES.includes(i.status)).slice(0, MAX_SHORTAGES)
+      .map((i) => ({ item: i.name, status: i.status, cover: i.coverPermille }));
+  }
 
   function hasOwnSpace(row, def) {
     if (typeof registry.getDoctrine !== "function") return true;
@@ -134,6 +158,7 @@ function buildFactionsView(deps) {
     const tre = treasury();
     const panel = tre ? call(tre, "listForPanel") : null;
     const treasuryOf = new Map(panel && panel.ok === true ? panel.rows.map((x) => [x.factionId, x]) : []);
+    const mat = materials();
     const rows = read.records.map((r) => {
       const def = registry.getFaction(r.factionId);
       const stations = def ? def.startStations : [];
@@ -159,6 +184,7 @@ function buildFactionsView(deps) {
             ? aiMemory(r.factionId).borderSystems : null,
         upkeep: upkeepRow(r, aiMemory(r.factionId)),
         treasury: treasuryRow(treasuryOf.get(r.factionId)),
+        shortages: shortagesOf(mat, r.factionId),
         lastReview: aiMemory(r.factionId) ? { round: aiMemory(r.factionId).round,
           outcome: aiMemory(r.factionId).outcome,
           target: aiMemory(r.factionId).target ? aiMemory(r.factionId).target.systemId : null,
@@ -184,7 +210,10 @@ function buildFactionsView(deps) {
     const worldChanges = worldRepo && typeof worldRepo.getChangeCount === "function" ? worldRepo.getChangeCount() : 0;
     const tre = treasury();
     const tk = tre ? `|t${call(tre, "getChangeCount") || 0}.${call(tre, "getSeq") || 0}.${call(tre, "getDay")}` : "";
-    return `s${repository.getChangeCount()}|${st.seq === undefined ? 0 : st.seq}|${worldChanges}|a${aiSeq()}${tk}`;
+    const mat = materials();
+    const mk = mat && typeof mat.getProfileSeq === "function" ? `|m${call(mat, "getProfileSeq") || 0}` : "";
+    const seq = st.seq === undefined ? 0 : st.seq;
+    return `s${repository.getChangeCount()}|${seq}|${worldChanges}|a${aiSeq()}${tk}${mk}`;
   }
 
   return { title: "Factions", order: VIEW_ORDER, cacheKey, getData };

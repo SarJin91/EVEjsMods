@@ -11,7 +11,7 @@ const { startLocalContacts } = require("../../lib/localPilots/contacts/service")
 const { applyPersonalContactsFrom, MAX_OPS } = require("../../lib/adapter/personalContacts");
 const { createAdapter } = require("../../lib/adapter");
 const { findServerSrcOnDisk } = require("../../lib/adapter/locator");
-const { resolveConfig, SCHEMA } = require("../../config");
+const { resolveConfig, SCHEMA } = require("../_support/configCache");
 const { harness: H } = require("../battle/settlement.test");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");

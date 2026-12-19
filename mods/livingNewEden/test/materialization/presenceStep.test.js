@@ -12,7 +12,7 @@ const { createPresenceStep } = require("../../lib/materialization/presenceStep")
 const { createYieldingBudget } = require("../../lib/materialization/yieldingBudget");
 const { createPhysicalBudget } = require("../../lib/materialization/physicalBudget");
 const { createLossTracker } = require("../../lib/materialization/lossTracker");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const { S, FACTION_A } = H;

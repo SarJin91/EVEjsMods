@@ -927,6 +927,11 @@ function createDroneSidecar(deps) {
     }
   }
 
+  function outDrones(shipItemId) {
+    const out = live.get(toInt(shipItemId, 0));
+    return out ? [...out.keys()] : [];
+  }
+
   function clearAll() {
     flush();
     perPilot.clear();
@@ -943,7 +948,7 @@ function createDroneSidecar(deps) {
   }
 
   return { name: "drones", step, fire, suspend, pause, beforeEnd, dispose, view, stats, hasCombatDrones, setMode,
-    clearAll, flush, reclaimBoot, hasSalvageDrones, salvageProgress };
+    clearAll, flush, reclaimBoot, hasSalvageDrones, salvageProgress, outDrones };
 }
 
 module.exports = { DRONE_MODE, DRONE_PHASE, DRONE_COUNTER_NAMES, SCOOP_DISTANCE_M, SALVAGE_REFUSAL, createDroneSidecar,

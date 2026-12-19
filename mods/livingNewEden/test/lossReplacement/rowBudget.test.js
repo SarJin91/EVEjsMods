@@ -26,7 +26,7 @@ const { startFleetExposure } = require("../../lib/fleetExposure");
 const X = require("../../lib/fleetExposure/schema");
 const { createFleetLedger } = require("../../lib/lossReplacement/fleetLedger");
 const { fleetLedgerRowsPerChange } = require("../../lib/lossReplacement/rowBudget");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { rowBoundsOfConfig, rowBoundOverflow, reviewLedgerRowsOfConfig } = require("../../lib/strategy/reviewBound");
 const REPLENISH_FLEET_ROWS = 2;
 

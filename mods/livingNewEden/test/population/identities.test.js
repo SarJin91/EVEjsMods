@@ -4,6 +4,7 @@ const assert = require("node:assert");
 
 const { loadDriver } = require("../notices/storeHelper");
 const { openStore } = require("../../lib/persistence/store");
+const { migratedMemoryDatabase } = require("../_support/memoryTemplate");
 const { MIGRATIONS } = require("../../lib/persistence/migrations");
 const virtualCorps = require("../../lib/virtualCorps");
 const { OWNER_PREFIXES, identityKeyForOwnerCorporation } = require("../../lib/virtualCorps/schema");
@@ -103,7 +104,7 @@ const bindings = (store) => rowsOf(store, "SELECT binding_id, pop_id, state, eve
   + "FROM world_pop_identities ORDER BY binding_id");
 
 function memoryStore(driver) {
-  const opened = openStore({ filePath: ":memory:", openDatabase: () => new driver.Database(":memory:"),
+  const opened = openStore({ filePath: ":memory:", openDatabase: () => migratedMemoryDatabase(driver),
     exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5,
     randomSeed: () => 1, migrations: MIGRATIONS });
   assert.ok(opened.ok, JSON.stringify(opened));

@@ -5,7 +5,7 @@ const Module = require("node:module");
 const path = require("node:path");
 const { isMainThread } = require("node:worker_threads");
 
-const MOD_VERSION = "1.5.0";
+const MOD_VERSION = "1.8.0";
 const MOD_DIR = __dirname;
 const DATA_DIR = path.join(MOD_DIR, "data");
 const RUNTIME_ROOT = path.resolve(MOD_DIR, "../..");
@@ -84,7 +84,7 @@ function createRuntime({
   config, entries, logFn = log, logErrorFn = logError, environment = process.env, runtimeRoot = RUNTIME_ROOT,
   shopEnabled = false, makeShopVendor = null, makeShopRunner = null, traceEnabled = false, now = Date.now,
   shipsDrift = false, marketMode = MARKET_MODE.OFF, makeMarketVendor = null, makeMarketRunner = null, inspectMarket = null,
-  typesEnabled = true,
+  typesEnabled = true, clientCode = null,
 }) {
   const packLib = require("./lib/pack");
   const inject = require("./lib/inject");
@@ -170,6 +170,13 @@ function createRuntime({
         const row = types && typeof types === "object" ? types[String(attributeID)] : null;
         return row && typeof row.name === "string" ? row.name : null;
       },
+      effectOf: (effectID) => {
+        const table = read();
+        const effects = table && table.effectTypesByID;
+        if (!effects || typeof effects !== "object") return undefined;
+        const row = effects[String(effectID)];
+        return row && typeof row === "object" ? row : null;
+      },
     };
   }
 
@@ -208,6 +215,55 @@ function createRuntime({
       }
     }
     return state.plan || decide([]);
+  }
+
+  let catalogMemo = null;
+  function catalogOf() {
+    if (!typesEnabled) return { ok: false, reason: "TYPES_DISABLED" };
+    if (state.inert) return { ok: false, reason: "INERT" };
+    if (catalogMemo) return catalogMemo;
+    const plan = ensurePlan();
+    if (!plan) return { ok: false, reason: "NOT_PLANNED" };
+    const built = require("./lib/catalog").buildCatalog(plan, entries, {
+      categoryNames: packLib.categoryNamesOf(readBlueprintDefinitions()),
+      attributeNameOf: typeDogmaFacts().attributeNameOf,
+    });
+    const versionByFile = new Map(entries.map((entry) => [entry.file, entry.pack && entry.pack.version]));
+    const packs = plan.packs.map((pack) => {
+      const version = versionByFile.get(pack.file);
+      return Object.freeze({ packID: pack.packID, version: Number.isFinite(version) ? version : null,
+        typeCount: pack.typeRows.length, blueprintCount: pack.definitions.length });
+    });
+    const rejected = plan.rejected.map((refusal) => Object.freeze({ packID: refusal.packID, reason: refusal.reason }));
+    catalogMemo = {
+      ok: true,
+      detailOf: built.detailOf,
+      listing: Object.freeze({ ok: true, code: clientCode ?? null, packs: Object.freeze(packs),
+        rejected: Object.freeze(rejected), types: built.types }),
+    };
+    return catalogMemo;
+  }
+
+  function catalog() {
+    try {
+      const result = catalogOf();
+      return result.ok ? result.listing : result;
+    } catch (error) {
+      failure("catalog", error);
+      return { ok: false, reason: "INTERNAL" };
+    }
+  }
+
+  function catalogType(typeID) {
+    try {
+      const result = catalogOf();
+      if (!result.ok) return result;
+      const detail = Number.isSafeInteger(Number(typeID)) ? result.detailOf(Number(typeID)) : null;
+      return detail ? { ok: true, type: detail } : { ok: false, reason: "UNKNOWN_TYPE" };
+    } catch (error) {
+      failure("catalog type", error);
+      return { ok: false, reason: "INTERNAL" };
+    }
   }
 
   function onItemTypes(payload) {
@@ -667,8 +723,13 @@ function createRuntime({
 
   return {
     state, stats, deps, apply, applyStore, applyReference, applyIndustry, applyBootstrap, applyMonitor, ensurePlan, runCleanup,
-    startShop, startMarket, traceStats: () => (trace ? { ...trace.stats } : null),
+    startShop, startMarket, catalog, catalogType, traceStats: () => (trace ? { ...trace.stats } : null),
   };
+}
+
+function disabledApi(config) {
+  const refuse = () => ({ ok: false, reason: "TYPES_DISABLED" });
+  return Object.freeze({ version: MOD_VERSION, config, clientData: null, catalog: refuse, catalogType: refuse });
 }
 
 const APPLY_ORDER = Object.freeze([
@@ -844,7 +905,9 @@ function install(options = {}) {
   }
   if (!config.enabled) {
     const cleanup = installMarketCleanup(config, { environment, runtimeRoot, logFn, logErrorFn, options });
-    return { active: false, reason: "disabled", config, ...(cleanup ? { marketCleanup: cleanup } : {}) };
+    const api = disabledApi(config);
+    globalThis[Symbol.for(API_SYMBOL)] = api;
+    return { active: false, reason: "disabled", config, api, ...(cleanup ? { marketCleanup: cleanup } : {}) };
   }
 
   const viable = (options.inspect || require("./lib/viability").inspect)(runtimeRoot);
@@ -918,12 +981,15 @@ function install(options = {}) {
     config, entries: loaded.entries, logFn, logErrorFn, environment, runtimeRoot, shopEnabled, traceEnabled,
     shipsDrift: !shipsViable.ok, marketMode, inspectMarket: options.inspectMarket || null,
     makeMarketVendor: options.makeMarketVendor || null, makeMarketRunner: options.makeMarketRunner || null,
+    clientCode: clientData && clientData.code,
   });
   const hookState = installModuleHook(runtime, runtimeRoot, logErrorFn);
   const api = Object.freeze({
     version: MOD_VERSION,
     config,
     clientData,
+    catalog: () => runtime.catalog(),
+    catalogType: (typeID) => runtime.catalogType(typeID),
     stats: () => ({
       ...runtime.stats,
       inert: runtime.state.inert,

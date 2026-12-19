@@ -3,7 +3,7 @@
 const assert = require("node:assert");
 const path = require("node:path");
 
-const config = require("../../../config");
+const config = require("../../_support/configCache");
 const { startTransit } = require("../../../lib/strategy/transit");
 const { createRiskIndex } = require("../../../lib/strategy/transit/riskIndex");
 const { createTransitService, checkpointKey, haltKeyOf, battleKeyOf, budgetKeyOf,

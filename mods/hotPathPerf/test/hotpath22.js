@@ -13,7 +13,7 @@ const MOD_ROOT = path.resolve(__dirname, "..");
 const KEYS = Object.keys(PRESETS.recommended);
 const STAYS_OFF = Object.freeze(["sceneRetention", "blueprintOwnerRead", "nativeWreckList", "configSnapshotMemo",
   "templateReadOnlyRotate", "templateReadOnlyCallers", "structuresRefreshCoalesce", "dungeonInstanceRef", "incursionTalesMemo",
-  "bountyPoolRead", "careerStandingCorpMemo", "reprocessingReceiptRetireDefer"]);
+  "bountyPoolRead", "reprocessingReceiptRetireDefer"]);
 const DEFAULT_ON = Object.freeze({ en: "Default: on", pl: "Domyślnie: włączony", de: "Standard: an",
   fr: "Par défaut : activé", ru: "По умолчанию: вкл.", zh_CN: "默认：开", ja: "既定値: オン", ko: "기본값: 켜짐",
   nl: "Standaard: aan" });
@@ -32,15 +32,15 @@ function fresh(env) {
 function register(ctx) {
   const { test } = ctx;
 
-  test("preset-default-fresh-install: no settings file and empty env give recommended with 8 keys from the preset", () => {
+  test("preset-default-fresh-install: no settings file and empty env give recommended with 6 keys from the preset", () => {
     assert.strictEqual(fs.existsSync(missingSettings()), false);
     const { config, summary } = fresh({});
     assert.strictEqual(config.preset, "recommended");
-    assert.strictEqual(KEYS.length, 8);
+    assert.strictEqual(KEYS.length, 6);
     for (const key of KEYS) assert.strictEqual(config[key], true, key);
     assert.deepStrictEqual(summary.applied, KEYS);
     assert.deepStrictEqual(summary.overridden, []);
-    assert.ok(presetLine(summary).startsWith("preset recommended (default): 8 of 8"), presetLine(summary));
+    assert.ok(presetLine(summary).startsWith("preset recommended (default): 6 of 6"), presetLine(summary));
   });
 
   test("preset-default-none: HOTPATH_PRESET=none or settings preset none keep every key at the previous defaults", () => {
@@ -67,7 +67,7 @@ function register(ctx) {
     for (const key of KEYS) assert.strictEqual(config[key], true, key);
     assert.strictEqual(warns.filter((m) => m.includes("WARN preset \"all\"") && m.includes("ignored")).length, 1,
       warns.join("|"));
-    assert.ok(presetLine(summaries[0]).startsWith("preset recommended (default): 8 of 8"), presetLine(summaries[0]));
+    assert.ok(presetLine(summaries[0]).startsWith("preset recommended (default): 6 of 6"), presetLine(summaries[0]));
   });
 
   test("preset-default-explicit-off: an env 0 beats the default preset; trial and parity keys stay off", () => {
@@ -82,10 +82,10 @@ function register(ctx) {
     for (const key of parity) assert.strictEqual(plain[key], false, key);
   });
 
-  test("preset-default-manifest: preset first with recommended, two fields on top, contiguous groups, 8 preset fields on", () => {
+  test("preset-default-manifest: preset first with recommended, two fields on top, contiguous groups, 6 preset fields on", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(MOD_ROOT, "evejs-launcher.mod.json"), "utf8"));
     const fields = manifest.settings.fields;
-    assert.strictEqual(fields.length, 67);
+    assert.strictEqual(fields.length, 65);
     assert.strictEqual(fields[0].id, "preset");
     assert.strictEqual(fields[0].default, "recommended");
     assert.deepStrictEqual(fields.filter((f) => f.advanced !== true).map((f) => f.id), ["preset", "enabled"]);

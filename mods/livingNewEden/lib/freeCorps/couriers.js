@@ -1,7 +1,7 @@
 "use strict";
 
 const { createRng, deriveSeed } = require("../util/rng");
-const { pickWeighted, bandRows } = require("./contracts");
+const { pickWeighted, goodsRowsOf } = require("./contracts");
 const { contractKeyOf, contractOutboxKeyOf, OUTBOX_KIND_CONTRACT_COURIER } = require("./schema");
 
 const PERMILLE = 1000;
@@ -35,7 +35,7 @@ function courierHubOf({ corp, venture, CS, hubOf, stationsOf }) {
   return Object.freeze({ stationId: rng.pick(ids), systemId: h.hubSystemId, jumps: h.jumps });
 }
 
-function planCourier({ corp, venture, identity, goods, S, payout, now, hub = null }) {
+function planCourier({ corp, venture, identity, goods, S, payout, now, hub = null, systemMix = null }) {
   if (!venture || venture.kind !== "HAUL") return refuse("NOT_ELIGIBLE");
   if (!identity || identity.state !== "LINKED" || !isId(identity.ceoCharacterId) || !isId(identity.corporationId)) {
     return refuse("NO_IDENTITY");
@@ -50,7 +50,7 @@ function planCourier({ corp, venture, identity, goods, S, payout, now, hub = nul
   const rng = createRng(deriveSeed(corp.seed, "fccr", venture.seq));
   if (rng.nextInt(1, PERMILLE) > CS.issueChancePermille) return refuse("CHANCE");
   const kind = rng.nextInt(1, PERMILLE) <= S.mineralSharePermille ? "MINERAL" : "ORE";
-  const entry = pickWeighted(rng, bandRows(kind === "ORE" ? goods.ores : goods.minerals, venture, corp));
+  const entry = pickWeighted(rng, goodsRowsOf(kind, goods, venture, corp, systemMix));
   if (!entry) return refuse("NO_GOODS");
   const share = Math.floor(Math.max(0, Number(payout) || 0) * S.lotSharePermille / PERMILLE);
   const lotIsk = Math.min(S.lotMaxIsk, share);

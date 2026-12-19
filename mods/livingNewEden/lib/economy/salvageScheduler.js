@@ -454,4 +454,4 @@ function createSalvageService(deps) {
 const pulseRowBound = (maxNewJobsPerPulse) => JOB_CREATE_ROWS * maxNewJobsPerPulse + PULSE_ROWS_FIXED;
 
 module.exports = { createSalvageService, parsePayload, pulseRowBound, PULSE_EVENT, ADVANCE_EVENT, DELIVERY_EVENT,
-  COUNTER_NAMES };
+  COUNTER_NAMES, DELIVERY_REASON };

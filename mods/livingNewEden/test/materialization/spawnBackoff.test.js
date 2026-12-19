@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const { createSpawnBackoff, failureReasonOf, PERMANENT_REASONS } = require("../../lib/materialization/spawnBackoff");
-const { resolveConfig, SCHEMA } = require("../../config");
+const { resolveConfig, SCHEMA } = require("../_support/configCache");
 const { helpers: G } = require("./garrisonStep.test");
 const { harness: HU } = require("./huntStep.test");
 const { findCompose, readCompose } = require("../config/composeKeys.test");

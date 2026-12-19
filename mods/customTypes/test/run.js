@@ -1495,6 +1495,116 @@ test("CT5 an issuer without money: one refused create per pass instead of one pe
   assert.deepStrictEqual([funded.created, funded.failed, funded.noFunds, funded.live], [12 - cheap, 0, 0, 12]);
 });
 
+test("CT5b an issuer wallet short of the broker fee is topped up by the shortfall and the create is retried once", async () => {
+  const { throwWrappedUserError } = require(path.join(srcRoot, "common", "machoErrors.js"));
+  const walletSource = fs.readFileSync(path.join(srcRoot, "services", "corporation", "corpWalletState.js"), "utf8");
+  const exported = walletSource.slice(walletSource.lastIndexOf("module.exports"));
+  for (const name of ["getCorporationWalletBalance", "adjustCorporationWalletDivisionBalanceAsync"]) {
+    assert.ok(exported.includes(`${name},`), `corpWalletState exports ${name}`);
+  }
+  const money = "Contract reward escrow and broker fee requires 98000.00 ISK, but the wallet does not have enough funds.";
+  const adjusts = [];
+  const wallet = { balance: 2500.5,
+    getCorporationWalletBalance: (corporationID, accountKey) => (corporationID === ORE && accountKey === 1000 ? wallet.balance : 0),
+    adjustCorporationWalletDivisionBalanceAsync: async (corporationID, accountKey, delta, options, metadata) => {
+      adjusts.push({ corporationID, accountKey, delta, commandID: metadata.commandID });
+      wallet.balance += delta;
+      return { success: true, data: { balance: wallet.balance } };
+    } };
+  const vendorWith = (walletModule, info = money) => shopVendor.createShopVendor({ requireModule: (relative) => {
+    if (relative === shopVendor.MODULES.contracts) {
+      return { CORP_ROLE_CONTRACT_MANAGER: 1n, createContract: async () => throwWrappedUserError("CustomInfo", { info }) };
+    }
+    if (relative === shopVendor.MODULES.items) return { ITEM_FLAGS: { CORP_DELIVERIES: 62 } };
+    if (relative === shopVendor.MODULES.wallet) return walletModule;
+    throw new Error(`not loaded: ${relative}`);
+  } });
+  const real = vendorWith(wallet);
+  const refused = await real.createListing({ issuer: ORE, issuerCharacterID: ORE_CEO, accountKey: 1000, stationID: 60003760,
+    itemID: 5, price: 2000000, minutesExpire: 43200, title: "x", description: "x" });
+  assert.deepStrictEqual([refused.fundsShort, refused.requiredIsk], [true, 98000]);
+  const refusalOf = (info) => vendorWith(wallet, info).createListing({ issuer: ORE, issuerCharacterID: ORE_CEO, accountKey: 1000,
+    stationID: 60003760, itemID: 5, price: 2000000, minutesExpire: 43200, title: "x", description: "x" });
+
+  const contractsSource = fs.readFileSync(path.join(srcRoot, "services", "contracts", "contractRuntimeState.js"), "utf8");
+  const fundsCheck = contractsSource.slice(contractsSource.indexOf("function ensureWalletFunds("));
+  const fundsBody = fundsCheck.slice(0, fundsCheck.indexOf("\n}"));
+  assert.match(fundsBody, /throwContractError\(/u, "ensureWalletFunds refuses through throwContractError");
+  const template = /`\$\{description\}( requires )\$\{normalizedAmount\.toFixed\(2\)\}( ISK, but the wallet does not have enough funds\.)`/u
+    .exec(fundsBody);
+  assert.ok(template, "the ensureWalletFunds refusal template is the one FUNDS_SHORT_PATTERN reads");
+  const feeDescription = /"(Contract reward escrow and broker fee)"/u.exec(contractsSource);
+  assert.ok(feeDescription, "prepareContractCreationRequest names the broker fee refusal");
+  const amount = 123456.789;
+  const vendorText = `${feeDescription[1]}${template[1]}${amount.toFixed(2)}${template[2]}`;
+  const fromSource = await refusalOf(vendorText);
+  assert.deepStrictEqual([fromSource.fundsShort, fromSource.requiredIsk], [true, 123456.79]);
+
+  const reworded = await refusalOf("Contract reward escrow and broker fee needs 98000.00 ISK; the wallet does not have enough funds.");
+  assert.deepStrictEqual([reworded.fundsShort, reworded.requiredIsk], [true, undefined],
+    "a reworded funds refusal still skips pricier items, without a top-up");
+  assert.strictEqual((await refusalOf("Public contract base price is invalid.")).fundsShort, false);
+  assert.deepStrictEqual(await real.fundBrokerFee({ issuer: ORE, accountKey: 1000, requiredIsk: 98000, commandID: "k1" }),
+    { ok: true, fundedIsk: 95499.5 });
+  assert.deepStrictEqual(adjusts, [{ corporationID: ORE, accountKey: 1000, delta: 95499.5, commandID: "k1" }]);
+  assert.deepStrictEqual(await real.fundBrokerFee({ issuer: ORE, accountKey: 1000, requiredIsk: 98000, commandID: "k2" }),
+    { ok: true, fundedIsk: 0 }, "a wallet that already covers the fee is not credited");
+  assert.strictEqual(adjusts.length, 1);
+  assert.strictEqual((await vendorWith({}).fundBrokerFee({ issuer: ORE, accountKey: 1000, requiredIsk: 1, commandID: "k" })).reason,
+    "SEAM_UNAVAILABLE");
+
+  const clock = { ms: 1790000000000 };
+  const cfg = shopConfig({ EVEJS_CUSTOMTYPES_SHOP_STATIONS: "60003760,60008494", EVEJS_CUSTOMTYPES_SHOP_CONTRACTS_PER_TYPE: "2",
+    EVEJS_CUSTOMTYPES_SHOP_MAX_ACTIONS_PER_PASS: "500" });
+  const catalog = shopCatalog.buildCatalog(fixturePlan(false), cfg);
+  const fee = (price) => Math.max(10000, price * 0.004);
+  const runPass = async (state) => {
+    const vendor = makeFakeShopVendor(clock);
+    vendor.world.contracts = state.contracts;
+    vendor.world.pool = state.pool;
+    vendor.world.items = state.items;
+    vendor.world.nextItemID = 9000 + state.items.size;
+    const create = vendor.createListing;
+    vendor.createListing = async (request) => {
+      state.creates += 1;
+      if (state.balance + 0.0001 < fee(request.price)) {
+        return { ok: false, reason: "CONTRACT_CREATE_FAILED", fundsShort: true, requiredIsk: fee(request.price), detail: "short" };
+      }
+      state.balance -= fee(request.price);
+      return create(request);
+    };
+    vendor.fundBrokerFee = async (request) => {
+      state.funds.push(request.commandID);
+      if (state.fundRefused) return { ok: false, reason: "FEE_FUND_FAILED", detail: "CORPORATION_NOT_FOUND" };
+      const delta = Math.max(0, request.requiredIsk - state.balance);
+      state.balance += delta;
+      return { ok: true, fundedIsk: delta };
+    };
+    const logs = [];
+    const errors = [];
+    const runner = shopRunner.createShopRunner({ cfg, vendor, catalogOf: () => catalog, log: (line) => logs.push(line),
+      logError: (line) => errors.push(line), now: () => clock.ms, setTimer: () => {} });
+    assert.deepStrictEqual(runner.start(), { ok: true });
+    return { report: await runner.runPass(), logs, errors };
+  };
+  const state = { balance: 0, creates: 0, funds: [], fundRefused: true, contracts: new Map(), pool: new Map(), items: new Map() };
+  const refusedPass = await runPass(state);
+  assert.deepStrictEqual([refusedPass.report.created, refusedPass.report.feeFundedIsk, state.balance], [0, 0, 0]);
+  assert.ok(refusedPass.errors.some((line) => /broker fee not funded at .*CORPORATION_NOT_FOUND/u.test(line)));
+
+  state.fundRefused = false;
+  clock.ms += 60000;
+  const fundedPass = await runPass(state);
+  const paid = [...state.contracts.values()].reduce((sum, contract) => sum + fee(contract.price), 0);
+  assert.deepStrictEqual([fundedPass.report.created, fundedPass.report.failed, fundedPass.report.live], [12, 0, 12]);
+  assert.strictEqual(Math.round(fundedPass.report.feeFundedIsk), Math.round(paid), "only the fees are funded");
+  assert.strictEqual(Math.round(state.balance), 0, "no ISK is left behind in the issuer wallet");
+  assert.ok([...state.contracts.values()].every((contract) => catalog.some((entry) => entry.price === contract.price)),
+    "prices are unchanged");
+  assert.match(fundedPass.logs[fundedPass.logs.length - 1], /, fee-funded \d+\.\d{2} ISK, \d+ ms$/u);
+  assert.strictEqual(new Set(state.funds).size, state.funds.length, "every top-up has its own command ID");
+});
+
 test("CT2 CLEANUP guard countOutstandingHolding: OUTSTANDING + IN_PROGRESS by enum name; enum without IN_PROGRESS refuses", () => {
   const typeIDs = new Set([340431]);
   const row = (typeID, inCrate = true) => ({ typeID, inCrate });
@@ -1952,12 +2062,60 @@ test("OB3 officer generator: allocation refused without --allocate; deterministi
   assert.deepStrictEqual(rewritten, { ok: true, text: "{\n  \"a\": [1, 2],\n  \"allocations\": {\n    \"9\": 341001,\n    \"10\": 341000\n  }\n}\n" });
 });
 
-test("OB4 shipped data/officer-blueprints.json: packID, 593 BP in 341000-341999, manufacturing only, allocations = spec", () => {
+test("OB6 officer generator: allocation skips typeIDs of other packs", () => {
+  const reserved = officerGenerator.reservedTypeIDs([{ packID: "other", types: [{ typeID: 341000 }] },
+    { packID: OFFICER_SPEC.packID, types: [{ typeID: 341001 }] }], OFFICER_SPEC.packID);
+  assert.deepStrictEqual([...reserved], [341000]);
+  const built = officerGenerator.buildOfficerBlueprintPack(officerSde(), officerSpec(), { allocate: true, reserved });
+  assert.ok(built.ok, built.reason);
+  assert.deepStrictEqual(built.allocations, { 3010: 341001, 14703: 341002, 16000: 341003 });
+});
+
+test("OB7 officer CLI: --allocate skips a typeID of another pack in the --out directory, a pinned allocation it takes is refused", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ct-officer-reserved-"));
+  const logs = [];
+  const { log, error } = console;
+  console.log = (line) => logs.push(String(line));
+  console.error = (line) => logs.push(String(line));
+  try {
+    const sde = officerSde();
+    const jsonl = (rows) => `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`;
+    const sdeDir = path.join(root, "sde");
+    const dataDir = path.join(root, "data");
+    fs.mkdirSync(sdeDir);
+    fs.mkdirSync(dataDir);
+    fs.writeFileSync(path.join(sdeDir, "types.jsonl"), jsonl([...sde.types.values()].map(({ typeID, ...rest }) => ({ _key: typeID, ...rest }))));
+    fs.writeFileSync(path.join(sdeDir, "groups.jsonl"), jsonl([...sde.groupCategory].map(([groupID, categoryID]) => ({ _key: groupID, categoryID }))));
+    fs.writeFileSync(path.join(sdeDir, "blueprints.jsonl"), jsonl([...sde.blueprintByProduct].map(([productTypeID, blueprintID]) =>
+      ({ _key: blueprintID, activities: { manufacturing: { products: [{ quantity: 1, typeID: productTypeID }] } } }))));
+    fs.writeFileSync(path.join(sdeDir, "typeDogma.jsonl"), jsonl([...sde.dogma].map(([typeID, entry]) => ({ _key: typeID,
+      dogmaAttributes: entry.chargeSize === null ? [] : [{ attributeID: 128, value: entry.chargeSize }],
+      dogmaEffects: [...entry.effects].map((effectID) => ({ effectID, isDefault: false })) }))));
+    const other = path.join(dataDir, "other.json");
+    fs.writeFileSync(other, JSON.stringify({ packID: "other", types: [{ typeID: 341000 }] }));
+    const specFile = path.join(root, "spec.json");
+    fs.writeFileSync(specFile, `${JSON.stringify(officerSpec(), null, 2)}\n`);
+    const args = ["--spec", specFile, "--sde", sdeDir, "--out", path.join(dataDir, OFFICER_PACK)];
+    assert.strictEqual(officerGenerator.main([...args, "--allocate"]), 0, logs.join("\n"));
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(specFile, "utf8")).allocations, { 3010: 341001, 14703: 341002, 16000: 341003 });
+    assert.strictEqual(officerGenerator.main([...args, "--check"]), 0, logs.join("\n"));
+    fs.writeFileSync(other, JSON.stringify({ packID: "other", types: [{ typeID: 341002 }] }));
+    logs.length = 0;
+    assert.strictEqual(officerGenerator.main([...args, "--check"]), 1);
+    assert.ok(logs.includes("refused: allocation 341002 collides with pack other"), logs.join("\n"));
+  } finally {
+    console.log = log;
+    console.error = error;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("OB4 shipped data/officer-blueprints.json: packID, 595 BP in 341000-341999, manufacturing only, allocations = spec", () => {
   const [{ pack }] = realEntries(OFFICER_PACK);
   assert.strictEqual(pack.packID, shopCatalog.OFFICER_PACK_ID);
   assert.strictEqual(pack.packID, OFFICER_SPEC.packID);
-  assert.strictEqual(pack.types.length, 593);
-  assert.strictEqual(pack.blueprints.length, 593);
+  assert.strictEqual(pack.types.length, 595);
+  assert.strictEqual(pack.blueprints.length, 595);
   const typeIDs = pack.types.map((entry) => entry.typeID);
   assert.ok(typeIDs.every((typeID) => typeID >= 341000 && typeID <= 341999), "range");
   assert.strictEqual(new Set(typeIDs).size, typeIDs.length, "unique");
@@ -2081,30 +2239,131 @@ test("A12 data/archaeology-relics.json: 341600-341605, sources 30834/30835/30832
   }
 });
 
-test("OB5 buildPlan: the 10 shipped packs together accepted, officer BP server rows unpublished, no product collision", () => {
+test("OB5 buildPlan: the 14 shipped packs together accepted, officer BP server rows unpublished, no product collision", () => {
   const entries = realEntries();
   assert.deepStrictEqual(entries.map((entry) => entry.file),
-    [ARCHAEOLOGY_PACK, "hangar-fleet-rigs.json", HEAVY_SENTRY_PACK, "listening-post.json", SENTRY_PACK, OFFICER_PACK,
-      PI_PACK, DRILL_PACK, SEASON_TROPHY_PACK, TRIG_PACK]);
-  const facts = hangarRigFacts(archaeologyFacts(listeningPostFacts(entries)));
+    [ARCHAEOLOGY_PACK, FUEL_STATION_PACK, "hangar-fleet-rigs.json", HEAVY_SENTRY_PACK, "listening-post.json", SENTRY_PACK,
+      OFFICER_PACK, OUTLANDS_STATION_PACK, PI_PACK, DRILL_PACK, "research-blueprints-extra.json", "research-blueprints.json",
+      SEASON_TROPHY_PACK, TRIG_PACK]);
+  const facts = fuelStationFacts(outlandsStationFacts(hangarRigFacts(archaeologyFacts(listeningPostFacts(entries)))));
   const largeIds = new Set(LARGE_BATTERY_ROWS.map((row) => row.typeID));
   facts.itemTypeRows = [...facts.itemTypeRows.filter((row) => !largeIds.has(row.typeID)), ...clone(LARGE_BATTERY_ROWS)];
   const plan = packLib.buildPlan(entries, facts);
   assert.deepStrictEqual(plan.rejected, []);
-  assert.deepStrictEqual(plan.packs.map((pack) => pack.packID), ["archaeology-relics", "hangar-fleet-rigs", "heavy-sentries",
-    "listening-post", "mobile-sentries", "officer-blueprints", "pi-blueprints", "planetary-drill", "season-trophies",
-    "trig-bridge"]);
+  assert.deepStrictEqual(plan.packs.map((pack) => pack.packID), ["archaeology-relics", "fuel-station", "hangar-fleet-rigs",
+    "heavy-sentries",
+    "listening-post", "mobile-sentries", "officer-blueprints", "outlands-stations", "pi-blueprints", "planetary-drill",
+    "research-blueprints-extra", "research-blueprints", "season-trophies", "trig-bridge"]);
   const officer = plan.packs.find((pack) => pack.packID === "officer-blueprints");
-  assert.strictEqual(officer.definitions.length, 593);
+  assert.strictEqual(officer.definitions.length, 595);
   assert.ok(officer.typeRows.every((row) => row.published === false && row.categoryID === 9), "Category 9");
   assert.ok(officer.definitions.every((definition) => definition.published === false));
   const products = plan.packs.flatMap((pack) => pack.definitions.map((definition) => definition.productTypeID));
   assert.strictEqual(new Set(products).size, products.length, "one blueprint per product");
   const catalog = shopCatalog.buildCatalog(plan, shopConfig());
   const officerEntries = catalog.filter((entry) => entry.packID === "officer-blueprints");
-  assert.strictEqual(officerEntries.length, 593);
+  assert.strictEqual(officerEntries.length, 595);
   assert.ok(officerEntries.every((entry) => entry.priceClass === "officer" && entry.perType === 1
     && entry.stations.length === 1 && entry.stations[0] === 60003760), "Jita only, 1 per type");
+});
+
+const OUTLANDS_STATION_PACK = "outlands-stations.json";
+const CITADEL_ROW = (typeID, name, volume) => ({ typeID, groupID: 1657, categoryID: 65, groupName: "Citadel", name,
+  volume, published: true });
+const CITADEL_BLUEPRINT_ROW = (typeID, name) => ({ typeID, groupID: 1462, categoryID: 9,
+  groupName: "Citadel Blueprints", name, volume: 0.01, published: true });
+const OUTLANDS_STATION_SOURCE_ROWS = Object.freeze([
+  CITADEL_ROW(35832, "Astrahus", 8000), CITADEL_ROW(35833, "Fortizar", 80000), CITADEL_ROW(35834, "Keepstar", 800000),
+  CITADEL_BLUEPRINT_ROW(36966, "Astrahus Blueprint"), CITADEL_BLUEPRINT_ROW(36967, "Fortizar Blueprint"),
+  CITADEL_BLUEPRINT_ROW(36968, "Keepstar Blueprint")]);
+const CITADEL_DOGMA = Object.freeze({
+  35832: { attributes: { 9: 1800000, 263: 3600000, 265: 1800000, 2339: -25 }, effects: [6568] },
+  35833: { attributes: { 9: 21600000, 263: 6750000, 265: 5400000, 2339: -25 }, effects: [6568] },
+  35834: { attributes: { 9: 108000000, 263: 33750000, 265: 27000000, 1970: 1, 2339: -25 }, effects: [6568] },
+});
+const SERVICE_FUEL_EFFECTS = Object.freeze({
+  6568: { effectID: 6568, name: "citadelServiceFuelBonus", effectCategoryID: 0 },
+  6759: { effectID: 6759, name: "engComplexServiceFuelBonus", effectCategoryID: 0 },
+  6988: { effectID: 6988, name: "refineryServiceFuelBonus", effectCategoryID: 0 },
+});
+const OUTLANDS_SDE_DIR = path.join(runtimeRoot, "_local", "sde", "eve-online-static-data-3724492-jsonl");
+const SERVICE_FUEL_BONUS_ATTRIBUTE = 2339;
+const SERVICE_FUEL_BONUS_EFFECT = 6568;
+
+function outlandsStationFacts(facts) {
+  const ids = new Set(OUTLANDS_STATION_SOURCE_ROWS.map((row) => row.typeID));
+  const before = typeof facts.dogmaOf === "function" ? facts.dogmaOf : () => null;
+  const effectBefore = typeof facts.effectOf === "function" ? facts.effectOf : () => null;
+  return { ...facts,
+    itemTypeRows: [...facts.itemTypeRows.filter((row) => !ids.has(row.typeID)), ...clone(OUTLANDS_STATION_SOURCE_ROWS)],
+    dogmaOf: (typeID) => (CITADEL_DOGMA[typeID] ? clone(CITADEL_DOGMA[typeID]) : before(typeID)),
+    effectOf: (effectID) => (SERVICE_FUEL_EFFECTS[effectID] ? clone(SERVICE_FUEL_EFFECTS[effectID]) : effectBefore(effectID)) };
+}
+
+test("CD1 every shipped type names overrides.iconID, which the client data tool needs (null when the source has none)", () => {
+  const missing = [];
+  for (const { file, pack } of realEntries()) {
+    for (const entry of pack.types) {
+      if (!Object.prototype.hasOwnProperty.call(entry.overrides || {}, "iconID")) missing.push(`${file}:${entry.typeID}`);
+    }
+  }
+  assert.deepStrictEqual(missing, []);
+});
+
+test("OS1 data/outlands-stations.json: 341700/341702/341704 citadel clones (mini HP and volume, huge allowed in "
+  + "high-sec), blueprints 341701/341703/341705, shop prices, typeIDs 341700-341719 collide with no shipped pack", () => {
+  const entries = realEntries(OUTLANDS_STATION_PACK);
+  const [{ pack: shipped }] = entries;
+  assert.deepStrictEqual(shipped.types.map((entry) => [entry.typeID, entry.sourceTypeID]),
+    [[341700, 35832], [341701, 33196], [341702, 35833], [341703, 33196], [341704, 35834], [341705, 33196]]);
+  assert.strictEqual(shipped.version, 3);
+  assert.deepStrictEqual([shipped.types[0].dogma, shipped.types[2].dogma, shipped.types[4].dogma],
+    [{ attributes: { 9: 450000, 263: 900000, 265: 450000, 2339: -100 }, effects: [6759, 6988] },
+      { attributes: { 2339: -100 }, effects: [6759, 6988] }, { attributes: { 1970: 0, 2339: -100 }, effects: [6759, 6988] }]);
+  const plan = packLib.buildPlan(entries, outlandsStationFacts(shippedPackFacts(entries)));
+  assert.deepStrictEqual(plan.rejected, []);
+  const [pack] = plan.packs;
+  const stations = pack.sources.filter((p) => [341700, 341702, 341704].includes(p.typeID));
+  assert.deepStrictEqual(stations.map((p) => p.dogmaAttributes[String(SERVICE_FUEL_BONUS_ATTRIBUTE)]), [-100, -100, -100]);
+  assert.deepStrictEqual(stations.map((p) => p.dogmaEffects), [[6759, 6988], [6759, 6988], [6759, 6988]]);
+  assert.ok([0, 2, 4].every((index) => / Service modules use no fuel\. /u.test(shipped.types[index].overrides.description)));
+  assert.deepStrictEqual(pack.typeRows.map((row) => [row.typeID, row.name, row.groupID, row.categoryID, row.volume,
+    row.published]), [
+    [341700, "Outlands Shelter", 1657, 65, 2500, true],
+    [341701, "Outlands Shelter Blueprint", 1462, 9, 0.01, false],
+    [341702, "Outlands Station", 1657, 65, 80000, true],
+    [341703, "Outlands Station Blueprint", 1462, 9, 0.01, false],
+    [341704, "Outlands Citadel", 1657, 65, 800000, true],
+    [341705, "Outlands Citadel Blueprint", 1462, 9, 0.01, false]]);
+  assert.deepStrictEqual(pack.definitions.map((d) => [d.blueprintTypeID, d.productTypeID, d.maxProductionLimit]),
+    [[341701, 341700, 1], [341703, 341702, 1], [341705, 341704, 1]]);
+  const [mini, standard, huge] = pack.definitions.map((d) => d.activities.manufacturing);
+  assert.deepStrictEqual([mini.materials, mini.skills, mini.time], [[{ quantity: 400000, typeID: 34 },
+    { quantity: 100000, typeID: 35 }, { quantity: 25000, typeID: 36 }, { quantity: 5000, typeID: 37 }],
+  [{ level: 1, typeID: 3380 }], 6000]);
+  assert.deepStrictEqual([standard.materials.length, standard.skills, standard.time], [12, [{ level: 1, typeID: 3400 }],
+    1700000]);
+  assert.deepStrictEqual([huge.materials.length, huge.skills, huge.time], [17, [{ level: 1, typeID: 3400 }], 3500000]);
+  const catalog = shopCatalog.buildCatalog(plan, shopConfig()).filter((entry) => entry.packID === "outlands-stations");
+  assert.deepStrictEqual(catalog.map((entry) => [entry.typeID, entry.price]),
+    [[341701, 5000000], [341703, 300000000], [341705, 10000000000]]);
+  const others = realEntries().filter((entry) => entry.file !== OUTLANDS_STATION_PACK).flatMap(({ pack: p }) => [
+    ...p.types.map((entry) => entry.typeID), ...(p.blueprints || []).map((b) => b.productTypeID)]);
+  assert.deepStrictEqual(others.filter((typeID) => typeID >= 341700 && typeID <= 341719), []);
+});
+
+test("OS2 SDE 3724492 (when present): sources 35832/35833/35834 carry attribute 2339 = -25 and effect 6568", () => {
+  const file = path.join(OUTLANDS_SDE_DIR, "typeDogma.jsonl");
+  if (!fs.existsSync(file)) return;
+  const rows = new Map(fs.readFileSync(file, "utf8").split(/\r?\n/u)
+    .filter((line) => /^\{"_key": 3583[234],/u.test(line)).map((line) => JSON.parse(line)).map((row) => [row._key, row]));
+  for (const typeID of [35832, 35833, 35834]) {
+    const row = rows.get(typeID);
+    assert.ok(row, `${typeID} has a typeDogma record`);
+    const bonus = row.dogmaAttributes.find((entry) => entry.attributeID === SERVICE_FUEL_BONUS_ATTRIBUTE);
+    assert.strictEqual(bonus && bonus.value, CITADEL_DOGMA[typeID].attributes[SERVICE_FUEL_BONUS_ATTRIBUTE], String(typeID));
+    assert.ok((row.dogmaEffects || []).some((entry) => entry.effectID === SERVICE_FUEL_BONUS_EFFECT), `${typeID} effect`);
+  }
 });
 
 const SEASON_TROPHY_PACK = "season-trophies.json";
@@ -2447,6 +2706,59 @@ test("LP1 data/listening-post.json: 340520 clone of 16216 (group 709, cat 23) wi
   const copy = reference.readStaticTable("typeDogma").typesByTypeID["340520"];
   assert.deepStrictEqual([copy.attributes["9"], copy.attributes["263"], copy.attributes["265"], copy.attributes["552"]],
     [50000, 50000, 100000, 2000]);
+});
+
+const FUEL_STATION_PACK = "fuel-station.json";
+const FUEL_STATION_MENU_HINT = "Right-click the station → Fuel station to open sales or buy fuel; the Fuel Stations "
+  + "button in the Neocom lists stations in the system.";
+const MOBILE_DEPOT_ROWS = Object.freeze([
+  Object.freeze({ typeID: 33474, groupID: 1246, categoryID: 22, groupName: "Mobile Depot", name: "Mobile Depot",
+    basePrice: 10000, capacity: 3000, radius: 50, volume: 50, portionSize: 1, published: true }),
+  Object.freeze({ typeID: 33517, groupID: 1269, categoryID: 9, groupName: "Mobile Depot Blueprint",
+    name: "Mobile Depot Blueprint", basePrice: 1000000, volume: 0.01, portionSize: 1, published: true }),
+]);
+
+function fuelStationFacts(facts) {
+  const ids = new Set(MOBILE_DEPOT_ROWS.map((row) => row.typeID));
+  return { ...facts,
+    itemTypeRows: [...facts.itemTypeRows.filter((row) => !ids.has(row.typeID)), ...clone(MOBILE_DEPOT_ROWS)] };
+}
+
+test("FS1 data/fuel-station.json: 340560 Mobile Depot clone (group 1246, cat 22, radius 1200, no icon, EN + PL "
+  + "menu hint), BP 340561 = 33517 with product 340560; typeIDs 340560-340579 collide with no shipped pack", () => {
+  const entries = realEntries(FUEL_STATION_PACK);
+  const [{ pack: shipped }] = entries;
+  assert.deepStrictEqual(shipped.types.map((entry) => [entry.typeID, entry.sourceTypeID]),
+    [[340560, 33474], [340561, 33517]]);
+  for (const entry of shipped.types) {
+    assert.ok(entry.typeID >= packLib.TYPE_ID_MIN && entry.typeID <= packLib.TYPE_ID_MAX, String(entry.typeID));
+  }
+  const station = shipped.types[0].overrides;
+  assert.ok(Number.isFinite(station.radius) && station.radius > 0, "radius > 0");
+  assert.ok(station.description.includes(FUEL_STATION_MENU_HINT), "EN menu hint");
+  assert.ok(station.translations.pl.description.includes("Prawy klik na stacji → Stacja paliwowa"), "PL menu hint");
+  const plan = packLib.buildPlan(entries, fuelStationFacts(shippedPackFacts(entries)));
+  assert.deepStrictEqual(plan.rejected, []);
+  const [pack] = plan.packs;
+  const rows = new Map(pack.typeRows.map((row) => [row.typeID, row]));
+  const row = rows.get(340560);
+  assert.deepStrictEqual([row.name, row.groupID, row.categoryID, row.radius, row.capacity, row.iconID, row.published],
+    ["Fuel Station", 1246, 22, 1200, 3000, null, true]);
+  const blueprint = rows.get(340561);
+  assert.deepStrictEqual([blueprint.name, blueprint.groupID, blueprint.categoryID], ["Fuel Station Blueprint", 1269, 9]);
+  const [definition] = pack.definitions;
+  assert.deepStrictEqual([definition.blueprintTypeID, definition.productTypeID, definition.maxProductionLimit],
+    [340561, 340560, 10]);
+  assert.deepStrictEqual(definition.activities.manufacturing.products, [{ quantity: 1, typeID: 340560 }]);
+  const sde = sdeRow("blueprints.jsonl", 33517);
+  if (sde) {
+    const ours = clone(shipped.blueprints[0].activities);
+    ours.manufacturing.products = [{ quantity: 1, typeID: 33474 }];
+    assert.deepStrictEqual([ours, shipped.blueprints[0].maxProductionLimit], [sde.activities, sde.maxProductionLimit]);
+  }
+  const others = realEntries().filter((entry) => entry.file !== FUEL_STATION_PACK).flatMap(({ pack: p }) => [
+    ...p.types.map((entry) => entry.typeID), ...(p.blueprints || []).map((b) => b.productTypeID)]);
+  assert.deepStrictEqual(others.filter((typeID) => typeID >= 340560 && typeID <= 340579), []);
 });
 
 const HEAVY_SENTRY_PACK = "heavy-sentries.json";
@@ -2986,14 +3298,24 @@ test("CD5 apply-client-data.sh: bash shebang, LF, ASCII, runs the tool with Pyth
 });
 
 require("./market.test.js")(test);
+require("./variantBlueprints.test.js")(test);
+require("./dogmaEffects.test.js")(test);
+require("./clientSchemaParity.test.js")(test);
+require("./catalog.test.js")(test);
 
 async function main() {
   let passed = 0;
   let failed = 0;
+  let skipped = 0;
   const selected = tests.filter((entry) => !only || only.some((fragment) => entry.name.includes(fragment)));
   for (const entry of selected) {
     try {
-      await entry.fn();
+      const outcome = await entry.fn();
+      if (outcome && typeof outcome.skip === "string") {
+        skipped += 1;
+        console.log(`SKIP ${entry.name} - ${outcome.skip}`);
+        continue;
+      }
       passed += 1;
       console.log(`PASS ${entry.name}`);
     } catch (error) {
@@ -3002,7 +3324,7 @@ async function main() {
       console.log(error && error.stack ? error.stack : error);
     }
   }
-  console.log(`${passed}/${selected.length} PASS`);
+  console.log(`${passed}/${passed + failed} PASS, ${skipped} SKIP`);
   process.exitCode = failed > 0 ? 1 : 0;
 }
 

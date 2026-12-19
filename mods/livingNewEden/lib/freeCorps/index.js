@@ -45,6 +45,11 @@ const { createStructurePump } = require("./structurePump");
 const whCorpModule = require("./whCorpRepository");
 const { pickWhHome } = require("./whCorps");
 const { createRegistryWrites } = require("./registryWrites");
+const { createTradeRunBook, CARGO_UNITS_PER_PILOT } = require("./tradeRuns");
+const { createTradeRunPass } = require("./tradeRunPass");
+const { createTradeRunRepository } = require("./tradeRunRepository");
+const { RUN_OPEN_STATE } = require("./tradeRunSchema");
+const { REF_PRICE_MILLI } = require("../economy/data/mineralRefPrices");
 
 const WAR_SCAN_LIMIT = 200;
 const RHYTHM_CORP = "CORP";
@@ -222,6 +227,24 @@ function startFreeCorps(deps) {
   const ceoContracts = CR ? contractRepo || contractModule.createFreeCorpContractRepository() : null;
   const ceoPeekFailed = new Set();
   let ceoPeekPausedUntil = 0;
+  const MT = config.materials || null;
+  const MR = V && MT && MT.runs && MT.offers && MT.profile && MT.trade ? MT.runs : null;
+  const runsStart = Boolean(MR && MT.enabled === true && MR.enabled === true);
+  const runRepo = MR ? createTradeRunRepository() : null;
+  const getStations = () => (typeof deps.getStations === "function" ? safe(() => deps.getStations(), null) : null);
+  const getTreasury = () => (typeof deps.getTreasury === "function" ? safe(() => deps.getTreasury(), null) : null);
+  const runBook = MR ? createTradeRunBook({ repository: runRepo, getStations, getTreasury,
+    refundToSource: MR.refundToSource, distancesFrom: (from) => {
+      const g = graphOf();
+      return g && typeof deps.bfs === "function" ? safe(() => deps.bfs([from], (id) => g.getNeighbors(id),
+        { maxJumps: MR.maxJumps, maxSystems: V.maxBfsSystems }), null) : null;
+    } }) : null;
+  const runPass = MR ? createTradeRunPass({ book: runBook,
+  settings: Object.freeze({ ...MR, startEnabled: runsStart, premiumMaxPermille: MT.offers.premiumMaxPermille,
+    surplusDays: MT.profile.surplusDays, maxStations: MT.trade.maxSellerStations,
+    cargoUnitsPerPilot: CARGO_UNITS_PER_PILOT, prices: REF_PRICE_MILLI, maxBfsSystems: V.maxBfsSystems,
+    memoMax: V.reachMemoMax }),
+  getMaterials: deps.getMaterials, getStations, getHubs: deps.getHubs, bfs: deps.bfs, ventures: V, corps: repo }) : null;
 
   function returnUnadoptedCeoInTx(tx, corpId, characterId, now) {
     const g = repo.getInTx(tx, corpId);
@@ -351,6 +374,10 @@ function startFreeCorps(deps) {
   }
 
   const hubsOf = () => (typeof deps.getHubs === "function" ? safe(() => deps.getHubs(), null) : null);
+  const systemMixOf = (systemId) => {
+    const m = typeof deps.getMaterials === "function" ? safe(() => deps.getMaterials(), null) : null;
+    return m && typeof m.mixForSystem === "function" ? safe(() => m.mixForSystem(systemId), null) : null;
+  };
 
   let reachGraph = null;
   const reachMemo = new Map();
@@ -536,8 +563,10 @@ function startFreeCorps(deps) {
     const tallies = {};
     const tally = (name) => { tallies[name] = (tallies[name] || 0) + 1; };
     const rhythmPermille = rhythmPermilleAt(now);
+    const runLogs = [];
+    const runs = runPass ? runPass.begin(tx, { now, graph, tally, logs: runLogs }) : null;
     const ensures = [];
-    let wrote = false;
+    let wrote = Boolean(runs && runs.swept > 0);
     let truncated = false;
     let processed = 0;
     let founded = 0;
@@ -864,7 +893,7 @@ function startFreeCorps(deps) {
       }
       const venture = r.venture.row;
       const p = planContract({ corp: { ...row, ...r.corp }, venture, identity, goods: ct, S: C, now,
-        payout: ventures.payoutOf(venture, P.ventures) });
+        payout: ventures.payoutOf(venture, P.ventures), systemMix: systemMixOf(venture.target_system_id) });
       if (!p.ok) {
         tally(CT_PLAN_COUNTERS[p.reason]);
         return;
@@ -943,7 +972,8 @@ function startFreeCorps(deps) {
           return hubs && typeof hubs.hubOf === "function" ? hubs.hubOf(systemId) : null;
         }, stationsOf }), null) : null;
       const p = planCourier({ corp, venture, identity, goods: ct, S: C, now,
-        payout: ventures.payoutOf(venture, P.ventures), ...(hub ? { hub } : {}) });
+        payout: ventures.payoutOf(venture, P.ventures), ...(hub ? { hub } : {}),
+        systemMix: systemMixOf(venture.target_system_id) });
       if (!p.ok) {
         tally(CR_PLAN_COUNTERS[p.reason]);
         return;
@@ -1022,6 +1052,8 @@ function startFreeCorps(deps) {
         const w = vrepo.updateInTx(tx, { ventureId: v.venture_id, expectedVersion: dp.venture.expectedVersion,
           expectedState: dp.venture.expectedState, row: dp.venture.row, at: now });
         if (!w.ok) throw new Error(`defender venture ${v.venture_id}: ${w.reason}`);
+        const lost = runs && dp.venture.row.state === S.VENTURE_STATES.LOST ? runs.close(v, "LOST") : null;
+        if (lost && dp.corp) dp.corp.isk_lost += lost.lostIsk;
       }
       if (dp.corp) writeCorp(defCorp, dp.corp, "defender");
       for (const t of dp.tallies) tally(t);
@@ -1124,10 +1156,30 @@ function startFreeCorps(deps) {
           reachOf: (home) => reachOf(graph, home), beltsOf, stationsOf, isObserved, wh, pvp: pvpEnv,
           recycle: recycleEnv, structureHold, whCorpsOn: WC !== null, whCorp: whCorpOf, haul, raid, whGraphWait,
           rhythmPermille, fuelIsk: ventureFuelIsk,
+          ...(runs ? { tradeRunLoss: runs.lossOf, tradeRunKilled: runs.killedOf } : {}),
           ...(WCT && ct ? { whContract: (venture, whRow) => whContractOffer(row, identity, venture, whRow) } : {}) };
         const r = ventures.stepCorpVenture(row, open.venture, env, P);
         if (r.skirmish) applySkirmish(row, open.venture, r.skirmish);
         if (Wr && r.reviewed === true) declare(row, r);
+        let runVenture = false;
+        if (runs && r.venture && r.venture.op === "insert") {
+          const started = runs.start(row, r.corp, r.venture.row);
+          if (started) {
+            r.venture = { ...r.venture, row: started.row };
+            r.corp.isk = Math.max(0, r.corp.isk - started.buyIsk);
+          }
+        } else if (runs && r.venture && (r.venture.row.state === S.VENTURE_STATES.DONE
+          || r.venture.row.state === S.VENTURE_STATES.LOST)) {
+          const closed = runs.close(open.venture, r.venture.row.state);
+          if (closed) {
+            runVenture = true;
+            const haulIsk = r.venture.row.state === S.VENTURE_STATES.DONE ? ventures.payoutOf(r.venture.row, V) : 0;
+            if (haulIsk > 0) r.venture = { ...r.venture, row: { ...r.venture.row, yield_isk: 0 } };
+            r.corp.isk = Math.max(0, r.corp.isk - haulIsk + closed.earnedIsk);
+            r.corp.isk_earned += Math.max(0, closed.earnedIsk - closed.buyIsk) - haulIsk;
+            r.corp.isk_lost += closed.lostIsk;
+          }
+        }
         if (r.venture && r.venture.op === "insert") {
           const w1 = vrepo.insertInTx(tx, r.venture.row, now);
           if (!w1.ok) throw new Error(`venture insert ${row.corp_id}: ${w1.reason}`);
@@ -1186,7 +1238,7 @@ function startFreeCorps(deps) {
         }
         if (ct && r.venture && r.venture.op === "update" && r.venture.row.state === S.VENTURE_STATES.DONE) {
           planContractInTx(row, r, identity);
-          if (CU && cr && r.venture.row.kind === "HAUL") planCourierInTx(row, r, identity);
+          if (CU && cr && r.venture.row.kind === "HAUL" && !runVenture) planCourierInTx(row, r, identity);
         }
         wrote = true;
         for (const t of r.tallies) tally(t);
@@ -1533,6 +1585,15 @@ function startFreeCorps(deps) {
           wrote = true;
           tallies.pruned = (tallies.pruned || 0) + pr.deleted;
         }
+        if (runRepo) {
+          const prr = runRepo.pruneClosedInTx(tx, { before: Math.max(0, now - R.ventureRetentionMs),
+            limit: R.pruneBatch });
+          if (!prr.ok) throw new Error(`trade run prune: ${prr.reason}`);
+          if (prr.deleted > 0) {
+            wrote = true;
+            tallies.tradeRunPruned = (tallies.tradeRunPruned || 0) + prr.deleted;
+          }
+        }
         if (PVP) {
           const pw = warRepo.pruneInTx(tx, { before: Math.max(0, now - R.ventureRetentionMs), limit: R.pruneBatch });
           if (!pw.ok) throw new Error(`war prune: ${pw.reason}`);
@@ -1552,7 +1613,7 @@ function startFreeCorps(deps) {
     }
     return { ok: true, ensures, wrote, foundedAny: founded > 0, tallies, gate, stats, used, truncated, sq,
       processed, due: due.rows.length, founded, activated, refused, kindEvents, openVentures, openWars,
-      preyRows: preyRows === null ? null : preyRows.length, whPresent };
+      preyRows: preyRows === null ? null : preyRows.length, whPresent, runLogs };
   }
 
   function retryReconcile() {
@@ -1632,6 +1693,7 @@ function startFreeCorps(deps) {
       metric("observe", "freeCorps.passMs", ms);
       for (const [name, n] of Object.entries(value.tallies)) bump(name, n);
       for (const e of value.kindEvents) bumpKind(e.kind, e.event);
+      for (const line of value.runLogs || []) log(line);
       if (value.openVentures !== null) {
         openVentureCount = value.openVentures;
         metric("gauge", "freeCorps.openVentures", value.openVentures);
@@ -2148,6 +2210,54 @@ function startFreeCorps(deps) {
     }
   }
 
+  function tradeRunsIn(systemId, atMs) {
+    if (!runPass || MR.liveEnabled !== true) return { ok: false, reason: "NOT_ENABLED" };
+    if (state !== S.SERVICE_STATE.RUNNING) return { ok: false, reason: state };
+    if (!Number.isSafeInteger(systemId) || systemId <= 0 || !Number.isFinite(atMs)) {
+      return { ok: false, reason: "INVALID_INPUT" };
+    }
+    return { ok: true, runs: runPass.runsIn(systemId, atMs) };
+  }
+
+  function loseTradeRunLive({ ventureId, at } = {}) {
+    if (!runPass || MR.liveEnabled !== true) return { ok: false, reason: "NOT_ENABLED" };
+    if (state !== S.SERVICE_STATE.RUNNING) return { ok: false, reason: state };
+    if (typeof ventureId !== "string" || ventureId === "" || !Number.isSafeInteger(at) || at < 0) {
+      return { ok: false, reason: "INVALID_INPUT" };
+    }
+    let run;
+    let t;
+    try {
+      const read = store.transaction("freeCorps.tradeRunRead", (tx) => {
+        const g = runRepo.getByVentureInTx(tx, ventureId);
+        return { run: g, venture: g.ok && g.run ? vrepo.getOpenInTx(tx, g.run.corpId) : null };
+      });
+      if (!read || read.ok !== true) return { ok: false, reason: (read && read.reason) || "TX_FAILED" };
+      const g = read.value.run;
+      if (!g.ok) return g;
+      if (!g.run) return { ok: false, reason: "RUN_NOT_FOUND" };
+      if (g.run.state !== RUN_OPEN_STATE) return { ok: true, duplicate: true, state: g.run.state };
+      const ov = read.value.venture;
+      if (!ov || ov.ok !== true) return { ok: false, reason: (ov && ov.reason) || "READ_FAILED" };
+      if (!ov.venture || ov.venture.venture_id !== ventureId) return { ok: false, reason: "VENTURE_CLOSED" };
+      run = g.run;
+      t = store.transaction("freeCorps.tradeRunLost", (tx) => {
+        const lost = runBook.killInTx(tx, run, at);
+        if (!lost.ok) throw new Error(`trade run ${run.runId}: ${lost.reason}`);
+        if (lost.duplicate) throw new Error(`trade run ${run.runId}: changed`);
+        return { ok: true, state: lost.state };
+      });
+      if (!t || t.ok !== true) return { ok: false, reason: (t && t.reason) || "TX_FAILED" };
+    } catch (err) {
+      return { ok: false, reason: "WRITE_FAILED", detail: messageOf(err) };
+    }
+    runPass.forget(run.runId);
+    writeVersion += 1;
+    bump("tradeRunLiveLost");
+    log(`trade run ${run.runId} ${run.itemKey} x${run.quantity} LOST in space`);
+    return { ok: true, duplicate: false, state: t.value.state, runId: run.runId };
+  }
+
   const facade = Object.freeze({
     runPassNow: () => (state === S.SERVICE_STATE.RUNNING ? pass() : { ok: false, reason: state }),
     getStatus,
@@ -2157,6 +2267,8 @@ function startFreeCorps(deps) {
     chatterSpeakers,
     ventureNews,
     corpHomes,
+    tradeRunsIn,
+    loseTradeRunLive,
   });
 
   state = S.SERVICE_STATE.RUNNING;
@@ -2204,7 +2316,7 @@ function startFreeCorps(deps) {
     now: () => clock.now(),
     getGovernor: deps.getGovernor, getGraph: graphOf, getStatus, getWriteVersion: () => writeVersion,
     maxRows: P.observerMaxRows, log,
-    whRepository: WC ? whRepo : null,
+    whRepository: WC ? whRepo : null, tradeRunRepository: runRepo, runStepMs: V ? V.stepMs : null,
     whSettings: WC ? Object.freeze({ target: WC.targetCorps, haul: haulWanted, raid: raidWanted,
       contracts: WCT !== null }) : null,
     whStatus: () => ({ mode: W ? (whMode === null ? WH_MODE.WAIT : whMode) : null,

@@ -3,7 +3,7 @@
 const assert = require("node:assert");
 const path = require("node:path");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const S = require("../../lib/shipAi/schema");
 const { TRIGGER_TEXT } = require("../../lib/shipAi/data/triggers");
 const { worldEntriesOf, planHere, whereOf, worldTemplateOf, parseWorldKinds, noteActivity, emptyTriggerState,

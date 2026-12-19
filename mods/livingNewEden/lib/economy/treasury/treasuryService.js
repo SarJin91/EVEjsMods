@@ -371,6 +371,28 @@ function createTreasuryService(deps) {
     return { ok: true, duplicate: r.duplicate === true, balanceIsk: r.treasury.balanceIsk };
   }
 
+  function readMarketSettledInDb(db, key) {
+    if (!(state === RUN && T.enabled === true)) return { ok: true, mode: "off" };
+    const f = repository.findSettledInDb(db, key);
+    if (!f || f.ok !== true) return f || { ok: false, reason: "TREASURY_JOURNAL_UNREADABLE" };
+    return { ok: true, mode: "ready", found: f.found, at: f.found ? f.at : null };
+  }
+
+  function refundMarketBuyInTx(db, spec, chargeKey, key) {
+    if (!(state === RUN && T.enabled === true)) return { ok: false, reason: "TREASURY_OFF" };
+    if (!spec || !isId(spec.factionId) || !isIsk(spec.isk) || spec.isk < 1 || !isTime(spec.at)
+      || typeof chargeKey !== "string" || chargeKey === "" || typeof key !== "string" || key === "") {
+      return { ok: false, reason: "TREASURY_INVALID_INPUT", detail: "spec" };
+    }
+    const charge = repository.findSettledInDb(db, chargeKey);
+    if (!charge || charge.ok !== true) return charge || { ok: false, reason: "TREASURY_JOURNAL_UNREADABLE" };
+    const buyDay = charge.found && charge.at !== null ? S.dayOf(charge.at) : null;
+    const r = repository.refundMarketBuyInTx(db, { factionId: spec.factionId, isk: spec.isk, buyDay,
+      day: S.dayOf(spec.at), at: spec.at }, key);
+    if (!r || r.ok !== true) return r || { ok: false, reason: "TREASURY_SETTLE_FAILED" };
+    return { ok: true, duplicate: r.duplicate === true, balanceIsk: r.treasury.balanceIsk };
+  }
+
   function readMarketAccountInDb(db, factionId, at) {
     if (!(state === RUN && T.enabled === true)) return { ok: true, mode: "off" };
     if (!isId(factionId) || !isTime(at)) return { ok: false, reason: "TREASURY_INVALID_INPUT", detail: "factionId/at" };
@@ -515,6 +537,8 @@ function createTreasuryService(deps) {
     creditIncomeInTx,
     creditMarketSalesInTx,
     settleMarketInTx,
+    readMarketSettledInDb,
+    refundMarketBuyInTx,
     readMarketAccountInDb,
     readMercAccountInDb,
     readUnpaidDaysInDb,

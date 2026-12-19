@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { createReviewService } = require("../../lib/strategy/reviewService");
 const { planMining } = require("../../lib/strategy/ai/mining");
 const { describeNote } = require("../../lib/strategy/activity/notes");

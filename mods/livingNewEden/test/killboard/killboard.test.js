@@ -10,6 +10,7 @@ const { findServerSrcOnDisk, GAMESTORE_SEARCH_MAX_DEPTH } = require("../../lib/a
 const { resolveSqliteDriver } = require("../../lib/adapter/sqliteDriver");
 const { MIGRATIONS } = require("../../lib/persistence/migrations");
 const { openStore } = require("../../lib/persistence/store");
+const { migratedMemoryDatabase } = require("../_support/memoryTemplate");
 const { createBattleRepository, SETTLED_AFTER_SQL } = require("../../lib/battle/battleRepository");
 const { planBattle } = require("../../lib/killboard/battlePlan");
 const { createKillboardRepository } = require("../../lib/killboard/repository");
@@ -49,8 +50,8 @@ const fleet = (fleetId, factionId) => ({ fleetId, factionId });
 
 function withStore(driver, fn) {
   let handle = null;
-  const opened = openStore({ filePath: ":memory:", openDatabase: (f) => {
-    handle = new driver.Database(f);
+  const opened = openStore({ filePath: ":memory:", openDatabase: () => {
+    handle = migratedMemoryDatabase(driver);
     return handle;
   }, exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5, randomSeed: () => 1 });
   assert.ok(opened.ok, JSON.stringify(opened));

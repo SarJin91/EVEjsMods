@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { validateCatalog, anomalyCatalogOf, richVeinCatalogOf, EVENT_CATALOG, REWARD_EVENT_CATALOG,
   DENIED_TEMPLATE_IDS } = require("../../lib/events/catalog");
 const { RICH_VEIN_TEMPLATES, RICH_VEIN_FRONT_TEMPLATES, MOON_VEIN_TEMPLATES, RICH_VEIN_EVENT_CATALOG,

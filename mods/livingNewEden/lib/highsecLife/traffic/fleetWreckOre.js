@@ -36,6 +36,21 @@ function pickOreType(table, band, entityId, seedAt, cycle) {
   return list[list.length - 1].typeId;
 }
 
+function systemOreTable(table, band, systemMix) {
+  if (!systemMix || systemMix.ok !== true || !Array.isArray(systemMix.ores) || !table || typeof band !== "string") {
+    return table;
+  }
+  const ores = new Set(systemMix.ores);
+  const byType = new Map();
+  const bands = [band, ...Object.keys(table).sort()];
+  for (const b of bands) {
+    const list = Object.prototype.hasOwnProperty.call(table, b) && Array.isArray(table[b]) ? table[b] : [];
+    for (const e of list) if (e && ores.has(e.typeId) && !byType.has(e.typeId)) byType.set(e.typeId, e);
+  }
+  if (byType.size === 0) return table;
+  return { [band]: [...byType.values()].sort((a, b) => a.typeId - b.typeId) };
+}
+
 function rollCarry(permille, entityId, seedAt, cycle) {
   return deterministicUnit(entityId, seedAt, cycle, "wreckOreRoll") * PERMILLE < permille;
 }
@@ -54,4 +69,4 @@ function syncGrant(ore, W, budgetLeft) {
   return { grant, want, cut: grant < step };
 }
 
-module.exports = { bargeShares, pickOreType, rollCarry, newBargeOre, syncGrant };
+module.exports = { bargeShares, pickOreType, systemOreTable, rollCarry, newBargeOre, syncGrant };

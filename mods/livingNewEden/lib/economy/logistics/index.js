@@ -6,6 +6,7 @@ const { createLogisticsService } = require("./logisticsService");
 const { VIEW_ID, buildLogisticsView } = require("./logisticsView");
 const { CONVOY_EVENT_TYPE } = require("../schema");
 const { createIndustryCatalog } = require("../industry/catalog");
+const { createTradeMachine } = require("../materials/tradeMachine");
 
 const SCHEDULER_READY = "ready";
 
@@ -79,7 +80,8 @@ function startLogistics(deps) {
     const store = persistence.store;
     const convoys = createConvoyRepository({ journal: persistence.journal, clock });
     const tributeRegistry = deps.strategy && deps.strategy.registry;
-    const service = createLogisticsService({ store, journal: persistence.journal, convoys, fleets, scheduler,
+    const trades = createTradeMachine({ journal: persistence.journal, getTreasury: deps.getTreasury });
+    const service = createLogisticsService({ store, journal: persistence.journal, convoys, fleets, scheduler, trades,
       getStations: deps.getStations, getConstruction: deps.getConstruction, clock, ids, config,
       telemetry: deps.telemetry || null, logger, nowMs: deps.nowMs, industryCatalog: made.catalog,
       tributeRecipientOf: (f) => (tributeRegistry && typeof tributeRegistry.tributeRecipientOf === "function"
@@ -130,6 +132,7 @@ function startLogistics(deps) {
       reconcile: service.reconcile,
       findLastEndedOfFaction: (tx, factionId, purpose) => convoys.findLastEndedOfFaction(tx, factionId, purpose),
       convoys,
+      trades,
       getStatus: () => Object.freeze({ ...service.getStatus(), view: viewHandle !== null }),
       stop() {
         if (service.isStopped()) return;

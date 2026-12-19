@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "packs": {
+    "archaeology-relics": { "mods": ["livingNewEden"] },
+    "fuel-station": { "mods": ["livingNewEden"] },
+    "hangar-fleet-rigs": { "mods": ["shipWing", "smbForEveryShip"] },
+    "heavy-sentries": { "mods": ["livingNewEden"] },
+    "listening-post": { "mods": ["livingNewEden"] },
+    "mobile-sentries": { "mods": ["livingNewEden"] },
+    "officer-blueprints": { "mods": ["customTypes"] },
+    "outlands-stations": { "mods": ["outlands"] },
+    "pi-blueprints": { "mods": ["customTypes"] },
+    "planetary-drill": { "mods": ["planetaryDrill"] },
+    "research-blueprints": { "mods": ["customTypes", "blueprintResearch"] },
+    "research-blueprints-extra": { "mods": ["customTypes", "blueprintResearch"] },
+    "season-trophies": { "mods": ["livingNewEden"] },
+    "trig-bridge": { "mods": ["livingNewEden"] }
+  }
+}

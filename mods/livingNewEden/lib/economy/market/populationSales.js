@@ -168,6 +168,10 @@ function createPopulationSalesWriter(deps) {
     return st && st.repository && typeof st.repository.applyStockChange === "function" ? st.repository : null;
   };
   const changesOf = (tx) => Number(tx.prepare("SELECT total_changes()").pluck().get());
+  const mixOf = typeof deps.getMaterials === "function" ? (_regionId, systemId) => {
+    const m = getter(deps.getMaterials);
+    return m && typeof m.mixForSystem === "function" ? m.mixForSystem(systemId) : null;
+  } : null;
 
   function metric(kind, name, v) {
     if (!telemetry || typeof telemetry[kind] !== "function") return;
@@ -296,7 +300,8 @@ function createPopulationSalesWriter(deps) {
     const bought = buyOffers.length === 0 || repo === null ? null : buys.planBuys(buyOffers, {
       settings: B, rowBudget: rowBudget - plan.rows - seqRows, settled: plan.credits.map((c) => c.factionId),
       budgetOf: (f) => buys.budgetOf(accountOf(f), B), stationsOf,
-      maxStockQuantity: repo.limits.maxStockQuantity, maxStockItems: repo.limits.maxStockItemsPerStation });
+      maxStockQuantity: repo.limits.maxStockQuantity, maxStockItems: repo.limits.maxStockItemsPerStation,
+      ...(mixOf !== null ? { mixOf } : {}) });
     const boughtAny = bought !== null && bought.patches.size > 0;
     if (plan.applied === 0 && !boughtAny) {
       if (bought !== null) staged = { applied: 0, stats: {}, buyStats: bought.stats, day: prunedDay };
@@ -369,4 +374,4 @@ function createPopulationSalesWriter(deps) {
   return Object.freeze({ writeInTx, committed, noteRefused, status, stop });
 }
 
-module.exports = { createPopulationSalesWriter, planSales, hullGroupOf, STAT_NAMES };
+module.exports = { createPopulationSalesWriter, planSales, hullGroupOf, STAT_NAMES, SALE_REASON, BUY_REASON };

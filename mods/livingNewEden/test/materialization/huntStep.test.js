@@ -9,7 +9,7 @@ const { findServerSrcOnDisk, GAMESTORE_SEARCH_MAX_DEPTH } = require("../../lib/a
 const { resolveSqliteDriver } = require("../../lib/adapter/sqliteDriver");
 const { MIGRATIONS } = require("../../lib/persistence/migrations");
 const { openStore } = require("../../lib/persistence/store");
-const { seedDbFile } = require("../_support/dbTemplate");
+const { migratedMemoryDatabase } = require("../_support/memoryTemplate");
 const { createJournal } = require("../../lib/persistence/journal");
 const { createManualClock } = require("../../lib/util/clock");
 const { createRng } = require("../../lib/util/rng");
@@ -23,7 +23,7 @@ const { createUnavailableOfficerSpawns } = require("../../lib/officers");
 const { createPhysicalBudget } = require("../../lib/materialization/physicalBudget");
 const { createLossTracker } = require("../../lib/materialization/lossTracker");
 const { buildLeg } = require("../../lib/fleets/travel");
-const { resolveConfig, SCHEMA } = require("../../config");
+const { resolveConfig, SCHEMA } = require("../_support/configCache");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const START_MS = 1760000000000;
@@ -54,23 +54,16 @@ function loadDriver() {
 }
 
 function withStore(driver, fn) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lne-hc-"));
-  const file = path.join(tmp, "world.sqlite");
   let store = null;
   try {
-    seedDbFile(driver, file, { migrations: MIGRATIONS, seed: 1 });
-    const opened = openStore({ filePath: file, openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
-      busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5, randomSeed: () => 1,
+    const opened = openStore({ filePath: ":memory:", openDatabase: () => migratedMemoryDatabase(driver),
+      exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5, randomSeed: () => 1,
       migrations: MIGRATIONS });
     assert.ok(opened.ok, JSON.stringify(opened));
     store = opened.store;
     return fn(opened);
   } finally {
     if (store) store.close("test_cleanup");
-    try {
-      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    } catch (_err) {
-    }
   }
 }
 
@@ -194,8 +187,11 @@ function fakeWorld() {
   return w;
 }
 
+let defaultConfigJson = null;
+
 function baseConfig(ph) {
-  const c = JSON.parse(JSON.stringify(resolveConfig({ modDir: MOD_DIR, env: {} }).config));
+  if (defaultConfigJson === null) defaultConfigJson = JSON.stringify(resolveConfig({ modDir: MOD_DIR, env: {} }).config);
+  const c = JSON.parse(defaultConfigJson);
   c.enabled = true;
   c.modules = { ...c.modules, fleets: { ...(c.modules && c.modules.fleets), enabled: true } };
   c.playerHunt = { ...c.playerHunt, enabled: true, noticeDelayMs: 0, warpStartGraceMs: 0, ...(ph || {}) };

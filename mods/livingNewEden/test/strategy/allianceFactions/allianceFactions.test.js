@@ -22,7 +22,7 @@ const { MIGRATIONS } = require("../../../lib/persistence/migrations");
 const S = require("../../../lib/strategy/allianceFactions/schema");
 const rules = require("../../../lib/strategy/allianceFactions/rules");
 const { createAllianceFactionsService } = require("../../../lib/strategy/allianceFactions/service");
-const { resolveConfig } = require("../../../config");
+const { resolveConfig } = require("../../_support/configCache");
 const { harness: H } = require("../../battle/settlement.test");
 const { S: SYS } = require("../../graph/fixtures/routeMap.fixture");
 

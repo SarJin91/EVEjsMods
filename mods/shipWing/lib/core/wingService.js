@@ -13,6 +13,7 @@ const { WARP_COUNTER_NAMES, SYNC_PHASES, landingSlots, refusedCode, decide: deci
 const { effectiveLimit, parseTypeMap } = require("./wingLimit");
 const { rotate } = require("./cycleSchedule");
 const { createStepBudget } = require("./stepBudget");
+const { createWingDps } = require("./wingDps");
 
 const FORMATION_RANGE = -1;
 const NO_FORMATION = "none";
@@ -187,6 +188,18 @@ function createWingService(deps) {
   const droneSidecar = (Array.isArray(deps.taskSidecars) ? deps.taskSidecars : [])
     .find((s) => s && s.name === "drones" && typeof s.setMode === "function") || null;
   const DRONES_ON = config.dronesEnabled === true && droneSidecar !== null;
+  const dpsAccess = deps.dpsAccess || null;
+  const DPS_ACCESS_OK = dpsAccess !== null && typeof dpsAccess.weaponDps === "function"
+    && typeof dpsAccess.droneDps === "function" && typeof dpsAccess.cacheKey === "function";
+  const wingDps = config.dpsPanelEnabled === true && DPS_ACCESS_OK ? createWingDps({
+    access: dpsAccess,
+    listWing,
+    droneModeOf: (row) => (row && row.drones && typeof row.drones === "object" ? row.drones.mode : null),
+    outDrones: (shipItemId) => (droneSidecar && typeof droneSidecar.outDrones === "function"
+      ? droneSidecar.outDrones(shipItemId) : []),
+    config: () => (liveConfig ? liveConfig.get() : config),
+    clock,
+  }) : null;
   const mirrorEngageOnDep = typeof deps.mirrorEngageOn === "function" ? deps.mirrorEngageOn : () => false;
   function mirrorEngageOn() {
     try {
@@ -1112,6 +1125,18 @@ function createWingService(deps) {
     };
   }
 
+  function hostSystemId(ctx) {
+    if (ctx.space) return spawnSystemIdOf(ctx.scene, ctx.space.systemId);
+    if (!ctx.session || typeof adapter.dockedSystemId !== "function") return null;
+    const id = Number(value("dockedSystemId", ctx.session));
+    return posInt(id) ? id : null;
+  }
+
+  function dpsOf(charId) {
+    if (!wingDps) return refusal("DISABLED");
+    return wingDps.dpsOf(charId);
+  }
+
   function listHost(ctx, charId) {
     if (ctx.space) return ctx.space.shipId;
     if (ctx.refusal !== "NOT_IN_SPACE" || !ctx.session || typeof adapter.activeShipId !== "function") return 0;
@@ -1129,6 +1154,7 @@ function createWingService(deps) {
     const limit = wingLimit(host);
     const view = {
       characterId: character, hostShipId: ctx.space ? ctx.space.shipId : null, bayHostShipId: host || null,
+      systemId: host ? hostSystemId(ctx) : null,
       limit, deployedCount: posInt(character) ? flyingCount(character) : 0,
       refusal: ctx.refusal || null, ships: [],
       formation: FORMATION_ON && posInt(character) ? formationOf(character) : null,
@@ -2540,11 +2566,17 @@ function createWingService(deps) {
     } catch (_err) {
       bumpWingSets("wingSets.stats.error");
     }
+    let dpsCounters = {};
+    try {
+      dpsCounters = wingDps ? wingDps.stats().counters || {} : {};
+    } catch (_err) {
+      dpsCounters = {};
+    }
     return { records: blocked.size, live: live.size, listeners: listeners.size, storeReadOnly: store.isReadOnly(),
       pending: pending.size, tasks: taskStats.tasks, cooldowns: lastLaunch.size,
       relaunchPending: relaunch.size,
       counters: { ...counters, ...taskStats.counters, ...formationCounters, ...setCounters, ...wingSetCounters,
-        ...queueCounters } };
+        ...queueCounters, ...dpsCounters } };
   }
 
   function twinOf(entityOrId) {
@@ -2628,6 +2660,7 @@ function createWingService(deps) {
     cargoStore.clear();
     lastCargoMove.clear();
     lastCollect.clear();
+    if (wingDps) wingDps.clear();
   }
 
   rebuildIndex();
@@ -2646,6 +2679,8 @@ function createWingService(deps) {
     moveCargo,
     collectOn: COLLECT_ON,
     collectCargo,
+    dpsOn: wingDps !== null,
+    dpsOf,
     formationOn: FORMATION_ON,
     launchQueueOn: config.launchQueueEnabled === true,
     wingWarpOn: WING_WARP_ON,

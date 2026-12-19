@@ -675,6 +675,27 @@ const GAME_MODULES = Object.freeze([
   mod("space/runtime/driveCapacitor", [
     sym("planWarpCapacitorCost", "export", "wingWarpSyncCapacitor", { optional: true }),
   ]),
+  mod("space/runtime/weaponSnapshot", [sym("buildWeaponSnapshotForEntity", "export", "dps")]),
+  mod("space/combat/weaponDogma", ["resolveWeaponFamily", "isMissileWeaponFamily", "isTurretCycleWeaponFamily"]
+    .map((name) => sym(name, "export", "dps"))),
+  mod("space/runtime/entityDogmaView", [sym("buildRuntimeShipItemFromEntity", "export", "dps")]),
+  mod("services/exploration/wormholes/wormholeEnvironmentRuntime", [
+    sym("getLocationModifierSourcesForSystem", "export", "dps"),
+  ]),
+  mod("services/dogma/crystalDurability", ["isCrystalBurnedOut", "buildCrystalDurabilitySnapshot"]
+    .map((name) => sym(name, "export", "dps"))),
+  mod("services/drone/droneDogma", [sym("resolveDroneCombatSnapshot", "export", "dps")]),
+  mod("services/drone/droneRuntime", [sym("getDroneBandwidthLoad", "export", "dps")]),
+  mod("services/fitting/liveFittingState", ["listFittedItemsForLocation", "isFittedChargeItem", "isModuleOnline",
+    "listHiddenModifierItems"].map((name) => sym(name, "export", "dps"))),
+  mod("services/skills/skillState", ["getCachedCharacterSkillMap", "getSkillMutationVersion"]
+    .map((name) => sym(name, "export", "dps"))),
+  mod("services/skills/expertSystems/expertSystemState", [sym("getExpertSystemMutationVersion", "export", "dps")]),
+  mod("services/character/characterState", [sym("peekCharacterRecord", "export", "dps")]),
+  mod("services/inventory/itemStore", [
+    sym("ITEM_FLAGS", "export", "dps", { valueType: "object" }),
+    ...["findItemById", "listContainerItems"].map((name) => sym(name, "export", "dps")),
+  ]),
 ]);
 
 module.exports = { GAME_MODULES, SHIP_SERVICE_GUARDED, INV_BROKER_GUARDED };

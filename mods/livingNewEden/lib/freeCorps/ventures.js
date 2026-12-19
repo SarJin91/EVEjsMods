@@ -11,6 +11,7 @@ const { huntTargets, advanceHuntVenture } = require("./hunting");
 const { planWhCorpVenture, advanceWhCorpVenture } = require("./whCorps");
 
 const LOSS_ROLL_MAX = 1000000;
+const RUN_KILLED_END = "RUN_KILLED";
 const PERMILLE = 1000;
 const CORP_MUTABLE = Object.freeze(["state", "open", "isk", "struggle_count", "members_target", "venture_seq",
   "recover_until", "recover_crew", "ventures_done", "ventures_lost", "isk_earned", "isk_lost", "last_review_at",
@@ -285,7 +286,27 @@ function advanceVenture(corp, venture, env, S) {
     tallies.push("ventureDone");
     kindEvents.push({ kind: v.kind, event: "done" });
   };
-  if (v.state === VS.TRAVEL) {
+  const lose = (endReason) => {
+    v.crew_lost = rng.nextInt(1, v.crew);
+    v.cost_isk += v.crew_lost * V.shipLossIskPerPilot;
+    v.state = VS.LOST;
+    v.open = 0;
+    v.ended_at = now;
+    v.end_reason = endReason;
+    const paid = Math.min(corp.isk, v.cost_isk);
+    delta.isk -= paid;
+    delta.iskLost += paid;
+    delta.lost = 1;
+    delta.recoverCrew = v.crew_lost;
+    delta.recoverUntil = now + V.recoverMs;
+    closed = "LOST";
+    tallies.push("ventureLost");
+    kindEvents.push({ kind: v.kind, event: "lost" });
+  };
+  const killed = typeof env.tradeRunKilled === "function" && env.tradeRunKilled(v) === true;
+  if (killed) {
+    lose(RUN_KILLED_END);
+  } else if (v.state === VS.TRAVEL) {
     v.step += 1;
     if (v.step >= v.travel_steps) {
       v.state = VS.WORKING;
@@ -295,7 +316,9 @@ function advanceVenture(corp, venture, env, S) {
     const data = KIND_DATA[v.kind];
     const risk = data ? data.riskPermille : 0;
     const bandPermille = V.loss[lossBandOf(v.sec_band)] || 0;
-    const loss = rng.nextInt(1, LOSS_ROLL_MAX) <= bandPermille * risk;
+    const bandLoss = rng.nextInt(1, LOSS_ROLL_MAX) <= bandPermille * risk;
+    const runLoss = typeof env.tradeRunLoss === "function" ? env.tradeRunLoss(v) : null;
+    const loss = typeof runLoss === "boolean" ? runLoss : bandLoss;
     if (loss && env.isObserved(v.system_id) === true) {
       if (v.holds < V.maxHolds) {
         v.state = VS.HELD;
@@ -313,21 +336,7 @@ function advanceVenture(corp, venture, env, S) {
         if (v.step >= v.steps_total) done();
       }
     } else if (loss) {
-      v.crew_lost = rng.nextInt(1, v.crew);
-      v.cost_isk += v.crew_lost * V.shipLossIskPerPilot;
-      v.state = VS.LOST;
-      v.open = 0;
-      v.ended_at = now;
-      v.end_reason = "LOST";
-      const paid = Math.min(corp.isk, v.cost_isk);
-      delta.isk -= paid;
-      delta.iskLost += paid;
-      delta.lost = 1;
-      delta.recoverCrew = v.crew_lost;
-      delta.recoverUntil = now + V.recoverMs;
-      closed = "LOST";
-      tallies.push("ventureLost");
-      kindEvents.push({ kind: v.kind, event: "lost" });
+      lose("LOST");
     } else {
       const variance = V.yieldVariancePermille;
       const factor = rng.nextInt(PERMILLE - variance, PERMILLE + variance);

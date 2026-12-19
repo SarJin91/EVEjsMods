@@ -1,0 +1,78 @@
+{
+  "packID": "fuel-station",
+  "version": 1,
+  "source": "Fuel Station for the fuel depots of the Living New Eden mod. SDE 3724492: 340560 Fuel Station = clone of the Mobile Depot 33474 without a group change (group 1246 Mobile Depot, category 22 Deployable), so every Mobile Depot function of EveJS applies (launch, one minute activation, 3000 m3 hold, reinforce, scoop). radius 1200 m instead of 50 m, the size of the storage tank model 2007 (ust_t1, Tutorial Fuel Depot 3858, Pressure Silo 16856); the Living New Eden mod shows that model in space through the slim graphicID and makes the ball global, the client data keeps the graphicID of the source. iconID null: the source has no icon, the hangar keeps the source look. 340561 blueprint = clone of the Mobile Depot Blueprint 33517 (blueprints.jsonl: materials, skills, times and max runs 10 of the source), product 340560. Client: re-run ApplyClientData.",
+  "types": [
+    {
+      "typeID": 340560,
+      "sourceTypeID": 33474,
+      "overrides": {
+        "name": "Fuel Station",
+        "iconID": null,
+        "published": true,
+        "marketGroupID": null,
+        "radius": 1200,
+        "description": "Large fuel tank built from a Mobile Depot. Launch it from your cargo like a Mobile Depot: it activates after one minute, has a 3000 m3 hold, can be reinforced and scooped. Pilots anywhere in the system see it in the overview and can warp to it without probes. Right-click the station → Fuel station to open sales or buy fuel; the Fuel Stations button in the Neocom lists stations in the system.",
+        "translations": {
+          "pl": {
+            "name": "Stacja paliwowa",
+            "description": "Duży zbiornik paliwa zbudowany z Mobile Depot. Wystrzel go z ładowni jak Mobile Depot: aktywuje się po minucie, ma ładownię 3000 m3, może wejść w reinforce i da się go zebrać (Scoop). Piloci w całym systemie widzą go w overview i mogą na niego warpnąć bez sond. Prawy klik na stacji → Stacja paliwowa otwiera sprzedaż albo zakup paliwa; przycisk Stacje paliwowe w Neocomie pokazuje stacje w systemie."
+          }
+        }
+      }
+    },
+    {
+      "typeID": 340561,
+      "sourceTypeID": 33517,
+      "overrides": {
+        "name": "Fuel Station Blueprint",
+        "iconID": 2185,
+        "basePrice": 0,
+        "marketGroupID": null,
+        "description": "Blueprint of the Fuel Station, a large fuel tank built from a Mobile Depot. Same materials, skills and time as the Mobile Depot Blueprint.",
+        "translations": {
+          "pl": {
+            "name": "Stacja paliwowa – blueprint",
+            "description": "Blueprint stacji paliwowej, dużego zbiornika paliwa zbudowanego z Mobile Depot. Te same materiały, umiejętności i czas co Mobile Depot Blueprint."
+          }
+        }
+      }
+    }
+  ],
+  "blueprints": [
+    {
+      "blueprintTypeID": 340561,
+      "productTypeID": 340560,
+      "maxProductionLimit": 10,
+      "activities": {
+        "copying": {
+          "time": 9600
+        },
+        "manufacturing": {
+          "materials": [
+            { "quantity": 5556, "typeID": 34 },
+            { "quantity": 222, "typeID": 35 },
+            { "quantity": 444, "typeID": 39 },
+            { "quantity": 3, "typeID": 9834 },
+            { "quantity": 3, "typeID": 2351 },
+            { "quantity": 1, "typeID": 2352 },
+            { "quantity": 1, "typeID": 17898 }
+          ],
+          "products": [
+            { "quantity": 1, "typeID": 340560 }
+          ],
+          "skills": [
+            { "level": 1, "typeID": 3380 }
+          ],
+          "time": 12000
+        },
+        "research_material": {
+          "time": 4200
+        },
+        "research_time": {
+          "time": 4200
+        }
+      }
+    }
+  ]
+}

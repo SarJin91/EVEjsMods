@@ -28,6 +28,8 @@ const VENDOR_LIKE = Object.freeze({
     updateInventoryItem: noop,
     removeInventoryItem: noop,
     listOwnedItems: noop,
+    transferItemToOwnerLocationIdempotent: noop,
+    listSystemSpaceItems: noop,
   },
   "services/inventory/itemCustody": {
     transfer: noop, getCommittedReceipt: noop,

@@ -18,6 +18,7 @@ const { createAttackEngine } = require("../../lib/core/combatTask");
 const { createMineEngine } = require("../../lib/core/miningTask");
 const { createSalvageEngine } = require("../../lib/core/salvageTask");
 const { isAllowedTarget } = require("../../lib/core/targetPolicy");
+const { createWingDps } = require("../../lib/core/wingDps");
 
 const CHAR = 90000001;
 const OTHER = 90000002;
@@ -1025,7 +1026,82 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual([counters["editWingSets.ok"], counters["editWingSets.refused.SET_FULL"],
       counters["rpc.EditWingSets"]], [1, 1, 10]);
   });
+
+  test("CW-DPS1 GetDps wire v2: a flying copy with drones off and a bay ship -> w/d x10, dn/dmax/doff, totals "
+    + "without the drones of the copy set off, retryMs only while ships are pending", () => {
+    const rig = dpsCoreRig();
+    const t = setup({ core: rig.core });
+    const out = t.channel.getDps(CHAR);
+    assert.strictEqual(out.ok, true);
+    assert.deepStrictEqual(out.result, { v: 2, ok: true, reason: null, pending: 0, ships: [
+      { shipItemID: 501, name: "Vexor A", typeName: "Vexor", state: "ACTIVE", w: [0, 0, 123, 0], d: [0, 250, 0, 0],
+        dn: 5, dmax: 5, doff: true, noAmmo: 1, skipped: 2, pending: false },
+      { shipItemID: 502, name: "Vexor B", typeName: "Vexor", state: "IN_BAY", w: [0, 0, 123, 0], d: [0, 250, 0, 0],
+        dn: 5, dmax: 5, doff: false, noAmmo: 1, skipped: 2, pending: false }],
+    total: { space: [0, 0, 123, 0], all: [0, 250, 247, 0] }, retryMs: 0 });
+    rig.slow = true;
+    t.clock.t += 1000;
+    const partial = t.channel.getDps(CHAR).result;
+    assert.deepStrictEqual([partial.pending, partial.ships.map((s) => s.pending), partial.retryMs],
+      [1, [false, true], 500]);
+    assert.strictEqual(t.channel.stats().counters["dps.list"], 2);
+  });
+
+  test("CW-DPS2 snapshot.dps only with a working DPS core; without it no dps key and no getDps", () => {
+    const off = setup();
+    assert.strictEqual("dps" in off.channel.getState(CHAR, {}).snapshot, false);
+    assert.strictEqual("getDps" in off.channel, false);
+    const idle = fakeCore();
+    idle.dpsOn = false;
+    idle.dpsOf = () => ({ ok: false, reason: "DISABLED" });
+    assert.strictEqual("dps" in setup({ core: idle }).channel.getState(CHAR, {}).snapshot, false);
+    const on = setup({ core: dpsCoreRig().core });
+    assert.strictEqual(on.channel.getState(CHAR, {}).snapshot.dps, true);
+  });
+
+  test("CW-DPS3 GetDps goes through the gate: NO_CHARACTER, RATE_LIMIT on the 6th call, DISABLED after stop; a "
+    + "core refusal is a v2 result with ok false", () => {
+    const rig = dpsCoreRig();
+    const t = setup({ core: rig.core });
+    assert.deepStrictEqual(t.channel.getDps(0), { ok: false, reason: "NO_CHARACTER" });
+    for (let i = 0; i < 5; i += 1) assert.strictEqual(t.channel.getDps(CHAR).ok, true);
+    assert.deepStrictEqual(t.channel.getDps(CHAR), LIMITED);
+    t.clock.t += 1000;
+    rig.noHost = true;
+    assert.deepStrictEqual(t.channel.getDps(CHAR).result,
+      { v: 2, ok: false, reason: "NO_HOST", pending: 0, ships: [], retryMs: 0 });
+    assert.strictEqual(t.channel.stats().counters["dps.refused.NO_HOST"], 1);
+    t.channel.stop();
+    assert.deepStrictEqual(t.channel.getDps(CHAR), { ok: false, reason: "DISABLED" });
+  });
 };
+
+function dpsCoreRig() {
+  const rig = { slow: false, noHost: false, clock: { ms: 1000, now() { return this.ms; } } };
+  const access = {
+    cacheKey: () => null,
+    weaponDps: () => {
+      if (rig.slow) rig.clock.ms += 100;
+      return { ok: true, weapons: [{ dps: { em: 0, th: 0, ki: 12.34, ex: 0 }, noAmmo: false },
+        { dps: { em: 0, th: 0, ki: 0, ex: 0 }, noAmmo: true }], skipped: 2 };
+    },
+    droneDps: () => ({ ok: true, dps: { em: 0, th: 25, ki: 0, ex: 0 }, n: 5, max: 5 }),
+  };
+  const wingDps = createWingDps({
+    access,
+    listWing: () => (rig.noHost ? { systemId: null, ships: [] } : { systemId: 31000005, ships: [
+      { shipItemId: 501, name: "Vexor A", typeName: "Vexor", state: "ACTIVE", drones: { mode: "off" } },
+      { shipItemId: 502, name: "Vexor B", typeName: "Vexor", state: "IN_BAY", drones: null }] }),
+    droneModeOf: (row) => (row.drones ? row.drones.mode : null),
+    config: { dpsPanelEnabled: true, dpsBudgetMs: 15, dpsCacheTtlMs: 0, dpsCacheMaxEntries: 8, dpsMinIntervalMs: 0 },
+    clock: rig.clock,
+  });
+  const core = fakeCore();
+  core.dpsOn = true;
+  core.dpsOf = (charId) => wingDps.dpsOf(charId);
+  rig.core = core;
+  return rig;
+}
 
 function explicitTargetRig() {
   const RAT = 9000001;

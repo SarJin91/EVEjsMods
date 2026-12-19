@@ -1346,5 +1346,11 @@
   "situation.fallback.system": "本星系",
   "situation.beltLabel": "小行星带 {n}",
   "situation.gateLabel": "星门",
-  "site.event.factionLabel": "{faction} {noun}"
+  "site.event.factionLabel": "{faction} {noun}",
+  "notice.fuelStation.tooClose": null,
+  "notice.fuelStation.systemFull.one": null,
+  "notice.fuelStation.systemFull.few": null,
+  "notice.fuelStation.systemFull.many": null,
+  "notice.fuelStation.systemFull.other": null,
+  "notice.fuelDepot.sold": null
 }

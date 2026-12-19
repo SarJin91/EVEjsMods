@@ -75,9 +75,9 @@ delivered. Shipped packs:
   price class `default`. No fuel and no control tower; anchoring and the
   shooting rules come from the Living New Eden mod; without it the item is
   only a battery clone.
-- `data/officer-blueprints.json`: **593 blueprints, one per published officer
+- `data/officer-blueprints.json`: **595 blueprints, one per published officer
   module** (SDE metaGroupID 5) whose parent (`variationParentTypeID`) has a
-  faction or deadspace variant; typeIDs **341000-341592** (range
+  faction or deadspace variant; typeIDs **341000-341594** (range
   341000-341999, fixed per officer in `tools/officer-blueprints.spec.json`
   `allocations`). Manufacturing only, 1 run per blueprint (no copying,
   research or invention); Industry V + Advanced Industry V. Recipe: the
@@ -142,6 +142,35 @@ delivered. Shipped packs:
   Mexallon, 500 Isogen, Industry V, 6000 s; copying 14400 s, ME/TE 6300 s and
   max 10 runs as the Scanner Array Blueprint 2821. Shop: listed, 100 000 000
   ISK (`shop.price`).
+- `data/fuel-station.json`: **Fuel Station 340560** and **its blueprint
+  340561** (2 types, 1 blueprint; typeID range 340560-340579 reserved for the
+  fuel stations of the Living New Eden mod). The station is a clone of the
+  Mobile Depot 33474 without a group change (group 1246, category 22), so it
+  launches, activates, holds 3000 m3, goes into reinforce and is scooped like a
+  Mobile Depot; `radius` 1200 m instead of 50 m (the size of the storage tank
+  model). With `fuelDepots.enabled` the Living New Eden mod shows it in space as
+  a large storage tank (graphicID 2007, `fuelDepots.look.graphicId`) and makes
+  it a global ball, in the overview of the whole system and a warp target
+  without probes (`fuelDepots.look.global`); the client data keeps the Mobile
+  Depot graphicID, so Show Info and the hangar show the Mobile Depot look (the
+  source has no icon). English and Polish name and description; the
+  description says how to trade without chat (right-click the station, Fuel
+  station; the Fuel Stations button in the Neocom). Blueprint = clone of the
+  Mobile Depot Blueprint 33517 with its materials, skills, times and max 10
+  runs, product 340560. Shop: listed at the default price (`PRICE_DEFAULT`).
+- `data/outlands-stations.json`: **three Upwell citadels for the outlands mod**
+  and **their blueprints** (6 types, 3 blueprints; typeID range 341700-341719).
+  341700 `Outlands Shelter` = Astrahus 35832 with a quarter of its hit points
+  (shield 900 000, armor 450 000, hull 450 000) and 2500 m3; 341702 `Outlands
+  Station` = Fortizar 35833 unchanged; 341704 `Outlands Citadel` = Keepstar
+  35834 that may be deployed in high-security space (attribute 1970 = 0). The
+  outlands mod registers them as EveJS structure types (sizes medium, large and
+  extra large); without it they are items that cannot be deployed. Blueprints:
+  341701 = 400 000 Tritanium, 100 000 Pyerite, 25 000 Mexallon, 5000 Isogen,
+  Industry I, 6000 s, max 1 run; 341703/341705 = components, skills and times
+  of the Fortizar and Keepstar blueprints. Shop: 5 000 000, 300 000 000 and
+  10 000 000 000 ISK. Structures have no icon of their own; the client shows
+  the look of the source.
 - `data/heavy-sentries.json`: **Heavy Sentry 340522-340525** and **their
   blueprints 340526-340529** (8 types, 4 blueprints). Clones of the large
   starbase batteries without a group change (category 23): Projectile <-
@@ -314,13 +343,27 @@ as the client tool):
 - Strict key lists (an unknown key refuses the pack): pack `packID, version,
   types, blueprints, icons, source, description`; type `typeID, sourceTypeID,
   overrides, dogma`; overrides = the v1 list + `mass, volume, capacity, radius`
-  (finite numbers > 0, set on the item row); `dogma` only `attributes`;
-  blueprint `blueprintTypeID, productTypeID, maxProductionLimit, activities,
+  (finite numbers > 0, set on the item row); `dogma` only `attributes` and
+  `effects` (at least one of them); blueprint `blueprintTypeID, productTypeID, maxProductionLimit, activities,
   shop`; `shop` only `listed` (boolean) and `price` (ISK 1-1e12).
 - `dogma.attributes`: only attributes the source `typeDogma` record carries
   (else `dogma attribute <id> not on source <sourceTypeID>`); the value is set on
   the clone's copy, `attributeCount` unchanged. No `typeDogma` table = packs with
   `dogma` refused (`typeDogma table unavailable`), others unaffected.
+- `dogma.effects`: a list of effect IDs added to the clone's `typeDogma`
+  record, after the source's effects (`"effects": [6759, 6988]` gives a citadel
+  clone the Manufacturing and Reprocessing service fuel bonuses next to the
+  Clone Bay one). Only passive effects (`effectCategoryID` 0), not for ships.
+  The whole pack is refused when the list is not an array (`dogma.effects is not
+  an array`), an entry is not a positive integer (`dogma effect <x> is not an
+  effectID`), an entry is listed twice (`dogma effect <id> listed twice`), the
+  effect is not in the effect table (`effect <id> not in the typeDogma effect
+  table`), it is not passive (`effect <id> is not passive (category <c>)`), the
+  source already has it (`effect <id> already on source <sourceTypeID>`), the
+  source has no `typeDogma` record, or the type is a ship (`dogma.effects is not
+  supported for ships`). No effect table in `typeDogma` = packs with `effects`
+  refused (`typeDogma effect table unavailable`). The client data tool writes
+  the same effects into the client's `typedogma` and checks them.
 - Absolute guards (`lib/limits.js`, also used by the Design Studio; safety
   constants, not config): finite; no sign change against the source (source >= 0
   -> value >= 0, source < 0 -> value <= 0); attributes named `*Resonance` within
@@ -367,7 +410,8 @@ Log: `[customTypes] pack archaeology-relics: 6 types, 2 blueprints`,
 `[customTypes] pack heavy-sentries: 8 types, 4 blueprints`,
 `[customTypes] pack listening-post: 2 types, 1 blueprints`,
 `[customTypes] pack mobile-sentries: 8 types, 4 blueprints`,
-`[customTypes] pack officer-blueprints: 593 types, 593 blueprints`,
+`[customTypes] pack officer-blueprints: 595 types, 595 blueprints`,
+`[customTypes] pack outlands-stations: 6 types, 3 blueprints`,
 `[customTypes] pack pi-blueprints: 68 types, 68 blueprints`,
 `[customTypes] pack planetary-drill: 32 types, 16 blueprints`,
 `[customTypes] pack season-trophies: 4 types, 0 blueprints`,
@@ -437,6 +481,9 @@ a market group are also sold as market orders, with or without the contracts
   type Item Exchange, category Blueprint; accepts, pays the price and gets the
   BPO in the hangar. The ISK goes to the ORE wallet, division
   `ISSUER_ACCOUNT_KEY` (an ISK sink).
+- EveJS charges the issuer a broker fee for each public contract. When that
+  wallet division is short of it, the shop credits only the missing amount and
+  retries the create; the fee is burned with the contract.
 - Every `PASS_SECONDS` (30 s) a pass refills sold contracts and relists a
   contract with less than `RENEW_HOURS` left (the same blueprint item, a new
   contract). A price or kind change deletes the old contract; the next pass
@@ -714,7 +761,7 @@ mods\customTypes\client\ApplyClientData.bat status
 The server prints the client data code of its packs at every start:
 
 ```text
-[customTypes] client data: 10 packs, code ct-1a2b3c4d - players compare it with ApplyClientData.bat status or !mods setup; the launcher package updates the client data before Play
+[customTypes] client data: 11 packs, code ct-1a2b3c4d - players compare it with ApplyClientData.bat status or !mods setup; the launcher package updates the client data before Play
 ```
 
 `ApplyClientData.bat status` prints the code of the data applied to the client.
@@ -828,18 +875,19 @@ shows other times/materials than the server checks (`MISMATCH_TIME`,
 typeID -> blueprint typeID).
 
 ```text
-node mods/customTypes/tools/genOfficerBlueprints.js --sde _local/sde/eve-online-static-data-3396210-jsonl
+node mods/customTypes/tools/genOfficerBlueprints.js --sde _local/sde/eve-online-static-data-3724492-jsonl
      [--spec <file>] [--out <file>] [--check] [--allocate] [--report]
 ```
 
 - writes the pack (via `.tmp` + rename) and prints
-  `officer-blueprints: 593 blueprints (30 officers excluded), typeID 341000-341592, <bytes> bytes, wrote ...`;
+  `officer-blueprints: 595 blueprints (36 officers excluded), typeID 341000-341594, <bytes> bytes, wrote ...`;
   the same input gives the same bytes; `source` holds the SHA1 of the spec,
   `types.jsonl`, `groups.jsonl`, `blueprints.jsonl` and `typeDogma.jsonl`
   (CRLF read as LF);
 - an officer without an entry in `allocations` is `refused: officer <id> has no
   allocation (run --allocate)`; `--allocate` gives every new officer the next
-  free typeID of 341000-341999 (not allocated, not in the SDE) in typeID order
+  free typeID of 341000-341999 (not allocated, not in the SDE, not a type of
+  another pack in the output folder) in typeID order
   and also writes the spec (`.tmp` + rename, only the `allocations` object
   changes). An allocation is never removed: old blueprints keep their typeID,
   an officer that drops out keeps its ID reserved;
@@ -858,6 +906,77 @@ rebuild the server image (`docker compose build init`, `up -d server`) ->
 `client\ApplyClientData.bat apply` (rollback + apply, the pack's sha256
 changed).
 
+## Research blueprints
+
+`data/research-blueprints.json` gives a blueprint to every module, charge and
+drone of the Living New Eden real NPC fits (`realFits` fit catalogue) that has
+none in the SDE: meta, storyline, faction and deadspace variants whose parent
+has a blueprint. 623 blueprints of 1674 candidates on SDE 3724492, typeIDs
+342000-342622 (range 342000-342999, fixed per product in
+`tools/variant-blueprints.realfits.spec.json` `allocations`). Recipe from the
+parent blueprint, per meta group (spec `materialFactor` / `parentUnits` /
+`timeFactor` / `extraSkillsByMeta`): meta 1 materials x1.25 (rounded up),
+time x1.5; storyline x3 + 1 parent item per unit made, time x3; faction x5 +
+1 parent item per unit made, time x4, Advanced Industry III; deadspace x8 + 2
+parent items per unit made, time x6, Advanced Industry III (a charge run of
+100 needs 100 parent charges). Output per run, max runs, copying and research
+come from the parent blueprint (times scaled the same way); no invention.
+No recipe gives more on reprocessing than it costs: each material of the
+product's `typeMaterials.jsonl` is at least
+`ceil(reprocessed quantity x units per run / portionSize / maxReprocessingYield)`
+(spec `maxReprocessingYield` 0.9, above the best structure yield), raised
+after the scaling and added when the parent blueprint lacks it.
+Type = clone of 33196 with the parent blueprint's group, the product's icon,
+the name `<product> Blueprint`, no market group and not in the shop. The
+blueprints are meant for research with `!bpr` (blueprintResearch).
+
+`data/research-blueprints-extra.json` applies the same rule to every other
+published module, charge and drone of the SDE (spec
+`tools/variant-blueprints.extra.spec.json`, `candidateSource: "sde"`, same
+balance values in its own file): 1223 blueprints of 5192 candidates on SDE
+3724492, typeIDs 343000-344222 (range 343000-346999). Products of
+`research-blueprints.json` are `CLAIMED_BY_PACK` there, so no product gets two
+blueprints. Generate `realfits` first, then `extra`.
+
+Excluded candidates (`--report`, in check order): `VANILLA_BLUEPRINT`,
+`NO_PARENT_BLUEPRINT`, `NO_ICON`, `SHIP_EXCLUDED`, `UNSUPPORTED_CATEGORY`
+(not a module, charge or drone), `OFFICER`, `CLAIMED_BY_PACK` (another pack
+in `data/` makes the product), `UNSUPPORTED_META`, `NAME_COLLISION` (the
+blueprint name is taken by an SDE type or a type of another pack in `data/`),
+`NOT_PUBLISHED`.
+
+```text
+node mods/customTypes/tools/genVariantBlueprints.js --spec realfits|extra
+     [--sde <SDE jsonl dir>] [--out <file>] [--allocate] [--check] [--report]
+```
+
+- `--sde` defaults to `_local/sde/eve-online-static-data-3724492-jsonl`; no
+  SDE there is `SDE not found at <path>`, exit 2;
+- a product without an entry in `allocations` is refused; `--allocate` gives
+  it the lowest free typeID of the range (not in the SDE, not a type of another
+  pack in the output folder) and writes the spec. An allocation is
+  never removed;
+- the same input gives the same bytes (`source` holds the SHA1 of the spec
+  without allocations, the fit catalogue and the five SDE files `types`,
+  `groups`, `blueprints`, `typeDogma`, `typeMaterials`); a second run changes
+  no file;
+- a range without a free typeID is `typeID range <min>-<max> exhausted`,
+  exit 1, nothing written;
+- `--check` writes nothing: exit 0 `up to date`, exit 1 `differs`; it also
+  reads the shipped pack and exits 1 when a material of a product's
+  `typeMaterials.jsonl` reprocesses to more than the blueprint takes
+  (input x `maxReprocessingYield` below reprocessed quantity x units per run /
+  `portionSize`).
+
+After an SDE update or a new fit catalogue: run with `--check --report` first,
+then `--allocate --report`, rebuild the server image and run
+`client\ApplyClientData.bat apply` (the pack's sha256 changed, the client data
+code goes stale). A product that stops being a candidate (it gets a vanilla
+blueprint, leaves the fit catalogue or loses its parent blueprint) keeps its
+allocation but its blueprint leaves the pack: blueprints of that typeID that
+players already own become unknown types to the server. Compare the
+`--report` numbers before regenerating.
+
 ## Known interactions
 
 - The **server** row of every blueprint type of a pack gets
@@ -875,7 +994,69 @@ changed).
   the delivery, which only succeeds once the type exists again (mod back on).
   Run the market cleanup before removing the mod.
 
+## Catalog API
+
+Other mods can list the types of the accepted packs through
+`globalThis[Symbol.for("evejs.customTypes")]`. Both functions are read only,
+never throw and never read EveJS tables of their own.
+
+- `catalog()` returns
+  `{ ok: true, code, packs, rejected, types }`. `code` is the client data
+  code (`ct-...`), `packs` lists `{ packID, version, typeCount,
+  blueprintCount }` of the accepted packs, `rejected` lists
+  `{ packID, reason }` of the refused packs, and `types` holds one entry per
+  type of an accepted pack: `typeID, packID, sourceTypeID, name, names,
+  groupID, groupName, categoryID, categoryName, published, marketGroupID,
+  iconID, blueprintTypeID, productTypeID`. `names` has `en` and every
+  language of `overrides.translations`. `blueprintTypeID` is set on a product
+  made by a pack blueprint, `productTypeID` on a pack blueprint. The result is
+  frozen and built once, so every call returns the same object.
+- `catalogType(typeID)` returns `{ ok: true, type }` with the fields above and
+  `description`, `descriptions`, `basePrice`, `volume`, `capacity`,
+  `attributes` (`{ attributeID, name, value }` of the pack dogma overrides,
+  sorted by ID), `effects` (added dogma effects), `activities` and
+  `maxProductionLimit` (blueprints only, else `null`). Every call returns a new
+  copy.
+
+Refusals (`{ ok: false, reason }`): `TYPES_DISABLED` (mod off), `INERT`
+(EveJS drift), `NOT_PLANNED` (the server has not read the item types yet; a
+later call tries again), `UNKNOWN_TYPE` (`catalogType` only) and `INTERNAL`.
+Packs refused by the guards, for example on a ship tables drift, never appear
+in `types`.
+
 ## Changes
+
+### 1.8.0
+
+- Catalog API: `catalog()` and `catalogType(typeID)` in the mod API list the
+  types of the accepted packs (see Catalog API). With the mod off the API still
+  exists and both functions return `TYPES_DISABLED`.
+
+### 1.7.1
+
+- Blueprint shop: EveJS charges a broker fee on public contracts (minimum
+  10 000 ISK), and the ORE wallet usually has no ISK, so new contracts were
+  refused. When EveJS refuses a create for lack of funds, the shop now credits
+  the issuer wallet with exactly the missing amount (the required fee minus the
+  balance) and retries that create once. The fee leaves the game again with the
+  contract, so no ISK reaches players and the prices stay the same. The pass
+  line shows `fee-funded N ISK`; a failed top-up is logged as
+  `broker fee not funded` and the pass behaves as before (`no-funds`).
+
+### 1.7.0
+
+- Client data: new dogma overlay `outlandsFuelBay` in
+  `client/dogma-overlays.json`. With Outlands and its fuel bay on, every ship
+  without a fuel bay of its own gets a 1 m3 marker fuel bay (attribute 1549)
+  in the client data, so the client lists the Fuel Bay; the server sizes it.
+  Without the section, or with the fuel bay off, the client data stays as
+  before (see `client/README.md`, Dogma overlays).
+
+### 1.6.0
+
+- New pack key `dogma.effects`: passive dogma effects added to a cloned type,
+  on the server and in the client data (see Pack v2). Packs without it give the
+  same rows and the same client data as before.
 
 ### 1.5.0
 

@@ -22,7 +22,8 @@ const MAX_TRANSLATED_NAME_LENGTH = 100;
 const MAX_TRANSLATED_DESCRIPTION_LENGTH = 3000;
 const PACK_KEYS = Object.freeze(["packID", "version", "types", "blueprints", "icons", "source", "description"]);
 const TYPE_KEYS = Object.freeze(["typeID", "sourceTypeID", "overrides", "dogma"]);
-const DOGMA_KEYS = Object.freeze(["attributes"]);
+const DOGMA_KEYS = Object.freeze(["attributes", "effects"]);
+const PASSIVE_EFFECT_CATEGORY_ID = 0;
 const BLUEPRINT_KEYS = Object.freeze(["blueprintTypeID", "productTypeID", "maxProductionLimit", "activities", "shop"]);
 const SHOP_KEYS = Object.freeze(["listed", "price"]);
 const ICON_KEYS = Object.freeze(["iconID", "templateIconID", "file", "sha256"]);
@@ -72,6 +73,7 @@ function checkTranslations(translations) {
 function dogmaFactsOf(facts) {
   const dogmaOf = typeof facts.dogmaOf === "function" ? facts.dogmaOf : null;
   const nameOf = typeof facts.attributeNameOf === "function" ? facts.attributeNameOf : null;
+  const effectOf = typeof facts.effectOf === "function" ? facts.effectOf : null;
   return {
     of(typeID) {
       if (!dogmaOf) return undefined;
@@ -79,26 +81,74 @@ function dogmaFactsOf(facts) {
       if (record === undefined) return undefined;
       const attributes = record && (record.attributes instanceof Map
         ? Object.fromEntries(record.attributes) : record.attributes);
-      return isPlainObject(attributes) ? { attributes } : null;
+      return isPlainObject(attributes) ? { attributes, effects: effectIDsOf(record) } : null;
     },
     nameOf(attributeID) {
       const name = nameOf ? nameOf(attributeID) : null;
       return typeof name === "string" && name !== "" ? name : null;
     },
+    effectOf(effectID) {
+      if (!effectOf) return undefined;
+      const row = effectOf(effectID);
+      if (row === undefined) return undefined;
+      if (!isPlainObject(row)) return null;
+      const categoryID = Number(row.effectCategoryID ?? PASSIVE_EFFECT_CATEGORY_ID);
+      return { effectCategoryID: Number.isFinite(categoryID) ? categoryID : PASSIVE_EFFECT_CATEGORY_ID };
+    },
   };
+}
+
+function effectIDsOf(record) {
+  const list = Array.isArray(record.effects) ? record.effects
+    : Array.isArray(record.dogmaEffects) ? record.dogmaEffects.map((entry) => entry && entry.effectID) : [];
+  return list.map(Number).filter(isPositiveInteger);
+}
+
+function buildDogmaEffects(effects, typeID, sourceTypeID, record, dogmaFacts) {
+  if (effects === undefined) return { ok: true, dogmaEffects: [] };
+  if (!Array.isArray(effects)) return { ok: false, reason: `type ${typeID}: dogma.effects is not an array` };
+  const seen = new Set();
+  for (const effectID of effects) {
+    if (!isPositiveInteger(effectID)) {
+      return { ok: false, reason: `type ${typeID}: dogma effect ${JSON.stringify(effectID)} is not an effectID` };
+    }
+    if (seen.has(effectID)) return { ok: false, reason: `type ${typeID}: dogma effect ${effectID} listed twice` };
+    seen.add(effectID);
+  }
+  const sourceEffects = new Set(record ? record.effects : []);
+  for (const effectID of effects) {
+    const effect = dogmaFacts.effectOf(effectID);
+    if (effect === undefined) return { ok: false, reason: "typeDogma effect table unavailable" };
+    if (effect === null) return { ok: false, reason: `type ${typeID}: effect ${effectID} not in the typeDogma effect table` };
+    if (effect.effectCategoryID !== PASSIVE_EFFECT_CATEGORY_ID) {
+      return { ok: false, reason: `type ${typeID}: effect ${effectID} is not passive (category ${effect.effectCategoryID})` };
+    }
+    if (sourceEffects.has(effectID)) {
+      return { ok: false, reason: `type ${typeID}: effect ${effectID} already on source ${sourceTypeID}` };
+    }
+  }
+  return { ok: true, dogmaEffects: [...effects].sort((a, b) => a - b) };
 }
 
 function buildDogmaOverrides(entry, typeID, sourceTypeID, dogmaFacts) {
   const dogma = entry.dogma;
-  if (dogma === undefined) return { ok: true, dogmaAttributes: {} };
+  if (dogma === undefined) return { ok: true, dogmaAttributes: {}, dogmaEffects: [] };
   if (!isPlainObject(dogma)) return { ok: false, reason: `type ${typeID}: dogma is not an object` };
   const unknown = unknownKeys(dogma, DOGMA_KEYS);
   if (unknown.length > 0) return { ok: false, reason: `type ${typeID}: unknown dogma keys ${unknown.join(", ")}` };
-  if (!isPlainObject(dogma.attributes)) return { ok: false, reason: `type ${typeID}: dogma.attributes is not an object` };
+  const attributesGiven = dogma.attributes !== undefined || dogma.effects === undefined;
+  if (attributesGiven && !isPlainObject(dogma.attributes)) {
+    return { ok: false, reason: `type ${typeID}: dogma.attributes is not an object` };
+  }
   const record = dogmaFacts.of(sourceTypeID);
   if (record === undefined) return { ok: false, reason: "typeDogma table unavailable" };
+  if (dogma.effects !== undefined && !record) {
+    return { ok: false, reason: `type ${typeID}: source ${sourceTypeID} has no typeDogma record for dogma.effects` };
+  }
+  const effects = buildDogmaEffects(dogma.effects, typeID, sourceTypeID, record, dogmaFacts);
+  if (!effects.ok) return effects;
   const dogmaAttributes = {};
-  for (const [key, value] of Object.entries(dogma.attributes)) {
+  for (const [key, value] of Object.entries(dogma.attributes || {})) {
     const attributeID = Number(key);
     if (!/^[0-9]+$/u.test(key) || !isPositiveInteger(attributeID)) {
       return { ok: false, reason: `type ${typeID}: dogma attribute ${JSON.stringify(key)} is not an attributeID` };
@@ -113,7 +163,7 @@ function buildDogmaOverrides(entry, typeID, sourceTypeID, dogmaFacts) {
     }
     dogmaAttributes[String(attributeID)] = value;
   }
-  return { ok: true, dogmaAttributes };
+  return { ok: true, dogmaAttributes, dogmaEffects: effects.dogmaEffects };
 }
 
 function loadPackFiles(dataDir, fsImpl = require("node:fs")) {
@@ -153,13 +203,20 @@ function indexVanilla(itemTypeRows, blueprintDefinitions) {
   }
   const blueprintIDs = new Set();
   const productIDs = new Set();
-  const categoryNames = new Map();
   for (const definition of blueprintDefinitions || []) {
     if (!definition) continue;
     const blueprintTypeID = Number(definition.blueprintTypeID);
     if (isPositiveInteger(blueprintTypeID)) blueprintIDs.add(blueprintTypeID);
     const productTypeID = Number(definition.productTypeID);
     if (isPositiveInteger(productTypeID)) productIDs.add(productTypeID);
+  }
+  return { typesByID, groups, blueprintIDs, productIDs, categoryNames: categoryNamesOf(blueprintDefinitions) };
+}
+
+function categoryNamesOf(blueprintDefinitions) {
+  const categoryNames = new Map();
+  for (const definition of Array.isArray(blueprintDefinitions) ? blueprintDefinitions : []) {
+    if (!definition) continue;
     for (const [idKey, nameKey] of [["blueprintCategoryID", "blueprintCategoryName"],
       ["productCategoryID", "productCategoryName"]]) {
       const categoryID = Number(definition[idKey]);
@@ -168,7 +225,7 @@ function indexVanilla(itemTypeRows, blueprintDefinitions) {
       }
     }
   }
-  return { typesByID, groups, blueprintIDs, productIDs, categoryNames };
+  return categoryNames;
 }
 
 function buildTypeRow(entry, vanilla, claimedTypeIDs, dogmaFacts) {
@@ -243,9 +300,11 @@ function buildTypeRow(entry, vanilla, claimedTypeIDs, dogmaFacts) {
   }
   const dogma = buildDogmaOverrides(entry, typeID, sourceTypeID, dogmaFacts);
   if (!dogma.ok) return dogma;
-  const planned = { typeID, sourceTypeID, name: row.name, dogmaAttributes: dogma.dogmaAttributes };
+  const planned = { typeID, sourceTypeID, name: row.name, dogmaAttributes: dogma.dogmaAttributes,
+    dogmaEffects: dogma.dogmaEffects };
   let ship = null;
   if (row.categoryID === SHIP_CATEGORY_ID) {
+    if (dogma.dogmaEffects.length > 0) return { ok: false, reason: `type ${typeID}: dogma.effects is not supported for ships` };
     const record = dogmaFacts.of(sourceTypeID);
     ship = {
       ...planned,
@@ -465,15 +524,21 @@ module.exports = {
   ACTIVITY_KEYS,
   BLUEPRINT_CATEGORY_ID,
   BLUEPRINT_KEYS,
+  DOGMA_KEYS,
   ICON_ID_MAX,
   ICON_ID_MIN,
+  ICON_KEYS,
+  MAX_TRANSLATED_DESCRIPTION_LENGTH,
+  MAX_TRANSLATED_NAME_LENGTH,
   OVERRIDE_KEYS,
   PACK_KEYS,
   SHIP_CATEGORY_ID,
+  SHOP_KEYS,
   TYPE_ID_MAX,
   TYPE_ID_MIN,
   TRANSLATION_KEYS,
   TYPE_KEYS,
   buildPlan,
+  categoryNamesOf,
   loadPackFiles,
 };

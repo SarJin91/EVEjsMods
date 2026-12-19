@@ -8,28 +8,38 @@ const Module = require("module");
 
 const { loadConfig } = require("../config");
 
+const NAMES = ["tickStructures", "peekStructuresForSystem", "listStructuresForSystem"];
+
 function makeRoot() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "hotpath-require-memo-"));
-  const careerDir = path.join(root, "server", "src", "services", "career");
-  fs.mkdirSync(careerDir, { recursive: true });
-  fs.writeFileSync(path.join(careerDir, "careerProgress.js"), "\"use strict\";\nmodule.exports = {};\n");
-  return { root, careerDir };
+  const serviceDir = path.join(root, "server", "src", "services", "structure");
+  fs.mkdirSync(serviceDir, { recursive: true });
+  fs.writeFileSync(path.join(serviceDir, "structureLoader.js"), "\"use strict\";\nmodule.exports = {};\n");
+  return { root, serviceDir };
 }
 
-function makeParent(careerDir) {
-  const file = path.join(careerDir, "careerProgress.js");
+function makeParent(serviceDir) {
+  const file = path.join(serviceDir, "structureLoader.js");
   const parent = new Module(file, null);
   parent.filename = file;
-  parent.paths = Module._nodeModulePaths(careerDir);
+  parent.paths = Module._nodeModulePaths(serviceDir);
   parent.loaded = true;
   return parent;
 }
 
-function writeAbyssal(careerDir, names) {
-  const file = path.join(careerDir, "careerAbyssalSources.js");
+function writeStructureState(serviceDir, names) {
+  const file = path.join(serviceDir, "structureState.js");
   const body = names.map((name) => `function ${name}() { return "${name}"; }`).join("\n");
   fs.writeFileSync(file, `"use strict";\n${body}\nmodule.exports = { ${names.join(", ")} };\n`);
   return file;
+}
+
+function rawStructureState() {
+  return {
+    tickStructures() { return 0; },
+    peekStructuresForSystem() { return []; },
+    listStructuresForSystem() { return "listStructuresForSystem"; },
+  };
 }
 
 function forget(root) {
@@ -51,18 +61,18 @@ function countStatus(feature) {
 
 function register(ctx) {
   const { test, config, loader, createRecorder } = ctx;
-  const careerConfig = loadConfig({ env: { HOTPATH_CAREER_ABYSSAL_READ: "1" },
+  const structConfig = loadConfig({ env: { HOTPATH_PRESET: "none", HOTPATH_STRUCTURES_SYSTEM_FILTER: "1" },
     settingsPath: path.join(__dirname, "missing.json") });
 
   test("require-memo-non-target: 10k repeated requires of a non-target never resolve", () => {
-    const { root, careerDir } = makeRoot();
-    fs.writeFileSync(path.join(careerDir, "runtime.js"), "\"use strict\";\nmodule.exports = { plain: true };\n");
+    const { root, serviceDir } = makeRoot();
+    fs.writeFileSync(path.join(serviceDir, "runtime.js"), "\"use strict\";\nmodule.exports = { plain: true };\n");
     const savedLoad = Module._load;
     const savedResolve = Module._resolveFilename;
     try {
       const state = loader.createState(config, createRecorder(config, () => {}));
       loader.installHook(state);
-      const parent = makeParent(careerDir);
+      const parent = makeParent(serviceDir);
       const first = parent.require("./runtime");
       let calls = 0;
       Module._resolveFilename = function countedResolve() {
@@ -79,30 +89,28 @@ function register(ctx) {
   });
 
   test("require-memo-settled-target: a settled target skips the symbol scan and patching until its exports change", () => {
-    const { root, careerDir } = makeRoot();
-    const file = writeAbyssal(careerDir, ["reconcile", "reconcileRun"]);
+    const { root, serviceDir } = makeRoot();
+    const file = writeStructureState(serviceDir, NAMES);
     const savedLoad = Module._load;
     try {
-      const state = loader.createState(careerConfig, createRecorder(careerConfig, () => {}));
+      const state = loader.createState(structConfig, createRecorder(structConfig, () => {}));
       loader.installHook(state);
-      const parent = makeParent(careerDir);
-      const first = parent.require("./careerAbyssalSources");
-      assert.ok(loader.targetComplete(state, "careerAbyssal"));
-      assert.strictEqual(state.settledExports.get("careerAbyssal"), first);
-      const wrapped = first.reconcile;
-      assert.ok(wrapped.__hotPathPerfCareer, "reconcile wrapped on first load");
-      const status = countStatus(state.career);
-      state.careerModuleSeen = false;
-      for (let i = 0; i < 100; i += 1) assert.strictEqual(parent.require("./careerAbyssalSources"), first);
+      const parent = makeParent(serviceDir);
+      const first = parent.require("./structureState");
+      assert.ok(loader.targetComplete(state, "structureState"));
+      assert.strictEqual(state.settledExports.get("structureState"), first);
+      const wrapped = first.listStructuresForSystem;
+      assert.ok(wrapped.__hotPathPerfStructures, "listStructuresForSystem wrapped on first load");
+      const status = countStatus(state.structures);
+      for (let i = 0; i < 100; i += 1) assert.strictEqual(parent.require("./structureState"), first);
       assert.strictEqual(status.calls, 0, "no symbol scan");
-      assert.strictEqual(state.careerModuleSeen, false, "no patchTarget");
-      assert.strictEqual(first.reconcile, wrapped);
+      assert.strictEqual(first.listStructuresForSystem, wrapped);
 
       delete require.cache[file];
-      const second = parent.require("./careerAbyssalSources");
+      const second = parent.require("./structureState");
       assert.notStrictEqual(second, first);
       assert.ok(status.calls > 0, "new exports identity takes the full path");
-      assert.strictEqual(state.careerModuleSeen, true);
+      assert.ok(second.listStructuresForSystem.__hotPathPerfStructures);
     } finally {
       Module._load = savedLoad;
       forget(root);
@@ -110,32 +118,30 @@ function register(ctx) {
   });
 
   test("require-memo-incomplete-target: a target with a missing symbol keeps the full path", () => {
-    const { root, careerDir } = makeRoot();
-    writeAbyssal(careerDir, ["reconcile"]);
+    const { root, serviceDir } = makeRoot();
+    writeStructureState(serviceDir, ["tickStructures", "peekStructuresForSystem"]);
     const savedLoad = Module._load;
     try {
-      const state = loader.createState(careerConfig, createRecorder(careerConfig, () => {}));
+      const state = loader.createState(structConfig, createRecorder(structConfig, () => {}));
       loader.installHook(state);
-      const parent = makeParent(careerDir);
-      const first = parent.require("./careerAbyssalSources");
-      assert.strictEqual(loader.targetComplete(state, "careerAbyssal"), false);
-      assert.strictEqual(state.settledExports.has("careerAbyssal"), false);
-      const status = countStatus(state.career);
-      state.careerModuleSeen = false;
-      assert.strictEqual(parent.require("./careerAbyssalSources"), first);
+      const parent = makeParent(serviceDir);
+      const first = parent.require("./structureState");
+      assert.strictEqual(loader.targetComplete(state, "structureState"), false);
+      assert.strictEqual(state.settledExports.has("structureState"), false);
+      const status = countStatus(state.structures);
+      assert.strictEqual(parent.require("./structureState"), first);
       assert.ok(status.calls > 0);
-      assert.strictEqual(state.careerModuleSeen, true);
     } finally {
       Module._load = savedLoad;
       forget(root);
     }
   });
 
-  const CAREER = "./careerAbyssalSources";
-  const SCOPE = "careerAbyssalSources.reconcile#scope";
+  const TARGET = "./structureState";
+  const SCOPE = "structureState.listStructuresForSystem#systemFilter";
 
-  function writeRuntime(careerDir) {
-    fs.writeFileSync(path.join(careerDir, "runtime.js"), "\"use strict\";\nmodule.exports = { plain: true };\n");
+  function writeRuntime(serviceDir) {
+    fs.writeFileSync(path.join(serviceDir, "runtime.js"), "\"use strict\";\nmodule.exports = { plain: true };\n");
   }
 
   function patchAllBut(state, key) {
@@ -155,12 +161,12 @@ function register(ctx) {
   }
 
   function withHook(fn) {
-    const { root, careerDir } = makeRoot();
+    const { root, serviceDir } = makeRoot();
     const savedLoad = Module._load;
     const savedResolve = Module._resolveFilename;
     try {
-      const state = loader.createState(careerConfig, createRecorder(careerConfig, () => {}));
-      fn({ state, careerDir, parent: makeParent(careerDir), savedResolve });
+      const state = loader.createState(structConfig, createRecorder(structConfig, () => {}));
+      fn({ state, serviceDir, parent: makeParent(serviceDir), savedResolve });
     } finally {
       Module._load = savedLoad;
       Module._resolveFilename = savedResolve;
@@ -169,17 +175,17 @@ function register(ctx) {
   }
 
   test("require-memo-all-patched: with everything patched a repeated require scans no symbols and resolves nothing", () => {
-    withHook(({ state, careerDir, parent, savedResolve }) => {
+    withHook(({ state, serviceDir, parent, savedResolve }) => {
       loader.installHook(state);
-      writeAbyssal(careerDir, ["reconcile", "reconcileRun"]);
-      writeRuntime(careerDir);
-      patchAllBut(state, "careerAbyssal");
-      state.career.disable("test", "its symbols no longer count as missing");
+      writeStructureState(serviceDir, NAMES);
+      writeRuntime(serviceDir);
+      patchAllBut(state, "structureState");
+      state.structures.disable("test", "its symbols no longer count as missing");
       assert.ok(state.patched.size < state.expected.size);
       assert.deepStrictEqual(loader.missingSymbols(state), []);
-      const requests = ["node:path", "./runtime", CAREER, "./careerProgress"];
+      const requests = ["node:path", "./runtime", TARGET, "./structureLoader"];
       const first = requests.map((request) => parent.require(request));
-      const status = countStatus(state.career);
+      const status = countStatus(state.structures);
       let resolves = 0;
       Module._resolveFilename = function countedResolve() {
         resolves += 1;
@@ -194,56 +200,56 @@ function register(ctx) {
   });
 
   test("require-memo-disabled-feature: a target whose open symbols belong to a disabled feature settles", () => {
-    withHook(({ state, careerDir, parent }) => {
+    withHook(({ state, serviceDir, parent }) => {
       loader.installHook(state);
-      writeAbyssal(careerDir, ["reconcile"]);
-      state.career.disable("test", "off");
-      parent.require(CAREER);
+      writeStructureState(serviceDir, ["listStructuresForSystem"]);
+      state.structures.disable("test", "off");
+      parent.require(TARGET);
       assert.ok(loader.missingSymbols(state).length > 0, "other targets are still open");
-      const status = countStatus(state.career);
-      for (let i = 0; i < 50; i += 1) parent.require(CAREER);
+      const status = countStatus(state.structures);
+      for (let i = 0; i < 50; i += 1) parent.require(TARGET);
       assert.strictEqual(status.calls, 0);
     });
   });
 
   test("require-memo-late-target: a target that loads after other requests were remembered is patched", () => {
-    withHook(({ state, careerDir, parent }) => {
-      const request = "virtual/careerAbyssalSources";
-      const raw = { reconcile() { return 1; }, reconcileRun() { return 2; } };
-      virtualModule(request, () => raw, () => path.join(careerDir, "careerAbyssalSources.js"));
+    withHook(({ state, serviceDir, parent }) => {
+      const request = "virtual/structureState";
+      const raw = rawStructureState();
+      virtualModule(request, () => raw, () => path.join(serviceDir, "structureState.js"));
       loader.installHook(state);
-      writeRuntime(careerDir);
-      patchAllBut(state, "careerAbyssal");
+      writeRuntime(serviceDir);
+      patchAllBut(state, "structureState");
       for (let i = 0; i < 3; i += 1) {
         parent.require("./runtime");
         parent.require("node:path");
       }
       const late = Module._load(request, parent, false);
-      assert.ok(late.reconcile.__hotPathPerfCareer && late.reconcileRun.__hotPathPerfCareer);
+      assert.ok(late.listStructuresForSystem.__hotPathPerfStructures);
       assert.deepStrictEqual(loader.missingSymbols(state), []);
     });
   });
 
   test("require-memo-replaced-target: new exports of a patched target are patched again with everything patched", () => {
-    withHook(({ state, careerDir, parent }) => {
+    withHook(({ state, serviceDir, parent }) => {
       loader.installHook(state);
-      const file = writeAbyssal(careerDir, ["reconcile", "reconcileRun"]);
-      patchAllBut(state, "careerAbyssal");
-      const first = parent.require(CAREER);
+      const file = writeStructureState(serviceDir, NAMES);
+      patchAllBut(state, "structureState");
+      const first = parent.require(TARGET);
       assert.deepStrictEqual(loader.missingSymbols(state), []);
 
       delete require.cache[file];
-      const second = parent.require(CAREER);
+      const second = parent.require(TARGET);
       assert.notStrictEqual(second, first);
-      assert.ok(second.reconcile.__hotPathPerfCareer && second.reconcileRun.__hotPathPerfCareer, "replacement patched");
-      assert.strictEqual(second.reconcile(), "reconcile");
+      assert.ok(second.listStructuresForSystem.__hotPathPerfStructures, "replacement patched");
+      assert.strictEqual(second.listStructuresForSystem(30000142, null), "listStructuresForSystem");
       assert.deepStrictEqual(loader.missingSymbols(state), []);
 
-      const { reconcile } = second;
+      const { listStructuresForSystem } = second;
       require.cache[file].exports = { ...second };
-      const copy = parent.require(CAREER);
+      const copy = parent.require(TARGET);
       assert.notStrictEqual(copy, second);
-      assert.strictEqual(copy.reconcile, reconcile, "a function that is already wrapped stays as it is");
+      assert.strictEqual(copy.listStructuresForSystem, listStructuresForSystem, "a function that is already wrapped stays as it is");
     });
   });
 
@@ -270,16 +276,16 @@ function register(ctx) {
   });
 
   test("require-memo-unresolvable: a request that failed to resolve is resolved again and then patched", () => {
-    withHook(({ state, careerDir, parent }) => {
-      const request = "virtual/careerAbyssalSources";
-      const raw = { reconcile() { return 1; }, reconcileRun() { return 2; } };
+    withHook(({ state, serviceDir, parent }) => {
+      const request = "virtual/structureState";
+      const raw = rawStructureState();
       let resolvable = false;
       virtualModule(request, () => raw, () => {
         if (!resolvable) throw new Error("not found");
-        return path.join(careerDir, "careerAbyssalSources.js");
+        return path.join(serviceDir, "structureState.js");
       });
       loader.installHook(state);
-      patchAllBut(state, "careerAbyssal");
+      patchAllBut(state, "structureState");
       for (let i = 0; i < 2; i += 1) assert.strictEqual(Module._load(request, parent, false), raw);
       assert.ok(!state.patched.has(SCOPE));
       resolvable = true;
@@ -289,7 +295,7 @@ function register(ctx) {
   });
 
   test("require-memo-side-effects: remembered requests still mark the game and start the stall watch", () => {
-    withHook(({ state, careerDir, parent }) => {
+    withHook(({ state, serviceDir, parent }) => {
       loader.installHook(state);
       patchAllBut(state, null);
       for (let i = 0; i < 2; i += 1) parent.require("node:path");
@@ -299,7 +305,7 @@ function register(ctx) {
       state.stallWatchLib = { shouldStart() { decisions += 1; return { start: false, reason: "no_role" }; } };
       parent.require("node:path");
       assert.strictEqual(decisions, 1);
-      parent.filename = path.resolve(careerDir, "..", "..", "space", "runtime", "tick.js");
+      parent.filename = path.resolve(serviceDir, "..", "..", "space", "runtime", "tick.js");
       parent.require("node:path");
       assert.strictEqual(state.gameSeen, true);
       assert.strictEqual(decisions, 2);

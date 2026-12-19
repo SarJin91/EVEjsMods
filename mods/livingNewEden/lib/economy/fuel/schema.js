@@ -1,9 +1,12 @@
 "use strict";
 
 const RESERVES_TABLE = "world_fuel_reserves";
+const FLEET_TANKS_TABLE = "world_fleet_fuel";
 const AGGREGATE = "fuel_reserve";
+const TANK_AGGREGATE = "fleet_fuel";
 const EVENT_SEED = "FUEL_SEED";
 const EVENT_CREDIT = "FUEL_CREDIT";
+const EVENT_TANK_CREDIT = "FLEET_FUEL_CREDIT";
 const EVENT_BUY = "FUEL_BUY";
 const PURCHASE_EVENT = "FUEL_PURCHASE";
 const MAX_UNITS = 1000000000000;
@@ -27,11 +30,24 @@ function upFuelReserves(db) {
   ) STRICT;`);
 }
 
+function upFleetFuel(db) {
+  db.exec(`CREATE TABLE ${FLEET_TANKS_TABLE} (
+    fleet_id        TEXT PRIMARY KEY NOT NULL CHECK (length(fleet_id) BETWEEN 1 AND 64),
+    units           INTEGER NOT NULL CHECK (units >= 0),
+    capacity_units  INTEGER NOT NULL CHECK (capacity_units > 0 AND units <= capacity_units),
+    updated_at      INTEGER NOT NULL CHECK (updated_at >= 0),
+    version         INTEGER NOT NULL CHECK (version >= 1)
+  ) STRICT;`);
+}
+
 module.exports = {
   RESERVES_TABLE,
+  FLEET_TANKS_TABLE,
   AGGREGATE,
+  TANK_AGGREGATE,
   EVENT_SEED,
   EVENT_CREDIT,
+  EVENT_TANK_CREDIT,
   EVENT_BUY,
   PURCHASE_EVENT,
   MAX_UNITS,
@@ -41,4 +57,5 @@ module.exports = {
   purchaseEventKey,
   offerKey,
   upFuelReserves,
+  upFleetFuel,
 };

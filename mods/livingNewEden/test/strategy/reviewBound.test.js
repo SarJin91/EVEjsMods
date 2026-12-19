@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const os = require("node:os");
 const path = require("node:path");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { rowBoundsOfConfig } = require("../../lib/strategy/reviewBound");
 const { TRIBUTE_MARKER_ROWS, TOWER_BUILD_ROWS, SENTRY_BUILD_ROWS, GUARD_POST_OPEN_ROWS, HULL_TAKE_ROWS, REVIEW_ROWS,
   guardMobilizeRows } = require("../../lib/strategy/reviewRows");

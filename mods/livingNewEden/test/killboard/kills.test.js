@@ -10,6 +10,7 @@ const { findServerSrcOnDisk, GAMESTORE_SEARCH_MAX_DEPTH } = require("../../lib/a
 const { resolveSqliteDriver } = require("../../lib/adapter/sqliteDriver");
 const { MIGRATIONS } = require("../../lib/persistence/migrations");
 const { openStore } = require("../../lib/persistence/store");
+const { migratedMemoryDatabase } = require("../_support/memoryTemplate");
 const { readVendorKillsFrom, filetimeToMs } = require("../../lib/adapter/vendorKills");
 const { readPlayerOrgNamesFrom, readCharacterNamesFrom } = require("../../lib/adapter/playerOrgNames");
 const { GAME_MODULES } = require("../../lib/adapter/gameModules");
@@ -78,8 +79,8 @@ function loadDriver() {
 }
 
 function withStore(driver, fn) {
-  const opened = openStore({ filePath: ":memory:", openDatabase: (f) => new driver.Database(f), exclusiveLock: true,
-    busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5, randomSeed: () => 1 });
+  const opened = openStore({ filePath: ":memory:", openDatabase: () => migratedMemoryDatabase(driver),
+    exclusiveLock: true, busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5, randomSeed: () => 1 });
   assert.ok(opened.ok, JSON.stringify(opened));
   const store = opened.store;
   const tx = (f) => {

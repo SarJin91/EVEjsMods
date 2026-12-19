@@ -13,7 +13,7 @@ const POPULATION_METHODS = Object.freeze(["getStatus", "countIn", "listIn", "pil
   "liveGroupOf", "releaseGroupMember", "listAffiliations", "listAffiliationCorps", "identityKeyOf", "killVirtual",
   "gankCandidatesIn", "liveGankViewOf", "corpsPanel", "corpsNewsAfter", "identityCharacterIds",
   "allianceFactionStats", "bindFaction", "unbindFaction", "offerRefund", "setFactionWriter", "setMarketWriter",
-  "regionOfSystem"]);
+  "regionOfSystem", "localStateOf", "dockedGuestsAt"]);
 
 const messageOf = (err) => String((err && err.message) || err);
 
@@ -39,7 +39,7 @@ function createUnavailablePopulation(reason, detail) {
   return Object.freeze({ getStatus: () => status, countIn: () => 0, listIn: () => EMPTY, pilot: () => null,
     runPass: () => refusal, whenReady: () => Promise.resolve(status.state),
     stop: () => Object.freeze({ ok: true, flushed: 0 }), tierOf: () => "FAR", arrivalsInto: () => EMPTY,
-    onTierChange: () => refusal, localIdsIn: () => EMPTY,
+    onTierChange: () => refusal, localIdsIn: () => EMPTY, localStateOf: () => null, dockedGuestsAt: () => EMPTY,
     liveCandidatesIn: () => EMPTY, claimLive: () => refusal,
     releaseLive: () => Object.freeze({ ok: true, applied: false }),
     liveGroupOf: () => refusal, releaseGroupMember: () => Object.freeze({ ok: true, applied: false }),
@@ -135,6 +135,8 @@ function startPopulation(deps) {
       countIn: (systemId) => service.countIn(systemId),
       listIn: (systemId, limit) => service.listIn(systemId, limit),
       localIdsIn: (systemId, limit) => service.localIdsIn(systemId, limit),
+      localStateOf: (pilotId) => service.localStateOf(pilotId),
+      dockedGuestsAt: (stationId, limit) => service.dockedGuestsAt(stationId, limit),
       pilot: (pilotId) => service.pilot(pilotId),
       runPass: (now) => service.runPass(now),
       whenReady: () => service.whenReady(),

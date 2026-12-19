@@ -78,6 +78,17 @@ function universeGraphOf(getGraph) {
   }
 }
 
+function detachableLocal(shared) {
+  let open = true;
+  return Object.freeze({
+    localResourcesFor: (systemIds, opts) => (open ? shared.localResourcesFor(systemIds, opts) : null),
+    warm: (systemIds, opts) => (open ? shared.warm(systemIds, opts)
+      : { ok: false, reason: "STOPPED", requested: 0, read: 0, truncated: false, ms: 0 }),
+    getStatus: () => (open ? shared.getStatus() : { ...shared.getStatus(), state: "stopped", reason: "stopped" }),
+    stop() { open = false; },
+  });
+}
+
 function marketReadiness(wanted, adapter, tradeCfg) {
   if (!wanted) return Object.freeze({ ready: false, reason: tradeCfg.buyOrdersEnabled === true ? "mode" : "disabled" });
   try {
@@ -405,6 +416,16 @@ function startTrade(deps) {
     else if (mode !== "run" && mode !== "run-no-contracts") localStub = Object.freeze({ state: "off", reason: "mode_cleanup" });
     else if (!adapter || typeof adapter.readLocalResources !== "function") {
       localStub = Object.freeze({ state: "off", reason: "no_seam" });
+    } else if (typeof deps.getMaterials === "function") {
+      const materials = deps.getMaterials();
+      const shared = materials && typeof materials.getLocalResources === "function"
+        ? materials.getLocalResources() : null;
+      if (shared) {
+        localStub = null;
+        localRes = detachableLocal(shared);
+      } else {
+        localStub = Object.freeze({ state: "off", reason: "no_materials" });
+      }
     } else {
       localStub = null;
       localRes = createLocalResources({ readLocalResources: (ids, families) => adapter.readLocalResources(ids, families),

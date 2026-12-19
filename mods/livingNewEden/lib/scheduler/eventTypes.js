@@ -104,6 +104,8 @@ const ROWS = [
   ["EXTRACTION_PULSE", 5, "extraction", true,
     "periodic pulse of the moon / PI yield of the factions into their stations"],
   ["FUEL_PURCHASE", 5, "faction", true, "periodic isotope purchase of a faction from its treasury"],
+  ["FUEL_DEPOT_SALE", 3, "fuel_depot_sale", false, "one step of a fuel depot purchase: charge, delivery, payout, refund"],
+  ["FUEL_DEPOT_SWEEP", 5, "fuel_depot", true, "periodic fuel depot sweep: resumes purchases held on unread receipts"],
 ];
 
 function buildTypes(rows) {

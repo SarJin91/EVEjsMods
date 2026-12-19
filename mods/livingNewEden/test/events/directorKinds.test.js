@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const os = require("node:os");
 const path = require("node:path");
 
-const { resolveConfig, SCHEMA } = require("../../config");
+const { resolveConfig, SCHEMA } = require("../_support/configCache");
 const { validateCatalog, anomalyCatalogOf, listTemplateIds, EVENT_CATALOG, REWARD_EVENT_CATALOG,
   ANOMALY_EVENT_CATALOG, CAUSE } = require("../../lib/events/catalog");
 const { DED_COMPLEX_TEMPLATES, BATTLE_RELIC_TEMPLATES, FACTION_LABELS } = require("../../lib/events/data/eventCatalog");

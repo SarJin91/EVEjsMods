@@ -369,7 +369,8 @@ function createMapWindow(deps) {
     let published;
     try {
       published = adapter.publishClientPart(spec.name, { source: String(source),
-        maxOwnBytes: settings.maxClientPayloadBytes, names: spec.names, log: { debug: (line) => log(line) } });
+        maxOwnBytes: settings.maxClientPayloadBytes, names: spec.names,
+        log: { debug: (line) => log(line), warn: (line) => log(line) } });
     } catch (err) {
       published = { ok: false, reason: "CLIENT_SOURCE", detail: messageOf(err) };
     }

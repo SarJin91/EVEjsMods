@@ -16,6 +16,7 @@ const { createRegistryView } = require("./registryView");
 const { GROUP_FLEET_SLOT } = require("./fleetGroup");
 const { ownerCandidateOf, createOwnerGate } = require("./shipOwner");
 const { createHaulerCargo } = require("./cargo");
+const { HAULER_CARGO } = require("../data/haulerCargo");
 
 const SCENE_METHODS = Object.freeze(["readNodes", "readPlayers", "spawnCivilian", "warpTo", "readShips", "despawn",
   "listTrafficIds", "dockPointOf"]);
@@ -159,7 +160,7 @@ function createTraffic(deps) {
   function cargoOf() {
     if (T.cargoEnabled !== true) return null;
     const made = createHaulerCargo({ settings: T, scene, bump, logLimited: cargoLogLimited, metric,
-      getHubs: deps.getHubs });
+      getHubs: deps.getHubs, ...(typeof deps.systemMixOf === "function" ? { systemMixOf: deps.systemMixOf } : {}) });
     if (made.ok) return made;
     bump("cargoSeamMissing");
     log(`hauler cargo off - ${made.detail} unavailable`);
@@ -169,6 +170,100 @@ function createTraffic(deps) {
 
   function noteCargo(ship, now) {
     if (cargo !== null) cargo.onSpawned(ship, now);
+  }
+
+  const RL = deps.tradeRuns && typeof deps.tradeRuns.runsIn === "function"
+    && typeof deps.tradeRuns.onLost === "function" && Number.isSafeInteger(deps.tradeRuns.maxLivePerSystem)
+    && deps.tradeRuns.maxLivePerSystem > 0 ? deps.tradeRuns : null;
+  const runShown = new Map();
+  const runHulls = new Map(HAULER_CARGO.filter((r) => r.freighter !== true).map((r) => [r.profileId, r]));
+
+  function runHaulersIn(systemId) {
+    let n = 0;
+    for (const s of ships.values()) if (s.systemId === systemId && s.tradeRun) n += 1;
+    return n;
+  }
+
+  function isRunCargo(r) {
+    return Boolean(r) && typeof r.runId === "string" && typeof r.ventureId === "string"
+      && Number.isSafeInteger(r.typeId) && r.typeId > 0 && Number.isSafeInteger(r.quantity) && r.quantity > 0;
+  }
+
+  function runsIn(systemId, now) {
+    const r = call(() => RL.runsIn(systemId, now));
+    return r && r.ok === true && Array.isArray(r.runs) ? r.runs.filter(isRunCargo) : [];
+  }
+
+  function runHullOf(run) {
+    const list = profilesOf(SHIP_ROLE.HAULER).filter((p) => p && runHulls.has(p.profileId));
+    const carrying = list.filter((p) => runHulls.get(p.profileId).goods.some((g) => g.typeId === run.typeId));
+    return pickProfile(carrying.length > 0 ? carrying : list, rng);
+  }
+
+  function forgetShownRuns(now) {
+    if (runShown.size < T.maxShipsGlobal) return;
+    for (const [key, until] of runShown) if (until <= now) runShown.delete(key);
+  }
+
+  function spawnRunHauler(systemId, nodes, now, run) {
+    const route = pickRoute(nodes, rng, T);
+    if (!route.ok) {
+      bump("noRoute");
+      return;
+    }
+    const profileId = runHullOf(run);
+    if (profileId === null) {
+      bump("noProfile");
+      return;
+    }
+    const plan = haulerPlanOf(systemId, route.startGate, route.target);
+    const slimName = T.namesEnabled === true ? slimNameOf(run.corpName) : null;
+    const spec = { profileId, ...plan.spec, spawnOffsetMeters: T.spawnOffsetMeters,
+      ...(slimName !== null ? { slimName } : {}), ...jumpInSpec(plan.spec),
+      ...arrivalSpec(plan, gateNodeOf(nodes, plan.spec), T.spawnOffsetMeters) };
+    const r = call(() => scene.spawnCivilian(systemId, spec));
+    if (!r || r.ok !== true || !Number.isSafeInteger(r.entityId) || r.entityId <= 0) {
+      fail("spawn", r && (r.detail ? `${r.reason} ${r.detail}` : r.reason));
+      return;
+    }
+    runShown.set(`${run.runId}|${systemId}`, Number.isSafeInteger(run.until) ? run.until : now);
+    noteJumpIn(r, spec);
+    ships.set(r.entityId, { entityId: r.entityId, systemId, state: plan.state, role: plan.role, profileId,
+      startGateId: plan.startGateId, startStationId: plan.startStationId, target: plan.target,
+      targetPoint: plan.targetPoint, docking: plan.docking, idleUntil: plan.idleUntil, slimName,
+      spawnedAt: now, warpAt: null, arrivedAt: null, warpAttempts: 0,
+      tradeRun: Object.freeze({ runId: run.runId, ventureId: run.ventureId, typeId: run.typeId,
+        quantity: run.quantity }) });
+    noteCargo(ships.get(r.entityId), now);
+    bump("spawned");
+    bump("tradeRunHaulers");
+    metric("count", TRAFFIC_METRICS.spawned, 1);
+  }
+
+  function spawnRunHaulersIn(systemId, now) {
+    const fresh = runsIn(systemId, now).filter((r) => !runShown.has(`${r.runId}|${systemId}`));
+    if (fresh.length === 0) return;
+    const room = Math.min(RL.maxLivePerSystem - runHaulersIn(systemId), T.maxShipsPerSystem - liveIn(systemId),
+      T.maxShipsGlobal - ships.size);
+    const count = Math.max(0, Math.min(fresh.length, room));
+    if (fresh.length > count) bump("tradeRunHaulerCapped", fresh.length - count);
+    if (count === 0) return;
+    const nodes = call(() => scene.readNodes(systemId));
+    if (!nodes || nodes.ok !== true) {
+      fail("read", nodes && nodes.reason);
+      return;
+    }
+    forgetShownRuns(now);
+    const left = Math.max(0, T.maxShipsGlobal - runShown.size);
+    if (count > left) bump("tradeRunHaulerCapped", count - left);
+    for (const run of fresh.slice(0, Math.min(count, left))) spawnRunHauler(systemId, nodes, now, run);
+  }
+
+  function noteRunLost(ship, now) {
+    if (RL === null || !ship || !ship.tradeRun) return;
+    const r = call(() => RL.onLost({ runId: ship.tradeRun.runId, ventureId: ship.tradeRun.ventureId, at: now }));
+    if (!r || r.ok !== true) bump("tradeRunHaulerLossFailed");
+    else bump(r.duplicate === true ? "tradeRunHaulerLostLate" : "tradeRunHaulerLost");
   }
 
   function shipOwnerOf(presentedOrOrg) {
@@ -654,6 +749,7 @@ function createTraffic(deps) {
         bump("gone");
         goneIds.push(id);
         releasePilot(goneShip, outcomeOf(goneShip, GONE));
+        noteRunLost(goneShip, now);
         if (GS !== null && Array.isArray(goneShip.groupShips)) reclaimMembers(goneShip, now);
       }
     }
@@ -1577,6 +1673,13 @@ function createTraffic(deps) {
       if (now < st.nextSpawnAt) continue;
       const players = playersOf(systemId);
       if (players === null) continue;
+      if (RL !== null && players > 0) {
+        try {
+          spawnRunHaulersIn(systemId, now);
+        } catch (err) {
+          fail("spawn", messageOf(err));
+        }
+      }
       if (replace) {
         input.push({ systemId, players });
         continue;
@@ -2028,6 +2131,7 @@ function createTraffic(deps) {
         ...(T.registryFleetCorp === true && view ? { crewOf } : {}),
         ...(ownerGate !== null ? { shipOwnerOf, ownerSpecOf, ownerShipOf } : {}),
         ...(typeof deps.getNpcHostility === "function" ? { getNpcHostility: deps.getNpcHostility } : {}),
+        ...(typeof deps.systemMixOf === "function" ? { systemMixOf: deps.systemMixOf } : {}),
         ...Object.fromEntries(FLEET_FEED_HOOKS.filter((name) => typeof MF[name] === "function")
           .map((name) => [name, MF[name]])),
         leaveShip: (ship, now) => leave(ship, now),

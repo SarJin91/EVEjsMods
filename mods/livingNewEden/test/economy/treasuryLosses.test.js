@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { startBattle, lazyTreasuryConsequence } = require("../../lib/battle");
 const plan = require("../../lib/battle/settlementPlan");
 const { createViewRegistry } = require("../../lib/observer/views");

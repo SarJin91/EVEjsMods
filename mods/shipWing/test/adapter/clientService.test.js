@@ -278,6 +278,36 @@ module.exports = ({ test, skip }) => {
       { v: 2, ok: false, reason: "INTERNAL", op: null, active: null });
   });
 
+  test("CS-DPS1 Handle_GetDps only with channel.getDps; the result goes through toWire, timed as rpc.GetDps; a "
+    + "gate refusal and a throwing channel are v2 refusals with ships []", () => {
+    const session = { characterID: CHAR };
+    const names = (channel) => Object.getOwnPropertyNames(createShipWingServiceClass(FakeBaseService, channel)
+      .prototype).filter((n) => n.includes("Dps"));
+    assert.deepStrictEqual(names(channelOf(fakeCore())), []);
+    const calls = [];
+    let answer = { ok: true, result: { v: 2, ok: true, reason: null, pending: 0, ships: [{ shipItemID: 501,
+      w: [0, 0, 123, 0] }], total: { space: [0, 0, 123, 0], all: [0, 0, 123, 0] }, retryMs: 0 } };
+    const channel = { getDps(charId) {
+      calls.push(charId);
+      return answer;
+    } };
+    const timed = [];
+    const perf = { time: (name, fn) => {
+      timed.push(name);
+      return fn();
+    } };
+    assert.deepStrictEqual(names(channel), ["Handle_GetDps"]);
+    const service = new (createShipWingServiceClass(FakeBaseService, channel, { perf }))();
+    const wire = service.callMethod("GetDps", [], session);
+    assert.deepStrictEqual(wire, toWire(answer.result));
+    assert.deepStrictEqual([calls, timed], [[CHAR], ["rpc.GetDps"]]);
+    answer = { ok: false, reason: "RATE_LIMIT" };
+    assert.deepStrictEqual(plain(service.callMethod("GetDps", [], session)),
+      { v: 2, ok: false, reason: "RATE_LIMIT", ships: [] });
+    const broken = new (createShipWingServiceClass(FakeBaseService, { getDps() { throw new Error("x"); } }))();
+    assert.deepStrictEqual(plain(broken.Handle_GetDps([], session)), { v: 2, ok: false, reason: "INTERNAL", ships: [] });
+  });
+
   test("CS2 registration on world.serviceManager: ok, then SERVICE_NAME_TAKEN without overwrite "
     + "no probe / no manager -> refusal", () => {
     const manager = fakeManager();

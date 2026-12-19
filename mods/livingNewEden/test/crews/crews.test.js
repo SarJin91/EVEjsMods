@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { openStore } = require("../../lib/persistence/store");
 const { createJournal } = require("../../lib/persistence/journal");
 const { MIGRATIONS, LATEST_SCHEMA_VERSION } = require("../../lib/persistence/migrations");
@@ -108,6 +108,7 @@ function withTmp(fn) {
   const open = (driver, name, migrations) => {
     const file = path.join(tmp, name);
     if (migrations === undefined) seedDbFile(driver, file, { seed: 1 });
+    else if (migrations !== MIGRATIONS) seedDbFile(driver, file, { migrations, seed: 1 });
     const o = openFile(driver, file, migrations);
     stores.push(o.store);
     return o;

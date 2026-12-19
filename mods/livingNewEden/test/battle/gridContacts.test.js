@@ -10,7 +10,7 @@ const { createHostility } = require("../../lib/battle/data/hostility");
 const { createGrid } = require("../../lib/fleets/grid");
 const { LATEST_SCHEMA_VERSION } = require("../../lib/persistence/migrations");
 const { CLASSES, validateClasses } = require("../../lib/retention/classes");
-const { SCHEMA, resolveConfig } = require("../../config");
+const { SCHEMA, resolveConfig } = require("../_support/configCache");
 const { harness: C } = require("./contacts.test");
 const { harness: H } = require("./settlement.test");
 

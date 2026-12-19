@@ -71,9 +71,9 @@ function createLocalResources(deps) {
     }
   }
 
-  function radiusOf(id, graph) {
+  function radiusOf(id, graph, selfOnly) {
     const out = [{ systemId: id, distance: 0 }];
-    if (!graph || jumps === 0) return out;
+    if (!graph || jumps === 0 || selfOnly === true) return out;
     const seen = new Set([id]);
     let frontier = [id];
     for (let d = 1; d <= jumps && frontier.length > 0; d += 1) {
@@ -196,7 +196,7 @@ function createLocalResources(deps) {
     return { ok: true, added };
   }
 
-  function viewOf(id, radius, graphReady) {
+  function viewOf(id, radius, graphReady, anomalies) {
     const self = cache.get(id) || null;
     let pending = false;
     let unknown = false;
@@ -216,7 +216,7 @@ function createLocalResources(deps) {
         continue;
       }
       for (const b of rec.bases) offer(b, distance, "belt");
-      if (includeAnomalies) for (const b of rec.anomalyBases) offer(b, distance, "anomaly");
+      if (anomalies) for (const b of rec.anomalyBases) offer(b, distance, "anomaly");
       for (const row of rec.ice || []) {
         const prev = ice.get(row.typeId);
         if (!prev || prev.distance > distance) ice.set(row.typeId, { typeId: row.typeId, name: row.name, distance });
@@ -240,9 +240,11 @@ function createLocalResources(deps) {
   function localResourcesFor(systemIds, opts) {
     if (st.state !== "ready") return null;
     const read = !(opts && opts.read === false);
+    const selfOnly = Boolean(opts && opts.selfOnly === true);
+    const anomalies = opts && typeof opts.includeAnomalies === "boolean" ? opts.includeAnomalies : includeAnomalies;
     const ids = uniqueIds(systemIds);
     const graph = currentGraph();
-    const radii = ids.map((id) => radiusOf(id, graph));
+    const radii = ids.map((id) => radiusOf(id, graph, selfOnly));
     if (read) {
       const missing = [];
       const seen = new Set();
@@ -259,11 +261,12 @@ function createLocalResources(deps) {
       }
     }
     const out = new Map();
-    ids.forEach((id, i) => out.set(id, viewOf(id, radii[i], graph !== null)));
+    ids.forEach((id, i) => out.set(id, viewOf(id, radii[i], graph !== null, anomalies)));
     return out;
   }
 
-  function warm(systemIds) {
+  function warm(systemIds, opts) {
+    const selfOnly = Boolean(opts && opts.selfOnly === true);
     const t0 = now();
     const msOf = () => { const t1 = now(); return Number.isFinite(t0) && Number.isFinite(t1) ? Math.max(0, t1 - t0) : 0; };
     if (st.state === "stopped") return { ok: false, reason: "STOPPED", requested: 0, read: 0, truncated: false, ms: 0 };
@@ -272,7 +275,7 @@ function createLocalResources(deps) {
     const all = [];
     const seen = new Set();
     for (const id of uniqueIds(systemIds)) {
-      for (const { systemId } of radiusOf(id, graph)) {
+      for (const { systemId } of radiusOf(id, graph, selfOnly)) {
         if (seen.has(systemId)) continue;
         seen.add(systemId);
         all.push(systemId);

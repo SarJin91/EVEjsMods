@@ -294,4 +294,62 @@ module.exports = ({ test, skip }) => {
       stopAll(env);
     });
   });
+
+  needsDriver("IC7 both roll chains purge their own DONE rows and roll journal entries older than the retention, "
+    + "a few per roll; younger rows and the latest rounds stay", () => H.withStore(driver, async (reopen) => {
+    const env = boot(reopen, { ...ON_ENV, EVEJS_LNE_INVASIONS_RETENTION_MS: "86400000" },
+      { getTreasury: () => fakeTreasury({ readBalance: null }) });
+    setBalance(env, 2.5e11);
+    const I = env.invasionsConfig.invasions.rollIntervalMs;
+    const keepMs = 86400000;
+    const now0 = env.clock.now();
+    const roundOf = (label) => Math.floor((now0 - deriveSeed(env.storeResult.worldSeed || 0, "invasions", label) % I)
+      / I) + 1;
+    const chains = [
+      { type: S.EVENT_TYPE_ROLL, agg: "roll", keyOf: S.rollKey, from: S.ROLL_KEY_PREFIX, to: S.ROLL_KEY_RANGE_END,
+        base: roundOf("phase") },
+      { type: S.EVENT_TYPE_CONDUIT_ROLL, agg: "conduit", keyOf: S.conduitRollKey, from: S.CONDUIT_ROLL_KEY_PREFIX,
+        to: S.CONDUIT_ROLL_KEY_RANGE_END, base: roundOf("conduit-phase") },
+    ];
+    const seed = (chain, round, at) => {
+      const key = chain.keyOf(round);
+      H.tx(env.storeResult, (db) => env.journal.applyOnce(db, { key, aggregate: { type: S.AGGREGATE_ROLL,
+        id: chain.agg }, eventType: "TEST_ROLLED", payload: { outcome: "NO_ROLL" } }, () => ({ ok: true })));
+      assert.ok(env.scheduler.enqueue(chain.type, chain.agg, at, { round }, key).ok);
+      H.tx(env.storeResult, (db) => {
+        db.prepare("UPDATE world_scheduled_events SET state = 'DONE', outcome = 'OK', finished_at = ? "
+          + "WHERE idempotency_key = ?").run(at, key);
+        db.prepare("UPDATE world_event_journal SET created_at = ? WHERE idempotency_key = ?").run(at, key);
+      });
+      return key;
+    };
+    const old = [];
+    for (const chain of chains) {
+      for (let i = 0; i < 6; i += 1) old.push(seed(chain, chain.base - 100 - i, now0 - keepMs - I * (i + 1)));
+      seed(chain, chain.base - 2, now0 - I);
+    }
+    for (let k = 1; k <= 3; k += 1) {
+      env.clock.set(now0 + k * I);
+      await passes(env);
+    }
+    const rowsOf = (chain) => H.tx(env.storeResult, (db) => ({
+      events: db.prepare("SELECT idempotency_key AS k FROM world_scheduled_events WHERE event_type = ? "
+        + "AND idempotency_key >= ? AND idempotency_key < ? AND state = 'DONE'").all(chain.type, chain.from, chain.to)
+        .map((r) => r.k),
+      journal: db.prepare("SELECT idempotency_key AS k FROM world_event_journal WHERE idempotency_key >= ? "
+        + "AND idempotency_key < ?").all(chain.from, chain.to).map((r) => r.k) }));
+    for (const chain of chains) {
+      const rows = rowsOf(chain);
+      for (const key of old) {
+        assert.ok(!rows.events.includes(key) && !rows.journal.includes(key), `${key} purged`);
+      }
+      const kept = [chain.keyOf(chain.base - 2), chain.keyOf(chain.base), chain.keyOf(chain.base + 1)];
+      for (const key of kept) {
+        assert.ok(rows.events.includes(key) && rows.journal.includes(key), `${key} kept ${JSON.stringify(rows)}`);
+      }
+    }
+    const c = env.invasions.getStatus().counters;
+    assert.deepStrictEqual([c.rollChainPurged, c.rollJournalPurged, c.rollChainPurgeRefused], [12, 12, 0]);
+    stopAll(env);
+  }));
 };

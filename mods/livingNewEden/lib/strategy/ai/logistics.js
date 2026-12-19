@@ -13,6 +13,7 @@ const MINERALS_TO_FACTORY = "MINERALS_TO_FACTORY";
 const HULLS_TO_FRONT = "HULLS_TO_FRONT";
 const CONSTRUCTION = "CONSTRUCTION";
 const TRIBUTE = "TRIBUTE";
+const TRADE = "TRADE";
 const FRONT_DEMAND_STATES = Object.freeze(["IDLE", "REFITTING", "REPLENISHING", "HOLDING"]);
 const HULL_PREFIX = "hull/group:";
 const MINERAL_PREFIX = "mineral/";
@@ -111,8 +112,9 @@ function planLogistics(snapshot, supply, params, production, ledger, replenish) 
   if (ranked.length === 0 || Object.keys(desired).length === 0) {
     const early = constructionPlans(snapshot, pr, production, [], V);
     const tribute = planTribute(snapshot, pr, production, early, params);
-    const res = dispatchPlans(snapshot, supply, params, ledger, tribute.plan ? [...early, tribute.plan] : early, cost,
-      prodByStation);
+    const res = dispatchPlans(snapshot, supply, params, ledger,
+      [...tradePlans(snapshot, V, true), ...early, ...(tribute.plan ? [tribute.plan] : []),
+        ...tradePlans(snapshot, V, false)], cost, prodByStation);
     return tribute.notes.length > 0 ? { ...res, notes: [...tribute.notes, ...res.notes] } : res;
   }
   const chosen = new Set(ranked.slice(0, Math.max(1, PP.mobilizationStations || 1)).map((s) => s.stationId));
@@ -135,6 +137,15 @@ function planLogistics(snapshot, supply, params, production, ledger, replenish) 
     for (const k of Object.keys((r && r.minerals) || {})) minerals[k] = (minerals[k] || 0) - r.minerals[k] * i.runs;
   }
   subtractReserve(minerals, production, M.stationId);
+  const urgentTrades = tradePlans(snapshot, V, true);
+  const tradeOut = (stationId, out) => {
+    for (const p of urgentTrades) {
+      if (!p.source || p.source.stationId !== stationId) continue;
+      for (const it of p.items) out[it.itemKey] = (out[it.itemKey] || 0) + it.quantity;
+    }
+    return out;
+  };
+  for (const [k, n] of Object.entries(tradeOut(M.stationId, {}))) minerals[k] = (minerals[k] || 0) - n;
   for (const k of Object.keys(incoming)) {
     if (k.startsWith(MINERAL_PREFIX)) {
       const key = k.slice(MINERAL_PREFIX.length);
@@ -217,7 +228,7 @@ function planLogistics(snapshot, supply, params, production, ledger, replenish) 
       if (!x || x.stationId !== stationId) continue;
       for (const k of Object.keys(x.minerals || {})) out[k] = (out[k] || 0) + x.minerals[k];
     }
-    return out;
+    return tradeOut(stationId, out);
   }
 
   const mineralSurplusThreshold = P.mineralSurplusThreshold;
@@ -388,6 +399,8 @@ function planLogistics(snapshot, supply, params, production, ledger, replenish) 
   }
   const tribute = planTribute(snapshot, pr, production, plans, params);
   if (tribute.plan) plans.push(tribute.plan);
+  plans.push(...tradePlans(snapshot, V, false));
+  plans.unshift(...urgentTrades);
   const result = dispatchPlans(snapshot, supply, params, localLedger, plans, cost, prodByStation);
   const out = tribute.notes.length > 0 ? { ...result, notes: [...tribute.notes, ...result.notes], localLedger }
     : { ...result, localLedger };
@@ -451,6 +464,20 @@ function constructionPlans(snapshot, pr, production, earlier, V) {
   return out;
 }
 
+function tradePlans(snapshot, V, urgent) {
+  const mt = snapshot.materialTrade;
+  if (!mt || mt.mode !== "ready" || !Array.isArray(mt.ship)) return [];
+  return mt.ship.filter((s) => (s.urgent === true) === urgent).map((s) => ({ purpose: TRADE, source: s.source,
+    dest: s.dest, noMobilize: true, minLoad: V.mineral,
+    items: [{ itemKind: "mineral", itemKey: s.itemKey, quantity: s.quantity }], tradeId: s.tradeId,
+    tradeVersion: s.version }));
+}
+
+const noFleetNote = (plan) => (plan.purpose === TRADE ? "MATERIAL_TRADE_NO_FLEET" : "TRIBUTE_NO_FLEET");
+
+const smallLoadNote = (plan) => (plan.purpose === TRIBUTE ? "TRIBUTE_SMALL_LOAD"
+  : (plan.purpose === TRADE ? "MATERIAL_TRADE_SMALL_LOAD" : "LOGISTICS_SMALL_LOAD"));
+
 function dispatchPlans(snapshot, supply, params, ledger, plans, cost, prodByStation) {
   if (plans.length === 0) return { intents: [], notes: [], cost };
   const lg = snapshot.logistics;
@@ -501,6 +528,13 @@ function dispatchPlans(snapshot, supply, params, ledger, plans, cost, prodByStat
         .filter((it) => it.quantity > 0);
     }
     if (planItems.length === 0) continue;
+    if (typeof snapshot.routeOk === "function" && plan.dest && Number.isSafeInteger(plan.dest.systemId)
+      && snapshot.routeOk(src.systemId, plan.dest.systemId) !== true) {
+      if (!notes.some((n) => n.startsWith("LOGISTICS_DEST_UNREACHABLE"))) {
+        notes.push(`LOGISTICS_DEST_UNREACHABLE:${plan.dest.systemId}`);
+      }
+      continue;
+    }
     const reachOf = (x) => (hasJumpFreighter(x) ? jfReachOf(P) : P.maxConvoyJumps);
     const candidates = free.filter((x) => !used.has(x.fleetId));
     const maxJumps = candidates.some(hasJumpFreighter) ? jfReachOf(P) : P.maxConvoyJumps;
@@ -512,7 +546,7 @@ function dispatchPlans(snapshot, supply, params, ledger, plans, cost, prodByStat
       const cargo = fit(planItems, capacityOfFleet(fleet.composition, P, V, () => carriers(fleet)), V,
         P.maxCargoItems);
       if (cargo.items.length === 0 || cargo.volume < minLoad(plan)) {
-        notes.push(plan.purpose === TRIBUTE ? "TRIBUTE_SMALL_LOAD" : "LOGISTICS_SMALL_LOAD");
+        notes.push(smallLoadNote(plan));
         continue;
       }
       used.add(fleet.fleetId);
@@ -521,8 +555,10 @@ function dispatchPlans(snapshot, supply, params, ledger, plans, cost, prodByStat
       intents.push({ type: "CONVOY_DISPATCH", slot: slot++, fleetId: fleet.fleetId, expectedVersion: fleet.version,
         purpose: plan.purpose, sourceStationId: src.stationId, destStationId: plan.dest.stationId,
         items: cargo.items,
-        ...(Number.isSafeInteger(plan.tributeBucket) ? { tributeBucket: plan.tributeBucket } : {}) });
+        ...(Number.isSafeInteger(plan.tributeBucket) ? { tributeBucket: plan.tributeBucket } : {}),
+        ...(plan.purpose === TRADE ? { tradeId: plan.tradeId, tradeVersion: plan.tradeVersion } : {}) });
       if (plan.purpose === TRIBUTE) notes.push("TRIBUTE_DISPATCHED");
+      if (plan.purpose === TRADE) notes.push("MATERIAL_TRADE_SHIPPED");
       const hulls = cargo.items.filter((it) => it.itemKind === "hull")
         .map((it) => ({ itemKey: it.itemKey, count: it.quantity }));
       const isProductionConvoy = plan.purpose === HULLS_TO_MOBILIZATION && prodByStation && prodByStation.has(src.stationId);
@@ -530,7 +566,7 @@ function dispatchPlans(snapshot, supply, params, ledger, plans, cost, prodByStat
       continue;
     }
     if (plan.noMobilize === true) {
-      notes.push("TRIBUTE_NO_FLEET");
+      notes.push(noFleetNote(plan));
       continue;
     }
     if (!Array.isArray(template) || template.length === 0) {

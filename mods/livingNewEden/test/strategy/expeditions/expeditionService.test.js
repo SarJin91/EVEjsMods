@@ -5,7 +5,7 @@ const os = require("node:os");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const config = require("../../../config");
+const config = require("../../_support/configCache");
 const { readStaticMapFrom } = require("../../../lib/adapter/staticMap");
 const { buildUniverseGraph } = require("../../../lib/graph/universeGraph");
 const { createRouteFinder } = require("../../../lib/graph/routes");

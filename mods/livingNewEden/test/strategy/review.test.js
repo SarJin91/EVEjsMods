@@ -24,7 +24,7 @@ const { startTrade } = require("../../lib/economy/trade");
 const { startTreasury } = require("../../lib/economy/treasury");
 const { feeOf: treasuryFeeOf } = require("../../lib/economy/treasury/austerity");
 const RECIPES = require("../../lib/economy/data/hullRecipes");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { openStore } = require("../../lib/persistence/store");
 const { MIGRATIONS } = require("../../lib/persistence/migrations");
 const { harness: H } = require("../battle/settlement.test");
@@ -96,9 +96,11 @@ async function bootAll(opened, shared, env, extra = {}) {
       world: extra.world || fakeWorld(shared.controllers),
       scheduler: extra.wrapScheduler ? extra.wrapScheduler(sr.scheduler) : sr.scheduler, fleets: fr.fleets,
       getOccupation: extra.occupation ? () => extra.occupation : undefined,
-      getStations: () => holder.stations, views: extra.strategyViews || createViewRegistry(),
+      getStations: extra.getStations ? () => extra.getStations(holder.stations) : () => holder.stations,
+      views: extra.strategyViews || createViewRegistry(),
       logger: { log: (l) => lines.push(l) },
       getTreasury: extra.treasury ? () => holder.treasury : undefined,
+      getMaterials: extra.getMaterials,
       hooks: extra.hooks, getMining: extra.mining ? () => holder.mining : undefined,
       telemetry: extra.telemetry,
       getProduction: extra.production ? () => holder.production : undefined,
@@ -149,7 +151,7 @@ async function bootAll(opened, shared, env, extra = {}) {
   if (extra.logistics) {
     const lr = startLogistics({ config, persistence, clock: shared.clock, ids: shared.ids, scheduler: sr.scheduler,
       fleets: fr.fleets, strategy, getStations: () => holder.stations, getConstruction: () => holder.construction,
-      views: holder.views });
+      views: holder.views, getTreasury: () => holder.treasury || null });
     assert.ok(lr.ok, JSON.stringify(lr));
     holder.logistics = lr.logistics;
   }

@@ -1346,5 +1346,11 @@
   "situation.fallback.system": "this system",
   "situation.beltLabel": "Belt {n}",
   "situation.gateLabel": "the gate",
-  "site.event.factionLabel": "{faction} {noun}"
+  "site.event.factionLabel": "{faction} {noun}",
+  "notice.fuelStation.tooClose": "A fuel station must be at least {meters} m from a stargate or station.",
+  "notice.fuelStation.systemFull.one": "This system already has {max} fuel station in space.",
+  "notice.fuelStation.systemFull.few": "This system already has {max} fuel stations in space.",
+  "notice.fuelStation.systemFull.many": "This system already has {max} fuel stations in space.",
+  "notice.fuelStation.systemFull.other": "This system already has {max} fuel stations in space.",
+  "notice.fuelDepot.sold": "Your fuel station in {system} sold {units} units of fuel for {isk} ISK."
 }

@@ -3,8 +3,6 @@
 const PRESETS = Object.freeze({
   recommended: Object.freeze({
     dungeonIndex: true,
-    careerAbyssalRead: true,
-    careerCombatItemsRead: true,
     templateReadOnlyView: true,
     rockRemainderCoalesce: true,
     structuresSystemFilter: true,

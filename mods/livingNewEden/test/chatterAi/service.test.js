@@ -3,7 +3,7 @@
 const assert = require("node:assert");
 const path = require("node:path");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { chatterAiSettingsOf } = require("../../lib/chatterAi/schema");
 const { buildBucketSpecs } = require("../../lib/chatterAi/buckets");
 const { createBreaker } = require("../../lib/chatterAi/limits");

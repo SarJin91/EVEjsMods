@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { MIGRATIONS } = require("../../lib/persistence/migrations");
 const { openStore } = require("../../lib/persistence/store");
 const { TABLE_POLICY, ACTION } = require("../../lib/persistence/worldReset");

@@ -2,8 +2,8 @@
   "schemaVersion": 3,
   "id": "hotPathPerf",
   "displayName": "Hot Path Performance",
-  "version": "0.36.0",
-  "description": "Diagnostics for long server stalls: measures the wall time of selected EveJS calls (dungeon site scheduler boundary, Agency/scanner site lists, empty-scene sweep, scene creation, location lookups) and logs the slow ones plus periodic stats. No gameplay change. On by default (Recommended preset): active site index, career Abyssal and combat item reads without parsing the whole table, read-only dungeon templates for site lists, batched saving of ore left in dungeon rocks, per-system structure reads without copying every structure, batched mining drone saves, structure timers advanced once per 5-10 s. Optional (off by default): keeping docked systems' scenes loaded, skipping a repeated fresh structure timer refresh, fast Industry blueprint list, fast NPC wreck list, server config remembered between logins.",
+  "version": "0.39.0",
+  "description": "Diagnostics for long server stalls: measures the wall time of selected EveJS calls (dungeon site scheduler boundary, Agency/scanner site lists, empty-scene sweep, scene creation, location lookups) and logs the slow ones plus periodic stats. No gameplay change. On by default (Recommended preset): active site index, read-only dungeon templates for site lists, batched saving of ore left in dungeon rocks, per-system structure reads without copying every structure, batched mining drone saves, structure timers advanced once per 5-10 s. Optional (off by default): keeping docked systems' scenes loaded, skipping a repeated fresh structure timer refresh, fast Industry blueprint list, fast NPC wreck list, server config remembered between logins.",
   "kind": "loader",
   "supportedBackends": [
     "native",
@@ -192,94 +192,6 @@
         "file": "settings",
         "key": [
           "dungeonIndex"
-        ],
-        "advanced": true
-      },
-      {
-        "id": "careerAbyssalRead",
-        "label": {
-          "en": "Career Abyssal read",
-          "pl": "Odczyt Abyssal dla kariery",
-          "de": "Abyssal-Lesen für Karriere",
-          "fr": "Lecture abyssale de carrière",
-          "ru": "Чтение Бездны для карьеры",
-          "zh_CN": "生涯深渊读取",
-          "ja": "キャリアの Abyssal 読み取り",
-          "ko": "커리어 Abyssal 읽기",
-          "nl": "Abyssal-lezing voor carrière"
-        },
-        "description": {
-          "en": "Career goal updates read only the Abyssal pocket rows of the site table instead of parsing the whole table on every update. Same data as the server. Default: on (Recommended preset).",
-          "pl": "Aktualizacje celów kariery czytają tylko wiersze kieszeni Abyssal z tabeli site'ów zamiast parsować całą tabelę przy każdej aktualizacji. Te same dane co serwer. Domyślnie: włączony (zestaw Zalecany).",
-          "de": "Aktualisierungen der Karriereziele lesen nur die Zeilen der Abyssal-Taschen aus der Site-Tabelle, statt bei jeder Aktualisierung die ganze Tabelle zu parsen. Gleiche Daten wie der Server. Standard: an (Voreinstellung Empfohlen).",
-          "fr": "Les mises à jour des objectifs de carrière lisent seulement les lignes des poches abyssales de la table des sites, au lieu d'analyser toute la table à chaque mise à jour. Mêmes données que le serveur. Par défaut : activé (préréglage Recommandé).",
-          "ru": "Обновления карьерных целей читают только строки карманов Бездны (Abyssal) из таблицы площадок, а не разбирают всю таблицу при каждом обновлении. Те же данные, что и у сервера. По умолчанию: вкл. (набор Рекомендуемый).",
-          "zh_CN": "生涯目标更新只读取地点表中的深渊（Abyssal）口袋行，而不是每次更新都解析整张表。数据与服务器相同。默认：开（推荐预设）。",
-          "ja": "キャリア目標の更新時に、更新のたびにテーブル全体を解析する代わりに、サイトテーブルの Abyssal ポケット行だけを読み取ります。データはサーバーと同じです。既定値: オン (推奨プリセット)。",
-          "ko": "커리어 목표 업데이트 시 매번 테이블 전체를 파싱하는 대신 사이트 테이블의 Abyssal 포켓 행만 읽습니다. 데이터는 서버와 같습니다. 기본값: 켜짐 (권장 프리셋).",
-          "nl": "Updates van carrièredoelen lezen alleen de rijen van Abyssal-pockets uit de sitetabel, in plaats van bij elke update de hele tabel te parsen. Dezelfde gegevens als de server. Standaard: aan (voorinstelling Aanbevolen)."
-        },
-        "group": {
-          "en": "Recommended patches",
-          "pl": "Łatki z zestawu Zalecany",
-          "de": "Empfohlene Patches",
-          "fr": "Correctifs recommandés",
-          "ru": "Рекомендуемые патчи",
-          "zh_CN": "推荐补丁",
-          "ja": "推奨パッチ",
-          "ko": "권장 패치",
-          "nl": "Aanbevolen patches"
-        },
-        "type": "boolean",
-        "default": true,
-        "restart": "game_server",
-        "file": "settings",
-        "key": [
-          "careerAbyssalRead"
-        ],
-        "advanced": true
-      },
-      {
-        "id": "careerCombatItemsRead",
-        "label": {
-          "en": "Career combat outcomes read",
-          "pl": "Odczyt wyników walki dla kariery",
-          "de": "Kampfergebnis-Lesen für Karriere",
-          "fr": "Lecture des résultats de combat de carrière",
-          "ru": "Чтение боевых итогов для карьеры",
-          "zh_CN": "生涯战斗结果读取",
-          "ja": "キャリアの戦闘結果読み取り",
-          "ko": "커리어 전투 결과 읽기",
-          "nl": "Lezing van gevechtsresultaten voor carrière"
-        },
-        "description": {
-          "en": "Career combat updates (e.g. every drone or mining cycle) read only the combat outcome ledger row of the item table instead of parsing the whole item table. Same data as the server. Default: on (Recommended preset).",
-          "pl": "Aktualizacje kariery związane z walką (np. każdy cykl drona lub kopania) czytają tylko wiersz rejestru wyników walki z tabeli przedmiotów zamiast parsować całą tabelę przedmiotów. Te same dane co serwer. Domyślnie: włączony (zestaw Zalecany).",
-          "de": "Kampfbezogene Karriereaktualisierungen (z. B. jeder Drohnen- oder Bergbauzyklus) lesen nur die Zeile des Kampfergebnis-Registers aus der Item-Tabelle, statt die ganze Item-Tabelle zu parsen. Gleiche Daten wie der Server. Standard: an (Voreinstellung Empfohlen).",
-          "fr": "Les mises à jour de combat de carrière (par ex. chaque cycle de drone ou d'extraction minière) lisent seulement la ligne du registre des résultats de combat de la table des objets, au lieu d'analyser toute la table des objets. Mêmes données que le serveur. Par défaut : activé (préréglage Recommandé).",
-          "ru": "Боевые обновления карьеры (например, каждый цикл дрона или добычи) читают только строку журнала боевых итогов из таблицы предметов, а не разбирают всю таблицу предметов. Те же данные, что и у сервера. По умолчанию: вкл. (набор Рекомендуемый).",
-          "zh_CN": "生涯战斗更新（例如每个无人机或采矿周期）只读取物品表中的战斗结果账本行，而不是解析整张物品表。数据与服务器相同。默认：开（推荐预设）。",
-          "ja": "キャリアの戦闘更新 (例: ドローンや採掘のサイクルごと) で、アイテムテーブル全体を解析する代わりに、アイテムテーブルの戦闘結果台帳の行だけを読み取ります。データはサーバーと同じです。既定値: オン (推奨プリセット)。",
-          "ko": "커리어 전투 업데이트 (예: 드론 또는 채굴 사이클마다) 시 아이템 테이블 전체를 파싱하는 대신 아이템 테이블의 전투 결과 원장 행만 읽습니다. 데이터는 서버와 같습니다. 기본값: 켜짐 (권장 프리셋).",
-          "nl": "Gevechtsupdates voor carrière (bijv. elke drone- of miningcyclus) lezen alleen de rij van het gevechtsresultatenregister uit de itemtabel, in plaats van de hele itemtabel te parsen. Dezelfde gegevens als de server. Standaard: aan (voorinstelling Aanbevolen)."
-        },
-        "group": {
-          "en": "Recommended patches",
-          "pl": "Łatki z zestawu Zalecany",
-          "de": "Empfohlene Patches",
-          "fr": "Correctifs recommandés",
-          "ru": "Рекомендуемые патчи",
-          "zh_CN": "推荐补丁",
-          "ja": "推奨パッチ",
-          "ko": "권장 패치",
-          "nl": "Aanbevolen patches"
-        },
-        "type": "boolean",
-        "default": true,
-        "restart": "game_server",
-        "file": "settings",
-        "key": [
-          "careerCombatItemsRead"
         ],
         "advanced": true
       },
@@ -588,6 +500,50 @@
         "file": "settings",
         "key": [
           "receiptOnlyWrite"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "interactionScopeAllocFree",
+        "label": {
+          "en": "Lighter interaction checks",
+          "pl": "Lżejsze sprawdzanie interakcji",
+          "de": "Leichtere Interaktionsprüfungen",
+          "fr": "Vérifications d'interaction allégées",
+          "ru": "Облегчённые проверки взаимодействия",
+          "zh_CN": "减轻交互检查负载",
+          "ja": "インタラクション判定の負荷軽減",
+          "ko": "상호작용 검사 부하 줄이기",
+          "nl": "Lichtere interactiecontroles"
+        },
+        "description": {
+          "en": "The check whether two objects in space may target, shoot or see each other no longer creates temporary lists and objects on every call. The answer is the same as the server's. Turns itself off (server behavior) if the server code is not the expected version. Default: on.",
+          "pl": "Sprawdzenie, czy dwa obiekty w kosmosie mogą się namierzyć, ostrzelać lub zobaczyć, nie tworzy już tymczasowych list i obiektów przy każdym wywołaniu. Odpowiedź jest taka sama jak serwera. Wyłącza się sama (zachowanie serwera), jeśli kod serwera nie jest w oczekiwanej wersji. Domyślnie: włączony.",
+          "de": "Die Prüfung, ob zwei Objekte im Weltraum einander erfassen, beschießen oder sehen dürfen, erzeugt nicht mehr bei jedem Aufruf temporäre Listen und Objekte. Die Antwort ist dieselbe wie die des Servers. Schaltet sich selbst ab (Serververhalten), wenn der Servercode nicht die erwartete Version hat. Standard: an.",
+          "fr": "La vérification qui détermine si deux objets dans l'espace peuvent se verrouiller, se tirer dessus ou se voir ne crée plus de listes et d'objets temporaires à chaque appel. La réponse est la même que celle du serveur. Se désactive (comportement du serveur) si le code du serveur n'est pas dans la version attendue. Par défaut : activé.",
+          "ru": "Проверка, могут ли два объекта в космосе захватить, атаковать или видеть друг друга, больше не создаёт временные списки и объекты при каждом вызове. Ответ тот же, что у сервера. Отключается сама (поведение сервера), если код сервера не ожидаемой версии. По умолчанию: вкл.",
+          "zh_CN": "判断太空中两个物体能否互相锁定、攻击或看见的检查，不再在每次调用时创建临时列表和对象。结果与服务器相同。如果服务器代码不是预期版本，会自动关闭（使用服务器行为）。默认：开。",
+          "ja": "宇宙空間の 2 つのオブジェクトが互いにロック、攻撃、または視認できるかの判定で、呼び出しごとに一時的なリストやオブジェクトを作らなくなります。結果はサーバーと同じです。サーバーコードが想定バージョンでない場合は自動的にオフになります (サーバー標準の動作)。既定値: オン。",
+          "ko": "우주에서 두 물체가 서로 조준, 공격 또는 볼 수 있는지 확인할 때 호출마다 임시 목록과 객체를 만들지 않습니다. 결과는 서버와 같습니다. 서버 코드가 예상 버전이 아니면 스스로 꺼집니다 (서버 기본 동작). 기본값: 켜짐.",
+          "nl": "De controle of twee objecten in de ruimte elkaar mogen vastzetten, beschieten of zien, maakt niet meer bij elke aanroep tijdelijke lijsten en objecten. Het antwoord is hetzelfde als dat van de server. Schakelt zichzelf uit (servergedrag) als de servercode niet de verwachte versie is. Standaard: aan."
+        },
+        "group": {
+          "en": "Recommended patches",
+          "pl": "Łatki z zestawu Zalecany",
+          "de": "Empfohlene Patches",
+          "fr": "Correctifs recommandés",
+          "ru": "Рекомендуемые патчи",
+          "zh_CN": "推荐补丁",
+          "ja": "推奨パッチ",
+          "ko": "권장 패치",
+          "nl": "Aanbevolen patches"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "interactionScopeAllocFree"
         ],
         "advanced": true
       },
@@ -2235,50 +2191,6 @@
         "file": "settings",
         "key": [
           "bountyPoolRead"
-        ],
-        "advanced": true
-      },
-      {
-        "id": "careerStandingCorpMemo",
-        "label": {
-          "en": "Faster career standing checks",
-          "pl": "Szybsze sprawdzanie standingów kariery",
-          "de": "Schnellere Prüfung der Karriere-Standings",
-          "fr": "Vérifications de réputation de carrière plus rapides",
-          "ru": "Ускоренные проверки репутации для карьеры",
-          "zh_CN": "更快的生涯声望检查",
-          "ja": "キャリアのスタンディングチェックを高速化",
-          "ko": "더 빠른 커리어 스탠딩 검사",
-          "nl": "Snellere standingcontroles voor carrière"
-        },
-        "description": {
-          "en": "Each career sync checked every mission standing reward against its corporation, and every check re-read the whole corporation table, four times per sync. This looks each corporation up once per check, which is the same result with much less work after missions and reprocessing. Turns itself off (server behavior) if the server code is not the expected version. Off = server behavior. Default: off.",
-          "pl": "Każda synchronizacja kariery sprawdzała każdą nagrodę standingu za misję względem jej korporacji, a każde sprawdzenie czytało ponownie całą tabelę korporacji, cztery razy na synchronizację. Ta opcja wyszukuje każdą korporację raz na sprawdzenie; wynik jest taki sam przy dużo mniejszej pracy po misjach i reprocessingu. Wyłącza się sama (zachowanie serwera), jeśli kod serwera nie jest w oczekiwanej wersji. Wyłączony = zachowanie serwera. Domyślnie: wyłączony.",
-          "de": "Jede Karrieresynchronisierung prüfte jede Standing-Belohnung für Missionen gegen ihre Corporation, und jede Prüfung las die ganze Corporation-Tabelle neu, viermal pro Synchronisierung. Dies schlägt jede Corporation einmal pro Prüfung nach; das Ergebnis ist gleich bei viel weniger Arbeit nach Missionen und Wiederaufbereitung. Schaltet sich selbst ab (Serververhalten), wenn der Servercode nicht die erwartete Version hat. Aus = Serververhalten. Standard: aus.",
-          "fr": "Chaque synchronisation de carrière vérifiait chaque récompense de réputation de mission par rapport à sa corporation, et chaque vérification relisait toute la table des corporations, quatre fois par synchronisation. Cette option recherche chaque corporation une fois par vérification : même résultat avec beaucoup moins de travail après les missions et le retraitement. Se désactive (comportement du serveur) si le code du serveur n'est pas dans la version attendue. Désactivé = comportement du serveur. Par défaut : désactivé.",
-          "ru": "Каждая синхронизация карьеры проверяла каждую награду репутации за миссию по её корпорации, и каждая проверка заново читала всю таблицу корпораций, четыре раза за синхронизацию. Эта опция ищет каждую корпорацию один раз за проверку, с тем же результатом и гораздо меньшей работой после миссий и переработки. Отключается сама (поведение сервера), если код сервера не ожидаемой версии. Выкл. = поведение сервера. По умолчанию: выкл.",
-          "zh_CN": "每次生涯同步都会按军团检查每个任务声望奖励，而每次检查都会重新读取整张军团表，每次同步四次。此选项每次检查只查找一次每个军团，结果相同而任务和精炼后的工作量少得多。如果服务器代码不是预期版本，会自动关闭（使用服务器行为）。关 = 服务器行为。默认：关。",
-          "ja": "キャリアの同期ごとに、すべてのミッションスタンディング報酬をそのコーポレーションと照合しており、各チェックでコーポレーションテーブル全体を同期あたり 4 回読み直していました。これはチェックごとに各コーポレーションを 1 回だけ検索します。結果は同じで、ミッションと再処理の後の作業量は大幅に少なくなります。サーバーコードが想定バージョンでない場合は自動的にオフになります (サーバー標準の動作)。オフ = サーバー標準の動作。既定値: オフ。",
-          "ko": "커리어 동기화마다 모든 미션 스탠딩 보상을 해당 코퍼레이션과 대조했고, 검사마다 코퍼레이션 테이블 전체를 동기화당 4번 다시 읽었습니다. 이 설정은 검사마다 각 코퍼레이션을 1번만 조회합니다. 결과는 같고 미션과 재처리 후의 작업량은 훨씬 적습니다. 서버 코드가 예상 버전이 아니면 스스로 꺼집니다 (서버 기본 동작). 꺼짐 = 서버 기본 동작. 기본값: 꺼짐.",
-          "nl": "Elke carrièresynchronisatie controleerde elke standingbeloning van missies tegen haar corporation, en elke controle las de hele corporationtabel opnieuw, vier keer per synchronisatie. Dit zoekt elke corporation één keer per controle op: hetzelfde resultaat met veel minder werk na missies en reprocessing. Schakelt zichzelf uit (servergedrag) als de servercode niet de verwachte versie is. Uit = servergedrag. Standaard: uit."
-        },
-        "group": {
-          "en": "Off by default (trial or memory cost)",
-          "pl": "Domyślnie wyłączone (próba albo koszt pamięci)",
-          "de": "Standardmäßig aus (Testphase oder Speicherkosten)",
-          "fr": "Désactivés par défaut (essai ou coût mémoire)",
-          "ru": "Выключены по умолчанию (испытание или расход памяти)",
-          "zh_CN": "默认关闭（试用或内存开销）",
-          "ja": "既定でオフ (試験中またはメモリコスト)",
-          "ko": "기본 꺼짐 (시험 중 또는 메모리 비용)",
-          "nl": "Standaard uit (proef of geheugenkosten)"
-        },
-        "type": "boolean",
-        "default": false,
-        "restart": "game_server",
-        "file": "settings",
-        "key": [
-          "careerStandingCorpMemo"
         ],
         "advanced": true
       },

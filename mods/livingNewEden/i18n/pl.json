@@ -1346,5 +1346,11 @@
   "situation.fallback.system": "tym systemie",
   "situation.beltLabel": "Pas {n}",
   "situation.gateLabel": "bramie",
-  "site.event.factionLabel": "{noun} {faction}"
+  "site.event.factionLabel": "{noun} {faction}",
+  "notice.fuelStation.tooClose": "Stacja paliwowa musi stać co najmniej {meters} m od bramy lub stacji.",
+  "notice.fuelStation.systemFull.one": "W tym systemie stoi już {max} stacja paliwowa.",
+  "notice.fuelStation.systemFull.few": "W tym systemie stoją już {max} stacje paliwowe.",
+  "notice.fuelStation.systemFull.many": "W tym systemie stoi już {max} stacji paliwowych.",
+  "notice.fuelStation.systemFull.other": "W tym systemie stoi już {max} stacji paliwowej.",
+  "notice.fuelDepot.sold": "Twoja stacja paliwowa w {system} sprzedała {units} jedn. paliwa za {isk} ISK."
 }

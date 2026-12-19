@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { createManualClock } = require("../../lib/util/clock");
 const { chooseChannel, unitPriceCents, brokerFeeIsk, proceedsDelta } = require("../../lib/freeCorps/marketChannel");
 const { upFreeCorpOutbox, upFreeCorpContracts, upFreeCorpCouriers, upFreeCorpMarketOrders } =

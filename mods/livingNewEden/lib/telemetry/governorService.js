@@ -3,6 +3,7 @@
 const { performance } = require("node:perf_hooks");
 const { normalizeOptions, createLoadGovernor, MODE, MODE_LEVEL, SIGNAL, WORK_CLASS } = require("./loadGovernor");
 const { createPauseLedger } = require("./pauseLedger");
+const { createPlayerFloor } = require("./playerFloor");
 
 const MS_PER_SECOND = 1000;
 const MAX_DETAIL_LENGTH = 200;
@@ -27,6 +28,9 @@ const ESCALATION_METRIC_BY_SIGNAL = Object.freeze({
   [SIGNAL.LATENESS]: Object.freeze({ CONSTRAINED: METRIC_ESCALATION_LATENESS_WARNING,
     OVERLOADED: METRIC_ESCALATION_LATENESS_OVERLOAD, SHED: METRIC_ESCALATION_UNPLAYABLE }),
 });
+const METRIC_FLOOR_GRANTED = "governor.floor.granted";
+const METRIC_FLOOR_REFUSED = Object.freeze({ FLOOR_BUDGET: "governor.floor.refused.FLOOR_BUDGET",
+  SPIKE: "governor.floor.refused.SPIKE", UNPLAYABLE: "governor.floor.refused.UNPLAYABLE" });
 const PERCENT_LOG_DECIMALS = 2;
 
 function noop() {}
@@ -227,15 +231,31 @@ function startGovernor(deps) {
       }
     }
 
+    const floorOptions = g.playerFloor || {};
+    const floor = createPlayerFloor({ enabled: floorOptions.enabled === true, perMinute: floorOptions.perMinute,
+      maxP95Ms: floorOptions.maxP95Ms });
+    telemetry.count(METRIC_FLOOR_GRANTED, 0);
+    for (const name of Object.values(METRIC_FLOOR_REFUSED)) telemetry.count(name, 0);
+    function admitsFloor(key, nowMs) {
+      const atMs = nowMs === undefined ? now() : nowMs;
+      const policy = gov.getPolicy();
+      const result = floor.admit(key, atMs,
+        { mode: policy.mode, overlay: gov.getStatus().overlay, p95Ms: policy.p95Ms });
+      if (result.ok) telemetry.count(METRIC_FLOOR_GRANTED);
+      else if (METRIC_FLOOR_REFUSED[result.reason]) telemetry.count(METRIC_FLOOR_REFUSED[result.reason]);
+      return result;
+    }
+
     let stopped = false;
     const api = Object.freeze({
       evaluate,
       getPolicy: gov.getPolicy,
       admits,
+      admitsFloor,
       runAdmitted,
       getStatus() {
         const st = gov.getStatus();
-        return { ...st, counts: { ...st.counts, excusedSamples: excuse.samples } };
+        return { ...st, counts: { ...st.counts, excusedSamples: excuse.samples }, floor: floor.status(now()) };
       },
       stop() {
         if (stopped) return;

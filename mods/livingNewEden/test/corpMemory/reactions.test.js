@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { reactionSettingsOf } = require("../../lib/corpMemory/reactionRules");
 const { findCompose } = require("../config/composeKeys.test");
 

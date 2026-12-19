@@ -29,7 +29,7 @@ function withSettings(value, fn) {
 function register(ctx) {
   const { test } = ctx;
 
-  test("hotpath21 SPRH1 preset none = defaults; HOTPATH_PRESET=recommended turns on 8 keys", () => {
+  test("hotpath21 SPRH1 preset none = defaults; HOTPATH_PRESET=recommended turns on 6 keys", () => {
     const summaries = [];
     const none = loadConfig({ env: { HOTPATH_PRESET: "none" }, settingsPath: MISSING, warn: () => {},
       onPreset: (s) => summaries.push(s) });
@@ -38,10 +38,10 @@ function register(ctx) {
     assert.strictEqual(presetLine(summaries[0]), null);
     const rec = loadConfig({ env: { HOTPATH_PRESET: "recommended" }, settingsPath: MISSING, warn: () => {},
       onPreset: (s) => summaries.push(s) });
-    assert.strictEqual(KEYS.length, 8);
+    assert.strictEqual(KEYS.length, 6);
     for (const key of KEYS) assert.strictEqual(rec[key], true, key);
     assert.strictEqual(rec.preset, "recommended");
-    assert.strictEqual(presetLine(summaries[1]), "preset recommended (environment): 8 of 8 settings applied");
+    assert.strictEqual(presetLine(summaries[1]), "preset recommended (environment): 6 of 6 settings applied");
     for (const key of Object.keys(DEFAULTS).filter((k) => !KEYS.includes(k) && k !== "preset")) {
       assert.deepStrictEqual(rec[key], none[key], key);
     }
@@ -52,10 +52,10 @@ function register(ctx) {
       let summary = null;
       const c = loadConfig({ env: {}, settingsPath: file, warn: () => {}, onPreset: (s) => { summary = s; } });
       assert.strictEqual(c.dungeonIndex, false);
-      assert.strictEqual(c.careerAbyssalRead, true);
+      assert.strictEqual(c.templateReadOnlyView, true);
       assert.strictEqual(summary.layer, "settings.json");
       assert.deepStrictEqual(summary.overridden, [{ key: "dungeonIndex", source: "settings.json" }]);
-      assert.strictEqual(summary.applied.length, 7);
+      assert.strictEqual(summary.applied.length, 5);
     });
   });
 

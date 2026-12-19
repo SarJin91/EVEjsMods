@@ -5,7 +5,7 @@ const workerThreads = require("node:worker_threads");
 const defaultLogger = require("./lib/log");
 const { presetLine } = require("./lib/settingsPreset");
 
-const MOD_VERSION = "0.8.8";
+const MOD_VERSION = "0.9.0";
 const MOD_DIR = __dirname;
 
 const INSTALL_FLAG = "__shipWingLoaderInstalled";
@@ -700,7 +700,18 @@ function createDrones(ctx) {
     wingTwins: (charId) => (ctx.wing && typeof ctx.wing.activeTwinsOf === "function"
       ? ctx.wing.activeTwinsOf(charId) : []),
     ...droneMiningDeps(ctx) });
-  return { sidecar, status: "ok" };
+  return { sidecar, status: "ok", access: made.access };
+}
+
+function createDps(ctx, drones) {
+  const { createDpsAccessFromGame } = require("./lib/adapter/dpsAccess");
+  const made = createDpsAccessFromGame(ctx.adapter, { combat: ctx.combatAccess, drones: drones.access,
+    config: ctx.config });
+  if (!made.ok) {
+    ctx.logger.log(`dps panel NOT available - ${made.reason}; no GetDps`);
+    return { access: null, status: `off:${made.reason}` };
+  }
+  return { access: made.access, status: "ok" };
 }
 
 function droneMiningDeps(ctx) {
@@ -1117,6 +1128,15 @@ function defaultStartServices(world, ctx) {
     }
   }
   ctx.cargoAccess = cargo.access || null;
+  let dps = { access: null, status: "off" };
+  if (ctx.config.dpsPanelEnabled === true) {
+    try {
+      dps = createDps(ctx, drones);
+    } catch (err) {
+      startStepFailed(ctx, "dps", "dps panel failed - no GetDps", err);
+      dps = { access: null, status: "off:error" };
+    }
+  }
   const wingRigs = createWingRigs(ctx);
   const wingSets = openWingSets(ctx);
   const wing = createWingService({
@@ -1140,6 +1160,7 @@ function defaultStartServices(world, ctx) {
     formationReady: () => formation.status === "ok" || formation.status === "ok-memory",
     boardReady: () => Boolean(ctx.boardHook),
     cargo: cargo.access || undefined,
+    dpsAccess: dps.access || undefined,
     perf: ctx.perf || undefined,
     wingRigs: wingRigs.access || undefined,
     wingSets: wingSets || undefined,
@@ -1303,7 +1324,8 @@ function defaultStartServices(world, ctx) {
     + ` wingWarp=${wingWarpStatus(ctx, live, wing)}`
     + `${ctx.config.wingRigBonusesEnabled === true ? ` rigs=${wingRigs.status}` : ""}`
     + `${wingWarpStatus(ctx, live, wing) === "ok" ? ` wingWarpSites=${wingWarpSitesStatus(ctx, live, wing)} `
-      + `wingWarpSync=${wingWarpSyncStatus(ctx, live, wing, warpSyncHook)}` : ""}`);
+      + `wingWarpSync=${wingWarpSyncStatus(ctx, live, wing, warpSyncHook)}` : ""}`
+    + `${ctx.config.dpsPanelEnabled === true ? ` dps=${dps.status}` : ""}`);
 }
 
 function wingWarpSitesStatus(ctx, live, wing) {
@@ -1547,7 +1569,10 @@ function installClientDelivery(deps) {
   let delivery = null;
   try {
     const payload = buildPayload(String(readFile(path.join(MOD_DIR, CLIENT_SOURCE_REL))));
-    if (payload.ok) delivery = createClientDelivery({ encoded: payload.encoded, log: deps.logger });
+    if (payload.ok) {
+      delivery = createClientDelivery({ encoded: payload.encoded,
+        log: { debug: (line) => deps.logger.debug(line), warn: (line) => deps.logger.log(line) } });
+    }
   } catch (_err) {
     delivery = null;
   }

@@ -17,10 +17,29 @@ database (a fleet far from players is a row, not a ship in space), and battles
 far from players are settled by the mod's own resolver. Some effects are
 visible in the game.
 
-Version 0.9.0, for EveJS 261130.2. Runs on Node 24 and newer.
+Version 0.9.1, for EveJS 261130.2. Runs on Node 24 and newer.
 
 ## Changes
 
+- 0.9.2: Fuel Station (a Custom Types item) shows as a large fuel tank that
+  every pilot in the system sees and can warp to, and it can stand closer than
+  50 km to gates and stations. Owners sell fuel and buyers pay from a window in
+  the client, with no docking and no chat commands (`fuelDepots.enabled` stays
+  off). Local shows only pilots you can meet. Factions short of isotopes keep
+  moving with what they hold. A material flow ledger and per-faction shortage
+  profiles follow where minerals come from and go (`materials.enabled` stays
+  off). Client windows over their size limit log one warning. Population
+  pilots docked at a station show in its guest list
+  (`population.live.stationGuestsEnabled`, `population.live.maxGuestsPerStation`),
+  and under OVERLOADED or SHED the player's system still gets a small garrison
+  at the station (`governor.playerFloor.enabled`,
+  `fleetExposure.presence.playerFloor.enabled`, 3 ships, once a minute).
+- 0.9.1: the status page no longer shows working factions as BLOCKED when all
+  their buy offers are open and wait for deliveries, or when hulls are missing
+  only because the minerals to build them are still being mined. Rogue Drones
+  no longer stop at gates for lack of isotopes they cannot buy (no treasury);
+  `survival.fuel.exemptKinds` (default `hive`) sets which faction kinds jump
+  without fuel.
 - 0.9.0: plays on the galaxy of the Create New Eden mod. Routes and the status
   page map show only that galaxy, Pochven and wormhole space; each faction
   starts in its new capital and guards gates more strongly near it. Nothing to
@@ -302,6 +321,56 @@ the counters of what the rules cost the world.
 
 `survival.enabled` off turns all of it off; `survival.refreshMs` sets how
 often the rules are read again.
+
+## Fuel stations
+
+Off by default (`fuelDepots.enabled`). A player sells isotopes from a deployed
+Mobile Depot or Fuel Station without docking.
+
+- **Getting a station:** the Fuel Station (type 340560) comes with the
+  customTypes mod. Buy its blueprint 340561 in the customTypes blueprint shop
+  and build it with the Mobile Depot materials, or spawn it as a GM. Apply the
+  customTypes client data first, otherwise the client does not know the type.
+- **Look:** in space it shows a large storage tank instead of the small Mobile
+  Depot (`fuelDepots.look.graphicId`, default 2007; 0 keeps the Mobile Depot
+  model). Show Info and the hangar keep the Mobile Depot look. The menu, the
+  hold, reinforce and scoop work as for a Mobile Depot.
+- **Beacon:** the station is a global ball (`fuelDepots.look.global`), so every
+  pilot in the system sees it in the overview and can warp to it without
+  probes. If the overview profile hides the Mobile Depot group, turn that group
+  on. `fuelDepots.look.typeIds` lists the types that get the look and the
+  beacon; a vanilla Mobile Depot stays small and needs probes. Stations in
+  systems the server loads before the mod starts (Jita, always-on systems) get
+  the look once at start, up to `fuelDepots.look.refreshMax`.
+- **Placement:** a Fuel Station may be launched near stargates and stations
+  (`fuelDepots.placement.anywhere`), down to `fuelDepots.placement.minSurfaceMeters`
+  (default 5000 m) from the placed station, 2500 m ahead of the ship, to the
+  gate or station surface. A Mobile Depot
+  keeps the 50 km rule. The 6 km to another depot, 40 km to a tower and the ESS
+  field still apply to both. One system takes at most
+  `fuelDepots.placement.maxPerSystem` stations in space (default 10, 0 = no
+  limit), so the overview does not fill up.
+- **Selling:** put isotopes into the station hold, right-click the station,
+  pick "Fuel station", set the price and press "Open sale". The Neocom button
+  "Fuel stations" opens the same window; its "My stations" tab lists your
+  stations with stock, sold units and ISK, and lets you change the price or
+  close the sale.
+- **Buying:** the Neocom window lists stations in the system and nearby. Fly
+  within `fuelDepots.accessRangeMeters` (default 2500 m), press "Buy" or "Buy
+  to full", then "Confirm". The fuel goes into the fuel bay, the rest into the
+  cargo hold; the buyer pays the owner directly.
+- **Owner mail:** when a sale finishes, the owner gets an EVE mail with the
+  units, ISK and system, batched with the other Living New Eden notices
+  (needs `notices.enabled`). The buyer sees the result in the window.
+- **Sweep:** every `fuelDepots.sweepIntervalMs` the mod checks up to
+  `fuelDepots.sweepPageSize` open stations. A station that is gone (destroyed,
+  scooped) closes, and its unfinished sales refund the buyer; a reinforced
+  station pauses and reopens after reinforce. A purchase that lost its step
+  is resumed, a reservation older than `fuelDepots.quoteTtlMs` that never
+  charged is cancelled, and finished sales older than
+  `fuelDepots.saleRetentionMs` are deleted together with their item receipts.
+- **Status:** the observer view "Fuel depots" shows the counters; telemetry
+  has the `fuelDepots.*` metrics.
 
 ## Known limits
 

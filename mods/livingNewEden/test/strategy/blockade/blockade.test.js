@@ -3,7 +3,7 @@
 const assert = require("node:assert");
 const path = require("node:path");
 
-const config = require("../../../config");
+const config = require("../../_support/configCache");
 const { createContactService } = require("../../../lib/battle/contactService");
 const { createUnavailableBattle } = require("../../../lib/battle");
 const { startBlockade, createUnavailableBlockade, REQUIRED, SOFT_ROOTS } = require("../../../lib/strategy/blockade");

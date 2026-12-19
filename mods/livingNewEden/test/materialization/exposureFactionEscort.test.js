@@ -9,7 +9,7 @@ const F = require("../../lib/fleetExposure/factionEscortRules");
 const { COUNTER_NAMES } = require("../../lib/materialization/exposureStep");
 const { carriersOf } = require("../../lib/economy/logistics/cargo");
 const { CARRIER_GROUPS } = require("../../lib/economy/data/cargoVolumes");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 
 const { S } = H;
 const { setup, convoyFleet, intoWindow, CHAR, PLAYER_SHIP, pos, stagedMiner } = rig;

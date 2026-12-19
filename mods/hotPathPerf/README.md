@@ -13,11 +13,11 @@ EveJS loader mod (tested on 261115.2 and 261108.1). Two kinds of features:
 - **Diagnostics without behaviour changes:** wall-clock timing of selected server calls that `[PacketPerf]` does not see, or sees without detail.
 - **Optional hot-path fixes:** each one behind its own flag, most off by default. Every fix wraps a vendor function, checks the vendor code it depends on (probe and/or SHA-1 fingerprint) and, on any mismatch or error, disables itself for the rest of the process and falls back to unchanged vendor behaviour.
 
-Fixes that are **on by default**: the eight fixes of the Recommended preset (see below), location pre-warm, scheduler queue limit, scheduler overdue job gate, startup stall watch, owned sov hub echo mask, cyno jammer broadcast filter. Everything else is off by default.
+Fixes that are **on by default**: the six fixes of the Recommended preset (see below), location pre-warm, scheduler queue limit, scheduler overdue job gate, startup stall watch, owned sov hub echo mask, cyno jammer broadcast filter. Everything else is off by default.
 
 ## Recommended preset
 
-One launcher setting, `preset` (`HOTPATH_PRESET`), at the top of the form: `recommended` (default) or `none`. `recommended` turns on the eight fixes the reference server runs: `dungeonIndex`, `careerAbyssalRead`, `careerCombatItemsRead`, `templateReadOnlyView`, `rockRemainderCoalesce`, `structuresSystemFilter`, `dronePersistCoalesce`, `tickStructuresThrottle`. `none` turns the whole set off. Layers: defaults < preset < `settings.json` < environment < in-game override. A value you set yourself always wins over the preset, also an explicit `false`. The launcher form shows the Recommended values in the group **Recommended patches**: to turn off one fix, switch it off and save (or set its variable to `0`). The preset cannot be changed in game; a change works after a server restart. At start the log shows one line, for example `[hotPathPerf] preset recommended (default): 8 of 8 settings applied` or `[hotPathPerf] preset recommended (settings.json): 7 of 8 settings applied; set by the player: dungeonIndex (environment)`. An unknown value prints a `WARN preset ... - ignored` line and keeps the next lower layer (in the end `recommended`).
+One launcher setting, `preset` (`HOTPATH_PRESET`), at the top of the form: `recommended` (default) or `none`. `recommended` turns on the six fixes the reference server runs: `dungeonIndex`, `templateReadOnlyView`, `rockRemainderCoalesce`, `structuresSystemFilter`, `dronePersistCoalesce`, `tickStructuresThrottle`. `none` turns the whole set off. Layers: defaults < preset < `settings.json` < environment < in-game override. A value you set yourself always wins over the preset, also an explicit `false`. The launcher form shows the Recommended values in the group **Recommended patches**: to turn off one fix, switch it off and save (or set its variable to `0`). The preset cannot be changed in game; a change works after a server restart. At start the log shows one line, for example `[hotPathPerf] preset recommended (default): 6 of 6 settings applied` or `[hotPathPerf] preset recommended (settings.json): 5 of 6 settings applied; set by the player: dungeonIndex (environment)`. An unknown value prints a `WARN preset ... - ignored` line and keeps the next lower layer (in the end `recommended`).
 
 Launcher form: on top only `preset` and `enabled`; the rest is under **Show advanced settings** in the groups **Recommended patches**, **Startup and scheduler**, **Startup diagnostics**, **Off by default (trial or memory cost)** and **Logging**.
 
@@ -132,42 +132,6 @@ Flag `prewarmAnomalyLists` (`HOTPATH_PREWARM_ANOMALY_LISTS`), **on by default**.
 - Log: `[hotPathPerf] prewarm anomalyLists cold=<ms>ms warm=<ms>ms` (`warm=-` when the vendor has no `_testing.invalidateCache`). Failure: `[hotPathPerf] WARN prewarm anomalyLists failed after <ms>ms: <msg>` or `... skipped: CACHE_MGR_NOT_LOADED`. Startup continues.
 - The probe expects `SpaceRuntime.preloadStartupSolarSystems#anomalyPrewarm` and `DungeonInstanceCacheMgrService#anomalyPrewarmDeps`; if missing: `DRIFT`, no pre-warm.
 - If `warm` is above `slowCallMs`, normal rebuilds after site changes are slow as well; the pre-warm does not fix that part.
-
-## Abyssal career read
-
-Flag `careerAbyssalRead` (`HOTPATH_CAREER_ABYSSAL_READ`), **on by default (Recommended preset)**. Obsolete on EveJS 261108.1 and later (see the version notes). On older builds, `careerAbyssalSources.readRuns()` on every `careerProgress.syncCharacter` and `dungeonTrackingRuntime` `reconcileRun` calls `gameStore.readPersisted("dungeonRuntimeState", "/")`, which parses the whole table (on a large server 2511 instances, ~130 MB of JSON), while only instances with `siteFamily === "abyssal"` and `siteKind === "abyssal-pocket"` are needed.
-
-- Scope: wrappers on `careerAbyssalSources.reconcile` / `reconcileRun` (depth counter). Gate: `gameStore.readPersisted` in scope, only for the `dungeonRuntimeState` table and a path without segments (`"/"`, `""`, none), arms a one-shot serve for the duration of the original. Serve: `sqliteStore.loadExistingTableObject("dungeonRuntimeState")` returns an object built by the vendor `assembleFromRows` with the table scalars and `instancesByID` holding only the candidates. Reads of `/instancesByID/<id>` and other tables get the full vendor result. Error handling, `ensureSqliteReady` and `READ_ERROR` codes stay with the vendor.
-- Reads use a separate read-only connection to the same database (`readonly`, `fileMustExist`, `query_only`, the `better-sqlite3` addon through `createRequire` from `sqliteStore.js`, one read transaction per call). Memory holds only the key classification (candidate yes/no), not content; candidate content is read from the database on every call. New keys are classified by SQL (`instr(json,'"abyssal-pocket"')`, then `json_extract` of family/kind); known keys are reclassified on a rolling basis, `careerAbyssalReadReclassifyPerCall` per call.
-- Disable reasons: `order` (someone already wrapped `readPersisted` / `loadExistingTableObject`), `drift` (probe, or a different `ROW_KEY_SEP` / table groups), `limit` (keys >= `careerAbyssalReadMaxKeys`), `legacy` (an `instancesByID` skeleton with a blob from an old install), `parity`, `error`, `obsolete`.
-- Parity (`careerAbyssalReadParityCheck`): compares the scalars, the keys and the JSON of the abyssal-pocket instances. A mismatch causes one retry of our read (a commit between the reads); a second mismatch means `disabled: parity` and the vendor result.
-- Stats: `[hotPathPerf] stats careerAbyssalRead state=... keys=... candidates=... served=... fallback=<reason:n> classified=... reclassified=... serveMaxMs=... firstBuildMs=... parityChecks=... parityRetries=...`. `firstBuildMs` is the one-off cost of the first classification after a restart.
-
-| Key | Env | Default |
-|---|---|---|
-| `careerAbyssalRead` | `HOTPATH_CAREER_ABYSSAL_READ` | `false` |
-| `careerAbyssalReadParityCheck` | `HOTPATH_CAREER_ABYSSAL_READ_PARITY` | `false` |
-| `careerAbyssalReadReclassifyPerCall` | `HOTPATH_CAREER_ABYSSAL_READ_RECLASSIFY` | `64` (0 = off) |
-| `careerAbyssalReadMaxKeys` | `HOTPATH_CAREER_ABYSSAL_READ_MAX_KEYS` | `200000` |
-| `careerAbyssalReadBusyTimeoutMs` | `HOTPATH_CAREER_ABYSSAL_READ_BUSY_MS` | `5000` |
-
-## Career combat ledger read
-
-Flag `careerCombatItemsRead` (`HOTPATH_CAREER_COMBAT_ITEMS_READ`), **on by default (Recommended preset)**. Obsolete on EveJS 261108.1 and later. On older builds, `careerCombatOutcomes.reconcile` (on every `careerProgress.sync`, e.g. after every mining drone cycle), after the `flushCareerCombatOutcomes()` fence, calls `itemStore.listPendingCareerCombatOutcomes`, which calls `gameStore.readPersisted("items", "/")`. That parses the whole `items` table (about 20% of game thread CPU in one profile), while the vendor only uses the `__evejsCareerCombatOutcomes` key.
-
-- Scope: wrapper on `itemStore.listPendingCareerCombatOutcomes` (export field, depth counter). Gate: `gameStore.readPersisted` in scope, only for the `items` table and a path without segments. Serve: `sqliteStore.loadExistingTableObject("items")` returns the vendor `assembleFromRows` of only the `__evejsCareerCombatOutcomes` rows (and `__evejsCareerCombatOutcomes\u001f...`, should the vendor turn it into a row group), read with one primary-key query. No row = `{}` (vendor: empty ledger). Other paths and tables = full vendor result.
-- The gate and serve are **the same wrapper** as the abyssal career read (`lib/careerReadDispatch.js`): `readPersisted` and `loadExistingTableObject` are wrapped once when either flag is on, and each fix has its own scope, table, disable state and stats. The flags work independently.
-- No content cache: a separate read-only connection, one read transaction per call. The vendor order stays: fence first, then our read.
-- Disable reasons: `order`, `drift` (probe or a different `ROW_KEY_SEP`), `parity`, `error`, `obsolete`.
-- Parity (`careerCombatItemsReadParityCheck`): compares the ledger JSON. A mismatch causes one retry; a second means `disabled: parity` and the vendor result.
-- Stats: `[hotPathPerf] stats careerCombatItemsRead state=... rows=... served=... fallback=<reason:n> serveMaxMs=... parityChecks=... parityRetries=...`.
-- The probe requires `itemStore.listPendingCareerCombatOutcomes#scope`, `gameStore.readPersisted#combatGate`, `sqliteStore#combatDeps`, `sqliteStore.loadExistingTableObject#combatServe` (missing = `DRIFT` and `; careerCombatItemsRead disabled: drift`).
-
-| Key | Env | Default |
-|---|---|---|
-| `careerCombatItemsRead` | `HOTPATH_CAREER_COMBAT_ITEMS_READ` | `false` |
-| `careerCombatItemsReadParityCheck` | `HOTPATH_CAREER_COMBAT_ITEMS_READ_PARITY` | `false` |
-| `careerCombatItemsReadBusyTimeoutMs` | `HOTPATH_CAREER_COMBAT_ITEMS_READ_BUSY_MS` | `5000` |
 
 ## Read-only templates
 
@@ -494,6 +458,24 @@ Flag `fittingSnapshotShipScope` (`HOTPATH_FITTING_SNAPSHOT_SHIP_SCOPE`), **off b
 | `fittingSnapshotShipScope` | `HOTPATH_FITTING_SNAPSHOT_SHIP_SCOPE` | `false` |
 | `fittingSnapshotShipScopeVerify` | `HOTPATH_FITTING_SNAPSHOT_SHIP_SCOPE_VERIFY` | `false` |
 
+## Interaction scope without allocations
+
+Flag `interactionScopeAllocFree` (`HOTPATH_INTERACTION_SCOPE_ALLOC_FREE`), **on by default**. `canEntitiesInteractLocally` in `space/destiny/identity/interactionScope.js` decides whether two objects in space share a space (dungeon, Abyssal room, AIR/NPE owner lane). Target locks, drones, NPCs and the scene tick call it for every pair, and every call worked out the scope of both sides again with new lists, closures and result objects. In a fight scene the file took about 9% of the scene tick CPU, the most of all movement, bubble and targeting functions.
+
+- `resolveEntityInteractionScope`, `canEntitiesInteractLocally` and `canEntityDiscoverTarget` are replaced by versions that do the same checks in the same order with loops and local variables instead of lists and closures. The exported `resolveEntityInteractionScope` still returns a new object with the same fields in the same order; the two checks fill reused scratch objects that never leave the mod. Safe integer IDs skip the BigInt round trip of `entityID.js` with the same result; other IDs go to the vendor functions. Owner checks call the vendor `resolveEntityActorCharacterID`.
+- First-load export replacement (about 100 server files destructure these exports at load time). Already loaded when the hook is installed: `disabled:dead-wrap`, the vendor functions stay.
+- Fingerprints (sha1) are checked before the replacement: the marker lists and the 15 functions of `interactionScope.js` that the checks run through, and `unwrapEntityID`, `parseEntityIDBigInt`, `normalizePersistentEntityID`, `normalizeNonNegativeInt64` in `entityID.js`. Another text gives `WARN interactionScopeAllocFree disabled: drift (...)` and the exports stay the vendor ones.
+- Loaded line: `interactionScopeAllocFree=off|waiting|on|disabled:<reason>`. The replacement itself logs `interactionScopeAllocFree: on`.
+
+## Server Health window deflate
+
+Flag `serverHealthDeflate` (`HOTPATH_SERVER_HEALTH_DEFLATE`), **on by default**. At every login of a staff account EveJS appends the Server Health window (`services/serverHealth/client/serverHealthWindow.py`, about 36 KB) to the login code as raw base64, about 48 KB of text. The client limit is far away, but this login code is shared with the client windows of other mods.
+
+- `buildServerHealthWindowSignedFuncSource` in `services/serverHealth/serverHealthClientDelivery.js` is wrapped on its exports object (the handshake calls it through the module object at every login). Exactly one line changes: `base64.b64decode('<source>')` becomes `__import__('zlib').decompress(base64.b64decode('<deflated source>'))`, so the client runs byte for byte the same window code. Saves about 36 KB per staff login.
+- The deflated text is checked once per process (inflating it gives the original bytes) and kept in memory for the same vendor text.
+- Another line shape (no such line, two of them, text that is not base64, deflate not smaller) sends the vendor lines unchanged and logs once `server health window kept as base64 - <reason>`.
+- Loaded line: `serverHealthDeflate=off|hooked`. The line is printed at server start, before any login, so it says `hooked` even when the vendor line shape has changed. A refusal shows only at the first staff login, as the `server health window kept as base64 - <reason>` log line. After an EveJS update the test `server-health-deflate-vendor-template` reads `serverHealthClientDelivery.js` and fails when the builder no longer has exactly one `base64.b64decode('<source>')` line.
+
 ## Bounty list cache
 
 Flag `bountyListCache` (`HOTPATH_BOUNTY_LIST_CACHE`), **on by default**. The client calls `bountyProxy.GetBountiesAndKillRights` (and `GetBounties`) with an empty target list after kills. For an empty list the vendor reads the whole `characters` table, collects every character, corporation and alliance ID, and builds one bounty entry per owner, cloning each character record twice. On a world with many characters that took 0.4-1.4 s per call. The cache keeps the bounty list of that answer and returns a copy until the data behind it changes.
@@ -701,21 +683,6 @@ Flag `bountyPoolRead` (`HOTPATH_BOUNTY_POOL_READ`), **off by default**. Obsolete
 | `bountyPoolRead` | `HOTPATH_BOUNTY_POOL_READ` | `false` |
 | `bountyPoolReadParityCheck` | `HOTPATH_BOUNTY_POOL_READ_PARITY` | `false` |
 
-## Corporation memo in career sync
-
-Flag `careerStandingCorpMemo` (`HOTPATH_CAREER_STANDING_CORP_MEMO`), **off by default**. Obsolete on EveJS 261115.2. On older builds the career sync (`careerGoalGatewayService.runPendingCareerSyncs` -> `careerProgress.syncCharacter`) evaluates 4 `corporation-standing` thresholds. For every `mission-reward:*:standing` receipt and every change >= the threshold, `careerStandingSources.observe` calls `corporationState.getCorporationRecord`, and the vendor normalises the whole corporation table on every call (`ensureCorporationsInitialized`); in one profile 237 of 937 ms.
-
-- Scope = one `careerStandingSources.observe` call (export wrapper; synchronous read, no write). In scope the first `getCorporationRecord(id)` goes to the vendor with full semantics; a repeat of the same ID gets the same object (also `null`). A vendor exception is not memoised. Out of scope and with extra arguments: vendor.
-- SHA-1 fingerprint (LF): the whole `careerStandingSources.js` and the body of `getCorporationRecord`. Different = `WARN careerStandingCorpMemo disabled: drift (...)`, nothing wrapped.
-- Parity (`careerStandingCorpMemoParityCheck`): every hit is also computed by the vendor; a difference = `disabled: parity` and the vendor result.
-- Stats (only windows with traffic): `[hotPathPerf] stats careerStandingCorpMemo state=... observes=... calls=... vendorCalls=... hits=... parityChecks=...`. After enabling, check the ratio of `calls` to `vendorCalls`. Loaded line: `careerStandingCorpMemo=on|waiting|disabled:<reason> parity=...`.
-- Probe: `corporationState.getCorporationRecord#corpMemo` is required; `careerStandingSources.observe#corpMemoScope` is lazy (the module loads on the first sync); before it loads: `; careerStandingCorpMemo waiting`.
-
-| Key | Env | Default |
-|---|---|---|
-| `careerStandingCorpMemo` | `HOTPATH_CAREER_STANDING_CORP_MEMO` | `false` |
-| `careerStandingCorpMemoParityCheck` | `HOTPATH_CAREER_STANDING_CORP_MEMO_PARITY` | `false` |
-
 ## Deferred retire of reprocessing receipts
 
 Flag `reprocessingReceiptRetireDefer` (`HOTPATH_REPROCESSING_RECEIPT_RETIRE_DEFER`), **off by default**. After every reprocessing settlement `reprocessingSettlementState.retireOperationReceipts` calls `reprocessingItemCustody.retireReceipts(keys)`. The vendor removes the receipts with an `items` write without `indexDelta`: a full item projection publish, and the observer fan-out rebuilds the whole index (about 130 ms per settlement, inside the client call). The caller only logs the result.
@@ -736,7 +703,6 @@ Flag `reprocessingReceiptRetireDefer` (`HOTPATH_REPROCESSING_RECEIPT_RETIRE_DEFE
 
 ### 261108.1
 
-- **Abyssal career read and career combat ledger read: not needed.** Upstream reads only the rows it needs: `careerAbyssalSources.readRuns` -> `gameStore.readPersistedAbyssalInstances` (SQL, abyssal pockets only), `reconcileRun` -> a single `/instancesByID/<id>` entry; `itemStore.listPendingCareerCombatOutcomes` -> `gameStore.readPersistedPendingCareerCombatOutcomes` (SQL by character). With the flag on, the mod sees the new readers in the `sqliteStore`/`gameStore` exports and disables the fix: `WARN careerAbyssalRead disabled: obsolete (...)` / `WARN careerCombatItemsRead disabled: obsolete (...)`, nothing wrapped, no DRIFT. Leave the flags off.
 - **Scheduler boundary:** `getUniversePersistentLifecycleBoundary` no longer calls `listInstancesByLifecycle` (scalar projection `dungeonRuntimeState.listUniversePersistentLifecycleEntries`, no clones). The active location index still works for the cache mgr and ice; the boundary measurement is unchanged.
 - **Rock depletion coalescing:** the new reader `dungeon/missionMiningSettlement.js` rewrites the scene rocks from the record on every cycle (like AIR), and career locations with `populationHints.retailResourceRevision === 1` set the live rock state from the record at materialisation. Instances with a `spawnState.missionMining` journal or with that flag pass through (`passthrough=...,mission:n`). A patch that creates the mission journal takes that instance's buffer along (record map + buffer in the same write).
 - **Drone persist coalescing:** `persistDroneEntityState` now calls `itemStore.updateInventoryItemSuccessOnly`, which internally calls the local `updateInventoryItem` (an export wrapper would not see it). The mod also wraps that export (point `itemStore.updateInventoryItemSuccessOnly#droneCoalesce`); after a real write it takes the base from `findItemById` and writes deferred movement with a full `updateInventoryItem`. That export missing when `droneRuntime` loads = `disabled: order`.
@@ -750,7 +716,6 @@ Upstream fixed some of the clones the mod patched. With the flag on, the mod rec
 - **Owner blueprint list: obsolete.** `getStoredBlueprintState` and `getJobByID` read the live table object (`readTableView`/`readJobsView` in `industryRuntimeState.js`), so the list loop no longer clones tables per blueprint. A full clone remains only for the one-off lazy BPO write without a record.
 - **Incursion tale list memo: obsolete.** `incursionLifecycleStore.readShared` keeps one frozen copy per table version (root identity + `getTableWriteGeneration`). `listTales` reads through it, and the policy hash of frozen values is memoised (`incursionFrozenValues.js`).
 - **Bounty read: obsolete.** `bountyProxy.buildBountyEntries` calls `playerBountyState.getPools(ids)`, i.e. one `readState` per request. Nobody calls the `getPool` export any more, so the mod's `getCharacterRecord` window has nothing to cover. Two character record clones per ID (`resolveOwnerAffiliation`/`inferOwnerKind`) remain in the vendor.
-- **Corporation memo in career sync: obsolete.** `careerStandingSources.standingEvidence` scans the history once per context and memoises the corporation classification per owner.
 - **Read-only templates:** `hydrateSummary` (cache mgr `Handle_*` scopes), rotation (`requireTemplate(..., { readOnly: true })`) and the guide scope (`resolveTemplate` -> `getTemplateByIDReadOnly`) are `obsolete`. Each part has its own WARN line (`hydrate`/`rotate`/`guide disabled: obsolete`), and `status()` shows `hydrate`/`rotate`/`guide`. The adapter scope (`enrichSiteWithDungeonRuntime`, fingerprint unchanged) still works.
 - **Dungeon instance ref:** `tickSceneSiteBehaviors` delegates to `tickSceneSiteBehaviorsInPass`, and the three anchor lines there read `getInstanceReadOnly`, so the anchors are `obsolete` (`WARN dungeonInstanceRef anchors disabled: obsolete`). The named callers still call `getInstance` (clone) and get the ref. The fingerprints of `tickSceneSiteBehaviors`, `resolveTemplate` and `getInstanceSnapshot` (`cloneInstanceSharingHints`, still a deep copy) are updated for 261115.2.
 - **NPC wreck list:** the scoped consumer `listStoredDungeonNativeWreckIDs` calls `listNativeWrecksMatching`, so the scoped mode is `obsolete` (`WARN nativeWreckList scoped disabled: obsolete`). The global mode still works (`voidSystems`, `nativeNpcWreckService`, `sceneDisposal` call `listNativeWrecks`).
@@ -760,17 +725,17 @@ Upstream fixed some of the clones the mod patched. With the flag on, the mod rec
 
 - **Drone persist coalescing: obsolete.** `tickDroneMining` no longer persists on every tick. `tickScene` calls `checkpointDroneMotion` for every drone: a non-movement field change writes at once, movement waits 2 s (`DRONE_MOTION_CHECKPOINT_INTERVAL_MS`), and `flushSceneDroneMotion` writes the rest on `disposeScene` and on `stopTicking`. With the flag on the mod reads `droneRuntime.js` on the first drone target, logs `WARN dronePersistCoalesce disabled: obsolete (EveJS checkpoints it itself: droneRuntime.checkpointDroneMotion)`, wraps nothing and the probe shows no DRIFT.
 - **Dungeon instance ref:** `processGateDefenseHazards` filters the gate defense hints before its first `getInstance`, so sites without gate defense no longer clone the instance. Sites with gate defense still clone two or three times per pass and only read the copy, so the named caller keeps the ref; its fingerprint is updated.
-- No behaviour change: `careerAbyssalSources.reconcileRun` reads through `gameStore.readDurable` (memory rows, falls back to `readPersisted`); the mission mining journal is created by one `settleExtraction` patch for direct and drone deliveries; the shared schema files only map the `incursionLifecycle` table; `taleMgrService` binds `activeTales` on every call; `server/index.js` sets the world role after the startup save check and before any other `require`, so the stall watch waits through the save check and starts on the next module load.
+- No behaviour change: the mission mining journal is created by one `settleExtraction` patch for direct and drone deliveries; the shared schema files only map the `incursionLifecycle` table; `taleMgrService` binds `activeTales` on every call; `server/index.js` sets the world role after the startup save check and before any other `require`, so the stall watch waits through the save check and starts on the next module load.
 
 ### 261130.2
 
-- **Career fixes: obsolete.** EveJS removed the career system (`services/career/careerAbyssalSources.js`, `careerStandingSources.js`, `services/inventory/careerCombatOutcomes.js`). With `careerAbyssalRead`, `careerCombatItemsRead` or `careerStandingCorpMemo` on, the first `gameStore`/`sqliteStore`/`itemStore`/`corporationState` load sees the missing file and logs one line `WARN <flag> disabled: obsolete (EveJS removed <file>)`; nothing is wrapped and the probe shows no DRIFT.
+- **Career fixes: removed.** EveJS removed the career system (`services/career/careerAbyssalSources.js`, `careerStandingSources.js`, `services/inventory/careerCombatOutcomes.js`) and nothing reads those rows any more, so the mod no longer has the Abyssal career read, the career combat ledger read and the corporation memo in career sync.
 - **Scheduler command start deadline.** The scheduler client default `requestTimeoutMs` is 80000 (two 40 s phases) and a command must start within 40000 ms. The mod raises both to `schedulerRequestTimeoutMs` (120000) through the `createDurableScheduler` options, so a command that waits 40-120 s in the worker queue during the startup stall still runs.
 - No behaviour change: `incursionLifecycleStore.mutate` no longer flushes synchronously (the tale memo stays obsolete).
 
 ## Probe
 
-60 s after start, in the game process: `probe: passed (N measurement points)` or `DRIFT: <symbol>, ...`. DRIFT disables only the affected point; the others keep measuring. With `dungeonIndex=true` the probe also expects the `...#deps`, `...#index`, `...#scope` symbols; a disabled index appends `; dungeonIndex disabled: <reason>` (its symbols are then not reported as DRIFT). With `sceneRetention=true` the probe expects `SpaceRuntime.collectEmptySolarSystems#retention`, `sessionRegistry#deps`, `config#deps`; any missing = `DRIFT: ...` with those symbols and `; sceneRetention disabled: drift`. With `careerAbyssalRead=true` it requires `gameStore.readPersisted#gate`, `sqliteStore.loadExistingTableObject#serve`, `sqliteStore#deps` (missing = `DRIFT` and `; careerAbyssalRead disabled: drift`). The points `careerAbyssalSources.reconcile#scope` / `.reconcileRun#scope` are lazy: the career module loads on the first character sync, so before that the probe appends `; careerAbyssalRead waiting` (no DRIFT); loaded and not wrapped = DRIFT. With `templateReadOnlyView=true` it requires `dungeonAuthority#deps` and `dungeonAuthority.getTemplateByID#readOnly` (missing = `; templateReadOnly disabled: drift`); `...#templateScope` behaves like the index scope. EveJS helper processes (chatEdge, redshiftEdge, walletAuthority, imageEdge, durableScheduler) log neither the probe nor stats.
+60 s after start, in the game process: `probe: passed (N measurement points)` or `DRIFT: <symbol>, ...`. DRIFT disables only the affected point; the others keep measuring. With `dungeonIndex=true` the probe also expects the `...#deps`, `...#index`, `...#scope` symbols; a disabled index appends `; dungeonIndex disabled: <reason>` (its symbols are then not reported as DRIFT). With `sceneRetention=true` the probe expects `SpaceRuntime.collectEmptySolarSystems#retention`, `sessionRegistry#deps`, `config#deps`; any missing = `DRIFT: ...` with those symbols and `; sceneRetention disabled: drift`. With `templateReadOnlyView=true` it requires `dungeonAuthority#deps` and `dungeonAuthority.getTemplateByID#readOnly` (missing = `; templateReadOnly disabled: drift`); `...#templateScope` behaves like the index scope. EveJS helper processes (chatEdge, redshiftEdge, walletAuthority, imageEdge, durableScheduler) log neither the probe nor stats.
 
 ## Configuration
 
@@ -786,6 +751,19 @@ Upstream fixed some of the clones the mod patched. With the flag on, the mod rec
 Process kill switch: `HOTPATH_NO_INSTALL=1`.
 
 ## Changes
+
+### 0.39.0
+
+- Server Health window deflate, **on by default** (`HOTPATH_SERVER_HEALTH_DEFLATE`): the staff Server Health window reaches the client deflated instead of as raw base64, about 36 KB less login code. The client runs the same window code. See "Server Health window deflate".
+
+### 0.38.0
+
+- Interaction scope without allocations, **on by default** (`HOTPATH_INTERACTION_SCOPE_ALLOC_FREE`): the check whether two objects in space may lock, shoot or see each other no longer builds temporary lists, closures and scope objects on every call. The answers are the vendor's. See "Interaction scope without allocations".
+
+### 0.37.0
+
+- Removed the Abyssal career read, the career combat ledger read and the corporation memo in career sync. EveJS 261130.2 removed the career system, so these fixes had nothing left to patch. Their settings and variables (`HOTPATH_CAREER_ABYSSAL_READ*`, `HOTPATH_CAREER_COMBAT_ITEMS_READ*`, `HOTPATH_CAREER_STANDING_CORP_MEMO*`) are gone.
+- The Recommended preset now turns on six fixes.
 
 ### 0.36.0
 

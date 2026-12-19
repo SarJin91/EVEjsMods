@@ -2,7 +2,7 @@
 
 const assert = require("node:assert");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { chatterSettingsOf } = require("../../lib/highsecLife/schema");
 const { pickLine, fillTemplate, chatterIntervalMs, PLACEHOLDERS } = require("../../lib/highsecLife/chatter");
 const { toWarRumour, toBattleRumour, toGankRumour, eligibleRumours, RUMOUR_KINDS } =

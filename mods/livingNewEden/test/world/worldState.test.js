@@ -572,7 +572,7 @@ module.exports = ({ test, skip }) => {
 
     const bad = tx(opened.store, (db) => repo.listLostHome(db, 0, { limit: 3 }));
     assert.deepStrictEqual(bad, { ok: false, reason: "WORLD_INVALID_INPUT", detail: "factionId" });
-  }, { fresh: true }));
+  }));
   needsDriver("RC1 read cache: getSystems/getSystem equal to the uncached repository (with and without "
     + "influence, order, missing = negative entries), hits on the second read; off / bound 1 -> equal, 0 hits", () => {
     withStore(driver, (reopen) => {

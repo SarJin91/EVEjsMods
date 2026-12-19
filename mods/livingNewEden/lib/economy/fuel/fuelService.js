@@ -25,6 +25,7 @@ const METRICS = Object.freeze({
   charged: "survival.fuel.charged",
   units: "survival.fuel.units",
   refused: "survival.fuel.refused",
+  exempt: "survival.fuel.exempt",
   shortfallUnits: "survival.fuel.shortfallUnits",
   seeded: "survival.fuel.seeded",
   boughtUnits: "survival.fuel.boughtUnits",
@@ -37,11 +38,17 @@ const METRICS = Object.freeze({
   offered: "survival.fuel.offered",
   deliveredUnits: "survival.fuel.deliveredUnits",
   iceReadFailed: "survival.fuel.iceReadFailed",
+  tankEmpty: "survival.fuel.tankEmpty",
+  tankCredited: "survival.fuel.tankCredited",
 });
 
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
 const isTime = (v) => Number.isSafeInteger(v) && v >= 0;
 const messageOf = (err) => String((err && err.message) || err);
+const MAX_FLEET_ID = 64;
+const isFleetId = (v) => typeof v === "string" && v.length > 0 && v.length <= MAX_FLEET_ID;
+const countOf = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
+const openUnitsOf = (offer) => Math.max(0, countOf(offer.quantity) - countOf(offer.deliveredQuantity));
 
 /**
  * @param {{survival:object, journal:object, repository:object, fleetRepository:object, scheduler:object|null,
@@ -55,12 +62,16 @@ function createFuelService(deps) {
   const F = config.survival.fuel;
   const listLimit = config.fleets.maxListLimit;
   const unrefusedRoles = parseFleetRoleList(F.unrefusedRoles) || Object.freeze([]);
+  const exemptKinds = Object.freeze(String(F.exemptKinds || "").split(",").map((k) => k.trim()).filter(Boolean));
+  const getRegistry = typeof deps.getRegistry === "function" ? deps.getRegistry : () => null;
+  const getDepotChannel = typeof deps.getDepotChannel === "function" ? deps.getDepotChannel : () => null;
+  const FD = config.fuelDepots || null;
   const routeMaxJumps = config.graph && Number.isSafeInteger(config.graph.routeMaxJumps) ? config.graph.routeMaxJumps
     : 0;
   const seedJumps = Math.max(F.seedJumps, routeMaxJumps);
   const targetJumps = Math.max(F.reserveTargetJumps, routeMaxJumps);
   const refusedByFaction = new Map();
-  const totals = { charged: 0, refused: 0, seeded: 0, purchases: 0, errors: 0 };
+  const totals = { charged: 0, refused: 0, exempt: 0, seeded: 0, purchases: 0, errors: 0 };
   let lastError = null;
 
   function count(name, n = 1) {
@@ -130,12 +141,268 @@ function createFuelService(deps) {
       || unrefusedRoles.includes(leg.fleetRole);
   }
 
+  function kindExempt(factionId) {
+    if (exemptKinds.length === 0) return false;
+    try {
+      const registry = getRegistry();
+      const entry = registry && typeof registry.getFaction === "function" ? registry.getFaction(factionId) : null;
+      return Boolean(entry) && exemptKinds.includes(entry.kind);
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  const strandedByFaction = new Map();
+
+  function treasuryAccountInTx(tx, factionId, at) {
+    const treasury = treasuryOf();
+    return treasury === null ? null : treasury.readMarketAccountInDb(tx, factionId, at);
+  }
+
+  const canBuyFromTreasury = (account) => Boolean(account) && account.ok === true && account.mode === "ready"
+    && account.seeded === true;
+
+  function hasOfferStationInTx(tx, factionId) {
+    if (fuelTypeIds().length === 0 || !(F.maxOpenBuyOffers > 0)) return { ok: true, found: false };
+    const ch = tradeChannelOf();
+    if (ch === null) return { ok: true, found: false };
+    const listed = offerStationsInTx(tx, ch, factionId);
+    return listed.ok ? { ok: true, found: listed.stations.length > 0 } : listed;
+  }
+
+  const treasuryConfigOff = Boolean(config.treasury) && config.treasury.enabled !== true;
+
+  function strandedInTx(tx, factionId, at) {
+    const cached = strandedByFaction.get(factionId);
+    if (cached && at >= cached.at && at - cached.at < F.purchaseIntervalMs) return cached.stranded;
+    try {
+      const account = treasuryConfigOff ? null : treasuryAccountInTx(tx, factionId, at);
+      if (account && account.ok === false) {
+        noteError(`FUEL_TREASURY_READ_FAILED: ${account.reason}`);
+        return false;
+      }
+      let stranded = false;
+      if (!canBuyFromTreasury(account)) {
+        const offer = hasOfferStationInTx(tx, factionId);
+        if (!offer.ok) return false;
+        stranded = offer.found === false;
+      }
+      const settled = treasuryConfigOff || (Boolean(account) && account.ok === true && account.mode === "ready");
+      if (settled) strandedByFaction.set(factionId, { at, stranded });
+      else strandedByFaction.delete(factionId);
+      return stranded;
+    } catch (err) {
+      noteError(`FUEL_SOURCES_READ_FAILED: ${messageOf(err)}`);
+      return false;
+    }
+  }
+
+  function exemptLeg() {
+    totals.exempt += 1;
+    count("exempt");
+    return { ok: true };
+  }
+
+  function reserveShortInTx(tx, factionId, units) {
+    const g = repository.getInTx(tx, factionId);
+    return g.ok === true && (!g.reserve || g.reserve.units < units);
+  }
+
+  function tankActive() {
+    return Boolean(FD) && FD.enabled === true && Boolean(FD.fleets) && FD.fleets.enabled === true
+      && Number.isSafeInteger(FD.fleets.tankJumps) && FD.fleets.tankJumps > 0;
+  }
+
+  function depotChannelOf() {
+    try {
+      const ch = getDepotChannel();
+      return ch && typeof ch.planStopBuyInTx === "function" ? ch : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function buyChannelOf() {
+    try {
+      const ch = getDepotChannel();
+      return ch && typeof ch.noteStranded === "function" && typeof ch.planFactionBuysInTx === "function" ? ch : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function noteStranded(leg) {
+    if (!isId(leg.startSystemId)) return;
+    const ch = buyChannelOf();
+    if (ch === null) return;
+    try {
+      ch.noteStranded(leg.factionId, leg.startSystemId);
+    } catch (err) {
+      noteError(`FUEL_STRANDED_NOTE_FAILED: ${messageOf(err)}`);
+    }
+  }
+
+  function depotBuysInTx(tx, spec) {
+    const none = { units: 0, isk: 0, systemIds: [] };
+    const ch = buyChannelOf();
+    if (ch === null) return none;
+    let r;
+    try {
+      r = ch.planFactionBuysInTx(tx, spec);
+    } catch (err) {
+      r = { ok: false, reason: `FUEL_DEPOT_BUY_FAILED: ${messageOf(err)}` };
+    }
+    if (!r || r.ok !== true) {
+      noteError((r && r.reason) || "FUEL_DEPOT_BUY_NO_RESULT");
+      return none;
+    }
+    return { units: Math.max(0, r.units || 0), isk: Math.max(0, r.isk || 0),
+      systemIds: Array.isArray(r.systemIds) ? r.systemIds.filter(isId) : [] };
+  }
+
+  function pendingDepotBuysInTx(tx, factionId) {
+    const none = { ok: true, units: 0, isk: 0, truncated: false };
+    let ch = null;
+    try {
+      const got = getDepotChannel();
+      ch = got && typeof got.pendingReserveBuysInTx === "function" ? got : null;
+    } catch (_err) {
+      ch = null;
+    }
+    if (ch === null) return none;
+    let r;
+    try {
+      r = ch.pendingReserveBuysInTx(tx, factionId);
+    } catch (err) {
+      r = { ok: false, reason: `FUEL_DEPOT_PENDING_FAILED: ${messageOf(err)}` };
+    }
+    if (!r || r.ok !== true) {
+      noteError((r && r.reason) || "FUEL_DEPOT_PENDING_NO_RESULT");
+      return { ok: false };
+    }
+    return { ok: true, units: Math.max(0, r.units || 0), isk: Math.max(0, r.isk || 0), truncated: r.truncated === true };
+  }
+
+  function clearBoughtSystems(factionId, systemIds) {
+    if (!Array.isArray(systemIds) || systemIds.length === 0) return;
+    try {
+      const ch = getDepotChannel();
+      if (ch && typeof ch.clearStranded === "function") ch.clearStranded(factionId, systemIds);
+    } catch (err) {
+      noteError(`FUEL_STRANDED_CLEAR_FAILED: ${messageOf(err)}`);
+    }
+  }
+
+  function stopBudgetIsk(tx, factionId, at) {
+    try {
+      const account = treasuryConfigOff ? null : treasuryAccountInTx(tx, factionId, at);
+      if (!canBuyFromTreasury(account)) return 0;
+      return Math.max(0, Math.floor((account.balanceIsk * F.maxSpendPermille) / PERMILLE));
+    } catch (err) {
+      noteError(`FUEL_STOP_BUDGET_FAILED: ${messageOf(err)}`);
+      return 0;
+    }
+  }
+
+  function firstLowIndex(leg, startTank, capacity, perJump) {
+    const below = FD.fleets.refuelBelowPermille;
+    for (let i = 0; i < leg.systems.length - 1; i += 1) {
+      const t = startTank - perJump * i;
+      if (t < perJump || t * PERMILLE < below * capacity) return i;
+    }
+    return -1;
+  }
+
+  function planStopInTx(tx, leg, startTank, endTank, capacity, perJump) {
+    if (leg.mode === MODE_RETREAT || leg.wormholes === true || !Array.isArray(leg.systems) || leg.systems.length - 1 !== leg.gateJumps
+      || !isTime(leg.departAt) || !isId(leg.jumpMs) || !Number.isSafeInteger(leg.legSeq)) return 0;
+    const ch = depotChannelOf();
+    if (ch === null) return 0;
+    const first = firstLowIndex(leg, startTank, capacity, perJump);
+    if (first < 0) return 0;
+    let r;
+    try {
+      r = ch.planStopBuyInTx(tx, { fleetId: leg.fleetId, factionId: leg.factionId,
+        systemIds: leg.systems.slice(first, -1), firstIndex: first, tank: endTank, capacity, perJump,
+        legSeq: leg.legSeq, at: leg.at, departAt: leg.departAt, jumpMs: leg.jumpMs,
+        budgetIsk: stopBudgetIsk(tx, leg.factionId, leg.at) });
+    } catch (err) {
+      r = { ok: false, reason: `FUEL_STOP_FAILED: ${messageOf(err)}` };
+    }
+    if (!r || r.ok !== true) {
+      noteError((r && r.reason) || "FUEL_STOP_NO_RESULT");
+      return 0;
+    }
+    return r.stop ? FD.visits.holdMs : 0;
+  }
+
+  function refillAtHomeInTx(tx, leg, room) {
+    const reserve = ensureReserve(tx, leg.factionId, leg.at);
+    if (!reserve.ok) {
+      noteError(reserve.reason);
+      return 0;
+    }
+    if (reserve.seeded === true) {
+      totals.seeded += 1;
+      count("seeded");
+      schedulePurchase(tx, leg.factionId, leg.at);
+    }
+    const units = Math.min(room, reserve.reserve.units);
+    if (units < 1) return 0;
+    const d = repository.debitInTx(tx, { factionId: leg.factionId, units, partial: true, at: leg.at });
+    if (!d.ok) {
+      noteError(d.reason);
+      return 0;
+    }
+    count("units", d.paid);
+    return d.paid;
+  }
+
+  function tankLegCost(tx, leg, perJump, need) {
+    const capacity = Math.min(S.MAX_UNITS, perJump * FD.fleets.tankJumps);
+    const g = repository.getTankInTx(tx, leg.fleetId);
+    if (!g.ok) {
+      noteError(g.reason);
+      return reserveCost(tx, leg, Math.min(need, S.MAX_UNITS));
+    }
+    let tank = g.tank ? Math.min(g.tank.units, capacity) : capacity;
+    if (tank < capacity && leg.homeSystemId !== null && leg.startSystemId === leg.homeSystemId) {
+      tank += refillAtHomeInTx(tx, leg, capacity - tank);
+    }
+    const startTank = tank;
+    const fromTank = Math.min(tank, need);
+    if (need > fromTank) {
+      const rest = reserveCost(tx, leg, Math.min(need - fromTank, S.MAX_UNITS));
+      if (!rest.ok) return rest;
+    }
+    tank -= fromTank;
+    const w = repository.writeTankInTx(tx, { fleetId: leg.fleetId, units: tank, capacity, at: leg.at });
+    if (!w.ok) {
+      noteError(w.reason);
+      return { ok: true };
+    }
+    if (tank === 0) count("tankEmpty");
+    const holdMs = planStopInTx(tx, leg, startTank, tank, capacity, perJump);
+    return holdMs > 0 ? { ok: true, holdMs } : { ok: true };
+  }
+
   function legCost(tx, leg) {
     if (!fuelActive()) return { ok: true };
     if (!leg || !isId(leg.factionId) || !Number.isSafeInteger(leg.gateJumps) || leg.gateJumps < 1) return { ok: true };
-    const need = survival.unitsPerJumpForComposition(leg.composition, leg.factionId) * leg.gateJumps;
+    if (kindExempt(leg.factionId)) return exemptLeg();
+    const perJump = survival.unitsPerJumpForComposition(leg.composition, leg.factionId);
+    const need = perJump * leg.gateJumps;
     if (!(need > 0)) return { ok: true };
-    const units = Math.min(need, S.MAX_UNITS);
+    if (tankActive() && isFleetId(leg.fleetId) && isTime(leg.at) && Number.isSafeInteger(perJump)) {
+      return tankLegCost(tx, leg, perJump, need);
+    }
+    return reserveCost(tx, leg, Math.min(need, S.MAX_UNITS));
+  }
+
+  function reserveCost(tx, leg, units) {
+    if (isTime(leg.at) && reserveShortInTx(tx, leg.factionId, units) && strandedInTx(tx, leg.factionId, leg.at)) {
+      return exemptLeg();
+    }
     const reserve = ensureReserve(tx, leg.factionId, leg.at);
     if (!reserve.ok) {
       noteError(reserve.reason);
@@ -152,6 +419,7 @@ function createFuelService(deps) {
       totals.refused += 1;
       refusedByFaction.set(leg.factionId, (refusedByFaction.get(leg.factionId) || 0) + 1);
       count("refused");
+      noteStranded(leg);
       return { ok: false, reason: S.GATE_FUEL_SHORT, detail: `need=${d.need} have=${d.have}` };
     }
     if (reserve.seeded === true) {
@@ -263,6 +531,48 @@ function createFuelService(deps) {
   const creditIceInTx = (tx, spec, key) => creditReserveInTx(tx, spec, key, "iceUnits");
   const creditDeliveryInTx = (tx, spec, key) => creditReserveInTx(tx, spec, key, "deliveredUnits");
 
+  function readFleetTankInTx(tx, fleetId) {
+    if (!isFleetId(fleetId)) return { ok: false, reason: "FUEL_TANK_INVALID" };
+    const g = repository.getTankInTx(tx, fleetId);
+    if (!g.ok || g.tank === null) return g;
+    const f = fleetRepository.getFleet(tx, fleetId);
+    if (!f || f.ok !== true) return { ok: false, reason: (f && f.reason) || "FLEET_READ_FAILED" };
+    if (f.fleet === null || f.fleet.state === DESTROYED_STATE) return { ok: true, tank: null };
+    return g;
+  }
+
+  function dropFleetTankInTx(tx, ev) {
+    if (!ev || !isFleetId(ev.fleetId)) return { ok: false, reason: "FUEL_TANK_INVALID" };
+    return repository.deleteTankInTx(tx, ev.fleetId);
+  }
+
+  function pruneOrphanTanksInTx(tx, spec) {
+    const s0 = spec || {};
+    if (typeof s0.after !== "string" || !isId(s0.limit)) return { ok: false, reason: "FUEL_TANK_PRUNE_INVALID" };
+    const page = repository.listTankIdsAfterInTx(tx, s0.after, s0.limit);
+    if (!page.ok) return page;
+    let deleted = 0;
+    for (const fleetId of page.fleetIds) {
+      const f = fleetRepository.getFleet(tx, fleetId);
+      if (!f || f.ok !== true) return { ok: false, reason: (f && f.reason) || "FLEET_READ_FAILED" };
+      if (f.fleet !== null && f.fleet.state !== DESTROYED_STATE) continue;
+      const d = repository.deleteTankInTx(tx, fleetId);
+      if (!d.ok) return d;
+      deleted += d.deleted;
+    }
+    const next = page.truncated ? page.fleetIds[page.fleetIds.length - 1] : "";
+    return { ok: true, deleted, next };
+  }
+
+  function creditFleetTankInTx(tx, spec, key) {
+    const s0 = spec || {};
+    if (!isFleetId(s0.fleetId) || !isId(s0.units) || !isTime(s0.at)) return { ok: false, reason: "FUEL_TANK_CREDIT_INVALID" };
+    const c = repository.creditTankInTx(tx, { fleetId: s0.fleetId, units: Math.min(s0.units, S.MAX_UNITS), at: s0.at },
+      key);
+    if (c.ok && c.duplicate !== true) count("tankCredited", c.added);
+    return c;
+  }
+
   function tradeChannelOf() {
     let trade = null;
     let stations = null;
@@ -280,19 +590,29 @@ function createFuelService(deps) {
     return { trade, stationRepository: stations.repository };
   }
 
-  function maintainOffersInTx(tx, factionId, dueAt, at, deficit, price) {
-    const types = fuelTypeIds();
-    if (types.length === 0 || !(F.maxOpenBuyOffers > 0)) return { channel: false, created: 0 };
-    const ch = tradeChannelOf();
-    if (ch === null) return { channel: false, created: 0 };
+  function offerStationsInTx(tx, ch, factionId) {
     const listed = ch.stationRepository.listStationsOfFaction(tx, factionId, { states: [STATION_ONLINE] });
-    if (!listed || listed.ok !== true) return { channel: false, created: 0 };
+    if (!listed || listed.ok !== true) return { ok: false, reason: (listed && listed.reason) || "STATIONS_READ_FAILED" };
     const stations = listed.records.filter((s) => s.kind === STATION_KIND_NPC && isId(s.systemId)
       && isId(s.ownerCorporationId)).sort((a, b) => (a.stationId < b.stationId ? -1 : a.stationId > b.stationId ? 1 : 0));
-    if (stations.length === 0) return { channel: false, created: 0 };
+    return { ok: true, stations };
+  }
+
+  function maintainOffersInTx(tx, factionId, dueAt, at, deficit, price) {
+    const none = { channel: false, created: 0, units: 0 };
+    const types = fuelTypeIds();
+    if (types.length === 0 || !(F.maxOpenBuyOffers > 0)) return none;
+    const ch = tradeChannelOf();
+    if (ch === null) return none;
+    const listed = offerStationsInTx(tx, ch, factionId);
+    if (!listed.ok) return none;
+    const stations = listed.stations;
+    if (stations.length === 0) return none;
     const open = ch.trade.offers.listOpenBuysOfTypes(tx, factionId, ITEM_KIND_PI, types, F.maxOpenBuyOffers);
-    if (!open || open.ok !== true) return { channel: false, created: 0 };
+    if (!open || open.ok !== true) return none;
     let openCount = open.offers.length;
+    let units = 0;
+    for (const o of open.offers) units += openUnitsOf(o);
     const busy = new Set(open.offers.map((o) => o.stationId));
     const unitPriceMilli = Math.ceil(price * F.buyPremiumPermille);
     const refPriceMilli = Math.max(1, Math.ceil(price * MILLI));
@@ -309,10 +629,13 @@ function createFuelService(deps) {
         expiresAt: at + config.trade.offerTtlMs, at }, S.offerKey(factionId, dueAt, st.stationId));
       if (r && r.ok === true) {
         openCount += 1;
-        if (r.duplicate !== true) created += 1;
+        if (r.duplicate !== true) {
+          created += 1;
+          units += quantity;
+        }
       }
     }
-    return { channel: openCount > 0, created };
+    return { channel: openCount > 0, created, units };
   }
 
   function treasuryOf() {
@@ -325,6 +648,7 @@ function createFuelService(deps) {
   }
 
   function purchaseInTx(tx, factionId, dueAt, at) {
+    strandedByFaction.delete(factionId);
     const key = S.buyKey(factionId, dueAt);
     const seen = journal.findByKey(tx, key);
     if (!seen.ok) return seen;
@@ -334,21 +658,28 @@ function createFuelService(deps) {
     if (!g.reserve) return { ok: true, units: 0, isk: 0 };
     const need = needPerJumpOfFaction(tx, factionId);
     if (!need.ok) return need;
-    const deficit = Math.min(targetJumps * need.need, F.maxUnits) - g.reserve.units;
+    const pending = pendingDepotBuysInTx(tx, factionId);
+    if (!pending.ok || pending.truncated) return { ok: true, units: 0, isk: 0 };
+    const deficit = Math.min(targetJumps * need.need, F.maxUnits) - g.reserve.units - pending.units;
     if (deficit < 1) return { ok: true, units: 0, isk: 0 };
     const price = survival.isotopeUnitIsk();
     if (!(price > 0)) return { ok: true, units: 0, isk: 0, noPrice: true };
     const offers = maintainOffersInTx(tx, factionId, dueAt, at, deficit, price);
-    if (offers.channel) return { ok: true, units: 0, isk: 0, offered: offers.created };
+    const offered = offers.created;
+    const uncovered = deficit - offers.units;
+    if (uncovered < 1) return { ok: true, units: 0, isk: 0, offered };
     const unitIsk = Math.max(1, Math.ceil(price));
     const treasury = treasuryOf();
     const account = treasury ? treasury.readMarketAccountInDb(tx, factionId, at) : null;
     if (!account || account.ok !== true || account.mode !== "ready" || account.seeded !== true) {
-      return { ok: true, units: 0, isk: 0, noTreasury: true };
+      return { ok: true, units: 0, isk: 0, offered, noTreasury: true };
     }
-    const budget = Math.floor((account.balanceIsk * F.maxSpendPermille) / PERMILLE);
-    const units = Math.min(deficit, Math.floor(budget / unitIsk));
-    if (units < 1) return { ok: true, units: 0, isk: 0 };
+    const fullBudget = Math.max(0, Math.floor((account.balanceIsk * F.maxSpendPermille) / PERMILLE) - pending.isk);
+    const depots = depotBuysInTx(tx, { factionId, deficit: uncovered, budgetIsk: fullBudget, dueAt, at });
+    const bought = { factionId, offered, depotSystems: depots.systemIds };
+    const budget = Math.max(0, fullBudget - depots.isk);
+    const units = Math.min(uncovered - depots.units, Math.floor(budget / unitIsk));
+    if (units < 1) return { ok: true, units: 0, isk: 0, ...bought };
     const isk = units * unitIsk;
     const r = journal.applyOnce(tx, { key, aggregate: { type: S.AGGREGATE, id: factionId }, eventType: S.EVENT_BUY,
       payload: { factionId, dueAt } }, (db) => {
@@ -358,16 +689,17 @@ function createFuelService(deps) {
       if (!c.ok) return c;
       return { ok: true };
     });
-    if (r.ok) return { ok: true, units, isk };
+    if (r.ok) return { ok: true, units, isk, ...bought };
     const refusal = r.reason === "APPLY_REFUSED" && r.refusal ? r.refusal : r;
     if (typeof refusal.reason === "string" && refusal.reason.startsWith("TREASURY_")) {
-      return { ok: true, units: 0, isk: 0, noTreasury: true };
+      return { ok: true, units: 0, isk: 0, noTreasury: true, ...bought };
     }
     return refusal;
   }
 
   function onPurchaseCommitted(v) {
     if (!v || v.ok !== true) return;
+    if (isId(v.factionId)) clearBoughtSystems(v.factionId, v.depotSystems);
     if (v.noPrice) count("noPrice");
     if (v.noTreasury) count("noTreasury");
     if (v.offered > 0) count("offered", v.offered);
@@ -433,6 +765,10 @@ function createFuelService(deps) {
     iceYieldOf,
     creditIceInTx,
     creditDeliveryInTx,
+    creditFleetTankInTx,
+    readFleetTankInTx,
+    dropFleetTankInTx,
+    pruneOrphanTanksInTx,
     bootstrap,
     getStatus: () => Object.freeze({ active: fuelActive(), ...totals, lastError }),
   });

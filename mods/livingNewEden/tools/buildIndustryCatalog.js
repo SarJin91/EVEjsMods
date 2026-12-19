@@ -4,21 +4,28 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { readSdeHeader, readBlueprints, readTypeRows, readTypeMaterials, readDogmaRows } = require("./strength/sdeReader");
-const { buildIndustryCatalog, INDUSTRY_METHOD } = require("./industry/buildCatalog");
+const { buildIndustryCatalog, buildOreYield, INDUSTRY_METHOD } = require("./industry/buildCatalog");
+const ORE_TYPES = require("../lib/economy/data/oreTypes");
 
 const REPO_ROOT = path.join(__dirname, "..", "..", "..");
 const DEFAULT_SDE = path.join(REPO_ROOT, "_local", "sde", "eve-online-static-data-3724492-jsonl");
 const DEFAULT_OUT = path.join(__dirname, "..", "lib", "economy", "data", "industryCatalog.js");
+const DEFAULT_YIELD_OUT = path.join(__dirname, "..", "lib", "economy", "data", "oreYield.js");
 
 const sha256 = (text) => crypto.createHash("sha256").update(text).digest("hex");
+const fileHash = (file) => (fs.existsSync(file)
+  ? sha256(fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n")) : "(missing)");
 
 function parseArgs(argv) {
-  const args = { sde: DEFAULT_SDE, out: DEFAULT_OUT, check: false, summary: false };
+  const args = { sde: DEFAULT_SDE, out: DEFAULT_OUT, yieldOut: DEFAULT_YIELD_OUT, check: false, summary: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--check") args.check = true;
     else if (arg === "--summary") args.summary = true;
-    else if ((arg === "--sde" || arg === "--out") && argv[i + 1]) {
+    else if (arg === "--yield-out" && argv[i + 1]) {
+      args.yieldOut = path.resolve(argv[i + 1]);
+      i += 1;
+    } else if ((arg === "--sde" || arg === "--out") && argv[i + 1]) {
       args[arg.slice(2)] = path.resolve(argv[i + 1]);
       i += 1;
     } else {
@@ -69,13 +76,15 @@ async function readInputs(sdeDir) {
     for (const g of spec.sourceGroups || []) groupIds.add(g);
   }
   for (const id of Object.values(method.structures)) typeIds.add(id);
+  for (const id of ORE_TYPES.BASE_TYPE_IDS) typeIds.add(id);
   const names = new Set();
   for (const shares of Object.values(method.oreBands)) for (const n of Object.keys(shares)) names.add(n);
   const types = await readTypeRows(sdeDir, { typeIds, groupIds, names });
   const ships = [...types.values()].filter((t) => groupIds.has(t.groupId) || method.hullClasses
     && Object.values(method.hullClasses).some((s) => (s.typeIds || []).includes(t.typeId))).map((t) => t.typeId);
   const dogma = await readDogmaRows(sdeDir, ships);
-  const ores = [...types.values()].filter((t) => names.has(t.name)).map((t) => t.typeId);
+  const ores = [...types.values()].filter((t) => names.has(t.name)).map((t) => t.typeId)
+    .concat(ORE_TYPES.BASE_TYPE_IDS);
   const typeMaterials = await readTypeMaterials(sdeDir, ores);
   return { sde, types, dogma, blueprints, typeMaterials };
 }
@@ -86,29 +95,43 @@ async function main(argv) {
     args = parseArgs(argv);
   } catch (err) {
     process.stderr.write(`${err.message}\nusage: node buildIndustryCatalog.js [--sde <dir>] [--out <file>] `
-      + "[--check] [--summary]\n");
+      + "[--yield-out <file>] [--check] [--summary]\n");
     return 2;
   }
-  const result = buildIndustryCatalog(await readInputs(args.sde));
+  const inputs = await readInputs(args.sde);
+  const result = buildIndustryCatalog(inputs);
   if (!result.ok) {
     process.stderr.write(`industry catalog: build failed ${result.reason} ${result.detail}\n`);
     return 1;
   }
+  const yields = buildOreYield(inputs, { baseTypeIds: ORE_TYPES.BASE_TYPE_IDS, familyByBase: ORE_TYPES.FAMILY_BY_BASE });
+  if (!yields.ok) {
+    process.stderr.write(`ore yield: build failed ${yields.reason} ${yields.detail}\n`);
+    return 1;
+  }
   const hash = sha256(result.source);
+  const yieldHash = sha256(yields.source);
   if (args.summary) process.stdout.write(`${summaryTable(result)}\n`);
   if (args.check) {
-    const current = fs.existsSync(args.out) ? sha256(fs.readFileSync(args.out, "utf8")) : "(missing)";
-    if (current !== hash) {
-      process.stderr.write(`industry catalog: OUT OF DATE (file ${current}, generated ${hash}) - regenerate\n`);
-      return 1;
+    let code = 0;
+    for (const [label, file, generated] of [["industry catalog", args.out, hash], ["ore yield", args.yieldOut, yieldHash]]) {
+      const current = fileHash(file);
+      if (current !== generated) {
+        process.stderr.write(`${label}: OUT OF DATE (file ${current}, generated ${generated}) - regenerate\n`);
+        code = 1;
+      } else {
+        process.stdout.write(`${label}: up to date (sha256 ${generated})\n`);
+      }
     }
-    process.stdout.write(`industry catalog: up to date (sha256 ${hash})\n`);
-    return 0;
+    return code;
   }
   fs.mkdirSync(path.dirname(args.out), { recursive: true });
   fs.writeFileSync(args.out, result.source, "utf8");
   process.stdout.write(`industry catalog: ${Object.keys(result.hulls).length} classes, `
     + `${Object.keys(result.structures).length} kits -> ${args.out} (sha256 ${hash})\n`);
+  fs.mkdirSync(path.dirname(args.yieldOut), { recursive: true });
+  fs.writeFileSync(args.yieldOut, yields.source, "utf8");
+  process.stdout.write(`ore yield: ${yields.header.baseCount} base ores -> ${args.yieldOut} (sha256 ${yieldHash})\n`);
   return 0;
 }
 

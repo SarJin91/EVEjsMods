@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert");
+const fs = require("node:fs");
 const path = require("node:path");
 
 const { selectPlan } = require(path.join(__dirname, "..", "..", "..", "..", "tools", "gate", "select.js"));
@@ -156,6 +157,26 @@ module.exports = ({ test }) => {
     assert.strictEqual(added.mode, "delta", JSON.stringify(added));
     assert.deepStrictEqual(added.lneFiles, ["./loader/loader.test.js", "./t5.test.js"]);
     assert.strictEqual(added.causes["./t5.test.js"], "added to TEST_FILES");
+  });
+
+  test("a change in another mod or the entrypoint runs lne-check but not the LNE suite", () => {
+    const baseline = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "..", "..", "tools", "gate", "gate-baseline.json"), "utf8"));
+    const withRoots = (change) => {
+      const manifest = { ...baseManifest(), ...change };
+      return selectPlan({
+        snapshot: snapshot(), depmap: depmap(), readFailure: null,
+        current: { manifest, signature: SIG, runner: { testFiles: TEST_FILES, bodySha: "body0" } },
+        cfg: { ...cfg(), layers: { ...cfg().layers, lneCheckRoots: baseline.layers.lneCheckRoots } },
+        mods: ["shipWing", "otherMod"],
+        nowMs: NOW,
+      });
+    };
+    const foreign = withRoots({ "mods/shipWing/loader.js": "l" });
+    assert.deepStrictEqual([foreign.mode, foreign.lneFiles, foreign.modSuites, foreign.lneCheck], ["delta", [], ["shipWing"], true]);
+    const entry = withRoots({ "docker/entrypoint.sh": "e" });
+    assert.deepStrictEqual([entry.mode, entry.lneFiles, entry.modSuites, entry.lneCheck], ["delta", [], [], true]);
+    const docs = withRoots({ "docs/readme.md": "d2" });
+    assert.strictEqual(docs.lneCheck, false);
   });
 
   test("opaque and smoke tests join only when the delta touches their scope", () => {

@@ -105,6 +105,31 @@ function fakeCtx(over = {}) {
 }
 
 module.exports = ({ test, skip }) => {
+  test("delivery-warns-once-when-too-large", () => {
+    const lines = { warn: [], debug: [] };
+    const delivery = createClientDelivery({ encoded: "AAAA",
+      log: { warn: (line) => lines.warn.push(line), debug: (line) => lines.debug.push(line) } });
+    delivery.setReady(true);
+    const big = marshaled(`(${"1".repeat(MAX_SIGNED_FUNC_BYTES)})`);
+    assert.strictEqual(delivery.compose(big), big);
+    assert.strictEqual(lines.warn.length, 1);
+    assert.ok(lines.warn[0].startsWith("jobBoard: client delivery skipped - signedFunc would be")
+      && lines.warn[0].includes("further skips are logged at debug level"), lines.warn[0]);
+    assert.strictEqual(delivery.compose(big), big);
+    assert.strictEqual(lines.warn.length, 1);
+    assert.strictEqual(lines.debug.length, 1);
+    assert.strictEqual(delivery.stats().skipped, 2);
+    const debugOnly = [];
+    const plain = createClientDelivery({ encoded: "AAAA", log: { debug: (line) => debugOnly.push(line) } });
+    plain.setReady(true);
+    assert.strictEqual(plain.compose(big), big);
+    assert.ok(debugOnly.length === 1 && debugOnly[0].includes("signedFunc would be"));
+    const throwing = createClientDelivery({ encoded: "AAAA", log: { warn: () => { throw new Error("x"); } } });
+    throwing.setReady(true);
+    assert.strictEqual(throwing.compose(big), big);
+    assert.strictEqual(throwing.stats().skipped, 1);
+  });
+
   const haveTree = fs.existsSync(HANDSHAKE_FILE) && fs.existsSync(path.join(SRC, "services", "baseService.js"));
 
   if (!haveTree) skip("JB1 vendor facts", `no EveJS server tree under ${ROOT}`);

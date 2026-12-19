@@ -6,6 +6,7 @@ const { PRESENT_STATES, COUNTER_NAMES, WORK_CLASS, STATE } = require("./schema")
 const { buildDemand } = require("./demand");
 const { assignPilots } = require("./assign");
 const { buildCrewRoster } = require("./crewRoster");
+const { buildBreakdown } = require("./breakdown");
 const { leaseCharacters } = require("./lease");
 const { CIVILIAN_POOL_ID, CIVILIAN_POOL_KEY, CIVILIAN_METRICS } = require("../highsecLife/schema");
 
@@ -385,6 +386,7 @@ function startLocalPilots(deps) {
     if (!r || r.ok !== true || !(r.bySystem instanceof Map)) return null;
     const bySystem = new Map(base.bySystem);
     const members = new Map();
+    const outBySystem = new Map();
     let shown = 0;
     let noRecord = 0;
     for (const systemId of systems) {
@@ -412,10 +414,11 @@ function startLocalPilots(deps) {
       }
       if (picked.length === 0) continue;
       shown += picked.length;
+      outBySystem.set(systemId, picked);
       bySystem.set(systemId, [...picked, ...(bySystem.get(systemId) || []).filter((id) => !picked.includes(id))]);
     }
     bump("noRecord", noRecord);
-    return { bySystem, shown, members };
+    return { bySystem, shown, members, outBySystem };
   }
 
   function residentsOf() {
@@ -556,7 +559,8 @@ function startLocalPilots(deps) {
       : leaseCharacters({ poolIds: civPool.ids, demand, previous: popLeases, taken });
     const bySystem = new Map(base.bySystem);
     for (const [systemId, ids] of r.bySystem) bySystem.set(systemId, [...(base.bySystem.get(systemId) || []), ...ids]);
-    return { bySystem, civBySystem: r.bySystem, leases: r.leases, wanted, assigned: r.assigned,
+    const pilotsBySystem = new Map(demand.map((d) => [d.systemId, d.pilotIds.filter((id) => r.leases.has(id))]));
+    return { bySystem, civBySystem: r.bySystem, leases: r.leases, pilotsBySystem, wanted, assigned: r.assigned,
       shortfall: r.shortfall, noPool: civPool.ids.length === 0 ? wanted : 0, ...(reg ? { lease: reg.info } : {}) };
   }
 
@@ -616,6 +620,8 @@ function startLocalPilots(deps) {
     if (!popGaugeLive) return;
     popGaugeLive = false;
     metric("gauge", "localPilots.population", 0);
+    metric("gauge", "localPilots.populationDocked", 0);
+    metric("gauge", "localPilots.populationOwned", 0);
   }
 
   function noteCivilians(civ, civBySystem) {
@@ -936,6 +942,15 @@ function startLocalPilots(deps) {
       } else {
         closeResGauge();
       }
+      const breakdown = buildBreakdown({ systems, crews: baseBySystem, listed: res.bySystem,
+        population: popRes ? popRes.pilotsBySystem : null,
+        localStateOf: pop && typeof pop.localStateOf === "function" ? (id) => pop.localStateOf(id) : null,
+        civilians: civRes ? civRes.civBySystem : null, residents: resRes ? resRes.resBySystem : null,
+        outlaws: outRes ? outRes.outBySystem : null });
+      if (popRes && breakdown.totals.populationDocked !== null) {
+        metric("gauge", "localPilots.populationDocked", breakdown.totals.populationDocked);
+        metric("gauge", "localPilots.populationOwned", breakdown.totals.populationOwned);
+      }
       reassertXmpp();
       const ms = Math.round((performance.now() - t0) * MS_DECIMALS) / MS_DECIMALS;
       metric("observe", "localPilots.passMs", ms);
@@ -947,7 +962,7 @@ function startLocalPilots(deps) {
         ...(popRes ? { population: { wanted: popRes.wanted, assigned: popRes.assigned, shortfall: popRes.shortfall,
           pool: civPool.ids.length, ...(popRes.lease || {}) } } : {}),
         ...(resRes ? { residents: { wanted: resRes.wanted, assigned: resRes.assigned, cut: resRes.cut } } : {}),
-        ...(outRes ? { outlaws: outRes.shown } : {}) };
+        ...(outRes ? { outlaws: outRes.shown } : {}), bySystem: breakdown.bySystem };
       return { ok: true };
     } catch (err) {
       bump("errors");

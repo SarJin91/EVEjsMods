@@ -56,7 +56,30 @@ const FLUSH_STAGES = Object.freeze([["population.flush.stageMs.pool", "pool"],
   ["population.flush.stageMs.meta", "meta"], ["population.flush.stageMs.registry", "registry"]]);
 const ROW_COST_WEIGHT = 0.5;
 
+const LOCAL_STATES_ALL = "all";
+
 const messageOf = (err) => String((err && err.message) || err);
+
+function localFilterOf(localStates, isOwned) {
+  if (localStates === LOCAL_STATES_ALL) return null;
+  return (id, state) => state === STATE.DOCKED || isOwned(id) === true;
+}
+
+function dockedGuestsOf(spec) {
+  const { pilots, systemId, localIds, stations, stationId, limit } = spec;
+  const isOwned = typeof spec.isOwned === "function" ? spec.isOwned : () => false;
+  if (!Array.isArray(localIds) || !Array.isArray(stations) || stations.length === 0
+    || !Number.isSafeInteger(limit) || limit <= 0) return EMPTY_LIST;
+  const out = [];
+  for (const id of localIds) {
+    if (out.length >= limit) break;
+    if (stations[id % stations.length] !== stationId) continue;
+    if (pilots.stateOf(id) !== STATE.DOCKED || pilots.systemOf(id) !== systemId || isOwned(id) === true) continue;
+    out.push(id);
+  }
+  return out;
+}
+
 const keyOf = (id) => `p:${id}`;
 const roundMs = (ms) => Math.round(ms * 100) / 100;
 
@@ -291,6 +314,14 @@ function createPopulationService(deps) {
     ...(groupLive ? { membersOf: (id) => groups.membersOf(id), kindOf: (id) => groups.kindOf(id),
       detachMember: (id, leaderId, now) => groups.detach(id, leaderId, now) } : {}) })
     : null;
+  const isLiveOwned = (id) => live !== null && live.isOwned(id);
+  const localFilter = localFilterOf(S.live.localStates, isLiveOwned);
+  const localFilterIn = (systemId) => {
+    if (localFilter === null || live === null) return localFilter;
+    const waiting = safeCall(() => live.awaitingIn(systemId, clock.now() - S.live.maxEventAgeMs), null);
+    if (waiting === null || waiting.size === 0) return localFilter;
+    return (id, st) => localFilter(id, st) || waiting.has(id);
+  };
   let corpsActive = false;
   let corpRows = null;
   let poolBalance = 0;
@@ -407,6 +438,37 @@ function createPopulationService(deps) {
     if (r && r.ok === true && Array.isArray(r.stations)) return r.stations.length;
     bump("stationsReadFailed");
     return 0;
+  }
+
+  const lastLocal = new Map();
+  const stationIdsBySystem = new Map();
+  const systemOfStation = new Map();
+
+  function stationIdsIn(systemId) {
+    const cached = stationIdsBySystem.get(systemId);
+    if (cached !== undefined) return cached;
+    const r = safeCall(() => deps.listStations(systemId));
+    if (!r || r.ok !== true || !Array.isArray(r.stations)) return EMPTY_LIST;
+    const ids = Object.freeze(r.stations.map((s) => Number(s && s.stationId))
+      .filter((id) => Number.isSafeInteger(id) && id > 0).sort((a, b) => a - b));
+    stationIdsBySystem.set(systemId, ids);
+    for (const id of ids) systemOfStation.set(id, systemId);
+    return ids;
+  }
+
+  function dockedGuestsAt(stationId, limit) {
+    if (state !== "running" || stopped || !Number.isSafeInteger(stationId) || stationId <= 0) return EMPTY_LIST;
+    if (!systemOfStation.has(stationId)) {
+      for (const sys of lastLocal.keys()) {
+        if (stationIdsBySystem.has(sys)) continue;
+        stationIdsIn(sys);
+        if (systemOfStation.has(stationId)) break;
+      }
+    }
+    const systemId = systemOfStation.get(stationId);
+    if (systemId === undefined) return EMPTY_LIST;
+    return Object.freeze(dockedGuestsOf({ pilots, systemId, localIds: lastLocal.get(systemId),
+      stations: stationIdsIn(systemId), stationId, limit, isOwned: isLiveOwned }));
   }
 
   function normalized(row) {
@@ -1914,7 +1976,17 @@ function createPopulationService(deps) {
     },
     localIdsIn(systemId, limit) {
       if (state !== "running" || stopped || !Number.isSafeInteger(limit) || limit <= 0) return EMPTY_LIST;
-      return Object.freeze(pilots.localIdsIn(Number(systemId), limit));
+      const sys = Number(systemId);
+      const ids = Object.freeze(pilots.localIdsIn(sys, limit, localFilterIn(sys)));
+      if (ids.length === 0) lastLocal.delete(sys);
+      else lastLocal.set(sys, ids);
+      return ids;
+    },
+    dockedGuestsAt,
+    localStateOf(pilotId) {
+      if (state !== "running" || stopped || !Number.isSafeInteger(pilotId) || !pilots.has(pilotId)) return null;
+      const name = S_.nameOf(S_.STATE_NAMES, pilots.stateOf(pilotId));
+      return name === null ? null : Object.freeze({ state: name, owned: isLiveOwned(pilotId) });
     },
     pilot(pilotId) {
       const p = pilots.get(Number(pilotId));
@@ -2023,4 +2095,4 @@ function createPopulationService(deps) {
   });
 }
 
-module.exports = { createPopulationService, passBudgetOf, createNearScan };
+module.exports = { createPopulationService, passBudgetOf, createNearScan, localFilterOf, dockedGuestsOf };

@@ -3,7 +3,7 @@
 const assert = require("node:assert");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const H = require("./hunting.test").harness;
 const { createFreeCorpRepository } = require("../../lib/freeCorps/repository");
 const structureModule = require("../../lib/freeCorps/structureRepository");

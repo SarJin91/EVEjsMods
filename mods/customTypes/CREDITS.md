@@ -51,6 +51,15 @@
   Array Blueprint 2821 copying / research / max runs, icon 24666) read from the EVE Online Static
   Data Export 3396210 (CCP Games, static data; `typeDogma.jsonl`, `groups.jsonl`,
   `blueprints.jsonl`, `icons.jsonl`); hand-written pack.
+- `data/fuel-station.json` - source values (Mobile Depot 33474 group 1246 and capacity, Mobile Depot
+  Blueprint 33517 materials, skills, times and max runs, storage tank graphicID 2007 and its radius
+  from the types that use it) read from the EVE Online Static Data Export 3724492 (CCP Games, static
+  data; `types.jsonl`, `blueprints.jsonl`, `graphics.jsonl`); hand-written pack.
+- `data/outlands-stations.json` - source values (Astrahus 35832, Fortizar 35833 and Keepstar 35834
+  typeDogma hit points and attribute 1970, group 1657, volumes; blueprints 36966/36967/36968
+  materials, skills, times and copying / research) read from the EVE Online Static Data Export
+  3724492 (CCP Games, static data; `types.jsonl`, `typeDogma.jsonl`, `blueprints.jsonl`);
+  hand-written pack.
 - `data/heavy-sentries.json` - source values (large battery typeDogma 16689/16692/16694/17773,
   vanilla blueprints 2805/2804/2830/2822 copying / research / max runs) read from the EVE Online
   Static Data Export 3396210 (CCP Games, static data; `typeDogma.jsonl`, `blueprints.jsonl`); type

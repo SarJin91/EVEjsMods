@@ -14,7 +14,7 @@ const { DOCTRINES_V1 } = require("../../lib/strategy/data/doctrines");
 const { FLEET_ROLES, OPERATION_TYPES, OBJECTIVES } = require("../../lib/fleets/schema");
 const { GROUPS } = require("../../lib/battle/data/strengthCatalog");
 const { invaderEconomyParamsOf, invaderFactionParamsOf } = require("../../lib/strategy/reviewService");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const AT = 1760000000000;

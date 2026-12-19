@@ -989,6 +989,43 @@ module.exports = ({ test }) => {
       ["wing rigs off - probe_wingRigs_unavailable; the wing limit stays maxWingPerPilot"]);
   });
 
+  test("L-DPS1 dps panel: flag off -> no dps field in the ready line; on without the probe -> one log line and "
+    + "the ready line ends ` dps=off:probe_dps_unavailable`", async () => {
+    const vendor = require("../../lib/adapter/vendor");
+    const originalLive = vendor.createLiveAdapter;
+    const run = async (flag) => {
+      vendor.createLiveAdapter = () => ({ ok: true, lossReason: "probe_loss_unavailable", boardReason: null,
+        formationReason: "probe_formation_unavailable",
+        adapter: { launchFromBay: () => ({ ok: true }), sceneOf: () => null, hostEntity: () => null,
+          isDestroying: () => false } });
+      const dir = emptyModDir();
+      try {
+        const env = { EVEJS_SHIPWING_ENABLED: "1", EVEJS_GAMESTORE_OWNER_ROLE: "world", EVEJS_DATA_ROOT: dir,
+          EVEJS_SHIPWING_DPS_PANEL_ENABLED: flag ? "1" : "0" };
+        const moduleApi = fakeModuleApi({ [BOOTSTRAP]: bootstrapFixture([]).exports });
+        const logger = fakeLogger();
+        const result = loader.install({ env, moduleApi, globalObj: {}, isMainThread: true, logger,
+          timers: { setInterval: () => ({ unref() {} }), clearInterval() {} },
+          loadConfig: () => loadConfig({ env, modDir: dir }) });
+        await moduleApi._load(BOOTSTRAP, INDEX).bootWorld({});
+        await new Promise((resolve) => setImmediate(resolve));
+        const ready = logger.lines.find((l) => l.startsWith("ready v")) || "";
+        const dpsLines = logger.lines.filter((l) => l.startsWith("dps panel"));
+        result.ctx.stop("test");
+        return { ready, dpsLines };
+      } finally {
+        vendor.createLiveAdapter = originalLive;
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const off = await run(false);
+    assert.ok(off.ready.includes(" wingWarp=") && !off.ready.includes(" dps="), off.ready);
+    assert.deepStrictEqual(off.dpsLines, []);
+    const on = await run(true);
+    assert.ok(on.ready.endsWith(" dps=off:probe_dps_unavailable"), on.ready);
+    assert.deepStrictEqual(on.dpsLines, ["dps panel NOT available - probe_dps_unavailable; no GetDps"]);
+  });
+
   test("ET5 ewarEnabled off -> the ready line as before, no `ewar` sidecar, the plan "
     + "without ewarFamilyOf; on (fake probe) -> ends ` ewar=ok`, the sidecar right after `active`, ewarFamilyOf "
     + "given; DRIFT of `ewar` -> one NOT available line, ` ewar=probe_ewar_unavailable`", async () => {

@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const os = require("node:os");
 const path = require("node:path");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { validateCatalog, developedCatalogOf, richVeinCatalogOf, EVENT_CATALOG } = require("../../lib/events/catalog");
 const { DEVELOPED_EVENT_CATALOG, DEV_RATS_HIGHSEC_TEMPLATES, DEV_RATS_FRONTIER_TEMPLATES, DEV_ORE_HIGHSEC_TEMPLATES,
   CAUSE } = require("../../lib/events/data/eventCatalog");

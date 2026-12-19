@@ -119,7 +119,9 @@ const TRAFFIC_COUNTER_NAMES = Object.freeze(["passes", "spawned", "arrived", "ex
   "ownerCacheCleared", "corpApplied",
   "cargoFilled", "cargoUnits", "cargoIsk", "cargoRefused", "cargoNoProfile", "cargoBudgetEmpty", "cargoBudgetCut",
   "cargoZeroUnits", "cargoSeamMissing", "cargoFreighterFilled", "cargoFreighterBudgetEmpty", "gankHolds",
-  "routeCargo", "routeCargoSkipped"]);
+  "routeCargo", "routeCargoSkipped",
+  "tradeRunHaulers", "tradeRunHaulerCapped", "tradeRunCargo", "tradeRunHaulerLost", "tradeRunHaulerLostLate",
+  "tradeRunHaulerLossFailed"]);
 
 const TRAFFIC_STATE = Object.freeze({ OFF: "off", RUNNING: "running", STOPPED: "stopped" });
 

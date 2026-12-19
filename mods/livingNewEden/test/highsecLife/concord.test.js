@@ -3,7 +3,7 @@
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { CONCORD_STATE, CONCORD_COUNTER_NAMES, CONCORD_METRICS } = require("../../lib/highsecLife/schema");
 const { concordSettingsOf, createCivilianConcord } = require("../../lib/highsecLife/concord");
 const { COUNTER_NAMES } = require("../../lib/adapter/civilianCrimewatch");

@@ -85,7 +85,8 @@ function startMining(deps) {
       getStations: deps.getStations, graph: deps.graph || null, adapter: deps.adapter || null, clock, ids, config,
       telemetry: deps.telemetry || null, logger, nowMs: deps.nowMs, industryCatalog: made.catalog,
       registry: (deps.strategy && deps.strategy.registry) || null,
-      getFuel: typeof deps.getFuel === "function" ? deps.getFuel : null });
+      getFuel: typeof deps.getFuel === "function" ? deps.getFuel : null,
+      getMaterials: typeof deps.getMaterials === "function" ? deps.getMaterials : null });
 
     let registration;
     try {

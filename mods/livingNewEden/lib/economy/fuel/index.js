@@ -32,7 +32,9 @@ function createFuel(deps) {
     getTreasury: typeof deps.getTreasury === "function" ? deps.getTreasury : () => deps.treasury || null, config,
     telemetry: deps.telemetry || null, adapter: deps.adapter || null,
     getTrade: typeof deps.getTrade === "function" ? deps.getTrade : null,
-    getStations: typeof deps.getStations === "function" ? deps.getStations : null });
+    getStations: typeof deps.getStations === "function" ? deps.getStations : null,
+    getRegistry: typeof deps.getRegistry === "function" ? deps.getRegistry : null,
+    getDepotChannel: typeof deps.getDepotChannel === "function" ? deps.getDepotChannel : null });
   const hook = travel.addLegCostHook(service.legCost);
   if (!hook || hook.ok !== true) return { ok: false, reason: "FUEL_HOOK_REFUSED", detail: hook && hook.reason };
   let handler;
@@ -44,6 +46,19 @@ function createFuel(deps) {
   if (!handler || handler.ok !== true) {
     hook.remove();
     return { ok: false, reason: "FUEL_HANDLER_REFUSED", detail: handler && handler.reason };
+  }
+  const repo = fleets.repository;
+  let dropOnDestroy = false;
+  if (typeof repo.setDestroyedListener === "function") {
+    try {
+      const r = repo.setDestroyedListener(service.dropFleetTankInTx);
+      dropOnDestroy = Boolean(r && r.ok === true);
+    } catch (_err) {
+      dropOnDestroy = false;
+    }
+  }
+  if (!dropOnDestroy && typeof deps.log === "function") {
+    swallow(() => deps.log("fuel: fleet tanks are not dropped when a fleet dies; the fuel station sweep removes them"));
   }
   let boot;
   try {
@@ -59,13 +74,18 @@ function createFuel(deps) {
     iceYieldOf: (systemId, units) => (stopped ? null : service.iceYieldOf(systemId, units)),
     creditIceInTx: service.creditIceInTx,
     creditDeliveryInTx: service.creditDeliveryInTx,
-    getStatus: () => Object.freeze({ ...service.getStatus(), stopped, bootstrap: boot && boot.ok === true
+    creditFleetTankInTx: service.creditFleetTankInTx,
+    readFleetTankInTx: service.readFleetTankInTx,
+    pruneOrphanTanksInTx: service.pruneOrphanTanksInTx,
+    getStatus: () => Object.freeze({ ...service.getStatus(), stopped, dropOnDestroy,
+      bootstrap: boot && boot.ok === true
       ? boot.scheduled : `refused:${(boot && boot.reason) || "no result"}` }),
     stop() {
       if (stopped) return;
       stopped = true;
       swallow(() => hook.remove());
       swallow(() => handler.unregister());
+      if (dropOnDestroy) swallow(() => repo.setDestroyedListener(null));
     },
   }) };
 }

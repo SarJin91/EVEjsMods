@@ -1,5 +1,6 @@
 "use strict";
 
+const fs = require("fs");
 const { TEMPLATE_DEFAULT_SEED, templateFile } = require("./dbTemplate");
 
 const ALLOWED_INTERNAL_TABLES = Object.freeze(["sqlite_sequence"]);
@@ -57,7 +58,35 @@ function scriptOf(driver, seed) {
   return script;
 }
 
+const HEADER_WRITE_VERSION = 18;
+const HEADER_READ_VERSION = 19;
+const ROLLBACK_JOURNAL_FORMAT = 1;
+
+const images = new Map();
+
+function imageOf(driver, seed) {
+  const file = templateFile(driver, { seed });
+  if (images.has(file)) return images.get(file);
+  let image = null;
+  if (typeof driver.Database.prototype.serialize === "function") {
+    const bytes = fs.readFileSync(file);
+    // A WAL-format header makes an in-memory deserialized database fail to open.
+    bytes[HEADER_WRITE_VERSION] = ROLLBACK_JOURNAL_FORMAT;
+    bytes[HEADER_READ_VERSION] = ROLLBACK_JOURNAL_FORMAT;
+    try {
+      new driver.Database(bytes).close();
+      image = bytes;
+    } catch (_err) {
+      image = null;
+    }
+  }
+  images.set(file, image);
+  return image;
+}
+
 function migratedMemoryDatabase(driver, { seed = TEMPLATE_DEFAULT_SEED } = {}) {
+  const image = imageOf(driver, seed);
+  if (image) return new driver.Database(image);
   const script = scriptOf(driver, seed);
   const db = new driver.Database(":memory:");
   try {

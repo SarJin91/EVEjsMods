@@ -26,7 +26,8 @@ const COUNTER_NAMES = Object.freeze(["presenceScans", "presenceScanRefused", "pr
   "presenceHostileRefusedSec", "presenceHostileNoSecClass", "presenceHostileRefusedGovernor",
   "presenceHostileSkippedState", "presenceHostileCooled", "presenceHostileStandingUnknown", "presenceHostileOrders",
   "presenceHostileOrderFailed", "presenceHostileRetaliations", "presenceHostileEnded", "presenceHostileWithdrawn",
-  "presenceRefusedBackoff", "presenceExitTackleHeld", "presenceExitTackleBroke"]);
+  "presenceRefusedBackoff", "presenceExitTackleHeld", "presenceExitTackleBroke", "presenceFloorStarted",
+  "presenceFloorShips", "presenceFloorRefused", "presenceFloorGap", "presenceFloorNoCandidate"]);
 const WAKE_REFUSAL_COUNTER = Object.freeze({ NO_SEC_CLASS: "presenceHostileNoSecClass",
   SEC_CLASS: "presenceHostileRefusedSec", PASS_LIMIT: "presenceHostileRefusedLimit",
   SYSTEM_LIMIT: "presenceHostileRefusedLimit", GLOBAL_LIMIT: "presenceHostileRefusedLimit" });
@@ -43,6 +44,9 @@ const RESERVATION_PREFIX = "pr:";
 const PROFILE_TRIES = 3;
 const EXIT_KINDS = Object.freeze(["station", "stargate"]);
 const CONVOY_ROLE = "logistics";
+const FLOOR_ROLE = "garrison";
+const FLOOR_ANCHOR_KIND = "station";
+const FLOOR_KEY_PREFIX = "presence:";
 const TRAVELLING = "TRAVELLING";
 const RECENT_ENDS_SHOWN = 20;
 const MAX_DETAIL = 120;
@@ -98,6 +102,10 @@ function createPresenceStep(deps) {
   const getOwnedFleetIds = typeof deps.getOwnedFleetIds === "function" ? deps.getOwnedFleetIds : () => new Set();
   const despawnAll = deps.despawnAll;
   const admits = typeof deps.admits === "function" ? deps.admits : () => true;
+  const admitsFloor = typeof deps.admitsFloor === "function" ? deps.admitsFloor : null;
+  const governorMode = typeof deps.governorMode === "function" ? deps.governorMode : () => null;
+  const F = S.playerFloor && typeof S.playerFloor === "object" ? S.playerFloor : {};
+  const floorAt = new Map();
   const lossImportOn = deps.lossImportOn === true;
   const invaders = deps.invaderProfiles === true;
   const industry = deps.industryProfiles === true;
@@ -847,6 +855,7 @@ function createPresenceStep(deps) {
     for (const [id, until] of yieldHoldUntil) if (now >= until) yieldHoldUntil.delete(id);
     for (const [id, until] of wipeHoldUntil) if (now >= until) wipeHoldUntil.delete(id);
     for (const [id, until] of hostileCooldown) if (now >= until) hostileCooldown.delete(id);
+    for (const [sys, at] of floorAt) if (!(now - at < F.minGapMs)) floorAt.delete(sys);
     for (const [key, hit] of standingCache) if (now - hit.at >= S.hostileStandingTtlMs) standingCache.delete(key);
   }
 
@@ -1035,7 +1044,54 @@ function createPresenceStep(deps) {
       else reasons.set(f.fleetId, budgetCap < S.maxShipsPerSystem ? "BUDGET" : "CAP");
     }
     return { sys, shown, fresh: rotated, byId, order, targets, reasons, held: frozen ? [] : [...held],
-      transitById: new Map(transitFresh.map((c) => [c.fleet.fleetId, c])) };
+      transitById: new Map(transitFresh.map((c) => [c.fleet.fleetId, c])), floorIds: new Set() };
+  }
+
+  function floorAdmit(key) {
+    if (!admitsFloor) return { ok: false, reason: "NO_FLOOR" };
+    let r;
+    try {
+      r = admitsFloor(key);
+    } catch (_err) {
+      return { ok: false, reason: "FLOOR_THREW" };
+    }
+    if (!r || typeof r !== "object") return { ok: false, reason: "NO_FLOOR" };
+    return r.ok === true ? { ok: true } : { ok: false, reason: typeof r.reason === "string" ? r.reason : "REFUSED" };
+  }
+
+  function isFloorCandidate(f, now) {
+    if (f.fleetRole !== FLOOR_ROLE || (unclaimableUntil.get(f.fleetId) || 0) > now) return false;
+    if (spawnBackoff.blocked(f.fleetId, now) !== null) return false;
+    const chain = PR.anchorChainOf(f.state, null, PR.presenceSpot(f, now));
+    return Boolean(chain && Array.isArray(chain.kinds) && chain.kinds[0] === FLOOR_ANCHOR_KIND);
+  }
+
+  function planFloor(p, presence, now, out) {
+    if (F.enabled !== true || !(F.maxFleetsPerSystem > 0) || !(F.maxShips > 0)) return;
+    const sp = safeCall(() => presence.getSystemPresence(p.sys));
+    if (!sp || !(sp.space > 0) || safeCall(() => npcSpawn.isSceneLoaded(p.sys)) !== true) return;
+    if (floorAt.has(p.sys) && now - floorAt.get(p.sys) < F.minGapMs) {
+      bump("presenceFloorGap");
+      return;
+    }
+    const shownFloor = p.shown.filter((e) => e.floor === true && e.members.length > 0).length;
+    if (shownFloor >= F.maxFleetsPerSystem) return;
+    const f = p.fresh.filter((x) => isFloorCandidate(x, now)).sort((a, b) => byKey(a.fleetId, b.fleetId))[0];
+    if (!f) {
+      bump("presenceFloorNoCandidate");
+      return;
+    }
+    const granted = floorAdmit(`${FLOOR_KEY_PREFIX}${p.sys}`);
+    if (!granted.ok) {
+      bump("presenceFloorRefused");
+      const key = `presenceFloorRefused.${granted.reason}`;
+      if (out && out.refused) out.refused[key] = (out.refused[key] || 0) + 1;
+      return;
+    }
+    floorAt.set(p.sys, now);
+    p.targets.set(f.fleetId, Math.min(F.maxShips, S.maxShipsPerFleet, PR.detachmentOrder(f).length));
+    p.reasons.delete(f.fleetId);
+    p.floorIds.add(f.fleetId);
   }
 
   function readOperations(repo, plans) {
@@ -1322,9 +1378,17 @@ function createPresenceStep(deps) {
           bump("presenceStartedTransit");
         } else bump("presenceStarted");
         if (e.anchorFallback) bump("presenceAnchorFallback");
-        logLimited(now, `fleetExposure: presence ${fleetId} (${e.fleetState}) visible in ${p.sys}`
-          + ` ships=${e.members.length}${e.transit ? ` transit -> ${e.transit.toSystemId} despawnAt=`
-            + `${e.transit.despawnAt}` : ""}`);
+        if (p.floorIds.has(fleetId)) {
+          e.floor = true;
+          bump("presenceFloorStarted");
+          bump("presenceFloorShips", list.length);
+          logLimited(now, `fleetExposure: presence floor ${fleetId} in ${p.sys} ships=${e.members.length}`
+            + ` mode=${safeCall(governorMode) || "?"}`);
+        } else {
+          logLimited(now, `fleetExposure: presence ${fleetId} (${e.fleetState}) visible in ${p.sys}`
+            + ` ships=${e.members.length}${e.transit ? ` transit -> ${e.transit.toSystemId} despawnAt=`
+              + `${e.transit.despawnAt}` : ""}`);
+        }
       }
       lossTracker.track(fleetId, list.map((m) => ({ memberKey: m.memberKey, entityId: m.entityId })));
       ships += list.length;
@@ -1398,6 +1462,7 @@ function createPresenceStep(deps) {
       const frozen = !governorOk ? "GOVERNOR" : ((yieldHoldUntil.get(sys) || 0) > now ? "YIELD_HOLD"
         : ((wipeHoldUntil.get(sys) || 0) > now ? "WIPE_HOLD" : null));
       const p = planSystem(sys, read.bySystem.get(sys) || [], owned, room, frozen, now, crossings.get(sys) || []);
+      if (frozen === "GOVERNOR") planFloor(p, presence, now, out);
       for (const id of p.held) refuse(out, "SPAWN_BACKOFF", "presenceRefusedBackoff", id);
       const before = p.shown.reduce((n, e) => n + e.members.length, 0);
       const after = [...p.targets.values()].reduce((n, t) => n + t, 0);

@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 3,
+  "id": "modItemsBrowser",
+  "displayName": "Mod Items Browser",
+  "version": "0.1.0",
+  "description": "A game window that lists every item added by other mods (the Custom Types packs), with filters by mod, kind, category, group and name or type ID, and a detail view of the selected item. Read only: the mod changes nothing in the game and saves nothing. Needs Custom Types 1.8.0 or newer.",
+  "kind": "loader",
+  "supportedBackends": [
+    "native",
+    "docker"
+  ],
+  "activation": {
+    "strategy": "loader_rename"
+  },
+  "restart": "game_server",
+  "loadBefore": [
+    "moonoreanomalies",
+    "droneclassbalance",
+    "soloprogressionbalance"
+  ],
+  "loadAfter": [
+    "outlands"
+  ],
+  "compatibility": {
+    "evejsVersions": [
+      "261130.2"
+    ]
+  },
+  "updates": {
+    "provider": "github",
+    "repository": "SarJin91/EVEjsMods",
+    "asset": "modItemsBrowser-{version}.zip",
+    "channel": "stable",
+    "tagPrefix": "modItemsBrowser-v",
+    "preserveFiles": [
+      ".env"
+    ]
+  },
+  "settings": {
+    "schemaVersion": 1,
+    "files": [
+      {
+        "id": "settings",
+        "base": "mod",
+        "path": "settings.json",
+        "format": "json"
+      }
+    ],
+    "fields": [
+      {
+        "id": "enabled",
+        "label": {
+          "en": "Mod Items Browser",
+          "pl": "Przeglądarka przedmiotów z modów"
+        },
+        "description": {
+          "en": "Turns the whole mod on. Off = the mod installs nothing in the game. Env: EVEJS_MIB_ENABLED. Default: on.",
+          "pl": "Włącza cały mod. Wyłączone = mod niczego nie instaluje w grze. Env: EVEJS_MIB_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Mod Items Browser",
+          "pl": "Przeglądarka przedmiotów z modów"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "enabled"
+        ]
+      },
+      {
+        "id": "clientWindowEnabled",
+        "label": {
+          "en": "Items window",
+          "pl": "Okno przedmiotów"
+        },
+        "description": {
+          "en": "Sends the items window to the game client. Off = the server answers, but the client gets no window. Env: EVEJS_MIB_CLIENT_WINDOW_ENABLED. Default: on.",
+          "pl": "Wysyła okno przedmiotów do klienta gry. Wyłączone = serwer odpowiada, ale klient nie dostaje okna. Env: EVEJS_MIB_CLIENT_WINDOW_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Mod Items Browser",
+          "pl": "Przeglądarka przedmiotów z modów"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "clientWindowEnabled"
+        ]
+      },
+      {
+        "id": "clientNeocomEnabled",
+        "label": {
+          "en": "Neocom button",
+          "pl": "Przycisk w Neocomie"
+        },
+        "description": {
+          "en": "Adds a Neocom button that opens the items window. Env: EVEJS_MIB_CLIENT_NEOCOM_ENABLED. Default: on.",
+          "pl": "Dodaje przycisk w Neocomie, który otwiera okno przedmiotów. Env: EVEJS_MIB_CLIENT_NEOCOM_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Mod Items Browser",
+          "pl": "Przeglądarka przedmiotów z modów"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "clientNeocomEnabled"
+        ]
+      },
+      {
+        "id": "pageSize",
+        "label": {
+          "en": "Items per page",
+          "pl": "Przedmiotów na stronę"
+        },
+        "description": {
+          "en": "How many items one page of the window shows. Env: EVEJS_MIB_PAGE_SIZE. Default: 50.",
+          "pl": "Ile przedmiotów pokazuje jedna strona okna. Env: EVEJS_MIB_PAGE_SIZE. Domyślnie: 50."
+        },
+        "group": {
+          "en": "Mod Items Browser",
+          "pl": "Przeglądarka przedmiotów z modów"
+        },
+        "type": "integer",
+        "default": 50,
+        "minimum": 10,
+        "maximum": 200,
+        "step": 10,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "pageSize"
+        ],
+        "advanced": true
+      }
+    ]
+  }
+}

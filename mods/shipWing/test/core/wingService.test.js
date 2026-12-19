@@ -118,6 +118,7 @@ function setup(opts = {}) {
     tasks: opts.tasks, formations: opts.formations, formationReady: opts.formationReady,
     boardReady: opts.boardReady,
     cargo: opts.cargo,
+    dpsAccess: opts.dpsAccess,
     perf: opts.perf,
     hrNow: opts.hrNow || (() => 0),
     wingRigs: opts.wingRigs,
@@ -2256,6 +2257,44 @@ module.exports = ({ test }) => {
     const none = createWingTasks({});
     none.start({ shipItemId: 501 });
     assert.deepStrictEqual([bare.signatureOf(501, 10), none.signatureOf(501, 10)], ["FOLLOW||||-1", "FOLLOW||||-1"]);
+  });
+
+  test("WSV-DPS1 dpsOf: off without the flag or the access; on -> the bay ships computed in the system of the "
+    + "spawn, and docked in the solarsystemid2 of the session", () => {
+    const systems = [];
+    const dpsAccess = {
+      cacheKey: () => null,
+      weaponDps: (_owner, _ship, systemId) => {
+        systems.push(systemId);
+        return { ok: true, weapons: [], skipped: 0 };
+      },
+      droneDps: () => ({ ok: true, dps: { em: 0, th: 0, ki: 0, ex: 0 }, n: 0, max: 0 }),
+    };
+    const dpsConfig = { dpsPanelEnabled: true, dpsMinIntervalMs: 0 };
+    for (const opts of [{ dpsAccess }, { config: dpsConfig }]) {
+      const t = setup(opts);
+      try {
+        assert.deepStrictEqual([t.svc.dpsOn, t.svc.dpsOf(CHAR)], [false, { ok: false, reason: "DISABLED" }]);
+      } finally {
+        cleanup(t.dir);
+      }
+    }
+    const DOCKED_SYSTEM = 30000144;
+    const t = setup({ dpsAccess, config: dpsConfig,
+      adapterExtra: () => ({ dockedSystemId: (s) => s.solarsystemid2 || 0 }) });
+    try {
+      assert.strictEqual(t.svc.dpsOn, true);
+      assert.strictEqual(t.svc.listWing(CHAR).systemId, SYSTEM);
+      const out = t.svc.dpsOf(CHAR);
+      assert.deepStrictEqual([out.ok, out.ships.map((s) => s.shipItemId), [...new Set(systems)]],
+        [true, [501, 502, 503, 504, 505, 506], [SYSTEM]]);
+      t.w.sessions.set(CHAR, { charId: CHAR, space: null, stationid: 60003760, solarsystemid2: DOCKED_SYSTEM });
+      systems.length = 0;
+      assert.strictEqual(t.svc.listWing(CHAR).systemId, DOCKED_SYSTEM);
+      assert.deepStrictEqual([t.svc.dpsOf(CHAR).ok, [...new Set(systems)]], [true, [DOCKED_SYSTEM]]);
+    } finally {
+      cleanup(t.dir);
+    }
   });
 };
 

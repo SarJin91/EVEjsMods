@@ -14,8 +14,9 @@ const PART_NAMES = Object.freeze({
   board: BOARD_NAMES,
   map: Object.freeze({ code: "<lne-map>", stub: "<lne-map-stub>", tag: "LNE_MAP_UI" }),
   mapProbe: Object.freeze({ code: "<lne-map-probe>", stub: "<lne-map-probe-stub>", tag: "LNE_MAP_UI" }),
+  fuel: Object.freeze({ code: "<lne-fuel>", stub: "<lne-fuel-stub>", tag: "LNE_FUEL_UI" }),
 });
-const PART_PRIORITY = Object.freeze({ board: 10, map: 20, mapProbe: 30 });
+const PART_PRIORITY = Object.freeze({ board: 10, fuel: 15, map: 20, mapProbe: 30 });
 const FILE_NAME_RE = /^<[a-z][a-z-]{0,40}>$/;
 const TAG_RE = /^[A-Z][A-Z_]{0,31}$/;
 
@@ -94,6 +95,8 @@ function marshal(text) {
   return Buffer.concat([header, data]);
 }
 
+const MISSING_UI_NOTE = "the client UI of this mod is missing for this login, further skips are logged at debug level";
+
 function createClientDelivery(deps) {
   const encoded = deps && typeof deps.encoded === "string" ? deps.encoded : "";
   if (encoded === "" || !BASE64_RE.test(encoded)) throw new Error("createClientDelivery: encoded payload required");
@@ -103,10 +106,21 @@ function createClientDelivery(deps) {
   const log = deps.log || null;
   const counters = { composed: 0, skipped: 0 };
   let ready = false;
+  let warned = false;
 
   function debug(line) {
     try {
       if (log && typeof log.debug === "function") log.debug(line);
+    } catch (_err) {
+    }
+  }
+
+  function warnOnce(line) {
+    const first = !warned;
+    warned = true;
+    try {
+      if (first && log && typeof log.warn === "function") log.warn(line);
+      else if (log && typeof log.debug === "function") log.debug(line);
     } catch (_err) {
     }
   }
@@ -128,8 +142,8 @@ function createClientDelivery(deps) {
       const length = head.length + (original.length - HEADER_BYTES) + WRAPPER_TAIL.length;
       if (length > MAX_SIGNED_FUNC_BYTES) {
         skip();
-        debug(`jobBoard: client delivery skipped - signedFunc would be ${length} bytes `
-          + `(limit ${MAX_SIGNED_FUNC_BYTES})`);
+        warnOnce(`jobBoard: client delivery skipped - signedFunc would be ${length} bytes `
+          + `(limit ${MAX_SIGNED_FUNC_BYTES}); ${MISSING_UI_NOTE}`);
         return original;
       }
       const out = marshal(`${head}${original.toString("ascii", HEADER_BYTES)}${WRAPPER_TAIL}`);
@@ -165,10 +179,21 @@ function createCompositeDelivery(deps) {
   let log = (deps && deps.log) || null;
   const entries = new Map();
   const counters = { composed: 0, passed: 0, failed: 0 };
+  const warned = new Set();
 
   function debug(line) {
     try {
       if (log && typeof log.debug === "function") log.debug(line);
+    } catch (_err) {
+    }
+  }
+
+  function warnOnce(key, line) {
+    const first = !warned.has(key);
+    warned.add(key);
+    try {
+      if (first && log && typeof log.warn === "function") log.warn(line);
+      else if (log && typeof log.debug === "function") log.debug(line);
     } catch (_err) {
     }
   }
@@ -213,8 +238,8 @@ function createCompositeDelivery(deps) {
         const length = inner.length + e.part.extraBytes();
         if (length > MAX_SIGNED_FUNC_BYTES) {
           e.part.noteSkip();
-          debug(`client delivery: part ${e.name} skipped - signedFunc would be ${length} bytes `
-            + `(limit ${MAX_SIGNED_FUNC_BYTES})`);
+          warnOnce(e.name, `client delivery: part ${e.name} skipped - signedFunc would be ${length} bytes `
+            + `(limit ${MAX_SIGNED_FUNC_BYTES}); ${MISSING_UI_NOTE}`);
           continue;
         }
         inner = e.part.wrapInner(inner);

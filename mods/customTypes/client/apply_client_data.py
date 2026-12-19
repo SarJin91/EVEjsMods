@@ -72,10 +72,13 @@ from fsd.items import (  # noqa: E402
     ICONIDS_STRIDE,
     REQUIRED_SKILLS_STRIDE,
     TYPE_MATERIALS_STRIDE,
+    TYPEDOGMA_EFFECT_FORMAT,
+    TYPEDOGMA_EFFECT_SIZE,
     TYPEDOGMA_STRIDE,
     TYPES_STRIDE,
     ItemCloneRequest,
     ItemCompileResult,
+    _append_dogma_effects,
     _patch_dogma,
     _patch_icon_file,
     _patch_types,
@@ -165,6 +168,14 @@ OVERRIDE_IGNORE_ENV = "EVEJS_MOD_SETTINGS_OVERRIDES_IGNORE"
 OVERRIDE_SCHEMA_VERSION = 1
 SMB_RATIO_TEXT = re.compile(r"\s*\+?(\d+(\.\d*)?|\.\d+)\s*")
 SMB_NATIVE_PROBES = 40
+FUEL_BAY_OVERLAY_ID = "overlay:outlandsFuelBay"
+FUEL_BAY_OVERLAY_FORMAT = "marker"
+ATTRIBUTE_FUEL_BAY_CAPACITY = 1549
+OUTLANDS_MOD_DIR = MOD_DIR.parent / "outlands"
+OUTLANDS_LOADER_FILE = "loader.js"
+OUTLANDS_FUEL_BAY_KEYS = ("enabled", "gateFuelEnabled", "gateFuelBayEnabled")
+OUTLANDS_TRUE_WORDS = ("1", "true", "on", "yes")
+OUTLANDS_FALSE_WORDS = ("0", "false", "off", "no")
 CHECK_MODES = ("auto", "native", "offline")
 OFFLINE_CHECK_TEXT = "offline: the client loaders run on Windows only; pure-Python checks done"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -180,7 +191,7 @@ OVERRIDE_KEYS = frozenset({"name", "groupID", "iconID", "basePrice", "published"
 TRANSLATION_KEYS = frozenset({"name", "description"})
 TRANSLATION_LIMITS = {"name": 100, "description": 3000}
 TRANSLATION_LANGUAGE = re.compile(r"[a-z]{2}(?:[-_][a-z0-9]{2,8})?", re.IGNORECASE)
-DOGMA_KEYS = frozenset({"attributes"})
+DOGMA_KEYS = frozenset({"attributes", "effects"})
 BLUEPRINT_KEYS = frozenset({"blueprintTypeID", "productTypeID", "maxProductionLimit", "activities", "shop"})
 ICON_KEYS = frozenset({"iconID", "templateIconID", "file", "sha256"})
 NUMERIC_FIELD_OVERRIDES = ("mass", "volume", "capacity", "radius")
@@ -245,6 +256,14 @@ def _check_type_entry(path: Path, entry: Any) -> int:
             if not ATTRIBUTE_KEY.fullmatch(key) or not _is_number(value):
                 raise ToolError(f"type {type_id}: dogma.attributes {key!r} must be an attributeID (digits) "
                                 f"with a finite number")
+        effects = dogma.get("effects", [])
+        if not isinstance(effects, list):
+            raise ToolError(f"type {type_id}: dogma.effects must be a list")
+        for effect_id in effects:
+            if isinstance(effect_id, bool) or not isinstance(effect_id, int) or effect_id <= 0:
+                raise ToolError(f"type {type_id}: dogma.effects {effect_id!r} must be an effectID (positive integer)")
+        if len(set(effects)) != len(effects):
+            raise ToolError(f"type {type_id}: dogma.effects lists an effect twice")
     return type_id
 
 
@@ -580,6 +599,11 @@ def _identity_clones(
     return clones
 
 
+def _patch_dogma_record(body: bytearray, context: Any, request: ItemCloneRequest) -> None:
+    _patch_dogma(body, context, request.dogma_overrides)
+    _append_dogma_effects(body, context, request.dogma_effects)
+
+
 def compile_tables(source: Callable[[str], bytes], requests: list[ItemCloneRequest]) -> ItemCompileResult:
     """Every request cloned into the item tables, one batch per table. Dynamic item, type list and
     manufacturable memberships are not written (packs do not use them). source(name) = the client
@@ -597,7 +621,7 @@ def compile_tables(source: Callable[[str], bytes], requests: list[ItemCloneReque
     ], TYPES_STRIDE)
     resources["typedogma"] = clone_integer_records(sources["typedogma"], [
         (request.source_type_id, request.target_type_id,
-         lambda body, context, item=request: _patch_dogma(body, context, item.dogma_overrides))
+         lambda body, context, item=request: _patch_dogma_record(body, context, item))
         for request in requests
     ], TYPEDOGMA_STRIDE)
     skills = clone_integer_records(sources["requiredskillsfortypes"], _identity_clones(
@@ -659,15 +683,109 @@ def smb_overlay_auto(
     return state["enabled"], f"smbForEveryShip enabled={str(state['enabled']).lower()} ({state['enabledSource']})"
 
 
-def load_dogma_overlays(
-    path: Path = DOGMA_OVERLAYS_FILE,
-    log: Callable[[str], None] | None = None,
-    smb_mod_dir: Path = SMB_MOD_DIR,
-    smb_layers: list[dict[str, Any]] | None = None,
-) -> dict[str, Any] | None:
-    """The enabled SMB marker overlay ({"config", "pack"}) or None (file missing or overlay disabled).
-    "enabled": "auto" follows the smbForEveryShip settings; true/false force the overlay on/off.
-    The bay size fields of older files are ignored: the server sizes the bay from the SMB rig."""
+def outlands_installed(mod_dir: Path = OUTLANDS_MOD_DIR) -> bool:
+    """The launcher renames loader.js to loader.js.disabled when the mod is turned off."""
+    return (mod_dir / OUTLANDS_LOADER_FILE).is_file()
+
+
+def outlands_server_layers(
+    mod_dir: Path = OUTLANDS_MOD_DIR,
+    environ: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """The fuel bay switches of mods/outlands, highest first, as its config.js reads them: the in-game panel
+    override, then the launcher's settings.json. A file that is not a JSON object adds no values."""
+    environ = os.environ if environ is None else environ
+    layers: list[dict[str, Any]] = []
+    if environ.get(OVERRIDE_IGNORE_ENV) != "1":
+        configured = str(environ.get(DATA_ROOT_ENV) or "").strip()
+        data_root = Path(configured) if configured else mod_dir.parent.parent / "_local"
+        override_path = data_root / "mods" / mod_dir.name / OVERRIDE_FILE_NAME
+        override = json_object_file(override_path)
+        values = {}
+        if override and override.get("schemaVersion") == OVERRIDE_SCHEMA_VERSION and isinstance(override.get("values"), dict):
+            values = {key: value for key, value in override["values"].items() if key in OUTLANDS_FUEL_BAY_KEYS}
+        layers.append({"label": str(override_path), "values": values})
+    settings_path = mod_dir / "settings.json"
+    settings = json_object_file(settings_path) or {}
+    layers.append({"label": str(settings_path),
+                   "values": {key: value for key, value in settings.items() if key in OUTLANDS_FUEL_BAY_KEYS}})
+    return layers
+
+
+def _outlands_bool(value: Any) -> bool | None:
+    """The outlands rule for a switch: true/false or one of its words, None when the server ignores the value."""
+    if isinstance(value, bool):
+        return value
+    word = _smb_word(value)
+    if word in OUTLANDS_TRUE_WORDS:
+        return True
+    if word in OUTLANDS_FALSE_WORDS:
+        return False
+    return None
+
+
+def outlands_fuel_bay_state(layers: list[dict[str, Any]]) -> tuple[bool, str]:
+    """(on, source) of the outlands fuel bay: enabled, gateFuelEnabled and gateFuelBayEnabled all true, each
+    from the highest layer with a valid value, else on by default."""
+    for key in OUTLANDS_FUEL_BAY_KEYS:
+        for layer in layers:
+            value = _outlands_bool(layer["values"].get(key))
+            if value is not None:
+                if not value:
+                    return False, f"outlands {key}=false ({key} in {layer['label']})"
+                break
+    return True, "outlands " + ", ".join(f"{key}=true" for key in OUTLANDS_FUEL_BAY_KEYS)
+
+
+def fuel_bay_overlay_auto(
+    mod_dir: Path = OUTLANDS_MOD_DIR,
+    layers: list[dict[str, Any]] | None = None,
+) -> tuple[bool, str]:
+    """(on, source) of "enabled": "auto": on iff outlands is installed, turned on in the launcher and its
+    settings turn the fuel bay on."""
+    if not outlands_installed(mod_dir):
+        return False, f"{mod_dir} not installed or turned off in the launcher"
+    return outlands_fuel_bay_state(outlands_server_layers(mod_dir) if layers is None else layers)
+
+
+def smb_wanted(group_id: int, attributes: dict[int, float], config: dict[str, Any]) -> dict[int, float] | None:
+    capacity = smb_capacity(group_id, attributes.get(ATTRIBUTE_SMB_CAPACITY), config)
+    if capacity is None or capacity <= 0:
+        return None
+    return {ATTRIBUTE_HAS_SMB: 1.0, ATTRIBUTE_SMB_CAPACITY: capacity}
+
+
+def fuel_bay_wanted(group_id: int, attributes: dict[int, float], config: dict[str, Any]) -> dict[int, float] | None:
+    """The marker fuel bay of a ship type without its own; the client lists the bay only when 1549 > 0, the size
+    it shows comes from the server."""
+    if group_id in config["excludedGroupIds"]:
+        return None
+    own = attributes.get(ATTRIBUTE_FUEL_BAY_CAPACITY)
+    if own is not None and math.isfinite(own) and own > 0:
+        return None
+    return {ATTRIBUTE_FUEL_BAY_CAPACITY: config["markerCapacityM3"]}
+
+
+OVERLAYS: dict[str, dict[str, Any]] = {
+    SMB_OVERLAY_ID: {
+        "section": "smbForEveryShip", "label": "SMB overlay", "format": SMB_OVERLAY_FORMAT,
+        "flags": (ATTRIBUTE_HAS_SMB,), "size": ATTRIBUTE_SMB_CAPACITY, "ignored": SMB_IGNORED_OVERLAY_KEYS,
+        "modDir": SMB_MOD_DIR,
+        "auto": lambda mod_dir, layers: smb_overlay_auto(mod_dir, layers),
+        "wanted": lambda group_id, attributes, config: smb_wanted(group_id, attributes, config),
+    },
+    FUEL_BAY_OVERLAY_ID: {
+        "section": "outlandsFuelBay", "label": "Fuel bay overlay", "format": FUEL_BAY_OVERLAY_FORMAT,
+        "flags": (), "size": ATTRIBUTE_FUEL_BAY_CAPACITY, "ignored": (),
+        "modDir": OUTLANDS_MOD_DIR,
+        "auto": lambda mod_dir, layers: fuel_bay_overlay_auto(mod_dir, layers),
+        "wanted": lambda group_id, attributes, config: fuel_bay_wanted(group_id, attributes, config),
+    },
+}
+OVERLAY_IDS = tuple(OVERLAYS)
+
+
+def _overlay_document(path: Path) -> tuple[bytes, dict[str, Any]] | None:
     if not path.is_file():
         return None
     raw = path.read_bytes()
@@ -677,41 +795,100 @@ def load_dogma_overlays(
         raise ToolError(f"{path}: not JSON ({error})") from error
     if not isinstance(document, dict) or document.get("schema") != 1:
         raise ToolError(f"{path}: schema 1 expected")
-    smb = document.get("smbForEveryShip")
-    if smb is None:
+    return raw, document
+
+
+def _load_overlay_section(
+    path: Path,
+    raw: bytes,
+    document: dict[str, Any],
+    overlay_id: str,
+    log: Callable[[str], None] | None,
+    source: tuple[Path, list[dict[str, Any]] | None] | None,
+) -> dict[str, Any] | None:
+    spec = OVERLAYS[overlay_id]
+    name, label = spec["section"], spec["label"]
+    section = document.get(name)
+    if section is None:
         return None
-    if not isinstance(smb, dict) or not (isinstance(smb.get("enabled"), bool) or smb.get("enabled") == "auto"):
-        raise ToolError(f"{path}: smbForEveryShip.enabled must be true, false or \"auto\"")
-    if smb["enabled"] == "auto":
-        enabled, source = smb_overlay_auto(smb_mod_dir, smb_layers)
-        decision = f"SMB overlay: auto -> {'on' if enabled else 'off'} ({source})"
+    if not isinstance(section, dict) or not (isinstance(section.get("enabled"), bool) or section.get("enabled") == "auto"):
+        raise ToolError(f"{path}: {name}.enabled must be true, false or \"auto\"")
+    if section["enabled"] == "auto":
+        mod_dir, layers = source if source is not None else (spec["modDir"], None)
+        enabled, origin = spec["auto"](mod_dir, layers)
+        decision = f"{label}: auto -> {'on' if enabled else 'off'} ({origin})"
     else:
-        enabled = smb["enabled"]
-        decision = f"SMB overlay: {'on' if enabled else 'off'} (enabled={str(enabled).lower()} in {path})"
+        enabled = section["enabled"]
+        decision = f"{label}: {'on' if enabled else 'off'} (enabled={str(enabled).lower()} in {path})"
     if log:
         log(decision)
     if not enabled:
         return None
-    marker = smb.get("markerCapacityM3", SMB_DEFAULT_MARKER_M3)
+    marker = section.get("markerCapacityM3", SMB_DEFAULT_MARKER_M3)
     if (isinstance(marker, bool) or not isinstance(marker, (int, float)) or not math.isfinite(marker)
             or marker <= 0 or marker > SMB_MAX_MARKER_M3):
-        raise ToolError(f"{path}: smbForEveryShip.markerCapacityM3 must be a number above 0 and at most "
+        raise ToolError(f"{path}: {name}.markerCapacityM3 must be a number above 0 and at most "
                         f"{SMB_MAX_MARKER_M3:g}")
-    excluded = smb.get("excludedGroupIds", [])
+    excluded = section.get("excludedGroupIds", [])
     if not isinstance(excluded, list) or any(
         isinstance(value, bool) or not isinstance(value, int) or value <= 0 for value in excluded
     ):
-        raise ToolError(f"{path}: smbForEveryShip.excludedGroupIds must be a list of integers > 0")
-    ignored = [key for key in SMB_IGNORED_OVERLAY_KEYS if key in smb]
+        raise ToolError(f"{path}: {name}.excludedGroupIds must be a list of integers > 0")
+    ignored = [key for key in spec["ignored"] if key in section]
     if ignored and log:
         names = ", ".join(ignored[:-1]) + f" and {ignored[-1]}" if len(ignored) > 1 else ignored[0]
-        log(f"SMB overlay: {names} {'are' if len(ignored) > 1 else 'is'} ignored; the client gets a {marker:g} m3 "
+        log(f"{label}: {names} {'are' if len(ignored) > 1 else 'is'} ignored; the client gets a {marker:g} m3 "
             "marker bay and the server sizes the bay from the SMB rig")
     return {
+        "id": overlay_id,
         "config": {"markerCapacityM3": float(marker), "excludedGroupIds": frozenset(excluded)},
-        "pack": {"packID": SMB_OVERLAY_ID, "file": str(path), "sha256": hashlib.sha256(raw).hexdigest(),
-                 "overlayFormat": SMB_OVERLAY_FORMAT},
+        "pack": {"packID": overlay_id, "file": str(path), "sha256": hashlib.sha256(raw).hexdigest(),
+                 "overlayFormat": spec["format"]},
     }
+
+
+def load_dogma_overlays(
+    path: Path = DOGMA_OVERLAYS_FILE,
+    log: Callable[[str], None] | None = None,
+    smb_mod_dir: Path = SMB_MOD_DIR,
+    smb_layers: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """The enabled SMB marker overlay ({"id", "config", "pack"}) or None (file missing or overlay disabled).
+    "enabled": "auto" follows the smbForEveryShip settings; true/false force the overlay on/off.
+    The bay size fields of older files are ignored: the server sizes the bay from the SMB rig."""
+    document = _overlay_document(path)
+    if document is None:
+        return None
+    return _load_overlay_section(path, *document, SMB_OVERLAY_ID, log, (smb_mod_dir, smb_layers))
+
+
+def load_overlay_list(
+    path: Path = DOGMA_OVERLAYS_FILE,
+    log: Callable[[str], None] | None = None,
+    sources: dict[str, tuple[Path, list[dict[str, Any]] | None]] | None = None,
+) -> list[dict[str, Any]]:
+    """Every enabled overlay of the file in OVERLAY_IDS order, whatever the order of its sections; [] when the
+    file is missing. `sources` gives an overlay ID the mod folder and settings layers its "auto" reads."""
+    document = _overlay_document(path)
+    if document is None:
+        return []
+    overlays = [_load_overlay_section(path, *document, overlay_id, log, (sources or {}).get(overlay_id))
+                for overlay_id in OVERLAY_IDS]
+    return [overlay for overlay in overlays if overlay]
+
+
+def _overlay_list(overlay: dict[str, Any] | list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """One overlay, a list of overlays or None as a list."""
+    if not overlay:
+        return []
+    return [overlay] if isinstance(overlay, dict) else list(overlay)
+
+
+def overlay_config(overlay: dict[str, Any] | list[dict[str, Any]] | None, overlay_id: str) -> dict[str, Any] | None:
+    for entry in _overlay_list(overlay):
+        if entry.get("id", SMB_OVERLAY_ID) == overlay_id:
+            return entry["config"]
+    return None
 
 
 def volume_ratio_permille(value: Any) -> int | None:
@@ -729,9 +906,9 @@ def volume_ratio_permille(value: Any) -> int | None:
     return round(number * SMB_RATIO_SCALE)
 
 
-def overlay_pack_entries(overlay: dict[str, Any] | None) -> list[dict[str, Any]]:
+def overlay_pack_entries(overlay: dict[str, Any] | list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     """State `packs` entries of the enabled overlays: a changed overlay file forces a re-apply."""
-    return [overlay["pack"]] if overlay else []
+    return [entry["pack"] for entry in _overlay_list(overlay)]
 
 
 def smb_capacity(group_id: int, base: float | None, config: dict[str, Any]) -> float | None:
@@ -784,6 +961,17 @@ def _dogma_record(body: bytes | bytearray, type_id: int) -> int | None:
     return None
 
 
+def read_dogma_effects(body: bytes | bytearray, type_id: int) -> list[tuple[int, int]] | None:
+    """[(effectID, isDefault)] of one typedogma record in stored order (body = payload without the header)."""
+    record = _dogma_record(body, type_id)
+    if record is None:
+        return None
+    pointer = struct.unpack_from("<Q", body, record + 16)[0]
+    count = struct.unpack_from("<Q", body, pointer - 8)[0]
+    return [struct.unpack_from(TYPEDOGMA_EFFECT_FORMAT, body, pointer + index * TYPEDOGMA_EFFECT_SIZE)
+            for index in range(count)]
+
+
 def read_dogma_attributes(body: bytes | bytearray, type_id: int) -> dict[int, float] | None:
     """{attributeID: value} of one typedogma record (body = payload without the 32-byte header)."""
     record = _dogma_record(body, type_id)
@@ -829,54 +1017,80 @@ def _set_dogma_attributes(body: bytearray, context: Any, type_id: int, wanted: d
     struct.pack_into("<Q", body, location, new_pointer)
 
 
-def apply_smb_overlay(
-    payload: bytes, ships: dict[int, tuple[int, float | None]], config: dict[str, Any]
-) -> tuple[bytes, dict[str, Any]]:
-    """907 = 1 and 908 = smb_capacity on every ship record of a typedogma payload without its own bay.
+def apply_overlays(
+    payload: bytes, ships: dict[int, tuple[int, float | None]], overlays: list[dict[str, Any]]
+) -> tuple[bytes, dict[str, dict[str, Any]]]:
+    """The attributes of every overlay ({"id", "config"}) on every ship record of a typedogma payload that
+    does not have them yet; one report per overlay ID.
 
     Batch form of `rewrite_integer_record` (fsd/cfsd.py): the same shadow-and-append per record,
     but one split and one content hash for the whole table (the pure-Python hash per record would take
     hours for ~500 ships). Byte-identical to calling append_type_dogma_attributes per ship."""
+    ordered = sorted(overlays, key=lambda overlay: OVERLAY_IDS.index(overlay["id"]))
     header, body = _split(payload)
     present = set(integer_root_keys(payload, TYPEDOGMA_STRIDE))
-    changed: dict[int, float] = {}
-    report: dict[str, Any] = {"shipTypes": len(ships), "excluded": 0, "notApplicable": 0,
-                              "withoutDogmaRecord": 0, "unchanged": 0, "changed": 0}
+    changed: dict[str, dict[int, dict[int, float]]] = {overlay["id"]: {} for overlay in ordered}
+    reports: dict[str, dict[str, Any]] = {
+        overlay["id"]: {"shipTypes": len(ships), "excluded": 0, "notApplicable": 0,
+                        "withoutDogmaRecord": 0, "unchanged": 0, "changed": 0}
+        for overlay in ordered
+    }
     for type_id in sorted(ships):
         group_id = ships[type_id][0]
-        if group_id in config["excludedGroupIds"]:
-            report["excluded"] += 1
-            continue
-        if type_id not in present:
-            report["withoutDogmaRecord"] += 1
-            continue
-        attributes = read_dogma_attributes(body, type_id) or {}
-        capacity = smb_capacity(group_id, attributes.get(ATTRIBUTE_SMB_CAPACITY), config)
-        if capacity is None or capacity <= 0:
-            report["notApplicable"] += 1
-            continue
-        wanted = {ATTRIBUTE_HAS_SMB: 1.0, ATTRIBUTE_SMB_CAPACITY: capacity}
-        if all(attributes.get(key) == value for key, value in wanted.items()):
-            report["unchanged"] += 1
-            continue
-        context = _shadow_existing_bucket(header, body, type_id, TYPEDOGMA_STRIDE)
-        _set_dogma_attributes(body, context, type_id, wanted)
-        changed[type_id] = capacity
-    report["changed"] = len(changed)
-    report["examples"] = {str(type_id): changed[type_id] for type_id in sorted(changed)[:5]}
-    for type_id in (24700, 28606):
-        if type_id in changed:
-            report["examples"][str(type_id)] = changed[type_id]
-    if not changed:
-        return payload, report
+        attributes: dict[int, float] | None = None
+        record_wanted: dict[int, float] = {}
+        for overlay in ordered:
+            report, config = reports[overlay["id"]], overlay["config"]
+            if group_id in config["excludedGroupIds"]:
+                report["excluded"] += 1
+                continue
+            if type_id not in present:
+                report["withoutDogmaRecord"] += 1
+                continue
+            if attributes is None:
+                attributes = read_dogma_attributes(body, type_id) or {}
+            wanted = OVERLAYS[overlay["id"]]["wanted"](group_id, attributes, config)
+            if not wanted:
+                report["notApplicable"] += 1
+                continue
+            if all(attributes.get(key) == value for key, value in wanted.items()):
+                report["unchanged"] += 1
+                continue
+            record_wanted.update(wanted)
+            changed[overlay["id"]][type_id] = wanted
+        if record_wanted:
+            context = _shadow_existing_bucket(header, body, type_id, TYPEDOGMA_STRIDE)
+            _set_dogma_attributes(body, context, type_id, record_wanted)
+    for overlay_id, report in reports.items():
+        size = OVERLAYS[overlay_id]["size"]
+        values = {type_id: wanted[size] for type_id, wanted in changed[overlay_id].items()}
+        report["changed"] = len(values)
+        report["examples"] = {str(type_id): values[type_id] for type_id in sorted(values)[:5]}
+        for type_id in (24700, 28606):
+            if type_id in values:
+                report["examples"][str(type_id)] = values[type_id]
+    if not any(changed.values()):
+        return payload, reports
     result = _finish(header, body)
     result_body = result[32:]
-    for type_id, capacity in changed.items():
-        attributes = read_dogma_attributes(result_body, type_id) or {}
-        if attributes.get(ATTRIBUTE_HAS_SMB) != 1.0 or attributes.get(ATTRIBUTE_SMB_CAPACITY) != capacity:
-            raise ToolError(f"SMB overlay read-back of type {type_id} failed: {attributes.get(ATTRIBUTE_SMB_CAPACITY)}")
-    report["changedTypeIDs"] = sorted(changed)
-    return result, report
+    for overlay_id, entries in changed.items():
+        size = OVERLAYS[overlay_id]["size"]
+        for type_id, wanted in entries.items():
+            attributes = read_dogma_attributes(result_body, type_id) or {}
+            if any(attributes.get(key) != value for key, value in wanted.items()):
+                raise ToolError(f"{OVERLAYS[overlay_id]['label']} read-back of type {type_id} failed: "
+                                f"{attributes.get(size)}")
+        if entries:
+            reports[overlay_id]["changedTypeIDs"] = sorted(entries)
+    return result, reports
+
+
+def apply_smb_overlay(
+    payload: bytes, ships: dict[int, tuple[int, float | None]], config: dict[str, Any]
+) -> tuple[bytes, dict[str, Any]]:
+    """907 = 1 and 908 = smb_capacity on every ship record of a typedogma payload without its own bay."""
+    result, reports = apply_overlays(payload, ships, [{"id": SMB_OVERLAY_ID, "config": config}])
+    return result, reports[SMB_OVERLAY_ID]
 
 
 def env_file_values(path: Path) -> dict[str, str]:
@@ -1111,14 +1325,15 @@ def smb_overlay_warnings(
 
 def apply_dogma_overlays(
     dogma_payload: bytes,
-    overlay: dict[str, Any] | None,
+    overlay: dict[str, Any] | list[dict[str, Any]] | None,
     sde_dir: Path,
     ships_loader: Callable[[Path], dict[int, tuple[int, float | None]]] = load_sde_ships,
-) -> tuple[bytes, dict[str, Any] | None]:
-    """Overlay disabled -> the payload unchanged (same bytes) and no report."""
-    if not overlay:
+) -> tuple[bytes, dict[str, dict[str, Any]] | None]:
+    """(payload, {overlay ID: report}); no overlay enabled -> the payload unchanged (same bytes) and no report."""
+    overlays = [{"id": entry.get("id", SMB_OVERLAY_ID), "config": entry["config"]} for entry in _overlay_list(overlay)]
+    if not overlays:
         return dogma_payload, None
-    return apply_smb_overlay(dogma_payload, ships_loader(sde_dir), overlay["config"])
+    return apply_overlays(dogma_payload, ships_loader(sde_dir), overlays)
 
 
 def native_read(host: NativeLoaderHost, profile: ClientProfile, table: str, payload: bytes, keys: list[int],
@@ -1132,46 +1347,55 @@ def native_read(host: NativeLoaderHost, profile: ClientProfile, table: str, payl
         path.unlink(missing_ok=True)
 
 
-def verify_smb_natively(host: NativeLoaderHost, profile: ClientProfile, payload: bytes, report: dict[str, Any],
-                        staging: Path) -> None:
-    """Reads changed ship records back with the client's own FSD loader (as verify_types_natively)."""
-    sample = smb_sample(report)
-    if not sample:
+def verify_overlays_natively(host: NativeLoaderHost, profile: ClientProfile, payload: bytes,
+                             reports: dict[str, dict[str, Any]], staging: Path) -> None:
+    """Reads changed ship records back with the client's own FSD loader (as verify_types_natively), one read
+    for all overlays."""
+    samples = {overlay_id: overlay_sample(report) for overlay_id, report in reports.items()}
+    keys = sorted({key for sample in samples.values() for key in sample})
+    if not keys:
         return
-    native = native_read(host, profile, "typedogma", payload, sample, staging)
+    native = native_read(host, profile, "typedogma", payload, keys, staging)
     if not native.success:
         raise ToolError(f"native loader could not read the overlaid typedogma table: {native.error}")
-    check_smb_records(
-        [(int(probe.get("key")), {int(entry["attributeID"]): entry["value"]
-                                  for entry in ((probe.get("value") or {}).get("dogmaAttributes") or [])})
-         for probe in native.probes],
-        report, "native read of typedogma")
-    report["nativeCheck"] = f"{len(sample)} ship records read back by the client loader"
+    records = [(int(probe.get("key")), {int(entry["attributeID"]): entry["value"]
+                                        for entry in ((probe.get("value") or {}).get("dogmaAttributes") or [])})
+               for probe in native.probes]
+    for overlay_id, sample in samples.items():
+        if not sample:
+            continue
+        check_overlay_records([(key, values) for key, values in records if key in sample], reports[overlay_id],
+                              "native read of typedogma", overlay_id)
+        reports[overlay_id]["nativeCheck"] = f"{len(sample)} ship records read back by the client loader"
 
 
-def verify_smb_offline(payload: bytes, report: dict[str, Any]) -> None:
-    """Same sample and ToolError messages as verify_smb_natively, read with read_dogma_attributes."""
-    sample = smb_sample(report)
-    if not sample:
-        return
+def verify_overlays_offline(payload: bytes, reports: dict[str, dict[str, Any]]) -> None:
+    """Same samples and ToolError messages as verify_overlays_natively, read with read_dogma_attributes."""
     body = payload[32:]
-    check_smb_records([(key, read_dogma_attributes(body, key) or {}) for key in sample], report, "read of typedogma")
-    report["nativeCheck"] = f"{len(sample)} ship records read back in Python"
+    for overlay_id, report in reports.items():
+        sample = overlay_sample(report)
+        if not sample:
+            continue
+        check_overlay_records([(key, read_dogma_attributes(body, key) or {}) for key in sample], report,
+                              "read of typedogma", overlay_id)
+        report["nativeCheck"] = f"{len(sample)} ship records read back in Python"
 
 
-def smb_sample(report: dict[str, Any]) -> list[int]:
+def overlay_sample(report: dict[str, Any]) -> list[int]:
     changed = report.get("changedTypeIDs") or []
     return sorted({*changed[:SMB_NATIVE_PROBES], *(key for key in (24700, 28606) if key in changed)})
 
 
-def check_smb_records(records: list[tuple[int, dict[int, float]]], report: dict[str, Any], label: str) -> None:
+def check_overlay_records(records: list[tuple[int, dict[int, float]]], report: dict[str, Any], label: str,
+                          overlay_id: str = SMB_OVERLAY_ID) -> None:
+    flags, size = OVERLAYS[overlay_id]["flags"], OVERLAYS[overlay_id]["size"]
     expected = {int(key): value for key, value in report["examples"].items()}
     for key, values in records:
-        if values.get(ATTRIBUTE_HAS_SMB) != 1.0 or values.get(ATTRIBUTE_SMB_CAPACITY) is None:
-            raise ToolError(f"{label} {key}: 907={values.get(ATTRIBUTE_HAS_SMB)} "
-                            f"908={values.get(ATTRIBUTE_SMB_CAPACITY)}")
-        if key in expected and values[ATTRIBUTE_SMB_CAPACITY] != expected[key]:
-            raise ToolError(f"{label} {key}: 908={values[ATTRIBUTE_SMB_CAPACITY]} != {expected[key]}")
+        if any(values.get(flag) != 1.0 for flag in flags) or values.get(size) is None:
+            shown = " ".join(f"{attribute}={values.get(attribute)}" for attribute in (*flags, size))
+            raise ToolError(f"{label} {key}: {shown}")
+        if key in expected and values[size] != expected[key]:
+            raise ToolError(f"{label} {key}: {size}={values[size]} != {expected[key]}")
 
 
 def allocate_messages(index: ResourceIndex, count: int) -> list[int]:
@@ -1261,10 +1485,55 @@ def require_dogma_attributes(dogma_payload: bytes, requests: list[ItemCloneReque
         raise ToolError("; ".join(problems) + " - only attributes the source record carries can be overridden")
 
 
+def require_new_dogma_effects(dogma_payload: bytes, requests: list[ItemCloneRequest]) -> None:
+    """dogma.effects may only add effects the source's typeDogma record does not carry yet."""
+    body = dogma_payload[32:]
+    problems: list[str] = []
+    for request in requests:
+        if not request.dogma_effects:
+            continue
+        present = {effect_id for effect_id, _default in read_dogma_effects(body, request.source_type_id) or []}
+        carried = sorted(set(request.dogma_effects) & present)
+        if carried:
+            problems.append(f"type {request.target_type_id}: dogma.effects {', '.join(map(str, carried))} already on "
+                            f"source {request.source_type_id}")
+    if problems:
+        raise ToolError("; ".join(problems))
+
+
+def verify_dogma_effects_natively(host: NativeLoaderHost, profile: ClientProfile, payload: bytes,
+                                  requests: list[ItemCloneRequest], staging: Path) -> None:
+    """Reads the clones with dogma.effects back with the client's FSD loader: their effects are the source's
+    effects plus the added ones."""
+    added = [request for request in requests if request.dogma_effects]
+    if not added:
+        return
+    keys = sorted({key for request in added for key in (request.source_type_id, request.target_type_id)})
+    report = native_read(host, profile, "typedogma", payload, keys, staging)
+    if not report.success:
+        raise ToolError(f"native loader could not read the compiled typedogma table: {report.error}")
+    effects = {
+        probe.get("key"): {int(entry["effectID"]) for entry in (probe.get("value") or {}).get("dogmaEffects") or []}
+        for probe in report.probes
+    }
+    for request in added:
+        expected = effects.get(request.source_type_id, set()) | set(request.dogma_effects)
+        actual = effects.get(request.target_type_id, set())
+        if actual != expected:
+            raise ToolError(f"native read of typedogma {request.target_type_id}: effects {sorted(actual)} != "
+                            f"{sorted(expected)}")
+
+
 def check_dogma_overrides(dogma_payload: bytes, requests: list[ItemCloneRequest]) -> None:
-    """Self-check after compiling: every override reads back from the result with the planned value."""
+    """Self-check after compiling: every override and added effect reads back from the result as planned."""
     body = dogma_payload[32:]
     for request in requests:
+        if request.dogma_effects:
+            source = {effect_id for effect_id, _default in read_dogma_effects(body, request.source_type_id) or []}
+            target = {effect_id for effect_id, _default in read_dogma_effects(body, request.target_type_id) or []}
+            if target != source | set(request.dogma_effects):
+                raise ToolError(f"typeDogma read-back of type {request.target_type_id}: effects {sorted(target)}, "
+                                f"planned {sorted(source | set(request.dogma_effects))}")
         if not request.dogma_overrides:
             continue
         values = read_dogma_attributes(body, request.target_type_id) or {}
@@ -1393,7 +1662,7 @@ def build_plan(
     pack_paths: list[Path],
     staging: Path,
     skip_proof: bool,
-    overlay: dict[str, Any] | None = None,
+    overlay: dict[str, Any] | list[dict[str, Any]] | None = None,
     sde_dir: Path | None = None,
     python27: Path | None = None,
     profiles_dir: Path = PROFILES_DIR,
@@ -1446,6 +1715,7 @@ def build_plan(
                 published=bool(overrides.get("published", True)),
                 source_icon_id=icon["templateIconID"] if icon else None,
                 dogma_overrides=dogma_overrides,
+                dogma_effects=tuple(sorted(int(effect_id) for effect_id in entry.get("dogma", {}).get("effects", []))),
                 field_overrides=field_overrides,
                 custom_icon_file=icon_logical_path(icon["iconID"]) if icon else None,
             )
@@ -1454,6 +1724,7 @@ def build_plan(
     dogma_client = profile.table("typedogma").resource_path.read_bytes()
     require_dogma_sources(dogma_client, requests)
     require_dogma_attributes(dogma_client, requests)
+    require_new_dogma_effects(dogma_client, requests)
     if packs["icons"]:
         require_icon_ids(profile.table("iconids").resource_path.read_bytes(), packs["icons"])
     phase = time.perf_counter()
@@ -1469,24 +1740,27 @@ def build_plan(
     staging.mkdir(parents=True, exist_ok=False)
     phase = time.perf_counter()
     warnings = verify_types_natively(host, profile, compiled.resources["types"], requests, staging) if native else []
+    if native:
+        verify_dogma_effects_natively(host, profile, compiled.resources["typedogma"], requests, staging)
     if native and "iconids" in compiled.resources:
         verify_icons_natively(host, profile, compiled.resources["iconids"], requests, staging)
     timings["nativeCheck"] = time.perf_counter() - phase
 
     phase = time.perf_counter()
-    overlay_report = None
+    overlay_reports = None
     if overlay:
         dogma_source = compiled.resources.get("typedogma") or profile.table("typedogma").resource_path.read_bytes()
-        dogma_payload, overlay_report = apply_dogma_overlays(dogma_source, overlay, sde_dir)
+        dogma_payload, overlay_reports = apply_dogma_overlays(dogma_source, overlay, sde_dir)
         if dogma_payload is not dogma_source:
             compiled.resources["typedogma"] = dogma_payload
             if skip_proof:
-                overlay_report["nativeCheck"] = "skipped (--skip-proof)"
+                for overlay_report in overlay_reports.values():
+                    overlay_report["nativeCheck"] = "skipped (--skip-proof)"
             elif native:
-                verify_smb_natively(host, profile, dogma_payload, overlay_report, staging)
+                verify_overlays_natively(host, profile, dogma_payload, overlay_reports, staging)
             else:
-                verify_smb_offline(dogma_payload, overlay_report)
-    warnings.extend(smb_overlay_warnings(overlay["config"] if overlay else None))
+                verify_overlays_offline(dogma_payload, overlay_reports)
+    warnings.extend(smb_overlay_warnings(overlay_config(overlay, SMB_OVERLAY_ID)))
     timings["dogmaOverlays"] = time.perf_counter() - phase
 
     payloads: dict[str, bytes] = {}
@@ -1533,7 +1807,7 @@ def build_plan(
         "packID": pack_label,
         "packIDs": packs["packIDs"],
         "packs": packs["packs"] + overlay_pack_entries(overlay),
-        "dogmaOverlays": {SMB_OVERLAY_ID: overlay_report} if overlay_report else {},
+        "dogmaOverlays": overlay_reports or {},
         "client": str(index.client_root),
         "build": profile.build,
         "typeIDs": [request.target_type_id for request in requests],
@@ -1708,7 +1982,7 @@ def command_plan(args: argparse.Namespace) -> int:
         print("Note: a previous apply is active. `plan` reads the CURRENT client index, so it refuses the "
               "types applied already; `apply` rolls the previous apply back first (README, Re-apply).")
     plan = build_plan(args.client, args.pack, staging, args.skip_proof,
-                      load_dogma_overlays(args.dogma_overlays, print), args.sde, args.python27, args.profiles_dir,
+                      load_overlay_list(args.dogma_overlays, print), args.sde, args.python27, args.profiles_dir,
                       native_check_mode(args.check))
     printed = {key: value for key, value in plan["summary"].items() if key != "blueprintRows"}
     printed["dogmaOverlays"] = {
@@ -1747,7 +2021,7 @@ def command_apply(args: argparse.Namespace) -> int:
             raise ToolError(f"{args.state_dir / STATE_FILE} records an apply without its client index files, so it "
                             f"cannot be rolled back; move it aside and verify the client files in the EVE launcher "
                             f"before applying again")
-        packs = load_packs(args.pack)["packs"] + overlay_pack_entries(load_dogma_overlays(args.dogma_overlays, print))
+        packs = load_packs(args.pack)["packs"] + overlay_pack_entries(load_overlay_list(args.dogma_overlays, print))
         if (same_packs(state, packs) and index_as_applied(state)
                 and state.get("clientDataFormat", 1) == CLIENT_DATA_FORMAT):
             print(f"Already applied at {state['appliedAt']} from the same pack files "
@@ -1786,7 +2060,7 @@ def apply_fresh(args: argparse.Namespace) -> int:
         raise ToolError(f"close the EVE client ({CLIENT_PROCESS}) first")
     stamp = now_stamp()
     plan = build_plan(args.client, args.pack, args.state_dir / f"apply-{stamp}", args.skip_proof,
-                      load_dogma_overlays(args.dogma_overlays, print), args.sde, args.python27, args.profiles_dir,
+                      load_overlay_list(args.dogma_overlays, print), args.sde, args.python27, args.profiles_dir,
                       native_check_mode(args.check))
     index: ResourceIndex = plan["index"]
     for path, digest in plan["summary"]["indexSha256Before"].items():
@@ -1900,7 +2174,7 @@ def _pack_key(entries: list[dict[str, Any]]) -> list[tuple[Any, Any, Any]]:
 
 
 def _without_overlay(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [entry for entry in entries if entry.get("packID") != SMB_OVERLAY_ID]
+    return [entry for entry in entries if entry.get("packID") not in OVERLAY_IDS]
 
 
 def client_data_fingerprint(entries: list[dict[str, Any]], data_format: int) -> str | None:
@@ -1973,7 +2247,7 @@ def status_report(args: argparse.Namespace) -> dict[str, Any]:
     applied = status == "applied" and bool(state.get("tqRoot")) and isinstance(state.get("indexFiles"), dict)
     stored = state_packs(state) if state else []
     try:
-        overlay = overlay_pack_entries(load_dogma_overlays(args.dogma_overlays))
+        overlay = overlay_pack_entries(load_overlay_list(args.dogma_overlays))
         packs = load_packs(args.pack or default_pack_paths())["packs"]
         packs_problem = None
     except ToolError as error:
@@ -1994,7 +2268,7 @@ def status_report(args: argparse.Namespace) -> dict[str, Any]:
         "packsMatch": applied and packs is not None
         and _pack_key(_without_overlay(stored)) == _pack_key(packs),
         "overlayMatches": applied and overlay is not None
-        and _pack_key([entry for entry in stored if entry.get("packID") == SMB_OVERLAY_ID]) == _pack_key(overlay),
+        and _pack_key([entry for entry in stored if entry.get("packID") in OVERLAY_IDS]) == _pack_key(overlay),
         "packsProblem": packs_problem,
         "stateDir": str(args.state_dir),
         "clientDataFormat": CLIENT_DATA_FORMAT,
@@ -2052,7 +2326,7 @@ def _stale_parts(report: dict[str, Any]) -> list[str]:
     if not report.get("packsMatch") and not parts:
         parts.append("the pack files changed")
     if not report.get("overlayMatches"):
-        parts.append("the Ship Maintenance Bay size changed")
+        parts.append("the ship bay overlays changed")
     if not report.get("formatMatches"):
         parts.append("the client data tool changed")
     return parts
@@ -2113,8 +2387,8 @@ def command_status(args: argparse.Namespace) -> int:
         current = "missing"
         if entry.get("file") and Path(entry["file"]).is_file():
             current = "same" if sha256_file(Path(entry["file"])) == entry.get("sha256") else "CHANGED since apply"
-            if (current == "same" and entry.get("packID") == SMB_OVERLAY_ID
-                    and entry.get("overlayFormat") != SMB_OVERLAY_FORMAT):
+            if (current == "same" and entry.get("packID") in OVERLAYS
+                    and entry.get("overlayFormat") != OVERLAYS[entry["packID"]]["format"]):
                 current = "applied by an older tool"
         print(f"pack {entry.get('packID')} ({entry.get('file')}): {current}")
     for pack_id in report["packsAdded"]:
@@ -2163,7 +2437,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="dogma overlay file (default: dogma-overlays.json next to this tool; disabled overlays "
                              "change nothing)")
     parser.add_argument("--sde", type=Path, default=None,
-                        help="SDE jsonl folder for the ship list and volumes of the SMB overlay "
+                        help="SDE jsonl folder for the ship list of the dogma overlays "
                              "(default: _local/sde/eve-online-static-data-<client build>-jsonl)")
     parser.add_argument("--python27", type=Path, default=None,
                         help=f"Python 2.7 for the client loaders (or {PYTHON27_ENV}; default: {DEFAULT_PYTHON27})")

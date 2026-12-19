@@ -1,7 +1,11 @@
 "use strict";
 
+const crypto = require("crypto");
 const path = require("path");
-const { sha1Lf } = require("./careerStandingCorpMemo");
+
+function sha1Lf(text) {
+  return crypto.createHash("sha1").update(String(text || "").replace(/\r\n/g, "\n")).digest("hex");
+}
 
 const TARGET = "/_secondary/fitting/fittingRuntime.js";
 const SNAPSHOT_EXPORTS = Object.freeze(["getShipFittingSnapshot", "refreshShipFittingSnapshot", "peekShipFittingSnapshot"]);

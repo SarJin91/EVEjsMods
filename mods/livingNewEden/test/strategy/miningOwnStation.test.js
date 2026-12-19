@@ -3,14 +3,15 @@
 const assert = require("node:assert");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { createJournal } = require("../../lib/persistence/journal");
 const { startScheduler } = require("../../lib/scheduler");
 const { startFleets } = require("../../lib/fleets");
 const { startStations } = require("../../lib/stations");
 const { startMining } = require("../../lib/economy/mining");
 const { createViewRegistry } = require("../../lib/observer/views");
-const { createReviewService } = require("../../lib/strategy/reviewService");
+const { createReviewService, materialsParamsOf } = require("../../lib/strategy/reviewService");
+const { ORE_YIELD } = require("../../lib/economy/data/oreYield");
 const { planMining } = require("../../lib/strategy/ai/mining");
 const { canMineIn, stationExemptionOf } = require("../../lib/strategy/ai/miningControl");
 const { mineralCoverOf } = require("../../lib/strategy/ai/miningCover");
@@ -477,6 +478,28 @@ module.exports = ({ test, skip }) => {
         "one refinery at 2000 / 500 permille adds one fleet");
       assert.strictEqual(want({ refineries: 4 }, { maxFleetsPerFaction: 6 }), 6, "the faction cap");
     });
+
+  test("MS1 shortage-belt: Megacyte CRITICAL moves the dispatch to the belt whose mix gives Megacyte; no profile "
+    + "or preferShortage off -> the plan deepEqual to the plain planner", () => {
+    const MAT = materialsParamsOf(config.resolveConfig({ modDir: MOD_DIR,
+      env: { EVEJS_LNE_MATERIALS_ENABLED: "1" } }).config);
+    assert.deepStrictEqual(MAT, { premiumMaxPermille: 300, preferShortage: true });
+    const P = serviceParams({}).mining;
+    const mixes = { [X7]: ORE_YIELD["22"].mineralsPerMillionM3, [JC]: ORE_YIELD["1230"].mineralsPerMillionM3 };
+    const withProfile = (status) => Object.assign(bandSnapshot(), {
+      materials: { ok: true, items: [{ itemKey: "type:40", status }, { itemKey: "type:34", status: "SURPLUS" }] },
+      materialsMixOf: (id) => mixes[id] || null });
+    const plain = planMining(bandSnapshot(), SOE_SUPPLY, coverParams(P));
+    assert.strictEqual(dispatchTarget(plain), JC, "plain planner: the lower system id");
+    const short = planMining(withProfile("CRITICAL"), SOE_SUPPLY, { ...coverParams(P), materials: MAT });
+    assert.strictEqual(dispatchTarget(short), X7, JSON.stringify(short));
+    assert.deepStrictEqual(planMining(withProfile("BALANCED"), SOE_SUPPLY, { ...coverParams(P), materials: MAT }),
+      plain);
+    assert.deepStrictEqual(planMining(withProfile("CRITICAL"), SOE_SUPPLY, { ...coverParams(P),
+      materials: { ...MAT, preferShortage: false } }), plain);
+    assert.deepStrictEqual(planMining(Object.assign(bandSnapshot(), { materials: null,
+      materialsMixOf: (id) => mixes[id] }), SOE_SUPPLY, { ...coverParams(P), materials: MAT }), plain);
+  });
 };
 
 function bandSnapshot(o = {}) {

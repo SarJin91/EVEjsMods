@@ -3,7 +3,7 @@
 const Module = require("module");
 const { isMainThread } = require("worker_threads");
 
-const MOD_VERSION = "0.36.0";
+const MOD_VERSION = "0.39.0";
 const LOG_PREFIX = "[hotPathPerf]";
 const INSTALL_FLAG = "__hotPathPerfLoaderInstalled";
 const NO_INSTALL_ENV = "HOTPATH_NO_INSTALL";
@@ -20,7 +20,6 @@ const TARGETS = Object.freeze({
   vendorConfig: "/config/index.js",
   gameStore: "/gameStore/index.js",
   sqliteStore: "/gameStore/sqliteStore.js",
-  careerAbyssal: "/services/career/careerAbyssalSources.js",
   dungeonAuthority: "/services/dungeon/dungeonAuthority.js",
   itemStore: "/services/inventory/itemStore.js",
   miningRuntime: "/services/mining/miningRuntime.js",
@@ -39,8 +38,6 @@ const TARGETS = Object.freeze({
   bountyProxy: "/services/bounty/bountyProxyService.js",
   playerBountyState: "/services/bounty/playerBountyState.js",
   characterState: "/services/character/characterState.js",
-  careerStanding: "/services/career/careerStandingSources.js",
-  corporationState: "/services/corporation/corporationState.js",
   reprocessingItemCustody: "/services/inventory/reprocessingItemCustody.js",
   reprocessingSettlement: "/services/reprocessing/reprocessingSettlementState.js",
   dungeonTrackingRuntime: "/services/dungeon/dungeonTrackingRuntime.js",
@@ -111,26 +108,6 @@ const ANOMALY_PREWARM_POINTS = Object.freeze([
   { symbol: "SpaceRuntime.preloadStartupSolarSystems#anomalyPrewarm", target: "spaceRuntime", property: "preloadStartupSolarSystems", holder: "exportsPrototype", kind: "preload" },
   { symbol: "DungeonInstanceCacheMgrService#anomalyPrewarmDeps", target: "cacheMgr", kind: "deps" },
 ]);
-
-const CAREER_POINTS = Object.freeze([
-  { symbol: "careerAbyssalSources.reconcile#scope", target: "careerAbyssal", property: "reconcile", holder: "exports", kind: "scope", lazy: true },
-  { symbol: "careerAbyssalSources.reconcileRun#scope", target: "careerAbyssal", property: "reconcileRun", holder: "exports", kind: "scope", lazy: true },
-  { symbol: "gameStore.readPersisted#gate", target: "gameStore", property: "readPersisted", holder: "exports", kind: "gate" },
-  { symbol: "sqliteStore#deps", target: "sqliteStore", kind: "deps" },
-  { symbol: "sqliteStore.loadExistingTableObject#serve", target: "sqliteStore", property: "loadExistingTableObject", holder: "exports", kind: "serve" },
-]);
-const CAREER_SYMBOLS = new Set(CAREER_POINTS.map((p) => p.symbol));
-const CAREER_LAZY = new Set(CAREER_POINTS.filter((p) => p.lazy).map((p) => p.symbol));
-const CAREER_REQUIRED = Object.freeze(CAREER_POINTS.filter((p) => !p.lazy).map((p) => p.symbol));
-
-const COMBAT_POINTS = Object.freeze([
-  { symbol: "itemStore.listPendingCareerCombatOutcomes#scope", target: "itemStore", property: "listPendingCareerCombatOutcomes", holder: "exports", kind: "scope" },
-  { symbol: "gameStore.readPersisted#combatGate", target: "gameStore", property: "readPersisted", holder: "exports", kind: "gate" },
-  { symbol: "sqliteStore#combatDeps", target: "sqliteStore", kind: "deps" },
-  { symbol: "sqliteStore.loadExistingTableObject#combatServe", target: "sqliteStore", property: "loadExistingTableObject", holder: "exports", kind: "serve" },
-]);
-const COMBAT_SYMBOLS = new Set(COMBAT_POINTS.map((p) => p.symbol));
-const COMBAT_REQUIRED = Object.freeze(COMBAT_POINTS.map((p) => p.symbol));
 
 const TEMPLATE_POINTS = Object.freeze([
   ...CACHE_MGR_HANDLERS.map((method) => ({
@@ -270,14 +247,6 @@ const BOUNTY_POINTS = Object.freeze([
 const BOUNTY_SYMBOLS = new Set(BOUNTY_POINTS.map((p) => p.symbol));
 const BOUNTY_REQUIRED = Object.freeze(BOUNTY_POINTS.map((p) => p.symbol));
 
-const CAREER_STANDING_POINTS = Object.freeze([
-  { symbol: "careerStandingSources.observe#corpMemoScope", target: "careerStanding", property: "observe", holder: "exports", kind: "scope", lazy: true },
-  { symbol: "corporationState.getCorporationRecord#corpMemo", target: "corporationState", property: "getCorporationRecord", holder: "exports", kind: "memo" },
-]);
-const CAREER_STANDING_SYMBOLS = new Set(CAREER_STANDING_POINTS.map((p) => p.symbol));
-const CAREER_STANDING_LAZY = new Map(CAREER_STANDING_POINTS.filter((p) => p.lazy).map((p) => [p.symbol, p.target]));
-const CAREER_STANDING_REQUIRED = Object.freeze(CAREER_STANDING_POINTS.map((p) => p.symbol));
-
 const RECEIPT_RETIRE_POINTS = Object.freeze([
   { symbol: "gameStore#receiptRetireDeps", target: "gameStore", kind: "storeDeps" },
   { symbol: "reprocessingItemCustody.retireReceipts#defer", target: "reprocessingItemCustody", property: "retireReceipts", holder: "exports", kind: "defer", lazy: true },
@@ -295,9 +264,7 @@ const DUNGEON_REF_REQUIRED = Object.freeze(DUNGEON_REF_POINTS.map((p) => p.symbo
 
 const REQUEST_PATTERN =/dungeonRuntime|dungeonUniverseRuntime|dungeonInstanceCacheMgrService|configService|(^|[\\/])runtime(\.js)?$/;
 const REQUEST_PATTERN_RETENTION =/dungeonRuntime|dungeonUniverseRuntime|dungeonInstanceCacheMgrService|configService|(^|[\\/])runtime(\.js)?$|sessionRegistry|(^|[\\/])config([\\/]index)?(\.js)?$/;
-const REQUEST_PART_CAREER = "|gameStore|sqliteStore|careerAbyssalSources";
 const REQUEST_PART_TEMPLATE = "|dungeonAuthority";
-const REQUEST_PART_COMBAT = "|gameStore|sqliteStore|itemStore";
 const REQUEST_PART_ROCK = "|gameStore|miningRuntime|miningResourceSiteService";
 const REQUEST_PART_STRUCT = "|structureState";
 const REQUEST_PART_DRONE = "|itemStore|gameStore|droneRuntime";
@@ -308,22 +275,20 @@ const REQUEST_PART_SOV_ECHO = "|sovState|sovCaptureState";
 const REQUEST_PART_CYNO = "|sovSuppressionState|sessionRegistry";
 const REQUEST_PART_INCURSION = "|incursionPresentation|incursionLifecycleStore|incursionLifecycle|gameStore";
 const REQUEST_PART_BOUNTY = "|bountyProxyService|playerBountyState|characterState";
-const REQUEST_PART_CAREER_STANDING = "|careerStandingSources|corporationState";
 const REQUEST_PART_RECEIPT_RETIRE = "|reprocessingItemCustody|gameStore";
 
 function requestPatternFor(flags) {
   const base = flags.retention ? REQUEST_PATTERN_RETENTION : REQUEST_PATTERN;
-  if (!flags.career && !flags.template && !flags.combat && !flags.rock && !flags.structures && !flags.drone && !flags.tickStruct &&
+  if (!flags.template && !flags.rock && !flags.structures && !flags.drone && !flags.tickStruct &&
     !flags.bpRead && !flags.wreck && !flags.configMemo && !flags.sovEcho && !flags.cyno && !flags.incursion &&
-    !flags.bounty && !flags.careerStanding && !flags.receiptRetire) return base;
-  return new RegExp(base.source + (flags.career ? REQUEST_PART_CAREER : "") + (flags.combat ? REQUEST_PART_COMBAT : "") +
+    !flags.bounty && !flags.receiptRetire) return base;
+  return new RegExp(base.source +
     (flags.template ? REQUEST_PART_TEMPLATE : "") + (flags.rock ? REQUEST_PART_ROCK : "") +
     (flags.structures || flags.tickStruct ? REQUEST_PART_STRUCT : "") + (flags.drone ? REQUEST_PART_DRONE : "") +
     (flags.bpRead ? REQUEST_PART_BPREAD : "") + (flags.wreck ? REQUEST_PART_WRECK : "") +
     (flags.configMemo ? REQUEST_PART_CONFIG_MEMO : "") + (flags.sovEcho ? REQUEST_PART_SOV_ECHO : "") +
     (flags.cyno ? REQUEST_PART_CYNO : "") + (flags.incursion ? REQUEST_PART_INCURSION : "") +
-    (flags.bounty ? REQUEST_PART_BOUNTY : "") +
-    (flags.careerStanding ? REQUEST_PART_CAREER_STANDING : "") + (flags.receiptRetire ? REQUEST_PART_RECEIPT_RETIRE : ""));
+    (flags.bounty ? REQUEST_PART_BOUNTY : "") + (flags.receiptRetire ? REQUEST_PART_RECEIPT_RETIRE : ""));
 }
 
 function log(message) {
@@ -381,23 +346,6 @@ function createState(config, recorder, options = {}) {
     anomalyPrewarm = createAnomalyListsPrewarm({ log: options.log || log, warn: options.warn, now: options.anomalyPrewarmNow });
   }
   const anomalyPrewarmPoints = anomalyPrewarm ? ANOMALY_PREWARM_POINTS : [];
-  let career = null;
-  if (config.careerAbyssalRead === true) {
-    const { createCareerAbyssalRead } = require("./lib/careerAbyssalRead");
-    career = createCareerAbyssalRead({ config, log: options.log || log, now: options.now, openRowSource: options.openRowSource });
-  }
-  const careerPoints = career ? CAREER_POINTS : [];
-  let combat = null;
-  if (config.careerCombatItemsRead === true) {
-    const { createCareerCombatItemsRead } = require("./lib/careerCombatItemsRead");
-    combat = createCareerCombatItemsRead({ config, log: options.log || log, now: options.now, openRowSource: options.openRowSource });
-  }
-  const combatPoints = combat ? COMBAT_POINTS : [];
-  let careerRead = null;
-  if (career || combat) {
-    const { createCareerReadDispatch } = require("./lib/careerReadDispatch");
-    careerRead = createCareerReadDispatch([career, combat]);
-  }
   let template = null;
   if (config.templateReadOnlyView === true) {
     const { createTemplateReadOnly } = require("./lib/templateReadOnly");
@@ -485,12 +433,6 @@ function createState(config, recorder, options = {}) {
     bounty = createBountyPoolRead({ config, log: options.log || log });
   }
   const bountyPoints = bounty ? BOUNTY_POINTS : [];
-  let careerStandingMemo = null;
-  if (config.careerStandingCorpMemo === true) {
-    const { createCareerStandingCorpMemo } = require("./lib/careerStandingCorpMemo");
-    careerStandingMemo = createCareerStandingCorpMemo({ config, log: options.log || log });
-  }
-  const careerStandingPoints = careerStandingMemo ? CAREER_STANDING_POINTS : [];
   let receiptRetire = null;
   if (config.reprocessingReceiptRetireDefer === true) {
     const { createReprocessingReceiptRetire } = require("./lib/reprocessingReceiptRetire");
@@ -504,10 +446,10 @@ function createState(config, recorder, options = {}) {
     instanceRef = createDungeonInstanceRef({ config, log: options.log || log, now: options.now, fingerprints: options.instanceRefFingerprints });
   }
   const instanceRefPoints = instanceRef ? DUNGEON_REF_POINTS : [];
-  const all = [...bountyPoints,...prewarmPoints, ...anomalyPrewarmPoints, ...indexPoints, ...retentionPoints, ...careerPoints, ...combatPoints, ...templatePoints,
+  const all = [...bountyPoints,...prewarmPoints, ...anomalyPrewarmPoints, ...indexPoints, ...retentionPoints, ...templatePoints,
     ...rockPoints, ...structPoints, ...dronePoints, ...tickStructPoints, ...slowTickPoints, ...bpReadPoints, ...wreckPoints, ...configMemoPoints,
     ...sovEchoPoints, ...cynoPoints, ...incursionPoints,
-    ...careerStandingPoints, ...receiptRetirePoints, ...points];
+    ...receiptRetirePoints, ...points];
   all.unshift(...instanceRefPoints);
   const expected = new Set(all.map((p) => p.symbol));
   const symbolsByTarget = new Map();
@@ -526,9 +468,6 @@ function createState(config, recorder, options = {}) {
     retention,
     prewarm,
     anomalyPrewarm,
-    career,
-    combat,
-    careerRead,
     template,
     templatePoints,
     rock,
@@ -543,7 +482,6 @@ function createState(config, recorder, options = {}) {
     cyno,
     incursion,
     bounty,
-    careerStandingMemo,
     receiptRetire,
     careerReprocessingTargetsSeen: new Set(),
     bountySourceChecked: false,
@@ -556,11 +494,9 @@ function createState(config, recorder, options = {}) {
     configMemoSourceChecked: false,
     bpItemStore: null,
     bpGetBlueprint: null,
-    careerModuleSeen: false,
     rockTargetsSeen: new Set(),
-    requestPattern: requestPatternFor({ retention: Boolean(retention), career: Boolean(career), combat: Boolean(combat), template: Boolean(template), rock: Boolean(rock), structures: Boolean(structures), drone: Boolean(drone), tickStruct: Boolean(tickStruct), bpRead: Boolean(bpRead), wreck: Boolean(wreck), configMemo: Boolean(configMemo), sovEcho: Boolean(sovEcho), cyno: Boolean(cyno), incursion: Boolean(incursion),
-      bounty: Boolean(bounty),
-      careerStanding: Boolean(careerStandingMemo), receiptRetire: Boolean(receiptRetire) }),
+    requestPattern: requestPatternFor({ retention: Boolean(retention), template: Boolean(template), rock: Boolean(rock), structures: Boolean(structures), drone: Boolean(drone), tickStruct: Boolean(tickStruct), bpRead: Boolean(bpRead), wreck: Boolean(wreck), configMemo: Boolean(configMemo), sovEcho: Boolean(sovEcho), cyno: Boolean(cyno), incursion: Boolean(incursion),
+      bounty: Boolean(bounty), receiptRetire: Boolean(receiptRetire) }),
     gameSeen: false,
     expected,
     patched: new Set(),
@@ -612,16 +548,8 @@ function retentionDisabledReason(state) {
   return state.retention ? state.retention.status().disabledReason : null;
 }
 
-function careerDisabledReason(state) {
-  return state.career ? state.career.status().disabledReason : null;
-}
-
 function templateDisabledReason(state) {
   return state.template ? state.template.status().disabledReason : null;
-}
-
-function combatDisabledReason(state) {
-  return state.combat ? state.combat.status().disabledReason : null;
 }
 
 function rockDisabledReason(state) {
@@ -672,24 +600,18 @@ function bountyDisabledReason(state) {
   return state.bounty ? state.bounty.status().disabledReason : null;
 }
 
-function careerStandingDisabledReason(state) {
-  return state.careerStandingMemo ? state.careerStandingMemo.status().disabledReason : null;
-}
-
 function receiptRetireDisabledReason(state) {
   return state.receiptRetire ? state.receiptRetire.status().disabledReason : null;
 }
 
 function careerReprocessingLazyWaiting(state, symbol) {
-  const target = CAREER_STANDING_LAZY.get(symbol) || RECEIPT_RETIRE_LAZY.get(symbol);
+  const target = RECEIPT_RETIRE_LAZY.get(symbol);
   return Boolean(target) && !state.careerReprocessingTargetsSeen.has(target);
 }
 
 function careerReprocessingSkipped(state, symbol, options) {
-  let reason = null;
-  if (CAREER_STANDING_SYMBOLS.has(symbol)) reason = careerStandingDisabledReason(state);
-  else if (RECEIPT_RETIRE_SYMBOLS.has(symbol)) reason = receiptRetireDisabledReason(state);
-  else return false;
+  if (!RECEIPT_RETIRE_SYMBOLS.has(symbol)) return false;
+  const reason = receiptRetireDisabledReason(state);
   if (reason && !(options.keepCareerReprocessingDrift === true && reason === "drift")) return true;
   return options.lazyCareerReprocessing === true && careerReprocessingLazyWaiting(state, symbol);
 }
@@ -716,13 +638,8 @@ function missingSymbols(state, options = {}) {
   const skipIndex = indexDisabled(state);
   const retentionReason = retentionDisabledReason(state);
   const skipRetention = Boolean(retentionReason) && !(options.keepRetentionDrift === true && retentionReason === "drift");
-  const careerReason = careerDisabledReason(state);
-  const skipCareer = Boolean(careerReason) && !(options.keepCareerDrift === true && careerReason === "drift");
-  const skipLazyCareer = options.lazyCareer === true && !state.careerModuleSeen;
   const templateReason = templateDisabledReason(state);
   const skipTemplate = Boolean(templateReason) && !(options.keepTemplateDrift === true && templateReason === "drift");
-  const combatReason = combatDisabledReason(state);
-  const skipCombat = Boolean(combatReason) && !(options.keepCombatDrift === true && combatReason === "drift");
   const rockReason = rockDisabledReason(state);
   const skipRock = Boolean(rockReason) && !(options.keepRockDrift === true && rockReason === "drift");
   const lazyRock = options.lazyRock === true;
@@ -759,19 +676,17 @@ function missingSymbols(state, options = {}) {
     !(skipStruct && STRUCT_SYMBOLS.has(symbol)) && !(skipDrone && DRONE_SYMBOLS.has(symbol)) &&
     !(skipTickStruct && TICKSTRUCT_SYMBOLS.has(symbol)) && !(skipSlowTick && SLOW_TICK_SYMBOLS.has(symbol)) &&
     !(skipIndex && INDEX_SYMBOLS.has(symbol)) && !(skipRetention && RETENTION_SYMBOLS.has(symbol)) &&
-    !(skipCareer && CAREER_SYMBOLS.has(symbol)) && !(skipLazyCareer && CAREER_LAZY.has(symbol)) &&
-    !(skipCombat && COMBAT_SYMBOLS.has(symbol)) &&
     !(skipRock && ROCK_SYMBOLS.has(symbol)) && !(lazyRock && rockLazyWaiting(state, symbol)) &&
     !(skipTemplate && TEMPLATE_SYMBOLS.has(symbol)));
 }
 
 function allPatched(state) {
   if (state.patched.size >= state.expected.size) return true;
-  return state.index || state.retention || state.career || state.combat || state.template || state.rock || state.structures ||
+  return state.index || state.retention || state.template || state.rock || state.structures ||
     state.drone || state.tickStruct || state.slowTick || state.bpRead || state.wreck || state.configMemo || state.sovEcho || state.cyno ||
     state.incursion || state.bounty ||
     state.instanceRef ||
-    state.careerStandingMemo || state.receiptRetire
+    state.receiptRetire
     ? missingSymbols(state).length === 0 : false;
 }
 
@@ -992,81 +907,6 @@ function patchAnomalyPrewarmTarget(key, exportsValue, state) {
     }
   }
   return count;
-}
-
-function patchCareerPoint(point, exportsValue, feature, dispatch, filename) {
-  if (point.kind === "deps") return feature.setDeps(exportsValue, filename);
-  const holder = holderOf(point, exportsValue);
-  if (!holder || !Object.prototype.hasOwnProperty.call(holder, point.property)) return false;
-  const current = holder[point.property];
-  if (typeof current !== "function") return false;
-  if (current.__hotPathPerfCareer) return true;
-  if (point.kind === "scope") {
-    holder[point.property] = feature.wrapScope(current);
-    return true;
-  }
-  if (current.name !== point.property) {
-    feature.disable("order", point.property);
-    return false;
-  }
-  holder[point.property] = point.kind === "gate" ? dispatch.wrapGate(current) : dispatch.wrapServe(current);
-  return true;
-}
-
-function patchCareerFeature(points, feature, reasonOf, key, exportsValue, state, filename) {
-  let count = 0;
-  for (const point of points) {
-    if (point.target !== key || state.patched.has(point.symbol)) continue;
-    if (reasonOf(state)) break;
-    try {
-      if (patchCareerPoint(point, exportsValue, feature, state.careerRead, filename)) {
-        state.patched.add(point.symbol);
-        count += 1;
-      }
-    } catch (error) {
-      feature.disable("error", String(error && error.message || error));
-    }
-  }
-  return count;
-}
-
-const CAREER_OBSOLETE_MARKERS = Object.freeze({ sqliteStore: "loadExistingAbyssalInstances", gameStore: "readPersistedAbyssalInstances" });
-const COMBAT_OBSOLETE_MARKERS = Object.freeze({ sqliteStore: "loadExistingCareerRows", gameStore: "readPersistedPendingCareerCombatOutcomes" });
-
-function markObsolete(feature, reasonOf, markers, key, exportsValue, state) {
-  if (!feature || reasonOf(state) || !Object.prototype.hasOwnProperty.call(markers, key)) return;
-  if (exportsValue && typeof exportsValue[markers[key]] === "function") {
-    feature.disable("obsolete", `EveJS reads it itself: ${key}.${markers[key]}`);
-  }
-}
-
-const CAREER_COMBAT_OUTCOMES = "/services/inventory/careerCombatOutcomes.js";
-
-function upstreamFileRemoved(filename, rel) {
-  const normalized = String(filename || "").replace(/\\/g, "/");
-  const at = normalized.lastIndexOf("/server/src/");
-  if (at < 0) return false;
-  const fs = require("fs");
-  // A loaded target that is not on disk is a test stand-in, not a real tree to judge.
-  return fs.existsSync(normalized) && !fs.existsSync(normalized.slice(0, at + "/server/src".length) + rel);
-}
-
-function markRemoved(feature, reasonOf, rel, filename, state) {
-  if (!feature || reasonOf(state) || !upstreamFileRemoved(filename, rel)) return;
-  feature.disable("obsolete", `EveJS removed ${rel.slice(1)}`);
-}
-
-function patchCareerTarget(key, exportsValue, state, filename) {
-  if (key === "careerAbyssal") state.careerModuleSeen = true;
-  markObsolete(state.career, careerDisabledReason, CAREER_OBSOLETE_MARKERS, key, exportsValue, state);
-  markRemoved(state.career, careerDisabledReason, TARGETS.careerAbyssal, filename, state);
-  return patchCareerFeature(CAREER_POINTS, state.career, careerDisabledReason, key, exportsValue, state, filename);
-}
-
-function patchCombatTarget(key, exportsValue, state, filename) {
-  markObsolete(state.combat, combatDisabledReason, COMBAT_OBSOLETE_MARKERS, key, exportsValue, state);
-  markRemoved(state.combat, combatDisabledReason, CAREER_COMBAT_OUTCOMES, filename, state);
-  return patchCareerFeature(COMBAT_POINTS, state.combat, combatDisabledReason, key, exportsValue, state, filename);
 }
 
 function readTemplateCallersSources(filename) {
@@ -1771,49 +1611,6 @@ function patchBountyTarget(key, exportsValue, state, filename, via) {
   return count;
 }
 
-function patchCareerStandingPoint(point, exportsValue, memo, filename) {
-  const holder = holderOf(point, exportsValue);
-  if (!holder || !Object.prototype.hasOwnProperty.call(holder, point.property)) return false;
-  const current = holder[point.property];
-  if (typeof current !== "function") return false;
-  if (current.__hotPathPerfCareerStanding || current.__hotPathPerfCorpMemo) return true;
-  if (!memo.checkSource(point.target, readSourceText(filename))) return false;
-  holder[point.property] = point.kind === "scope" ? memo.wrapObserve(current) : memo.wrapGetCorporationRecord(current);
-  return true;
-}
-
-function checkCareerStandingObsolete(key, state, filename) {
-  if (state.careerStandingObsoleteChecked || !filename || careerStandingDisabledReason(state)) return;
-  state.careerStandingObsoleteChecked = true;
-  const path = require("path");
-  const file = key === "careerStanding" ? filename : path.join(path.dirname(filename), "..", "career", "careerStandingSources.js");
-  if (upstreamFileRemoved(filename, TARGETS.careerStanding)) {
-    state.careerStandingMemo.disable("obsolete", `EveJS removed ${TARGETS.careerStanding.slice(1)}`);
-  } else if (require("./lib/careerStandingCorpMemo").fixedUpstream(readSourceText(file))) {
-    state.careerStandingMemo.disable("obsolete", "EveJS reads it itself: careerStandingSources.standingEvidence");
-  }
-}
-
-function patchCareerStandingTarget(key, exportsValue, state, filename) {
-  let count = 0;
-  if (CAREER_STANDING_POINTS.some((point) => point.target === key)) checkCareerStandingObsolete(key, state, filename);
-  for (const point of CAREER_STANDING_POINTS) {
-    if (point.target !== key) continue;
-    if (point.lazy) state.careerReprocessingTargetsSeen.add(key);
-    if (state.patched.has(point.symbol)) continue;
-    if (careerStandingDisabledReason(state)) break;
-    try {
-      if (patchCareerStandingPoint(point, exportsValue, state.careerStandingMemo, filename)) {
-        state.patched.add(point.symbol);
-        count += 1;
-      }
-    } catch (error) {
-      state.careerStandingMemo.disable("error", String(error && error.message || error));
-    }
-  }
-  return count;
-}
-
 function readReprocessingSettlementSource(custodyFilename) {
   if (!custodyFilename) return "";
   const path = require("path");
@@ -1914,8 +1711,6 @@ function patchTarget(key, exportsValue, state, filename, via) {
   if (state.anomalyPrewarm) count += patchAnomalyPrewarmTarget(key, exportsValue, state);
   if (state.index) count += patchIndexTarget(key, exportsValue, state);
   if (state.retention) count += patchRetentionTarget(key, exportsValue, state);
-  if (state.career) count += patchCareerTarget(key, exportsValue, state, filename);
-  if (state.combat) count += patchCombatTarget(key, exportsValue, state, filename);
   if (state.template) count += patchTemplateTarget(key, exportsValue, state, filename);
   if (state.rock) count += patchRockTarget(key, exportsValue, state);
   if (state.structures) count += patchStructuresTarget(key, exportsValue, state);
@@ -1929,7 +1724,6 @@ function patchTarget(key, exportsValue, state, filename, via) {
   if (state.cyno) count += patchCynoTarget(key, exportsValue, state);
   if (state.incursion) count += patchIncursionTarget(key, exportsValue, state, filename);
   if (state.bounty) count += patchBountyTarget(key, exportsValue, state, filename, via);
-  if (state.careerStandingMemo) count += patchCareerStandingTarget(key, exportsValue, state, filename);
   if (state.receiptRetire) count += patchReceiptRetireTarget(key, exportsValue, state, filename);
   if (state.instanceRef) count += patchInstanceRefTarget(key, exportsValue, state, filename);
   for (const point of POINTS) {
@@ -2059,9 +1853,9 @@ function sweepModuleCache(state, cache = Module._cache) {
 function probeMessage(state) {
   if (!state.gameSeen) return null;
   const missing = missingSymbols(state, {
-    keepRetentionDrift: true, keepCareerDrift: true, keepCombatDrift: true, keepTemplateDrift: true, keepRockDrift: true,
+    keepRetentionDrift: true, keepTemplateDrift: true, keepRockDrift: true,
     keepStructuresDrift: true, keepDroneDrift: true, keepTickStructDrift: true, keepBpReadDrift: true, keepWreckDrift: true,
-    keepConfigMemoDrift: true, keepSovEchoDrift: true, keepCynoDrift: true, lazyCareer: true, lazyRock: true,
+    keepConfigMemoDrift: true, keepSovEchoDrift: true, keepCynoDrift: true, lazyRock: true,
     keepIncursionDrift: true, lazyIncursion: true,
     keepBountyDrift: true,
     keepCareerReprocessingDrift: true, lazyCareerReprocessing: true,
@@ -2086,14 +1880,9 @@ function probeMessage(state) {
   const rockWaiting = Boolean(state.rock) && !rockReason && [...ROCK_LAZY.keys()].some((symbol) => rockLazyWaiting(state, symbol));
   const reason = indexDisabled(state) ? state.index.status().disabledReason : null;
   const retentionReason = retentionDisabledReason(state);
-  const careerReason = careerDisabledReason(state);
   const templateReason = templateDisabledReason(state);
-  const careerWaiting = Boolean(state.career) && !careerReason && !state.careerModuleSeen;
   const note = (reason ? `; dungeonIndex disabled: ${reason}` : "") +
     (retentionReason ? `; sceneRetention disabled: ${retentionReason}` : "") +
-    (careerReason ? `; careerAbyssalRead disabled: ${careerReason}` : "") +
-    (careerWaiting ? "; careerAbyssalRead waiting" : "") +
-    (combatDisabledReason(state) ? `; careerCombatItemsRead disabled: ${combatDisabledReason(state)}` : "") +
     (templateReason ? `; templateReadOnly disabled: ${templateReason}` : "") +
     (rockReason ? `; rockRemainderCoalesce disabled: ${rockReason}` : "") +
     (rockWaiting ? "; rockRemainderCoalesce waiting" : "") +
@@ -2130,22 +1919,6 @@ function checkRetentionDrift(state) {
   const missing = RETENTION_POINTS.map((p) => p.symbol).filter((symbol) => !state.patched.has(symbol));
   if (missing.length === 0) return false;
   state.retention.disable("drift", missing.join(", "));
-  return true;
-}
-
-function checkCareerDrift(state) {
-  if (!state.career || !state.gameSeen || careerDisabledReason(state)) return false;
-  const missing = CAREER_REQUIRED.filter((symbol) => !state.patched.has(symbol));
-  if (missing.length === 0) return false;
-  state.career.disable("drift", missing.join(", "));
-  return true;
-}
-
-function checkCombatDrift(state) {
-  if (!state.combat || !state.gameSeen || combatDisabledReason(state)) return false;
-  const missing = COMBAT_REQUIRED.filter((symbol) => !state.patched.has(symbol));
-  if (missing.length === 0) return false;
-  state.combat.disable("drift", missing.join(", "));
   return true;
 }
 
@@ -2293,22 +2066,12 @@ function checkInstanceRefDrift(state) {
 }
 
 function checkCareerReprocessingDrift(state) {
-  let changed = false;
-  for (const [feature, points] of [[state.careerStandingMemo, CAREER_STANDING_REQUIRED], [state.receiptRetire, RECEIPT_RETIRE_REQUIRED]]) {
-    if (!feature || !state.gameSeen || feature.status().disabledReason) continue;
-    const missing = points.filter((symbol) => !state.patched.has(symbol) && !careerReprocessingLazyWaiting(state, symbol));
-    if (missing.length === 0) continue;
-    feature.disable("drift", missing.join(", "));
-    changed = true;
-  }
-  return changed;
-}
-
-function careerStandingStateText(state) {
-  if (!state || !state.careerStandingMemo) return "off";
-  const reason = careerStandingDisabledReason(state);
-  if (reason) return `disabled:${reason}`;
-  return CAREER_STANDING_REQUIRED.some((symbol) => careerReprocessingLazyWaiting(state, symbol)) ? "waiting" : "on";
+  const feature = state.receiptRetire;
+  if (!feature || !state.gameSeen || feature.status().disabledReason) return false;
+  const missing = RECEIPT_RETIRE_REQUIRED.filter((symbol) => !state.patched.has(symbol) && !careerReprocessingLazyWaiting(state, symbol));
+  if (missing.length === 0) return false;
+  feature.disable("drift", missing.join(", "));
+  return true;
 }
 
 function receiptRetireStateText(state) {
@@ -2319,10 +2082,8 @@ function receiptRetireStateText(state) {
 }
 
 function careerReprocessingProbeNote(state) {
-  const career = careerStandingStateText(state);
   const retire = receiptRetireStateText(state);
-  return (career !== "off" && career !== "on" ? `; careerStandingCorpMemo ${career.replace(":", ": ")}` : "") +
-    (retire !== "off" && retire !== "on" ? `; reprocessingReceiptRetireDefer ${retire.replace(":", ": ")}` : "");
+  return retire !== "off" && retire !== "on" ? `; reprocessingReceiptRetireDefer ${retire.replace(":", ": ")}` : "";
 }
 
 function startStatsLog(state) {
@@ -2334,8 +2095,6 @@ function startStatsLog(state) {
       for (const line of state.recorder.drainStatsLines()) log(line);
       if (state.index) for (const line of state.index.drainStatsLines()) log(line);
       if (state.retention) for (const line of state.retention.drainStatsLines()) log(line);
-      if (state.career) for (const line of state.career.drainStatsLines()) log(line);
-      if (state.combat) for (const line of state.combat.drainStatsLines()) log(line);
       if (state.template) for (const line of state.template.drainStatsLines()) log(line);
       if (state.rock) for (const line of state.rock.drainStatsLines()) log(line);
       if (state.structures) for (const line of state.structures.drainStatsLines()) log(line);
@@ -2351,7 +2110,6 @@ function startStatsLog(state) {
       if (state.cyno) for (const line of state.cyno.drainStatsLines()) log(line);
       if (state.incursion) for (const line of state.incursion.drainStatsLines()) log(line);
       if (state.bounty) for (const line of state.bounty.drainStatsLines()) log(line);
-      if (state.careerStandingMemo) for (const line of state.careerStandingMemo.drainStatsLines()) log(line);
       if (state.receiptRetire) for (const line of state.receiptRetire.drainStatsLines()) log(line);
       if (state.instanceRef) for (const line of state.instanceRef.drainStatsLines()) log(line);
       if (state.sovStoreSingleCopy) for (const line of state.sovStoreSingleCopy.drainStatsLines()) log(line);
@@ -2378,8 +2136,6 @@ function startDriftProbe(state) {
       if (state.gameSeen) sweepModuleCache(state);
       checkIndexDrift(state);
       checkRetentionDrift(state);
-      checkCareerDrift(state);
-      checkCombatDrift(state);
       checkTemplateDrift(state);
       checkRockDrift(state);
       checkStructuresDrift(state);
@@ -2401,6 +2157,7 @@ function startDriftProbe(state) {
       checkDroneAttributeReuseDrift(state);
       checkReceiptOnlyWriteDrift(state);
       checkFittingSnapshotShipScopeDrift(state);
+      checkInteractionScopeAllocFreeDrift(state);
       const message = probeMessage(state);
       if (message) log(message);
     } catch (error) {
@@ -2910,6 +2667,114 @@ function installReceiptOnlyWriteHook(config, options = {}) {
   return guard;
 }
 
+const INTERACTION_SCOPE_REQUEST = /interactionScope/;
+
+function interactionScopeAllocFreeStateText(step) {
+  return step ? step.stateText() : "off";
+}
+
+function checkInteractionScopeAllocFreeDrift(state, cacheTable = Module._cache) {
+  const step = state.interactionScopeAllocFree;
+  if (!step || !state.gameSeen || step.stateText() !== "waiting") return false;
+  const { TARGET, isTargetFile } = require("./lib/interactionScopeAllocFree");
+  if (!Object.keys(cacheTable).some(isTargetFile)) return false;
+  step.disable("drift", `not replaced: ${TARGET}`);
+  return true;
+}
+
+function installInteractionScopeAllocFreeHook(config, options = {}) {
+  if (config.interactionScopeAllocFree !== true) return null;
+  const { createInteractionScopeAllocFree, isTargetFile } = require("./lib/interactionScopeAllocFree");
+  const cacheTable = options.cache || Module._cache;
+  const step = createInteractionScopeAllocFree({
+    log: options.log || log, readSource: options.readSource, requireModule: options.requireModule,
+  });
+  const loaded = Object.keys(cacheTable).find(isTargetFile);
+  if (loaded) {
+    step.disable("dead-wrap", `loaded before hotPathPerf, destructured copies keep the vendor functions: ${loaded}`);
+    return step;
+  }
+  const previousLoad = Module._load;
+  const resolved = new Map();
+  let done = false;
+  Module._load = function hotPathPerfInteractionScopeLoad(request, parent, isMain) {
+    const result = previousLoad.apply(this, arguments);
+    if (done) return result;
+    try {
+      if (typeof request !== "string" || !INTERACTION_SCOPE_REQUEST.test(request)) return result;
+      const cacheKey = request + "\u0000" + (parent && parent.filename);
+      let filename = resolved.get(cacheKey);
+      if (filename === undefined) {
+        try {
+          filename = Module._resolveFilename(request, parent, isMain);
+        } catch (_error) {
+          filename = null;
+        }
+        resolved.set(cacheKey, filename);
+      }
+      if (!isTargetFile(filename)) return result;
+      const entry = cacheTable[filename];
+      if (entry && !entry.loaded) return result;
+      done = true;
+      step.patch(result, filename);
+    } catch (error) {
+      step.disable("error", error && error.message || String(error));
+      done = true;
+    }
+    return result;
+  };
+  return step;
+}
+
+const SERVER_HEALTH_REQUEST = /serverHealthClientDelivery/;
+
+function serverHealthDeflateStateText(step) {
+  return step ? step.stateText() : "off";
+}
+
+function installServerHealthDeflateHook(config, options = {}) {
+  if (config.serverHealthDeflate !== true) return null;
+  const { createServerHealthDeflate, isTargetFile } = require("./lib/serverHealthDeflate");
+  const cacheTable = options.cache || Module._cache;
+  const logFn = options.log || log;
+  const step = createServerHealthDeflate({ log: { info: logFn } });
+  const guarded = (exportsObject) => {
+    try {
+      step.wrapExports(exportsObject);
+    } catch (error) {
+      logFn(`WARN serverHealthDeflate not wrapped: ${error && error.message || String(error)}`);
+    }
+  };
+  const loaded = Object.keys(cacheTable).find(isTargetFile);
+  if (loaded && cacheTable[loaded] && cacheTable[loaded].loaded) guarded(cacheTable[loaded].exports);
+  const previousLoad = Module._load;
+  const resolved = new Map();
+  Module._load = function hotPathPerfServerHealthLoad(request, parent, isMain) {
+    const result = previousLoad.apply(this, arguments);
+    if (typeof request !== "string" || !SERVER_HEALTH_REQUEST.test(request)) return result;
+    try {
+      const cacheKey = request + "\u0000" + (parent && parent.filename);
+      let filename = resolved.get(cacheKey);
+      if (filename === undefined) {
+        try {
+          filename = Module._resolveFilename(request, parent, isMain);
+        } catch (_error) {
+          filename = null;
+        }
+        resolved.set(cacheKey, filename);
+      }
+      if (!isTargetFile(filename)) return result;
+      const entry = cacheTable[filename];
+      if (entry && !entry.loaded) return result;
+      guarded(result);
+    } catch (error) {
+      logFn(`WARN serverHealthDeflate not wrapped: ${error && error.message || String(error)}`);
+    }
+    return result;
+  };
+  return step;
+}
+
 const FITTING_SNAPSHOT_REQUEST = /fittingRuntime/;
 
 function fittingSnapshotShipScopeStateText(scope) {
@@ -3383,6 +3248,8 @@ function install(options = {}) {
     state.droneAttributeReuse = installDroneAttributeReuseHook(config);
     state.receiptOnlyWrite = installReceiptOnlyWriteHook(config);
     state.fittingSnapshotShipScope = installFittingSnapshotShipScopeHook(config);
+    state.interactionScopeAllocFree = installInteractionScopeAllocFreeHook(config);
+    state.serverHealthDeflate = installServerHealthDeflateHook(config);
     state.packFactsDrop = installPackFactsDropHook(config);
     state.authorityCache = installAuthorityCacheHook(config, {
       env, onBoundary, keyPartOf: () => state.packFactsDrop && state.packFactsDrop.cacheKeyPart(),
@@ -3409,9 +3276,6 @@ function install(options = {}) {
         ` pinDocked=${config.sceneRetentionPinDocked} pinRecent=${config.sceneRetentionPinRecent}` : ""}` +
       `${state.prewarm ? ", prewarmLocations=on" : ""}` +
       `${state.anomalyPrewarm ? ", prewarmAnomalyLists=on" : ""}` +
-      `${state.career ? `, careerAbyssalRead=on parity=${config.careerAbyssalReadParityCheck}` +
-        ` reclassify=${config.careerAbyssalReadReclassifyPerCall} maxKeys=${config.careerAbyssalReadMaxKeys}` : ""}` +
-      `${state.combat ? `, careerCombatItemsRead=on parity=${config.careerCombatItemsReadParityCheck}` : ""}` +
       `${state.template ? `, templateReadOnlyView=on parity=${config.templateReadOnlyViewParityCheck}` +
         ` rotate=${config.templateReadOnlyRotate}` : ""}` +
       `${state.rock ? `, rockRemainderCoalesce=on ms=${config.rockRemainderCoalesceMs}` +
@@ -3429,8 +3293,6 @@ function install(options = {}) {
       `${state.bounty ? `, bountyPoolRead=${bountyStateText(state)} parity=${config.bountyPoolReadParityCheck}` : ""}` +
       `${state.template && config.templateReadOnlyCallers === true ? ", templateReadOnlyCallers=on" : ""}` +
       `${state.instanceRef ? `, dungeonInstanceRef=on parity=${config.dungeonInstanceRefParityCheck}` : ""}` +
-      `${state.careerStandingMemo ? `, careerStandingCorpMemo=${careerStandingStateText(state)}` +
-        ` parity=${config.careerStandingCorpMemoParityCheck}` : ""}` +
       `${state.receiptRetire ? `, reprocessingReceiptRetireDefer=${receiptRetireStateText(state)}` +
         ` delayMs=${config.reprocessingReceiptRetireDelayMs} maxPendingKeys=${config.reprocessingReceiptRetireMaxPendingKeys}` : ""}` +
       `${state.configMemo ? `, configSnapshotMemo=on revalidateMs=${config.configSnapshotMemoRevalidateMs}` +
@@ -3450,6 +3312,8 @@ function install(options = {}) {
       `, droneAttributeReuse=${droneAttributeReuseStateText(state.droneAttributeReuse)}` +
       `, receiptOnlyWrite=${receiptOnlyWriteStateText(state.receiptOnlyWrite)}` +
       `, fittingSnapshotShipScope=${fittingSnapshotShipScopeStateText(state.fittingSnapshotShipScope)}` +
+      `, interactionScopeAllocFree=${interactionScopeAllocFreeStateText(state.interactionScopeAllocFree)}` +
+      `, serverHealthDeflate=${serverHealthDeflateStateText(state.serverHealthDeflate)}` +
       `, packFactsDrop=${packFactsDropStateText(state.packFactsDrop)}` +
       `, authorityCache=${authorityCacheStateText(state.authorityCache)}` +
       `, dungeonReadCache=${preloadDietStateText(state.preloadDiet && state.preloadDiet.readCache)}` +
@@ -3471,8 +3335,6 @@ module.exports = {
   INDEX_POINTS, MOON_OVERLAY_MARKER, missingSymbols, checkIndexDrift,
   RETENTION_POINTS, checkRetentionDrift,
   PREWARM_POINTS, ANOMALY_PREWARM_POINTS,
-  CAREER_POINTS, CAREER_REQUIRED, checkCareerDrift,
-  COMBAT_POINTS, COMBAT_REQUIRED, checkCombatDrift,
   TEMPLATE_POINTS, TEMPLATE_ROTATE_POINT, TEMPLATE_REQUIRED, checkTemplateDrift, requestPatternFor,
   ROCK_POINTS, ROCK_REQUIRED, checkRockDrift,
   STRUCT_POINTS, STRUCT_REQUIRED, checkStructuresDrift,
@@ -3486,8 +3348,8 @@ module.exports = {
   CYNO_POINTS, CYNO_REQUIRED, checkCynoDrift, cynoStateText,
   INCURSION_POINTS, INCURSION_REQUIRED, checkIncursionDrift, incursionStateText, readIncursionSources,
   BOUNTY_POINTS, BOUNTY_REQUIRED, checkBountyDrift, bountyStateText, readBountySources,
-  CAREER_STANDING_POINTS, CAREER_STANDING_REQUIRED, RECEIPT_RETIRE_POINTS, RECEIPT_RETIRE_REQUIRED,
-  checkCareerReprocessingDrift, careerStandingStateText, receiptRetireStateText, readReprocessingSettlementSource,
+  RECEIPT_RETIRE_POINTS, RECEIPT_RETIRE_REQUIRED,
+  checkCareerReprocessingDrift, receiptRetireStateText, readReprocessingSettlementSource,
   TEMPLATE_CALLERS_POINTS, DUNGEON_REF_POINTS, DUNGEON_REF_REQUIRED, checkInstanceRefDrift, readInstanceRefSources,
   probeMessage, install, installedState,
   SCHEDULER_QUEUE_TARGETS, schedulerQueueTargetOf, installSchedulerQueueHook, createDueGateOf, maybeStartStallWatch,
@@ -3499,6 +3361,8 @@ module.exports = {
   installDroneAttributeReuseHook, droneAttributeReuseStateText, checkDroneAttributeReuseDrift,
   installReceiptOnlyWriteHook, receiptOnlyWriteStateText, checkReceiptOnlyWriteDrift,
   installFittingSnapshotShipScopeHook, fittingSnapshotShipScopeStateText, checkFittingSnapshotShipScopeDrift,
+  installInteractionScopeAllocFreeHook, interactionScopeAllocFreeStateText, checkInteractionScopeAllocFreeDrift,
+  installServerHealthDeflateHook, serverHealthDeflateStateText,
   BOOT_TIMELINE_TARGETS, BOOT_TIMELINE_SPANS, bootTimelineTargetOf, installBootTimelineHook,
   AUTHORITY_CACHE_TARGETS, authorityCacheTargetOf, authorityCacheStateText, installAuthorityCacheHook,
   installPackFactsDropHook, packFactsDropStateText,

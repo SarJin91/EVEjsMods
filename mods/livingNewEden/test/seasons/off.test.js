@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { resolveConfig, SCHEMA } = require("../../config");
+const { resolveConfig, SCHEMA } = require("../_support/configCache");
 const { startSeasons, createUnavailableSeasons, SEASONS_METHODS } = require("../../lib/seasons");
 const { seasonsSettingsOf } = require("../../lib/seasons/schema");
 const { newsSettingsOf } = require("../../lib/news/schema");

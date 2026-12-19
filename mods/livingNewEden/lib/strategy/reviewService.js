@@ -45,7 +45,13 @@ const { BUSY_STATES: FPOS_BUSY_STATES } = require("./ai/factionPos");
 const { CAPITAL_ATTACH_ROLES_ALLOWED, CAPITAL_LEVEL_TIER, parseCapitalClassList } = require("./ai/capitalAttach");
 const { hullDeltas } = require("../stations/stockKeys");
 const { REF_PRICE_MILLI, REF_PRICES_VERSION } = require("../economy/data/mineralRefPrices");
+const { VOLUME_UNITS_PER_M3: CARGO_VOLUME_UNITS_PER_M3, MINERAL_VOLUME: CARGO_MINERAL_VOLUME } =
+  require("../economy/data/cargoVolumes");
+const { matchTrades, pairKey: tradePairKey, pickSellers, nearestFirst } =
+  require("../economy/materials/tradeMatch");
 const { MINERALS } = require("../economy/data/mineralYield");
+const { UPKEEP_MATERIALS } = require("../economy/data/upkeepMaterials");
+const { planUpkeepDraw, upkeepDrawKey, UPKEEP_DRAW_REASON } = require("../economy/materials/upkeepDraw");
 const { HULL_GROUPS, INDUSTRY_HULL_GROUPS, CAPITAL_HULL_GROUPS, parseHullGroupList, parseFleetRoleList } =
   require("../fleets/schema");
 const { CLASS_TIERS } = require("../fleets/data/capitalClasses");
@@ -69,7 +75,7 @@ const { STATION_STATES, DESTROYED_STATION_STATE } = require("../stations/schema"
 const { STRUCTURE_DEFENSE } = require("../stations/data/structureDefense");
 const { TRIM_EVENT, batchKey: trimBatchKey, doneKey: trimDoneKey } = require("./territoryTrimService");
 const TRIM_DONE_EVENT = "STRATEGY_TRIM_DONE";
-const { TRIBUTE_PURPOSE, TRIBUTE_MARKER_EVENT, TRIBUTE_FORFEIT_REASONS, tributeMarkerKey } =
+const { TRIBUTE_PURPOSE, TRADE_PURPOSE, TRIBUTE_MARKER_EVENT, TRIBUTE_FORFEIT_REASONS, tributeMarkerKey } =
   require("../economy/schema");
 const LIVE_STATION_STATES = Object.freeze(STATION_STATES.filter((s) => s !== DESTROYED_STATION_STATE));
 const { hiveSwarmKey, swarmBucketOf, HIVE_SWARM_MARKER_EVENT } = require("./ai/hiveSwarm");
@@ -501,6 +507,44 @@ function treasuryParamsOf(config) {
     ? Object.freeze(Object.fromEntries(TREASURY_PARAM_KEYS.map((k) => [k, config.treasury[k]]))) : null;
 }
 
+function materialsParamsOf(config) {
+  const M = config.materials;
+  if (!M || M.enabled !== true) return null;
+  const offers = M.offers || {};
+  const mining = M.mining || {};
+  return Object.freeze({
+    premiumMaxPermille: Number.isSafeInteger(offers.premiumMaxPermille) ? offers.premiumMaxPermille : 0,
+    preferShortage: mining.preferShortage === true });
+}
+
+const MATERIAL_TRADE_PARAM_KEYS = Object.freeze(["periodMs", "maxAgreementsPerReview", "maxOpenPerFaction",
+  "agreeTtlMs", "minLotUnits", "maxSellerStations", "maxSellers", "urgentShipPermille"]);
+
+function materialTradeParamsOf(config) {
+  const M = config.materials;
+  const T = M && M.trade;
+  const L = config.logistics;
+  if (!M || !T || !L || L.enabled !== true || !config.treasury || config.treasury.enabled !== true) return null;
+  const P = M.profile || {};
+  return Object.freeze({ ...Object.fromEntries(MATERIAL_TRADE_PARAM_KEYS.map((k) => [k, T[k]])),
+    trading: M.enabled === true && T.enabled === true,
+    surplusDays: P.surplusDays, windowDays: P.windowDays, maxJumps: L.maxConvoyJumps,
+    lotCapUnits: Math.floor((L.carrierCapacityM3 * CARGO_VOLUME_UNITS_PER_M3) / CARGO_MINERAL_VOLUME),
+    premiumMaxPermille: M.offers && Number.isSafeInteger(M.offers.premiumMaxPermille) ? M.offers.premiumMaxPermille : 0,
+    prices: REF_PRICE_MILLI });
+}
+
+function upkeepDrawParamsOf(config) {
+  const M = config.materials;
+  const D = M && M.upkeepDraw;
+  if (!M || M.enabled !== true || !D || D.enabled !== true || !config.upkeep || config.upkeep.enabled !== true) {
+    return null;
+  }
+  return Object.freeze({ maxStationsPerPeriod: D.maxStationsPerPeriod, periodMs: config.upkeep.periodMs,
+    basket: Object.freeze(UPKEEP_MATERIALS.map((m) => Object.freeze({ itemKey: m.itemKey,
+      perShipPerPeriod: D[`${m.name}PerShipPerPeriod`] }))) });
+}
+
 const MINERAL_SWAP_PARAM_KEYS = Object.freeze(["maxPerReview", "spreadPermille", "sourceKeepPermille",
   "minSourceUnits", "maxIskPerReview"]);
 const MINERAL_KEYS = Object.freeze(Object.keys(MINERALS).map((id) => `type:${id}`));
@@ -804,6 +848,18 @@ function createReviewService(deps) {
     }
     return fn;
   };
+  const routeOkFor = (graph) => {
+    const seen = new Map();
+    return (from, to) => {
+      if (from === to) return true;
+      const key = `${from}:${to}`;
+      if (!seen.has(key)) {
+        const r = call(() => graph.findRoute(from, to), null);
+        seen.set(key, !r || typeof r !== "object" || (r.ok === true && r.jumps > 0));
+      }
+      return seen.get(key);
+    };
+  };
   const logger = deps.logger && typeof deps.logger.log === "function" ? deps.logger : { log() {} };
   const telemetry = deps.telemetry || null;
   const nowMs = typeof deps.nowMs === "function" ? deps.nowMs : () => performance.now();
@@ -891,6 +947,9 @@ function createReviewService(deps) {
       .map((k) => [k, config.upkeep[k]])), maxResourceUnits: strategyRepository.limits.maxResourceUnits,
     maxUnpaidPeriods: MAX_UNPAID_PERIODS }) : null,
     treasury: treasuryParamsOf(config),
+    materials: materialsParamsOf(config),
+    materialTrade: materialTradeParamsOf(config),
+    upkeepDraw: upkeepDrawParamsOf(config),
     claimFrontGraceMs: config.occupation ? config.occupation.claimFrontGraceMs : 0,
     construction: constructionParamsOf(config),
     sentries: sentryFactionParamsOf(config),
@@ -1657,6 +1716,33 @@ function createReviewService(deps) {
     return tr && typeof tr.fundFromUpkeepInTx === "function" ? tr : null;
   }
 
+  function materialsService() {
+    if (!params.materials) return null;
+    const m = typeof deps.getMaterials === "function" ? call(deps.getMaterials, null) : null;
+    return m && typeof m.profileOf === "function" && typeof m.mixForSystem === "function" ? m : null;
+  }
+
+  function materialsViewOf(factionId) {
+    const m = materialsService();
+    if (m === null) return { profile: () => null, mixOf: null };
+    let profile = null;
+    let loaded = false;
+    return {
+      profile: () => {
+        if (!loaded) {
+          loaded = true;
+          const p = call(() => m.profileOf(factionId), null);
+          profile = p && p.ok === true && Array.isArray(p.items) ? p : null;
+        }
+        return profile;
+      },
+      mixOf: (systemId) => {
+        const r = call(() => m.mixForSystem(systemId), null);
+        return r && r.ok === true && r.mineralsPerMillionM3 ? r.mineralsPerMillionM3 : null;
+      },
+    };
+  }
+
   function treasuryService() {
     if (!params.treasury) return null;
     const t = typeof deps.getTreasury === "function" ? call(deps.getTreasury, null) : null;
@@ -1917,6 +2003,140 @@ function createReviewService(deps) {
     return { ok: true, stationsRead: stations.length > 0, tribute: { ...base, recipientFactionId: recipient, recipientStations: stations,
       recipientMineralUnits: units,
       maxStockQuantity: Number.isSafeInteger(limits.maxStockQuantity) ? limits.maxStockQuantity : null } };
+  }
+
+  function readMaterialTrade(db, f, at, st, mode, graph, isHostile) {
+    const P = params.materialTrade;
+    if (!P) return { ok: true, materialTrade: null };
+    const lg = logisticsService();
+    const trades = lg && lg.trades && typeof lg.trades.listOpenOfInTx === "function" ? lg.trades : null;
+    const m = P.trading ? materialsService() : null;
+    const tradingNow = Boolean(m && typeof m.listSurpluses === "function");
+    const tr = treasuryService();
+    if (!trades || !tr || typeof tr.readMarketAccountInDb !== "function" || mode !== STATION_READY || !st
+      || !st.repository) {
+      return { ok: true, materialTrade: P.trading ? { mode: "off" } : null };
+    }
+    const repo = st.repository;
+    const open = trades.listOpenOfInTx(db, f, Math.max(1, P.maxOpenPerFaction * 2));
+    if (!open || !open.ok) return open || { ok: false, reason: "MATERIAL_TRADE_READ_FAILED" };
+    if (!P.trading && open.trades.length === 0) return { ok: true, materialTrade: null };
+    let treasuryReady = null;
+    const canPay = () => {
+      if (treasuryReady === null) {
+        const a = tr.readMarketAccountInDb(db, f, at);
+        treasuryReady = Boolean(a && a.ok === true && a.mode === "ready");
+      }
+      return treasuryReady;
+    };
+    const stationCache = new Map();
+    const stationOf = (id) => {
+      if (!stationCache.has(id)) {
+        const r = repo.getStation(db, id);
+        stationCache.set(id, r && r.ok === true ? r.record || null : null);
+      }
+      return stationCache.get(id);
+    };
+    const onlineOf = (id, owner) => {
+      const s = stationOf(id);
+      return s && s.ownerFactionId === owner && s.state === STATION_ONLINE ? s : null;
+    };
+    const ship = [];
+    const cancel = [];
+    const settle = [];
+    for (const t of open.trades) {
+      if (t.state === "SHIPPING") {
+        if (t.endedAt !== null && canPay()) settle.push({ tradeId: t.tradeId });
+        continue;
+      }
+      if (t.state !== "AGREED") continue;
+      const other = t.buyerFactionId === f ? t.sellerFactionId : t.buyerFactionId;
+      const src = onlineOf(t.sourceStationId, t.sellerFactionId);
+      const dst = onlineOf(t.destStationId, t.buyerFactionId);
+      let why = null;
+      if (at - t.createdAt >= P.agreeTtlMs) why = "TTL";
+      else if (isHostile(other)) why = "HOSTILE";
+      else if (!dst) why = "DEST_LOST";
+      else if (!src) why = "SOURCE_LOST";
+      if (why !== null) {
+        if (canPay()) cancel.push({ tradeId: t.tradeId, reason: why });
+      } else if (tradingNow && t.sellerFactionId === f) {
+        ship.push({ tradeId: t.tradeId, version: t.version, itemKey: t.itemKey, quantity: t.quantity,
+          urgent: at - t.createdAt >= Math.floor((P.agreeTtlMs * P.urgentShipPermille) / 1000),
+          source: { stationId: src.stationId, systemId: src.systemId },
+          dest: { stationId: dst.stationId, systemId: dst.systemId } });
+      }
+    }
+    const base = { mode: "ready", bucket: Math.floor(at / P.periodMs), ship, cancel: cancel.slice(0, 1),
+      settle: settle.slice(0, 1), agree: null, reason: null };
+    if (!P.trading) return { ok: true, materialTrade: { ...base, reason: "TRADE_OFF" } };
+    if (!tradingNow) return { ok: true, materialTrade: { ...base, reason: "MATERIALS_OFF" } };
+    const asBuyer = open.trades.filter((t) => t.buyerFactionId === f);
+    if (P.maxAgreementsPerReview < 1 || asBuyer.length >= P.maxOpenPerFaction) {
+      return { ok: true, materialTrade: { ...base, reason: "BUYER_LIMIT" } };
+    }
+    const profile = call(() => m.profileOf(f), null);
+    const shortages = profile && profile.ok === true && Array.isArray(profile.items)
+      ? profile.items.filter((r) => r && (r.status === "CRITICAL" || r.status === "SHORT")) : [];
+    if (shortages.length === 0) return { ok: true, materialTrade: { ...base, reason: "NO_SHORTAGE" } };
+    const acct = tr.readMarketAccountInDb(db, f, at);
+    if (!acct || acct.ok !== true) return acct || { ok: false, reason: "MATERIAL_TRADE_READ_FAILED" };
+    if (acct.mode !== "ready") return { ok: true, materialTrade: { ...base, reason: "TREASURY_OFF" } };
+    const own = repo.listStationsOfFaction(db, f, { states: [STATION_ONLINE] });
+    if (!own || !own.ok) return own || { ok: false, reason: "MATERIAL_TRADE_READ_FAILED" };
+    const byStationId = (a, b) => (a.stationId < b.stationId ? -1 : (a.stationId > b.stationId ? 1 : 0));
+    const buyerStations = [...own.records].sort(byStationId);
+    if (buyerStations.length === 0) return { ok: true, materialTrade: { ...base, reason: "NO_DEST_STATION" } };
+    const wanted = new Set(shortages.map((r) => r.itemKey));
+    const surplus = call(() => m.listSurpluses(), null);
+    const rows = surplus && surplus.ok === true && Array.isArray(surplus.rows) ? surplus.rows : [];
+    const candidateIds = [...new Set(rows.filter((r) => r && wanted.has(r.itemKey) && isId(r.factionId)
+      && r.factionId !== f && !isHostile(r.factionId) && registry.isActive(r.factionId)).map((r) => r.factionId))]
+      .sort((a, b) => a - b);
+    if (candidateIds.length === 0) return { ok: true, materialTrade: { ...base, reason: "NO_SELLER" } };
+    const neighbors = neighborsFor(graph);
+    const reachOpts = { maxJumps: P.maxJumps, maxSystems: S.maxBfsSystems };
+    const dist = bfs(buyerStations.map((s) => s.systemId), neighbors, reachOpts);
+    const candidates = [];
+    for (const sid of candidateIds) {
+      const list = repo.listStationsOfFaction(db, sid, { states: [STATION_ONLINE] });
+      if (!list || !list.ok) return list || { ok: false, reason: "MATERIAL_TRADE_READ_FAILED" };
+      if (!list.records.some((s) => dist.has(s.systemId))) continue;
+      const c = trades.countOpenInTx(db, sid);
+      if (!c || !c.ok) return c || { ok: false, reason: "MATERIAL_TRADE_READ_FAILED" };
+      candidates.push({ factionId: sid, asSeller: c.asSeller, stations: list.records });
+    }
+    const picked = pickSellers(candidates, dist, P);
+    if (picked.length === 0) return { ok: true, materialTrade: { ...base, reason: "NO_SELLER" } };
+    const sellers = [];
+    const sellerCounts = {};
+    const systemOfStation = new Map();
+    for (const { factionId: sid, asSeller, stations } of picked) {
+      sellerCounts[sid] = asSeller;
+      for (const s of stations) {
+        systemOfStation.set(s.stationId, s.systemId);
+        const stock = repo.getStock(db, s.stationId);
+        if (!stock || !stock.ok) return stock || { ok: false, reason: "MATERIAL_TRADE_READ_FAILED" };
+        for (const r of rows) {
+          if (r.factionId !== sid || !wanted.has(r.itemKey)) continue;
+          const it = stock.items.find((x) => x.itemKind === "mineral" && x.itemKey === r.itemKey);
+          sellers.push({ factionId: sid, itemKey: r.itemKey, status: r.status, stock: r.stock, usePerDay: r.usePerDay,
+            stationId: s.stationId, stationStock: it ? it.quantity : 0, jumps: dist.get(s.systemId), hostile: false });
+        }
+      }
+    }
+    const matched = matchTrades({ buyerId: f, shortages, sellers, destStationId: buyerStations[0].stationId,
+      budgetIsk: acct.balanceIsk, open: { buyerCount: asBuyer.length, sellerCounts,
+        pairs: asBuyer.map((t) => tradePairKey(t.buyerFactionId, t.sellerFactionId, t.itemKey)) },
+      params: P, prices: P.prices });
+    if (!matched.ok) return matched;
+    let agree = matched.match;
+    if (agree) {
+      const back = bfs([systemOfStation.get(agree.sourceStationId)], neighbors, reachOpts);
+      const near = nearestFirst(buyerStations, back)[0];
+      if (near) agree = { ...agree, destStationId: near.stationId };
+    }
+    return { ok: true, materialTrade: { ...base, agree, reason: matched.reason } };
   }
 
   function captureAnchorsOf(stations) {
@@ -2385,6 +2605,8 @@ function createReviewService(deps) {
         metric("observe", "strategy.tributeReadMs", tributeMs);
         if (tributed.stationsRead === true) metric("observe", "strategy.tributeStationReadMs", tributeMs);
       }
+      const materialTraded = readMaterialTrade(db, f, at, st, mode, graph, isHostile);
+      if (!materialTraded.ok) return materialTraded;
       const ownSpaceSystems = ownSpaceSystemsOf(params, entry, deps.border, f);
 
       const intelIds = [...new Set([...theatre, ...sightIds, ...expansion, ...border.candidates, ...raidTargets,
@@ -2502,8 +2724,11 @@ function createReviewService(deps) {
         hiveSwarm = { bucket, done: m.found === true };
       }
 
+      const materialsView = materialsViewOf(f);
       return { ok: true, ...(escortIntelTruncated ? { escortIntelTruncated: true } : {}), snapshot: {
         v: 1, factionId: f, round: b, at, seed: deriveSeed(worldSeed, "strategy", f, b),
+        get materials() { return materialsView.profile(); },
+        ...(materialsView.mixOf === null ? {} : { materialsMixOf: materialsView.mixOf }),
         faction: { status: row.status, homeSystemId: row.homeSystemId, doctrineId: row.doctrineId,
           resourceUnits: row.resourceUnits, reserveUnits: row.reserveUnits, frontLimit: row.frontLimit,
           version: row.version },
@@ -2537,6 +2762,7 @@ function createReviewService(deps) {
         ...(borderLine === null ? {} : { borderLine }),
         theatre,
         neighbors: neighborsFor(graph),
+        ...(typeof graph.findRoute === "function" ? { routeOk: routeOkFor(graph) } : {}),
         regionOf: (id) => {
           const v = graph.getSystem(id);
           return v && Number.isSafeInteger(v.regionId) ? v.regionId : null;
@@ -2564,6 +2790,7 @@ function createReviewService(deps) {
         ...(invaderBeachheads === null ? {} : { invaderBeachheads }),
         ...(worldBosses === null ? {} : { worldBosses }),
         ...(tributed.tribute === null ? {} : { tribute: tributed.tribute }),
+        ...(materialTraded.materialTrade === null ? {} : { materialTrade: materialTraded.materialTrade }),
         ...(treasured.treasury === null ? {} : { treasury: treasured.treasury }),
         ...(sentried.sentries === null ? {} : { sentries: sentried.sentries }),
         ...(towered.factionPos === null ? {} : { factionPos: towered.factionPos }),
@@ -2942,12 +3169,52 @@ function createReviewService(deps) {
     if (!paid.ok) return paid;
     if (paid.duplicate || !paid.record) return { ok: false, reason: "NESTED_KEY_REUSED", detail: `${ik}:faction` };
     local.factionVersion = paid.record.version;
-    if (!intent.purchase) return { ok: true, abandoned, notes, tradeFunded, trade, hoardClipped };
+    const drawn = upkeepDrawInTx(db, f, intent, at);
+    if (!drawn.ok) return drawn;
+    const draw = drawn.draw ? { materialDraw: drawn.draw } : {};
+    if (!intent.purchase) return { ok: true, abandoned, notes, tradeFunded, trade, hoardClipped, ...draw };
     const bought = unitPurchaseInTx(db, f, intent.purchase, ik, local, at, paid.record.resourceUnits);
     if (!bought.ok) return bought;
     if (bought.note) notes.push(bought.note);
-    return { ok: true, abandoned, notes, tradeFunded, trade, hoardClipped,
+    return { ok: true, abandoned, notes, tradeFunded, trade, hoardClipped, ...draw,
       ...(bought.purchase ? { purchase: bought.purchase } : { purchaseRefused: bought.note }) };
+  }
+
+  function upkeepDrawInTx(db, f, intent, at) {
+    const D = params.upkeepDraw;
+    if (!D || !(intent.charged > 0) || !(intent.ships > 0)) return { ok: true, draw: null };
+    const notes = [];
+    const { st, mode } = stationsService();
+    if (mode !== "ready" || !st || !st.repository) {
+      return { ok: true, draw: mode === "pending"
+        ? { drawn: [], short: [], notes: ["UPKEEP_MATERIAL_STATIONS_NOT_READY"] } : null };
+    }
+    const own = st.repository.listStationsOfFaction(db, f, { states: [STATION_ONLINE] });
+    if (!own.ok) return own;
+    const ids = own.records.map((s) => s.stationId);
+    const stocks = ids.length > 0 ? st.repository.getStocks(db, ids) : { ok: true, byStation: new Map() };
+    if (!stocks.ok) return stocks;
+    const stations = ids.map((id) => {
+      const entry = stocks.byStation.get(id);
+      const items = entry ? entry.items : [];
+      return { stationId: id, stock: new Map(items.filter((x) => x.itemKind === "mineral")
+        .map((x) => [x.itemKey, x.quantity])) };
+    });
+    const plan = planUpkeepDraw({ basket: D.basket, ships: intent.ships, periods: intent.charged, stations,
+      maxStations: D.maxStationsPerPeriod });
+    const bucket = Math.floor(intent.paidUntilTo / D.periodMs);
+    const drawn = [];
+    let duplicate = 0;
+    for (const d of plan.draws) {
+      const r = st.repository.applyStockChange(db, { stationId: d.stationId, key: upkeepDrawKey(f, bucket, d.stationId),
+        reason: UPKEEP_DRAW_REASON, at, deltas: d.deltas.map((x) => ({ itemKind: "mineral", itemKey: x.itemKey,
+          delta: -x.quantity })) });
+      if (!r.ok) return r;
+      if (r.duplicate) duplicate += 1;
+      else drawn.push(d);
+    }
+    for (const s of plan.short) notes.push(`UPKEEP_MATERIAL_SHORT:${s.itemKey}`);
+    return { ok: true, draw: { drawn, short: plan.short, duplicate, notes } };
   }
 
   function purchaseValid(p) {
@@ -3089,6 +3356,46 @@ function createReviewService(deps) {
     return r.reason === "APPLY_REFUSED" ? r.refusal : r;
   }
 
+  function tradesOf(lg) {
+    return lg && lg.trades && typeof lg.trades.agreeInTx === "function" ? lg.trades : null;
+  }
+
+  function tradeShipInTx(db, intent, spec, lg, at) {
+    const trades = tradesOf(lg);
+    if (!trades) return { ok: false, reason: "MATERIAL_TRADE_OFF" };
+    const r = trades.shipInTx(db, { tradeId: intent.tradeId, expectedVersion: intent.tradeVersion,
+      sellerFactionId: spec.factionId, at, cargo: { items: spec.items, sourceStationId: spec.sourceStationId,
+        destStationId: spec.destStationId } }, (key) => lg.dispatchInTx(db, spec, key));
+    if (r.ok && r.duplicate) return { ok: false, reason: "TRADE_ALREADY_SHIPPED" };
+    return r.ok ? { ...r, materialTrade: "SHIPPED" } : r;
+  }
+
+  function materialTradeInTx(db, intent, f, at) {
+    const P = params.materialTrade;
+    const trades = tradesOf(logisticsService());
+    if (!P || !trades) return { ok: false, reason: "MATERIAL_TRADE_OFF" };
+    if (intent.action === "CANCEL") {
+      const r = trades.cancelInTx(db, { tradeId: intent.tradeId, reason: intent.reason, at });
+      if (r.ok && r.duplicate) return { ok: false, reason: "TRADE_ALREADY_ENDED" };
+      return r.ok ? { ...r, materialTrade: "CANCELLED" } : r;
+    }
+    if (intent.action === "SETTLE") {
+      const r = trades.settleHeldInTx(db, { tradeId: intent.tradeId, at });
+      if (r.ok && r.duplicate) return { ok: false, reason: "TRADE_ALREADY_ENDED" };
+      return r.ok ? { ...r, materialTrade: "SETTLED" } : r;
+    }
+    if (intent.action !== "AGREE" || intent.buyerFactionId !== f || P.trading !== true) {
+      return { ok: false, reason: "MATERIAL_TRADE_INVALID" };
+    }
+    const r = trades.agreeInTx(db, { buyerFactionId: f, sellerFactionId: intent.sellerFactionId,
+      itemKind: intent.itemKind, itemKey: intent.itemKey, quantity: intent.quantity,
+      unitPriceMilli: intent.unitPriceMilli, premiumPermille: intent.premiumPermille, priceIsk: intent.priceIsk,
+      sourceStationId: intent.sourceStationId, destStationId: intent.destStationId, at, bucket: intent.bucket,
+      maxOpenPerFaction: P.maxOpenPerFaction });
+    if (r.ok && r.duplicate) return { ok: false, reason: "TRADE_ALREADY_AGREED" };
+    return r.ok ? { ...r, materialTrade: "AGREED" } : r;
+  }
+
   function towerGuardOf(snapshot, intent, graph) {
     const G = params.guardPosts;
     const g = intent.guard;
@@ -3221,6 +3528,8 @@ function createReviewService(deps) {
         return upgradeInTx(db, snapshot, intent, ik, at);
       case "MINERAL_SWAP":
         return swapInTx(db, snapshot, intent, ik, at);
+      case "MATERIAL_TRADE":
+        return materialTradeInTx(db, intent, f, at);
       case "CONVOY_DISPATCH": {
         const lg = logisticsService();
         if (!lg || call(() => lg.getMode(), "off") !== "ready") return { ok: false, reason: "LOGISTICS_UNAVAILABLE" };
@@ -3228,6 +3537,7 @@ function createReviewService(deps) {
           purpose: intent.purpose, sourceStationId: intent.sourceStationId, destStationId: intent.destStationId,
           items: intent.items, at };
         if (intent.purpose === TRIBUTE_PURPOSE) return tributeDispatchInTx(db, snapshot, intent, spec, lg, ik);
+        if (intent.purpose === TRADE_PURPOSE) return tradeShipInTx(db, intent, spec, lg, at);
         const r = lg.dispatchInTx(db, spec, ik);
         return r.ok && r.duplicate ? { ok: false, reason: "NESTED_KEY_REUSED", detail: `${ik}:convoy` } : r;
       }
@@ -3349,7 +3659,7 @@ function createReviewService(deps) {
       upkeepDisbandRefused: 0,
       garrisonReleased: 0, retireRefused: 0, strandedRefused: 0, combatStrandedRefused: 0, upgrades: 0, upgradeHulls: 0, industryJobs: 0, trimPlanned: 0,
       trimDone: false,
-      huntersMobilized: 0, privateOffers: 0, tributeForfeited: [], treasury: null,
+      huntersMobilized: 0, privateOffers: 0, tributeForfeited: [], tradeSettled: [], treasury: null,
       hiveBroodMobilized: 0,
       hiveSwarms: 0, hiveSwarmFleets: 0, hiveSwarmRefused: 0,
       homePoolMobilized: 0,
@@ -3473,6 +3783,7 @@ function createReviewService(deps) {
         else if (intent.type === "UPKEEP") {
           out.upkeep = { intent, abandoned: value.abandoned, trade: value.trade || null,
             hoardClipped: value.hoardClipped === true,
+            ...(value.materialDraw ? { materialDraw: value.materialDraw } : {}),
             ...(value.purchase ? { purchase: value.purchase } : {}),
             ...(value.purchaseRefused ? { purchaseRefused: value.purchaseRefused } : {}) };
         }
@@ -3482,12 +3793,16 @@ function createReviewService(deps) {
           out.replenishHulls += value.ships;
           if (intent.capital === true) out.capitalReplenished += 1;
         }
+        else if (intent.type === "MATERIAL_TRADE" && value.materialTrade === "SETTLED" && value.trade) {
+          out.tradeSettled.push(value.trade);
+        }
         else if (intent.type === "CONVOY_DISPATCH" && typeof value.forfeited === "string") {
           out.tributeForfeited.push(value.forfeited);
         }
         else if (intent.type === "CONVOY_DISPATCH") out.convoys.push({ local: value.local === true,
           pruned: value.pruned || 0, tribute: value.tribute === true,
-          ...(intent.purpose === HULLS_REBALANCE_PURPOSE ? { rebalance: true } : {}) });
+          ...(intent.purpose === HULLS_REBALANCE_PURPOSE ? { rebalance: true } : {}),
+          ...(value.materialTrade === "SHIPPED" ? { trade: true } : {}) });
         else if (intent.type === "BUILD_PLAN") out.builds.push({ ...value, systemId: intent.systemId });
         else if (intent.type === "SENTRY_BUILD") out.sentryBuilds.push({ ...value, anchorKind: intent.anchorKind });
         else if (intent.type === "TOWER_BUILD") out.towerBuilds.push({ ...value, systemId: intent.systemId,
@@ -3563,6 +3878,8 @@ function createReviewService(deps) {
       ? [...summary.treasury.notes] : [];
     if (hoardClippedByEffect(decision, summary)) effectNotes.push("UPKEEP_HOARD_CAP");
     if (summary && summary.upkeep && summary.upkeep.purchaseRefused) effectNotes.push(summary.upkeep.purchaseRefused);
+    const drawNotes = summary && summary.upkeep && summary.upkeep.materialDraw ? summary.upkeep.materialDraw.notes : [];
+    effectNotes.push(...drawNotes);
     if (belt && Array.isArray(belt.truce)) for (const p of belt.truce) effectNotes.push(`TRUCE:${p}`);
     const forfeits = summary && Array.isArray(summary.tributeForfeited) ? summary.tributeForfeited.length : 0;
     memory.set(f, Object.freeze({ round: b, outcome: decision.outcome,
@@ -3852,9 +4169,14 @@ function createReviewService(deps) {
         lg.count("dispatchRefused", convoyRefused.length);
         if (convoyRefused.length > 0) lg.noteRefusal(`dispatch:${convoyRefused[convoyRefused.length - 1].reason}`);
         lg.count("tributeDispatched", summary.convoys.filter((x) => x.tribute).length);
+        lg.count("tradeDispatched", summary.convoys.filter((x) => x.trade).length);
         lg.count("tributeForfeited", summary.tributeForfeited.length);
       }
       for (const reason of summary.tributeForfeited) log(`strategy: ${f} r${b} tribute forfeited ${reason}`);
+      for (const t of summary.tradeSettled) {
+        log(`materials: trade ${t.tradeId} paid after the treasury came back: ${t.state} ${t.endReason} `
+          + `${t.buyerFactionId}<-${t.sellerFactionId} settled ${t.settledIsk} refunded ${t.refunded}`);
+      }
       bump("replenished", summary.replenished);
       bump("replenishHulls", summary.replenishHulls);
       bump("replenishRefused", summary.refused.filter((x) => x.type === "REPLENISH").length);
@@ -4178,7 +4500,7 @@ function createReviewService(deps) {
 }
 
 module.exports = { createReviewService, EVENT_TYPE, LIVE_FLEET_STATES, logisticsParamsOf, treasuryParamsOf,
-  constructionParamsOf,
+  constructionParamsOf, materialsParamsOf,
   TREASURY_PARAM_KEYS, LOWSEC_PARAM_KEYS, lowsecIdsOf, garrisonEstimateOf, intelKey, capitalAttachParamsOf,
   fleetCompositionOf, COUNTER_NAMES, NOTE_COUNTERS, isNoHullsNote, replenishReturnParamsOf, hullRebalanceParamsOf, readOutpostSites,
   ownInfluenceOf, readIntrudersOf, playerSovParamsOf, PLAYER_SOV_PARAM_KEYS, playerValueParamsOf,invaderEconomyParamsOf, INVADER_ECONOMY_PARAM_KEYS,

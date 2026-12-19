@@ -13,7 +13,7 @@ const { planGroupFleet } = require("./fleetGroup");
 const { grudgeTargetsOf } = require("./fleetGrudge");
 const { spawnThresholdOf } = require("./fleetRhythm");
 const { newYield, compositionOf, accrue, flushRecord } = require("./fleetYield");
-const { bargeShares, pickOreType, rollCarry, newBargeOre, syncGrant } = require("./fleetWreckOre");
+const { bargeShares, pickOreType, systemOreTable, rollCarry, newBargeOre, syncGrant } = require("./fleetWreckOre");
 const { createCargoBudget } = require("./cargoBudget");
 const { WRECK_ORE_BY_BAND } = require("../data/fleetWreckOre");
 
@@ -315,8 +315,18 @@ function createFleetRunner(ctx) {
     return fleet.hauler && Number.isSafeInteger(fleet.hauler.cycles) ? fleet.hauler.cycles : 0;
   }
 
-  function openOreCycle(band, id, seedAt, cycle) {
-    const b = newBargeOre(cycle, pickOreType(WRECK_ORE_BY_BAND, band, id, seedAt, cycle),
+  const oreTables = new WeakMap();
+  function oreTableOf(ore, systemId) {
+    if (oreTables.has(ore)) return oreTables.get(ore);
+    const mix = typeof hooks.systemMixOf === "function" ? call(() => hooks.systemMixOf(systemId)) : null;
+    if (!mix || mix.ok !== true) return WRECK_ORE_BY_BAND;
+    const table = systemOreTable(WRECK_ORE_BY_BAND, ore.band, mix);
+    oreTables.set(ore, table);
+    return table;
+  }
+
+  function openOreCycle(table, band, id, seedAt, cycle) {
+    const b = newBargeOre(cycle, pickOreType(table, band, id, seedAt, cycle),
       rollCarry(W.permille, id, seedAt, cycle));
     b.seedAt = seedAt;
     if (b.typeId === null) {
@@ -339,7 +349,7 @@ function createFleetRunner(ctx) {
           b.pendingClear = true;
           b.clearTypeId = b.typeId;
         }
-        const next = openOreCycle(ore.band, id, b.seedAt, b.cycle + 1);
+        const next = openOreCycle(oreTableOf(ore, systemId), ore.band, id, b.seedAt, b.cycle + 1);
         ore.barges.set(id, { ...next, lastAt: b.lastAt, sentM3: b.sentM3, pendingClear: b.pendingClear,
           clearTypeId: b.clearTypeId });
       }
@@ -366,7 +376,7 @@ function createFleetRunner(ctx) {
       if (ore.barges.has(id)) continue;
       const ship = ships.get(id);
       const seedAt = ship && Number.isFinite(ship.spawnedAt) ? ship.spawnedAt : fleet.createdAt;
-      ore.barges.set(id, openOreCycle(ore.band, id, seedAt, 0));
+      ore.barges.set(id, openOreCycle(oreTableOf(ore, systemId), ore.band, id, seedAt, 0));
     }
     const m = mined || minedRateOf(fleet, minerIds, live);
     const bargeGroups = fleet.bargeIds.filter((id) => minerIds.has(id))

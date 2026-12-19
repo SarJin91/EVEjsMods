@@ -25,7 +25,7 @@ const { createGarrisonStep } = require("../../lib/materialization/garrisonStep")
 const { createPhysicalBudget } = require("../../lib/materialization/physicalBudget");
 const { createLossTracker } = require("../../lib/materialization/lossTracker");
 const { rolesOf } = require("../../lib/adapter/dangerNpc");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const START_MS = 1760000000000;

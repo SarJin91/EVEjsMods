@@ -329,6 +329,11 @@
             "gc-grow"), cell(fleetsText(g.fleets), "gc-num"), cell(`${fmtNum(g.ships)} ships`, "gc-num")]));
         }
       }
+      if (data.fleets.groups.length > 0 && Number.isFinite(data.fleets.station)) {
+        out.appendChild(el("div", { cls: "note", text: `Standing at stations ${fmtNum(data.fleets.station)}, `
+          + `at gates ${fmtNum(data.fleets.gate)}, elsewhere ${fmtNum(data.fleets.other)}`
+          + (data.fleets.heldByGovernor === true ? " (not in space: server load hold)" : "") }));
+      }
       if (data.fleets.truncated) out.appendChild(el("div", { cls: "note", text: "Some fleets are not shown." }));
       if (inbound.length > 0) {
         out.appendChild(el("div", { cls: "gc-sub-title", text: "Inbound" }));

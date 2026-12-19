@@ -8,7 +8,7 @@ const { arrivalKey } = require("../../lib/fleets/travelService");
 const { startPlayerHunt } = require("../../lib/playerHunt");
 const { membersOf } = require("../../lib/playerHunt/huntRepository");
 const { createJournal } = require("../../lib/persistence/journal");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { returnKey, homeKey, approachChainIdOf, approachKey, MAX_HUNT_ID_LENGTH }
   = require("../../lib/playerHunt/schema");
 const { JOURNAL_MAX_KEY_LENGTH } = require("../../lib/persistence/migrations");

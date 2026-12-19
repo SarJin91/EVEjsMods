@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const path = require("node:path");
 
 const { loadDriver, withStore } = require("../notices/storeHelper");
-const { resolveConfig, SCHEMA } = require("../../config");
+const { resolveConfig, SCHEMA } = require("../_support/configCache");
 const { openStore } = require("../../lib/persistence/store");
 const { createJournal } = require("../../lib/persistence/journal");
 const { createRng } = require("../../lib/util/rng");

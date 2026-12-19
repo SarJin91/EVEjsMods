@@ -69,20 +69,34 @@ function createLiveOwnership(deps) {
   const owned = new Map();
   const used = new Map();
 
-  function considered(event, sys, accept) {
+  function considered(event, sys, accept, quiet = false) {
     if (owned.has(event.pilotId) || isGroupMember(event.pilotId)) return null;
     const usedAt = used.get(event.pilotId);
     if (usedAt !== undefined && event.at <= usedAt) return null;
     const p = pilots.get(event.pilotId);
     if (p && !isLiveHull(p.shipTypeId)) {
-      bump("hulls.noLiveProfile");
+      if (!quiet) bump("hulls.noLiveProfile");
       return null;
     }
     if (p && accept && !accept(p.shipTypeId)) return null;
     const c = candidateOf(p, event, pilots.route(event.pilotId), sys, intents);
     if (c.ok) return c.candidate;
-    if (c.reason === "NO_ROUTE") bump("live.noRoute");
+    if (c.reason === "NO_ROUTE" && !quiet) bump("live.noRoute");
     return null;
+  }
+
+  function awaitingIn(systemId, sinceMs) {
+    const sys = Number(systemId);
+    const out = new Set();
+    for (const event of near.eventsInto(sys, sinceMs, near.ringSize)) {
+      if (considered(event, sys, null, true)) out.add(event.pilotId);
+    }
+    if (intents.size > 0) {
+      for (const event of near.activitiesInto(sys, sinceMs, near.activityRingSize)) {
+        if (!out.has(event.pilotId) && considered(event, sys, null, true)) out.add(event.pilotId);
+      }
+    }
+    return out;
   }
 
   function candidatesIn(systemId, sinceMs, limit, acceptHull) {
@@ -209,7 +223,7 @@ function createLiveOwnership(deps) {
     used.clear();
   }
 
-  return Object.freeze({ candidatesIn, claim, release, groupOf, releaseMember, expire, clear, size: () => owned.size,
+  return Object.freeze({ candidatesIn, awaitingIn, claim, release, groupOf, releaseMember, expire, clear, size: () => owned.size,
     isOwned: (id) => owned.has(Number(id)) });
 }
 

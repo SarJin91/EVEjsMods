@@ -1,13 +1,31 @@
 "use strict";
 
 const { reviewRowBound, reactiveRowBound, blockadeRowsOf, withDepartureRows, advancedStartRows,
-  fortressTxRowsOf, battleAnnounceTxRowsOf, transitTxRowsOf, listeningPostTxRowsOf } = require("./reviewRows");
+  fortressTxRowsOf, battleAnnounceTxRowsOf, transitTxRowsOf, listeningPostTxRowsOf, STOCK_CHANGE_FIXED_ROWS } =
+  require("./reviewRows");
+const { UPKEEP_MATERIALS } = require("../economy/data/upkeepMaterials");
 const { sentryFactionParamsOf } = require("./sentryParams");
 const { factionPosParamsOf, guardPostsParamsOf } = require("./factionPosParams");
 const { replenishLedgerRowsPerChange } = require("../lossReplacement/rowBudget");
 const { ROWS_PER_DISPATCH, ROWS_PER_LOAD, convoyStepRows, convoyDispatchRows } = require("../economy/schema");
+const { TRADE_ROWS } = require("../economy/materials/schema");
 
-const BOUND_NAMES = Object.freeze(["review", "reactive", "convoyStep", "miningDispatch", "miningLoad"]);
+function materialTradeRowsOf(c, logisticsOn, treasuryOn, lc) {
+  const m = c.materials || {};
+  const t = m.trade || {};
+  if (!(m.enabled === true && t.enabled === true && logisticsOn && treasuryOn)) return { review: 0, convoyStep: 0 };
+  return { review: (t.maxAgreementsPerReview || 0) * TRADE_ROWS.agree + TRADE_ROWS.cancel + TRADE_ROWS.end
+    + (lc.maxDispatchesPerReview || 0) * TRADE_ROWS.ship, convoyStep: TRADE_ROWS.end };
+}
+
+function upkeepDrawRowsOf(c, upkeepOn) {
+  const m = c.materials || {};
+  const d = m.upkeepDraw || {};
+  if (!(upkeepOn && m.enabled === true && d.enabled === true)) return 0;
+  return (d.maxStationsPerPeriod || 0) * (STOCK_CHANGE_FIXED_ROWS + UPKEEP_MATERIALS.length);
+}
+
+const BOUND_NAMES =Object.freeze(["review", "reactive", "convoyStep", "miningDispatch", "miningLoad"]);
 
 let shippedMaxAdvancedDeltas = null;
 
@@ -104,11 +122,12 @@ function rowBoundsOfConfig(config) {
   section("world").maxFactionsPerSystem, factionPosParamsOf(c), guardPostsParamsOf(c));
   const T = fortressTxRowsOf(c) + battleAnnounceTxRowsOf(c) + transitTxRowsOf(c) + listeningPostTxRowsOf(c);
   const ledgerRows = reviewLedgerRowsOf(c, st, logisticsOn ? lc : null, strategyOn);
+  const mt = materialTradeRowsOf(c, logisticsOn, treasuryOn, lc);
   return {
-    review: review + ledgerRows + T,
+    review: review + ledgerRows + T + mt.review + upkeepDrawRowsOf(c, upkeepOn),
     reactive: strategyOn ? reactiveRowBound(st, relief, defense, 3 * st.reactivePruneBatch) + T : null,
-    convoyStep: logisticsOn ? Math.max(convoyStepRows(lc.maxCargoItems), convoyDispatchRows(lc.maxCargoItems)
-      + lc.pruneBatch) + K + T : null,
+    convoyStep: logisticsOn ? Math.max(convoyStepRows(lc.maxCargoItems) + mt.convoyStep,
+      convoyDispatchRows(lc.maxCargoItems) + lc.pruneBatch) + K + T : null,
     miningDispatch: miningOn ? ROWS_PER_DISPATCH + K + mc.pruneBatch + T : null,
     miningLoad: miningOn ? ROWS_PER_LOAD + K + T : null,
   };
@@ -124,4 +143,4 @@ function rowBoundOverflow(bounds, limit) {
 }
 
 module.exports = { rowBoundsOfConfig, rowBoundOverflow, BOUND_NAMES, advancedStartRowsOfConfig, maxAdvancedDeltasOf,
-  reviewLedgerRowsOfConfig };
+  reviewLedgerRowsOfConfig, upkeepDrawRowsOf };

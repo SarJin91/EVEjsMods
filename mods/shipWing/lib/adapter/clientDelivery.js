@@ -4,7 +4,7 @@ const zlib = require("node:zlib");
 
 const DELIVERY_KEY = Symbol.for("evejs.shipWing.clientDelivery.v1");
 const MAX_SIGNED_FUNC_BYTES = 256 * 1024;
-const MAX_OWN_PAYLOAD_BYTES = 48 * 1024;
+const MAX_OWN_PAYLOAD_BYTES = 56 * 1024;
 const MARSHAL_STRING = 0x74;
 const HEADER_BYTES = 5;
 const CODE_NAME = "<shipwing-client>";
@@ -56,6 +56,7 @@ function createClientDelivery(deps) {
   const log = deps.log || null;
   const counters = {};
   let ready = false;
+  let warned = false;
 
   function bump(name) {
     counters[name] = (counters[name] || 0) + 1;
@@ -64,6 +65,16 @@ function createClientDelivery(deps) {
   function debug(line) {
     try {
       if (log && typeof log.debug === "function") log.debug(line);
+    } catch (_err) {
+    }
+  }
+
+  function warnOnce(line) {
+    const first = !warned;
+    warned = true;
+    try {
+      if (first && log && typeof log.warn === "function") log.warn(line);
+      else if (log && typeof log.debug === "function") log.debug(line);
     } catch (_err) {
     }
   }
@@ -82,7 +93,8 @@ function createClientDelivery(deps) {
       const length = head.length + (original.length - HEADER_BYTES) + WRAPPER_TAIL.length;
       if (length > MAX_SIGNED_FUNC_BYTES) {
         bump("skipped.tooLarge");
-        debug(`client delivery skipped - signedFunc would be ${length} bytes (limit ${MAX_SIGNED_FUNC_BYTES})`);
+        warnOnce(`client delivery skipped - signedFunc would be ${length} bytes (limit ${MAX_SIGNED_FUNC_BYTES}); `
+          + "the client UI of this mod is missing for this login, further skips are logged at debug level");
         return original;
       }
       const data = Buffer.from(`${head}${original.toString("ascii", HEADER_BYTES)}${WRAPPER_TAIL}`, "ascii");

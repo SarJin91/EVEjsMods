@@ -264,8 +264,16 @@ function buildFreeCorpsView(deps) {
         if (!ws.ok) return ws;
         wh = { rows: wl.rows, truncated: wl.truncated, stats: ws };
       }
+      let runs = null;
+      if (tradeRunRepository) {
+        const rl = tradeRunRepository.listOpenForViewInTx(db, { limit: maxRows });
+        if (!rl.ok) return rl;
+        const rs = tradeRunRepository.countsForViewInTx(db);
+        if (!rs.ok) return rs;
+        runs = { rows: rl.rows, truncated: rl.truncated, byState: rs.byState };
+      }
       return { ok: true, rows: list.rows, truncated: list.truncated, counts: counts.rows, ventures, wars, killmails,
-        contracts, recycle, structures, wh };
+        contracts, recycle, structures, wh, runs };
     });
     const read = tx.ok ? tx.value : tx;
     if (!tx.ok || !read || !read.ok) return { available: false, reason: String((read && read.reason) || "TX_FAILED") };
@@ -278,7 +286,20 @@ function buildFreeCorpsView(deps) {
       byBand: tallyOf(read.counts, "secBand"), rows: read.rows.map((r) => rowOf(r, systemName, now)),
       truncated: read.truncated, ventures: venturesOf(read, systemName), wars: warsOf(read, systemName),
       killmails: killmailsOf(read), contracts: contractsOf(read), recycle: recycleOf(read),
-      structures: structuresOf(read), ...(read.wh ? { whCorps: whCorpsOf(read, systemName, status) } : {}) };
+      structures: structuresOf(read), ...(read.wh ? { whCorps: whCorpsOf(read, systemName, status) } : {}),
+      ...(read.runs ? { tradeRuns: tradeRunsOf(read.runs) } : {}) };
+  }
+
+  const tradeRunRepository = deps.tradeRunRepository || null;
+  const runStepMs = Number.isSafeInteger(deps.runStepMs) && deps.runStepMs > 0 ? deps.runStepMs : 0;
+
+  function tradeRunsOf(runs) {
+    return { enabled: true, byState: runs.byState, truncated: runs.truncated,
+      rows: runs.rows.map((r) => ({ runId: r.runId, corpId: r.corpId, item: r.itemKey, quantity: r.quantity,
+        from: `${r.buyStationId} (${r.buyFactionId})`, to: `${r.sellStationId} (${r.sellFactionId})`,
+        buyIsk: r.buyIsk, sellIskQuote: r.sellIskQuote,
+        etaAt: r.stepDueAt === null || r.step === null || r.stepsTotal === null ? null
+          : r.stepDueAt + Math.max(0, r.stepsTotal - r.step - 1) * runStepMs })) };
   }
 
   function cacheKey() {

@@ -6,7 +6,7 @@ const path = require("node:path");
 const PH = require("../../lib/materialization/presenceHostility");
 const { harness: H } = require("../battle/settlement.test");
 const { harness: P } = require("./presenceStep.test");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { findCompose, readCompose } = require("../config/composeKeys.test");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");

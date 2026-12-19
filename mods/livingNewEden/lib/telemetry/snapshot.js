@@ -18,6 +18,8 @@ const MODULE_CHANNELS = Object.freeze(["scheduler", "economy", "battleResolver",
   "logistics", "mining", "production", "salvage", "stations",
   "graph", "world",
   "trade",
+  "materials",
+  "startForces",
   "virtualCorps",
   "sovProjection",
   "sovReconcile",
@@ -96,7 +98,8 @@ const MODULE_CHANNELS = Object.freeze(["scheduler", "economy", "battleResolver",
   "welcome",
   "clientDataMail",
   "factionPos",
-  "survival"]);
+  "survival",
+  "fuelDepots"]);
 
 const ALARMS = Object.freeze([
   Object.freeze({ id: "journal.conflict", counter: "journal.conflicts", level: "error",

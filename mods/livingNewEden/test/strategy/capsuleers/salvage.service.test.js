@@ -3,7 +3,7 @@
 const assert = require("node:assert");
 const path = require("node:path");
 
-const config = require("../../../config");
+const config = require("../../_support/configCache");
 const { createJournal } = require("../../../lib/persistence/journal");
 const { LATEST_SCHEMA_VERSION } = require("../../../lib/persistence/migrations");
 const { createWreckRepository } = require("../../../lib/world/wreckRepository");

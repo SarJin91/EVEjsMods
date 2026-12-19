@@ -117,6 +117,8 @@ function createTreasuryRepository(deps) {
           market_fees = min(market_fees + excluded.market_fees, 1000000000000000),
           balance_end = excluded.balance_end,
           updated_at = excluded.updated_at`),
+      refundDay: db.prepare(`UPDATE world_faction_treasury_days SET market_buys = max(market_buys - ?, 0),
+        updated_at = ? WHERE faction_id = ? AND day = ?`),
       prune: db.prepare(`DELETE FROM world_faction_treasury_days WHERE rowid IN (SELECT rowid
         FROM world_faction_treasury_days WHERE day < ? ORDER BY day, faction_id LIMIT ?)`),
     };
@@ -258,6 +260,54 @@ function createTreasuryRepository(deps) {
     return { ok: true, duplicate: false, treasury: r.value.treasury, paid: r.value.paid, unpaid: r.value.unpaid };
   }
 
+  function findSettledInDb(tx, key) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (typeof key !== "string" || key === "") return invalid("key");
+    if (typeof journal.findByKey !== "function") return { ok: false, reason: "TREASURY_JOURNAL_UNREADABLE" };
+    const f = journal.findByKey(tx, key);
+    if (!f || f.ok !== true) return f || { ok: false, reason: "TREASURY_JOURNAL_UNREADABLE" };
+    const e = f.found === true ? f.entry : null;
+    if (e === null || e.aggregateType !== S.AGGREGATE || e.eventType !== S.EVENT_SETTLED) {
+      return { ok: true, found: false };
+    }
+    const at = Number.isSafeInteger(e.appliedAt) ? e.appliedAt : e.createdAt;
+    return { ok: true, found: true, at: isTime(at) ? at : null };
+  }
+
+  function refundMarketBuyInTx(tx, spec, key) {
+    if (txMissing(tx)) return TX_REQUIRED;
+    if (!spec || !isId(spec.factionId) || !isIsk(spec.isk) || spec.isk < 1 || !isTime(spec.day) || !isTime(spec.at)
+      || (spec.buyDay !== null && !isTime(spec.buyDay))) {
+      return invalid("spec");
+    }
+    if (typeof key !== "string" || key === "") return invalid("key");
+    const payload = { factionId: spec.factionId, refunds: { marketBuys: spec.isk }, buyDay: spec.buyDay };
+    const r = journal.applyOnce(tx, { key, aggregate: { type: S.AGGREGATE, id: String(spec.factionId) },
+      eventType: S.EVENT_SETTLED, payload }, (db) => {
+      const s = stmts(db);
+      const row = s.byId.get(toBind(spec.factionId));
+      if (!row) return { ok: false, reason: "NO_TREASURY", detail: String(spec.factionId) };
+      const balance = saturate(row.isk_balance + spec.isk);
+      const u = updateWithVersion(db, TREASURY_TABLE, spec.factionId, row.version, { isk_balance: balance,
+        market_buys_total: Math.max(0, row.market_buys_total - spec.isk), updated_at: spec.at });
+      if (!u.ok) return u;
+      if (spec.buyDay !== null) {
+        s.refundDay.run(toBind(spec.isk), toBind(spec.at), toBind(spec.factionId), toBind(spec.buyDay));
+      }
+      s.upsertDay.run(toBind(spec.factionId), toBind(spec.day), 0, 0, 0, 0, 0, 0, 0, 0, 0, toBind(balance),
+        toBind(spec.at), 0, 0, 0, 0, 0, 0, 0);
+      return { ok: true, treasury: toTreasury(s.byId.get(toBind(spec.factionId))) };
+    });
+    if (!r.ok) return unwrap(r);
+    if (r.duplicate) {
+      const row = stmts(tx).byId.get(toBind(spec.factionId));
+      if (!row) return { ok: false, reason: "NO_TREASURY", detail: String(spec.factionId) };
+      return { ok: true, duplicate: true, treasury: toTreasury(row) };
+    }
+    changes += 1;
+    return { ok: true, duplicate: false, treasury: r.value.treasury };
+  }
+
   function pruneDaysInDb(tx, opts) {
     if (txMissing(tx)) return TX_REQUIRED;
     if (!opts || !isTime(opts.beforeDay) || !isLimit(opts.limit, Number.MAX_SAFE_INTEGER)) return invalid("opts");
@@ -273,6 +323,8 @@ function createTreasuryRepository(deps) {
     galaxyDaySumInDb,
     seedInTx,
     settleInTx,
+    findSettledInDb,
+    refundMarketBuyInTx,
     pruneDaysInDb,
     getChangeCount: () => changes,
   });

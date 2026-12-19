@@ -1,0 +1,2537 @@
+{
+  "schemaVersion": 3,
+  "id": "outlands",
+  "displayName": "Outlands",
+  "version": "0.10.1",
+  "description": "Survival rules for a harsh New Eden. For now: fast industry jobs (manufacturing, research, copying, invention and reactions), set in EveJS at server start, and three Outlands station types (Custom Types pack outlands-stations) registered as EveJS structures, with built-in reprocessing, manufacturing and clone bay, with free corporation and alliance founding and the founding skills at level 5 for every character, ice fields in about every second known-space system, NPC buy orders for ice products at every NPC station, isotopes burned as fuel for every stargate jump by hull mass, with a fuel bay for four jumps on every ship (an ISK toll is optional), ten times more expensive repair at NPC stations, and empire NPC station markets that show only raw materials, skillbooks and blueprints. A lost ship hurts: no ship insurance, the wreck of a player ship keeps all modules and cargo, and a medical clone can be set only in a player structure or at a pirate faction station. The star map shows only the systems your character has visited and, without names, their stargate neighbors. With Living New Eden, NPCs in belts and combat sites fly real player fits (hard by default).",
+  "kind": "loader",
+  "supportedBackends": [
+    "native",
+    "docker"
+  ],
+  "activation": {
+    "strategy": "loader_rename"
+  },
+  "restart": "game_server",
+  "requires": [
+    "blueprintResearch"
+  ],
+  "loadAfter": [
+    "shipWing"
+  ],
+  "compatibility": {
+    "evejsVersions": [
+      "261130.2"
+    ]
+  },
+  "settings": {
+    "schemaVersion": 1,
+    "files": [
+      {
+        "id": "settings",
+        "base": "mod",
+        "path": "settings.json",
+        "format": "json"
+      }
+    ],
+    "fields": [
+      {
+        "id": "enabled",
+        "label": {
+          "en": "Outlands",
+          "pl": "Outlands"
+        },
+        "description": {
+          "en": "Turns the whole mod on. Off = the mod installs nothing in the game. Env: EVEJS_OUTLANDS_ENABLED. Default: on.",
+          "pl": "Włącza cały mod. Wyłączone = mod niczego nie instaluje w grze. Env: EVEJS_OUTLANDS_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Outlands",
+          "pl": "Outlands"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "enabled"
+        ]
+      },
+      {
+        "id": "industryJobSpeedMultiplier",
+        "label": {
+          "en": "Industry job speed",
+          "pl": "Szybkość prac przemysłowych"
+        },
+        "description": {
+          "en": "Speed multiplier Outlands sets in EveJS at server start for manufacturing, research, copying, invention and reactions (EveJS key industryJobSpeedMultiplier). 1000 = jobs take 1/1000 of the normal time. Env: EVEJS_OUTLANDS_INDUSTRY_JOB_SPEED_MULTIPLIER. Default: 1000.",
+          "pl": "Mnożnik szybkości, który Outlands ustawia w EveJS przy starcie serwera dla produkcji, badań, kopiowania, inwencji i reakcji (klucz EveJS industryJobSpeedMultiplier). 1000 = prace trwają 1/1000 zwykłego czasu. Env: EVEJS_OUTLANDS_INDUSTRY_JOB_SPEED_MULTIPLIER. Domyślnie: 1000."
+        },
+        "group": {
+          "en": "Industry",
+          "pl": "Przemysł"
+        },
+        "type": "number",
+        "default": 1000,
+        "minimum": 0.01,
+        "maximum": 1000000,
+        "step": 0.01,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "industryJobSpeedMultiplier"
+        ]
+      },
+      {
+        "id": "industrySpeedOverride",
+        "label": {
+          "en": "When Outlands sets the industry speed",
+          "pl": "Kiedy Outlands ustawia szybkość przemysłu"
+        },
+        "description": {
+          "en": "If EveJS default = only when the EveJS config still has the default 1; another value set by the administrator stays and the log says so. Always = the Outlands value replaces any EveJS value. Off = Outlands does not touch the EveJS value. Env: EVEJS_OUTLANDS_INDUSTRY_SPEED_OVERRIDE. Default: if EveJS default.",
+          "pl": "Gdy domyślne w EveJS = tylko gdy config EveJS ma domyślne 1; inna wartość ustawiona przez administratora zostaje i log to mówi. Zawsze = wartość Outlands zastępuje każdą wartość EveJS. Wyłączone = Outlands nie zmienia wartości EveJS. Env: EVEJS_OUTLANDS_INDUSTRY_SPEED_OVERRIDE. Domyślnie: gdy domyślne w EveJS."
+        },
+        "group": {
+          "en": "Industry",
+          "pl": "Przemysł"
+        },
+        "type": "choice",
+        "default": "ifDefault",
+        "choices": [
+          {
+            "value": "ifDefault",
+            "label": {
+              "en": "If EveJS default",
+              "pl": "Gdy domyślne w EveJS"
+            }
+          },
+          {
+            "value": "always",
+            "label": {
+              "en": "Always",
+              "pl": "Zawsze"
+            }
+          },
+          {
+            "value": "off",
+            "label": {
+              "en": "Off",
+              "pl": "Wyłączone"
+            }
+          }
+        ],
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "industrySpeedOverride"
+        ]
+      },
+      {
+        "id": "stationsEnabled",
+        "label": {
+          "en": "Outlands stations",
+          "pl": "Stacje Outlands"
+        },
+        "description": {
+          "en": "Registers the Outlands Shelter, Station and Citadel (Custom Types pack outlands-stations) as EveJS structure types at server start. Off = structures work as in EveJS; rows registered before stay, so stations already deployed keep working as ordinary structures. Env: EVEJS_OUTLANDS_STATIONS_ENABLED. Default: on.",
+          "pl": "Rejestruje Outlands Shelter, Station i Citadel (pakiet Custom Types outlands-stations) jako typy struktur EveJS przy starcie serwera. Wyłączone = struktury działają jak w EveJS; wcześniej zarejestrowane wiersze zostają, więc postawione stacje działają dalej jak zwykłe struktury. Env: EVEJS_OUTLANDS_STATIONS_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationsEnabled"
+        ]
+      },
+      {
+        "id": "stationFreeCorporation",
+        "label": {
+          "en": "Free corporation",
+          "pl": "Darmowa korporacja"
+        },
+        "description": {
+          "en": "A character who founds a corporation gets the registration fee back right after the founding. The character still needs the fee on the account at that moment. Works only with Outlands stations on. Off = the fee stays paid as in EveJS. Env: EVEJS_OUTLANDS_STATION_FREE_CORPORATION. Default: on.",
+          "pl": "Postać, która zakłada korporację, dostaje opłatę rejestracyjną z powrotem zaraz po założeniu. W tej chwili postać nadal musi mieć tę kwotę na koncie. Działa tylko przy włączonych stacjach Outlands. Wyłączone = opłata zostaje pobrana jak w EveJS. Env: EVEJS_OUTLANDS_STATION_FREE_CORPORATION. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationFreeCorporation"
+        ]
+      },
+      {
+        "id": "stationFreeAlliance",
+        "label": {
+          "en": "Free alliance",
+          "pl": "Darmowy sojusz"
+        },
+        "description": {
+          "en": "The CEO of a player corporation founds an alliance without the fee and without the ISK required on the account; all other EveJS conditions (Empire Control 5, names, membership) stay. Works only with Outlands stations on. Off = alliance founding as in EveJS. Env: EVEJS_OUTLANDS_STATION_FREE_ALLIANCE. Default: on.",
+          "pl": "CEO korporacji gracza zakłada sojusz bez opłaty i bez wymaganej kwoty ISK na koncie; pozostałe warunki EveJS (Empire Control 5, nazwy, członkostwo) zostają. Działa tylko przy włączonych stacjach Outlands. Wyłączone = zakładanie sojuszu jak w EveJS. Env: EVEJS_OUTLANDS_STATION_FREE_ALLIANCE. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationFreeAlliance"
+        ]
+      },
+      {
+        "id": "stationGrantSkills",
+        "label": {
+          "en": "Founding skills",
+          "pl": "Skille do zakładania"
+        },
+        "description": {
+          "en": "When a character is selected, Outlands sets Corporation Management, Megacorp Management and Empire Control to level 5, so every character can found a corporation and an alliance. Skills granted before stay when this is turned off. Works only with Outlands stations on. Env: EVEJS_OUTLANDS_STATION_GRANT_SKILLS. Default: on.",
+          "pl": "Przy wyborze postaci Outlands ustawia Corporation Management, Megacorp Management i Empire Control na poziom 5, więc każda postać może założyć korporację i sojusz. Nadane wcześniej skille zostają po wyłączeniu. Działa tylko przy włączonych stacjach Outlands. Env: EVEJS_OUTLANDS_STATION_GRANT_SKILLS. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationGrantSkills"
+        ]
+      },
+      {
+        "id": "stationPublicDocking",
+        "label": {
+          "en": "Public docking",
+          "pl": "Publiczne dokowanie"
+        },
+        "description": {
+          "en": "A new Outlands station deployed with the corporation default profile gets the profile Outlands public docking, where every pilot may dock. A profile chosen by the player stays. Off = the profile chosen by the player, as in EveJS. Env: EVEJS_OUTLANDS_STATION_PUBLIC_DOCKING. Default: on.",
+          "pl": "Nowa stacja Outlands postawiona z domyślnym profilem korporacji dostaje profil Outlands public docking, w którym każdy pilot może zadokować. Profil wybrany przez gracza zostaje. Wyłączone = profil wybrany przez gracza, jak w EveJS. Env: EVEJS_OUTLANDS_STATION_PUBLIC_DOCKING. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationPublicDocking"
+        ]
+      },
+      {
+        "id": "stationAnchoringMinutes",
+        "label": {
+          "en": "Anchoring time (minutes)",
+          "pl": "Czas kotwiczenia (minuty)"
+        },
+        "description": {
+          "en": "Time from deployment to online for every Outlands station, whatever its size. It covers the vulnerable window before anchoring, the anchoring and the onlining window: each window gets a third of the time, at most the 15 minutes of EveJS, and anchoring gets the rest. Reinforcement, repair and unanchoring keep the EveJS times. Env: EVEJS_OUTLANDS_STATION_ANCHORING_MINUTES. Default: 15.",
+          "pl": "Czas od postawienia do online każdej stacji Outlands, bez względu na rozmiar. Obejmuje okno podatności przed kotwiczeniem, kotwiczenie i okno onliningu: każde okno dostaje jedną trzecią czasu, najwyżej 15 minut jak w EveJS, a kotwiczenie resztę. Wzmocnienie, naprawa i odkotwiczenie mają czasy EveJS. Env: EVEJS_OUTLANDS_STATION_ANCHORING_MINUTES. Domyślnie: 15."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "integer",
+        "default": 15,
+        "minimum": 3,
+        "maximum": 1440,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationAnchoringMinutes"
+        ]
+      },
+      {
+        "id": "stationMiniPerPilot",
+        "label": {
+          "en": "Shelters per pilot",
+          "pl": "Shelter na pilota"
+        },
+        "description": {
+          "en": "How many Outlands Shelters one character may have deployed at a time. 0 = no character may deploy one. Env: EVEJS_OUTLANDS_STATION_MINI_PER_PILOT. Default: 2.",
+          "pl": "Ile Outlands Shelter jedna postać może mieć postawionych naraz. 0 = żadna postać nie może go postawić. Env: EVEJS_OUTLANDS_STATION_MINI_PER_PILOT. Domyślnie: 2."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "integer",
+        "default": 2,
+        "minimum": 0,
+        "maximum": 100,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationMiniPerPilot"
+        ]
+      },
+      {
+        "id": "stationStandardPerPilot",
+        "label": {
+          "en": "Stations per pilot",
+          "pl": "Station na pilota"
+        },
+        "description": {
+          "en": "How many Outlands Stations one character may have deployed at a time. 0 = no character may deploy one. Env: EVEJS_OUTLANDS_STATION_STANDARD_PER_PILOT. Default: 1.",
+          "pl": "Ile Outlands Station jedna postać może mieć postawionych naraz. 0 = żadna postać nie może jej postawić. Env: EVEJS_OUTLANDS_STATION_STANDARD_PER_PILOT. Domyślnie: 1."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "integer",
+        "default": 1,
+        "minimum": 0,
+        "maximum": 100,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationStandardPerPilot"
+        ]
+      },
+      {
+        "id": "stationHugePerPilot",
+        "label": {
+          "en": "Citadels per pilot",
+          "pl": "Citadel na pilota"
+        },
+        "description": {
+          "en": "How many Outlands Citadels one character may have deployed at a time. 0 = no character may deploy one. Env: EVEJS_OUTLANDS_STATION_HUGE_PER_PILOT. Default: 1.",
+          "pl": "Ile Outlands Citadel jedna postać może mieć postawionych naraz. 0 = żadna postać nie może jej postawić. Env: EVEJS_OUTLANDS_STATION_HUGE_PER_PILOT. Domyślnie: 1."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "integer",
+        "default": 1,
+        "minimum": 0,
+        "maximum": 100,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationHugePerPilot"
+        ]
+      },
+      {
+        "id": "stationAbandonGuard",
+        "label": {
+          "en": "No abandoned stations",
+          "pl": "Bez porzuconych stacji"
+        },
+        "description": {
+          "en": "An Outlands station without fuel (low power) never becomes abandoned while the server runs: Outlands pushes its abandon time forward at every check. Off = EveJS abandons it after 7 to 8 days, as any structure. Env: EVEJS_OUTLANDS_STATION_ABANDON_GUARD. Default: on.",
+          "pl": "Stacja Outlands bez paliwa (niska moc) nie zostaje porzucona, dopóki serwer działa: Outlands przesuwa jej czas porzucenia przy każdym przeglądzie. Wyłączone = EveJS porzuca ją po 7–8 dniach, jak każdą strukturę. Env: EVEJS_OUTLANDS_STATION_ABANDON_GUARD. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationAbandonGuard"
+        ]
+      },
+      {
+        "id": "stationAbandonRefreshMinutes",
+        "label": {
+          "en": "Station check interval (minutes)",
+          "pl": "Odstęp przeglądu stacji (minuty)"
+        },
+        "description": {
+          "en": "How often Outlands checks its stations: pushes the abandon time forward and installs a missing quantum core. Must stay below the hold time minus 72 hours. Env: EVEJS_OUTLANDS_STATION_ABANDON_REFRESH_MINUTES. Default: 360.",
+          "pl": "Jak często Outlands przegląda swoje stacje: przesuwa czas porzucenia i instaluje brakujący rdzeń kwantowy. Musi być krótszy niż czas wstrzymania minus 72 godziny. Env: EVEJS_OUTLANDS_STATION_ABANDON_REFRESH_MINUTES. Domyślnie: 360."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "integer",
+        "default": 360,
+        "minimum": 10,
+        "maximum": 1440,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationAbandonRefreshMinutes"
+        ]
+      },
+      {
+        "id": "stationAbandonHoldHours",
+        "label": {
+          "en": "Abandon hold (hours)",
+          "pl": "Wstrzymanie porzucenia (godziny)"
+        },
+        "description": {
+          "en": "Abandon time Outlands sets at every check for a station in low power, counted from the check. Above 72 hours plus the check interval, so the EveJS abandon warnings never start. Env: EVEJS_OUTLANDS_STATION_ABANDON_HOLD_HOURS. Default: 168.",
+          "pl": "Czas do porzucenia, który Outlands ustawia przy każdym przeglądzie stacji w niskiej mocy, liczony od przeglądu. Powyżej 72 godzin plus odstęp przeglądu, więc ostrzeżenia EveJS o porzuceniu nigdy się nie zaczynają. Env: EVEJS_OUTLANDS_STATION_ABANDON_HOLD_HOURS. Domyślnie: 168."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "integer",
+        "default": 168,
+        "minimum": 96,
+        "maximum": 336,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationAbandonHoldHours"
+        ]
+      },
+      {
+        "id": "stationBuiltInServices",
+        "label": {
+          "en": "Built-in services",
+          "pl": "Wbudowane usługi"
+        },
+        "description": {
+          "en": "Every online Outlands station gets the service modules chosen below from Outlands, in free service slots, online. They cannot be removed and disappear when the station is destroyed or unanchored. They use no fuel only with Custom Types 1.6.0 or newer (dogma effects), its pack outlands-stations version 3 and ApplyClientData run again on the client. Modules granted before stay when this is turned off. Works only with Outlands stations on. Env: EVEJS_OUTLANDS_STATION_BUILT_IN_SERVICES. Default: on.",
+          "pl": "Każda stacja Outlands w stanie online dostaje od Outlands moduły usług wybrane niżej, w wolnych slotach usług, włączone. Nie da się ich zdjąć i znikają przy zniszczeniu lub odkotwiczeniu stacji. Nie zużywają paliwa tylko z Custom Types 1.6.0 lub nowszym (efekty dogmy), jego pakietem outlands-stations w wersji 3 i ponownie uruchomionym ApplyClientData na kliencie. Moduły nadane wcześniej zostają po wyłączeniu. Działa tylko przy włączonych stacjach Outlands. Env: EVEJS_OUTLANDS_STATION_BUILT_IN_SERVICES. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationBuiltInServices"
+        ]
+      },
+      {
+        "id": "stationBuiltInReprocessing",
+        "label": {
+          "en": "Built-in reprocessing",
+          "pl": "Wbudowany przetop"
+        },
+        "description": {
+          "en": "Built-in services include a Standup Reprocessing Facility I. Env: EVEJS_OUTLANDS_STATION_BUILT_IN_REPROCESSING. Default: on.",
+          "pl": "Wbudowane usługi obejmują Standup Reprocessing Facility I. Env: EVEJS_OUTLANDS_STATION_BUILT_IN_REPROCESSING. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationBuiltInReprocessing"
+        ]
+      },
+      {
+        "id": "stationBuiltInManufacturing",
+        "label": {
+          "en": "Built-in manufacturing",
+          "pl": "Wbudowana produkcja"
+        },
+        "description": {
+          "en": "Built-in services include a Standup Manufacturing Plant I. Env: EVEJS_OUTLANDS_STATION_BUILT_IN_MANUFACTURING. Default: on.",
+          "pl": "Wbudowane usługi obejmują Standup Manufacturing Plant I. Env: EVEJS_OUTLANDS_STATION_BUILT_IN_MANUFACTURING. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationBuiltInManufacturing"
+        ]
+      },
+      {
+        "id": "stationBuiltInCloneBay",
+        "label": {
+          "en": "Built-in clone bay",
+          "pl": "Wbudowana klonownia"
+        },
+        "description": {
+          "en": "Built-in services include a Standup Cloning Center I (clone bay). Env: EVEJS_OUTLANDS_STATION_BUILT_IN_CLONE_BAY. Default: on.",
+          "pl": "Wbudowane usługi obejmują Standup Cloning Center I (klonownia). Env: EVEJS_OUTLANDS_STATION_BUILT_IN_CLONE_BAY. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationBuiltInCloneBay"
+        ]
+      },
+      {
+        "id": "stationServicesRetryMinutes",
+        "label": {
+          "en": "Built-in services retry (minutes)",
+          "pl": "Ponowienie wbudowanych usług (minuty)"
+        },
+        "description": {
+          "en": "A built-in module that cannot go online because the station is damaged is tried again after this time. Env: EVEJS_OUTLANDS_STATION_SERVICES_RETRY_MINUTES. Default: 10.",
+          "pl": "Wbudowany moduł, który nie może się włączyć, bo stacja jest uszkodzona, jest włączany ponownie po tym czasie. Env: EVEJS_OUTLANDS_STATION_SERVICES_RETRY_MINUTES. Domyślnie: 10."
+        },
+        "group": {
+          "en": "Stations",
+          "pl": "Stacje"
+        },
+        "type": "integer",
+        "default": 10,
+        "minimum": 1,
+        "maximum": 1440,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationServicesRetryMinutes"
+        ]
+      },
+      {
+        "id": "hangarLimitsEnabled",
+        "label": {
+          "en": "Hangar limits",
+          "pl": "Limity hangaru"
+        },
+        "description": {
+          "en": "Limits the personal hangar of every pilot in each Outlands station: assembled ships and item volume. Only actions of the pilot are refused (drag, personal delivery, cargo deposit, docking a ship, assembling a ship, starting a personal industry job); a capsule always docks; industry job delivery, market, contracts and asset safety are never refused. Off = hangars work as in EveJS. Env: EVEJS_OUTLANDS_HANGAR_LIMITS_ENABLED. Default: on.",
+          "pl": "Ogranicza osobisty hangar każdego pilota w każdej stacji Outlands: złożone statki i objętość przedmiotów. Odmawiane są tylko działania pilota (przeciągnięcie, dostawa osobista, wrzut ładunku, dokowanie statkiem, złożenie statku, start osobistego joba przemysłowego); kapsuła zawsze dokuje; dostawa joba przemysłowego, rynek, kontrakty i asset safety nigdy nie są odmawiane. Wyłączone = hangary działają jak w EveJS. Env: EVEJS_OUTLANDS_HANGAR_LIMITS_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Hangar",
+          "pl": "Hangar"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "hangarLimitsEnabled"
+        ]
+      },
+      {
+        "id": "stationMiniShipLimit",
+        "label": {
+          "en": "Ships per pilot in a Shelter",
+          "pl": "Statki na pilota w Shelter"
+        },
+        "description": {
+          "en": "Assembled ships (capsules not counted) one pilot may keep in the hangar of one Outlands Shelter. Env: EVEJS_OUTLANDS_STATION_MINI_SHIP_LIMIT. Default: 5.",
+          "pl": "Złożone statki (bez kapsuł), które jeden pilot może trzymać w hangarze jednego Outlands Shelter. Env: EVEJS_OUTLANDS_STATION_MINI_SHIP_LIMIT. Domyślnie: 5."
+        },
+        "group": {
+          "en": "Hangar",
+          "pl": "Hangar"
+        },
+        "type": "integer",
+        "default": 5,
+        "minimum": 0,
+        "maximum": 1000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationMiniShipLimit"
+        ]
+      },
+      {
+        "id": "stationStandardShipLimit",
+        "label": {
+          "en": "Ships per pilot in a Station",
+          "pl": "Statki na pilota w Station"
+        },
+        "description": {
+          "en": "Assembled ships (capsules not counted) one pilot may keep in the hangar of one Outlands Station. Env: EVEJS_OUTLANDS_STATION_STANDARD_SHIP_LIMIT. Default: 10.",
+          "pl": "Złożone statki (bez kapsuł), które jeden pilot może trzymać w hangarze jednej Outlands Station. Env: EVEJS_OUTLANDS_STATION_STANDARD_SHIP_LIMIT. Domyślnie: 10."
+        },
+        "group": {
+          "en": "Hangar",
+          "pl": "Hangar"
+        },
+        "type": "integer",
+        "default": 10,
+        "minimum": 0,
+        "maximum": 1000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationStandardShipLimit"
+        ]
+      },
+      {
+        "id": "stationHugeShipLimit",
+        "label": {
+          "en": "Ships per pilot in a Citadel",
+          "pl": "Statki na pilota w Citadel"
+        },
+        "description": {
+          "en": "Assembled ships (capsules not counted) one pilot may keep in the hangar of one Outlands Citadel. Env: EVEJS_OUTLANDS_STATION_HUGE_SHIP_LIMIT. Default: 20.",
+          "pl": "Złożone statki (bez kapsuł), które jeden pilot może trzymać w hangarze jednej Outlands Citadel. Env: EVEJS_OUTLANDS_STATION_HUGE_SHIP_LIMIT. Domyślnie: 20."
+        },
+        "group": {
+          "en": "Hangar",
+          "pl": "Hangar"
+        },
+        "type": "integer",
+        "default": 20,
+        "minimum": 0,
+        "maximum": 1000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationHugeShipLimit"
+        ]
+      },
+      {
+        "id": "stationMiniHangarVolumeLimit",
+        "label": {
+          "en": "Item volume per pilot in a Shelter (m3)",
+          "pl": "Objętość przedmiotów na pilota w Shelter (m3)"
+        },
+        "description": {
+          "en": "Volume of items one pilot may keep in the hangar and deliveries of one Outlands Shelter: packaged volume of every stack and of packaged ships, plus the contents of containers; assembled ships and asset safety wraps are not counted. Env: EVEJS_OUTLANDS_STATION_MINI_HANGAR_VOLUME_LIMIT. Default: 200000000.",
+          "pl": "Objętość przedmiotów, którą jeden pilot może trzymać w hangarze i dostawach jednego Outlands Shelter: objętość każdego stosu i spakowanych statków plus zawartość kontenerów; złożone statki i opakowania asset safety się nie liczą. Env: EVEJS_OUTLANDS_STATION_MINI_HANGAR_VOLUME_LIMIT. Domyślnie: 200000000."
+        },
+        "group": {
+          "en": "Hangar",
+          "pl": "Hangar"
+        },
+        "type": "number",
+        "default": 200000000,
+        "minimum": 0,
+        "maximum": 1000000000000,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationMiniHangarVolumeLimit"
+        ]
+      },
+      {
+        "id": "stationStandardHangarVolumeLimit",
+        "label": {
+          "en": "Item volume per pilot in a Station (m3)",
+          "pl": "Objętość przedmiotów na pilota w Station (m3)"
+        },
+        "description": {
+          "en": "Volume of items one pilot may keep in the hangar and deliveries of one Outlands Station, counted as for a Shelter. Env: EVEJS_OUTLANDS_STATION_STANDARD_HANGAR_VOLUME_LIMIT. Default: 200000000.",
+          "pl": "Objętość przedmiotów, którą jeden pilot może trzymać w hangarze i dostawach jednej Outlands Station, liczona jak dla Shelter. Env: EVEJS_OUTLANDS_STATION_STANDARD_HANGAR_VOLUME_LIMIT. Domyślnie: 200000000."
+        },
+        "group": {
+          "en": "Hangar",
+          "pl": "Hangar"
+        },
+        "type": "number",
+        "default": 200000000,
+        "minimum": 0,
+        "maximum": 1000000000000,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationStandardHangarVolumeLimit"
+        ]
+      },
+      {
+        "id": "stationHugeHangarVolumeLimit",
+        "label": {
+          "en": "Item volume per pilot in a Citadel (m3)",
+          "pl": "Objętość przedmiotów na pilota w Citadel (m3)"
+        },
+        "description": {
+          "en": "Volume of items one pilot may keep in the hangar and deliveries of one Outlands Citadel, counted as for a Shelter. Env: EVEJS_OUTLANDS_STATION_HUGE_HANGAR_VOLUME_LIMIT. Default: 200000000.",
+          "pl": "Objętość przedmiotów, którą jeden pilot może trzymać w hangarze i dostawach jednej Outlands Citadel, liczona jak dla Shelter. Env: EVEJS_OUTLANDS_STATION_HUGE_HANGAR_VOLUME_LIMIT. Domyślnie: 200000000."
+        },
+        "group": {
+          "en": "Hangar",
+          "pl": "Hangar"
+        },
+        "type": "number",
+        "default": 200000000,
+        "minimum": 0,
+        "maximum": 1000000000000,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationHugeHangarVolumeLimit"
+        ]
+      },
+      {
+        "id": "hangarIndustryCheck",
+        "label": {
+          "en": "Check industry jobs against the hangar",
+          "pl": "Sprawdzaj joby przemysłowe względem hangaru"
+        },
+        "description": {
+          "en": "A personal industry job whose output goes to the hangar of an Outlands station cannot start when that output, together with the output of the pilot's running jobs to the same station, would take the hangar over its volume limit. Materials taken from the same hangar are subtracted. Checked before EveJS takes materials or ISK; a finished job is always delivered. Env: EVEJS_OUTLANDS_HANGAR_INDUSTRY_CHECK. Default: on.",
+          "pl": "Osobisty job przemysłowy z wyjściem do hangaru stacji Outlands nie startuje, gdy jego wyjście razem z wyjściami trwających jobów pilota do tej samej stacji przekroczyłoby limit objętości hangaru. Materiały brane z tego samego hangaru są odejmowane. Sprawdzane przed pobraniem materiałów i ISK przez EveJS; ukończony job zawsze jest dostarczany. Env: EVEJS_OUTLANDS_HANGAR_INDUSTRY_CHECK. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Hangar",
+          "pl": "Hangar"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "hangarIndustryCheck"
+        ]
+      },
+      {
+        "id": "hangarContainerDepth",
+        "label": {
+          "en": "Container depth counted",
+          "pl": "Liczona głębokość kontenerów"
+        },
+        "description": {
+          "en": "How many levels of containers inside containers are opened when the hangar volume is counted. Env: EVEJS_OUTLANDS_HANGAR_CONTAINER_DEPTH. Default: 4.",
+          "pl": "Ile poziomów kontenerów w kontenerach jest otwieranych przy liczeniu objętości hangaru. Env: EVEJS_OUTLANDS_HANGAR_CONTAINER_DEPTH. Domyślnie: 4."
+        },
+        "group": {
+          "en": "Hangar",
+          "pl": "Hangar"
+        },
+        "type": "integer",
+        "default": 4,
+        "minimum": 1,
+        "maximum": 16,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "hangarContainerDepth"
+        ]
+      },
+      {
+        "id": "stationsWindowEnabled",
+        "label": {
+          "en": "My stations window",
+          "pl": "Okno Moje stacje"
+        },
+        "description": {
+          "en": "Client window 'Outlands - My stations' with the !stations chat command and a Neocom button. Needs Outlands loaded before moonOreAnomalies and droneClassBalance. Off = no client code, no command. Env: EVEJS_OUTLANDS_STATIONS_WINDOW_ENABLED. Default: on.",
+          "pl": "Okno klienta 'Outlands - My stations' z komendą czatu !stations i przyciskiem w Neocomie. Outlands musi być ładowany przed moonOreAnomalies i droneClassBalance. Wyłączone = brak kodu w kliencie i komendy. Env: EVEJS_OUTLANDS_STATIONS_WINDOW_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Stations window",
+          "pl": "Okno stacji"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationsWindowEnabled"
+        ]
+      },
+      {
+        "id": "clientNeocomEnabled",
+        "label": {
+          "en": "Neocom button",
+          "pl": "Przycisk w Neocomie"
+        },
+        "description": {
+          "en": "Adds the My stations button to the Neocom. Off = the window opens only with !stations. Env: EVEJS_OUTLANDS_CLIENT_NEOCOM_ENABLED. Default: on.",
+          "pl": "Dodaje przycisk Moje stacje do Neocomu. Wyłączone = okno otwiera tylko !stations. Env: EVEJS_OUTLANDS_CLIENT_NEOCOM_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Stations window",
+          "pl": "Okno stacji"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "clientNeocomEnabled"
+        ]
+      },
+      {
+        "id": "stationsWindowPollSeconds",
+        "label": {
+          "en": "Window refresh (s)",
+          "pl": "Odświeżanie okna (s)"
+        },
+        "description": {
+          "en": "How often an open window asks the server for the station list. Env: EVEJS_OUTLANDS_STATIONS_WINDOW_POLL_SECONDS. Default: 10.",
+          "pl": "Co ile sekund otwarte okno pyta serwer o listę stacji. Env: EVEJS_OUTLANDS_STATIONS_WINDOW_POLL_SECONDS. Domyślnie: 10."
+        },
+        "group": {
+          "en": "Stations window",
+          "pl": "Okno stacji"
+        },
+        "type": "integer",
+        "default": 10,
+        "minimum": 3,
+        "maximum": 120,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationsWindowPollSeconds"
+        ]
+      },
+      {
+        "id": "stationsWindowDestroyedHours",
+        "label": {
+          "en": "Destroyed stations shown (h)",
+          "pl": "Zniszczone stacje widoczne (h)"
+        },
+        "description": {
+          "en": "How long a destroyed station stays in the window. 0 = hide at once. Env: EVEJS_OUTLANDS_STATIONS_WINDOW_DESTROYED_HOURS. Default: 168.",
+          "pl": "Jak długo zniszczona stacja zostaje w oknie. 0 = od razu znika. Env: EVEJS_OUTLANDS_STATIONS_WINDOW_DESTROYED_HOURS. Domyślnie: 168."
+        },
+        "group": {
+          "en": "Stations window",
+          "pl": "Okno stacji"
+        },
+        "type": "integer",
+        "default": 168,
+        "minimum": 0,
+        "maximum": 720,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "stationsWindowDestroyedHours"
+        ]
+      },
+      {
+        "id": "rpcMinIntervalMs",
+        "label": {
+          "en": "Minimum time between requests (ms)",
+          "pl": "Minimalny odstęp zapytań (ms)"
+        },
+        "description": {
+          "en": "Shortest time between two station list requests of one character. 0 = no limit. Env: EVEJS_OUTLANDS_RPC_MIN_INTERVAL_MS. Default: 1000.",
+          "pl": "Najkrótszy odstęp między dwoma zapytaniami o listę stacji jednej postaci. 0 = bez limitu. Env: EVEJS_OUTLANDS_RPC_MIN_INTERVAL_MS. Domyślnie: 1000."
+        },
+        "group": {
+          "en": "Stations window",
+          "pl": "Okno stacji"
+        },
+        "type": "integer",
+        "default": 1000,
+        "minimum": 0,
+        "maximum": 60000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "rpcMinIntervalMs"
+        ]
+      },
+      {
+        "id": "maxClientPayloadBytes",
+        "label": {
+          "en": "Client code limit (bytes)",
+          "pl": "Limit kodu klienta (bajty)"
+        },
+        "description": {
+          "en": "Largest size of the window code sent at login. A larger code is not sent and the window stays off. Env: EVEJS_OUTLANDS_MAX_CLIENT_PAYLOAD_BYTES. Default: 24576.",
+          "pl": "Największy rozmiar kodu okna wysyłanego przy logowaniu. Większy kod nie jest wysyłany i okno zostaje wyłączone. Env: EVEJS_OUTLANDS_MAX_CLIENT_PAYLOAD_BYTES. Domyślnie: 24576."
+        },
+        "group": {
+          "en": "Stations window",
+          "pl": "Okno stacji"
+        },
+        "type": "integer",
+        "default": 24576,
+        "minimum": 1,
+        "maximum": 49152,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "maxClientPayloadBytes"
+        ]
+      },
+      {
+        "id": "iceAnomaliesEnabled",
+        "label": {
+          "en": "Ice anomalies",
+          "pl": "Anomalie lodu"
+        },
+        "description": {
+          "en": "Adds ice fields to many more known-space systems: EveJS treats the chosen systems as ice systems and spawns its own ice anomalies there. Off = only the EveJS ice systems. Env: EVEJS_OUTLANDS_ICE_ANOMALIES_ENABLED. Default: on.",
+          "pl": "Dodaje pola lodu w wielu kolejnych systemach znanej przestrzeni: EveJS traktuje wybrane systemy jak systemy lodowe i sam tworzy w nich anomalie lodu. Wyłączone = tylko systemy lodowe EveJS. Env: EVEJS_OUTLANDS_ICE_ANOMALIES_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Ice anomalies",
+          "pl": "Anomalie lodu"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceAnomaliesEnabled"
+        ]
+      },
+      {
+        "id": "iceAnomalyDensity",
+        "label": {
+          "en": "Ice system chance",
+          "pl": "Szansa systemu lodowego"
+        },
+        "description": {
+          "en": "Chance that a known-space system without EveJS ice gets an ice field. 0.5 = about every second system. 0 = none added. Wormhole space is never changed. Env: EVEJS_OUTLANDS_ICE_ANOMALY_DENSITY. Default: 0.5.",
+          "pl": "Szansa, że system znanej przestrzeni bez lodu w EveJS dostanie pole lodu. 0.5 = mniej więcej co drugi system. 0 = nic nie jest dodawane. Przestrzeń wormhole nie jest zmieniana. Env: EVEJS_OUTLANDS_ICE_ANOMALY_DENSITY. Domyślnie: 0.5."
+        },
+        "group": {
+          "en": "Ice anomalies",
+          "pl": "Anomalie lodu"
+        },
+        "type": "number",
+        "default": 0.5,
+        "minimum": 0,
+        "maximum": 1,
+        "step": 0.01,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceAnomalyDensity"
+        ]
+      },
+      {
+        "id": "iceAnomalySeed",
+        "label": {
+          "en": "Ice system seed",
+          "pl": "Ziarno systemów lodowych"
+        },
+        "description": {
+          "en": "Number that decides which systems get ice. The same seed and chance give the same systems after every restart; another seed gives another set. Env: EVEJS_OUTLANDS_ICE_ANOMALY_SEED. Default: 1.",
+          "pl": "Liczba, która decyduje, które systemy dostają lód. To samo ziarno i szansa dają te same systemy po każdym restarcie; inne ziarno daje inny zbiór. Env: EVEJS_OUTLANDS_ICE_ANOMALY_SEED. Domyślnie: 1."
+        },
+        "group": {
+          "en": "Ice anomalies",
+          "pl": "Anomalie lodu"
+        },
+        "type": "integer",
+        "default": 1,
+        "minimum": 0,
+        "maximum": 2147483647,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceAnomalySeed"
+        ]
+      },
+      {
+        "id": "iceAnomalySlotsPerSystem",
+        "label": {
+          "en": "Ice fields per added system",
+          "pl": "Pola lodu na dodany system"
+        },
+        "description": {
+          "en": "How many ice fields EveJS keeps in each system added by Outlands. EveJS ice systems keep their own number. Env: EVEJS_OUTLANDS_ICE_ANOMALY_SLOTS_PER_SYSTEM. Default: 1.",
+          "pl": "Ile pól lodu EveJS utrzymuje w każdym systemie dodanym przez Outlands. Systemy lodowe EveJS zachowują własną liczbę. Env: EVEJS_OUTLANDS_ICE_ANOMALY_SLOTS_PER_SYSTEM. Domyślnie: 1."
+        },
+        "group": {
+          "en": "Ice anomalies",
+          "pl": "Anomalie lodu"
+        },
+        "type": "integer",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 5,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceAnomalySlotsPerSystem"
+        ]
+      },
+      {
+        "id": "iceBuyOrdersEnabled",
+        "label": {
+          "en": "Ice product buy orders",
+          "pl": "Zlecenia kupna produktów lodu"
+        },
+        "description": {
+          "en": "Every NPC station in known space and Pochven buys the seven ice products: the NPC corporation of the station places a large buy order for each of them. Off = Outlands cancels its own ice buy orders at the next start and places no new ones. Env: EVEJS_OUTLANDS_ICE_BUY_ORDERS_ENABLED. Default: on.",
+          "pl": "Każda stacja NPC w znanej przestrzeni i w Pochven kupuje siedem produktów lodu: korporacja NPC stacji wystawia na każdy duże zlecenie kupna. Wyłączone = Outlands przy następnym starcie anuluje własne zlecenia kupna lodu i nie wystawia nowych. Env: EVEJS_OUTLANDS_ICE_BUY_ORDERS_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Ice buy orders",
+          "pl": "Zlecenia kupna lodu"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceBuyOrdersEnabled"
+        ]
+      },
+      {
+        "id": "iceBuyPriceHeavyWater",
+        "label": {
+          "en": "Heavy Water price",
+          "pl": "Cena Heavy Water"
+        },
+        "description": {
+          "en": "Buy order price in ISK. 0 = no orders for this product, earlier ones are cancelled. Env: EVEJS_OUTLANDS_ICE_BUY_PRICE_HEAVY_WATER. Default: 110.",
+          "pl": "Cena zlecenia kupna w ISK. 0 = brak zleceń na ten produkt, wcześniejsze zostają anulowane. Env: EVEJS_OUTLANDS_ICE_BUY_PRICE_HEAVY_WATER. Domyślnie: 110."
+        },
+        "group": {
+          "en": "Ice buy orders",
+          "pl": "Zlecenia kupna lodu"
+        },
+        "type": "number",
+        "default": 110,
+        "minimum": 0,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceBuyPriceHeavyWater"
+        ]
+      },
+      {
+        "id": "iceBuyPriceLiquidOzone",
+        "label": {
+          "en": "Liquid Ozone price",
+          "pl": "Cena Liquid Ozone"
+        },
+        "description": {
+          "en": "Buy order price in ISK. 0 = no orders for this product, earlier ones are cancelled. Env: EVEJS_OUTLANDS_ICE_BUY_PRICE_LIQUID_OZONE. Default: 90.",
+          "pl": "Cena zlecenia kupna w ISK. 0 = brak zleceń na ten produkt, wcześniejsze zostają anulowane. Env: EVEJS_OUTLANDS_ICE_BUY_PRICE_LIQUID_OZONE. Domyślnie: 90."
+        },
+        "group": {
+          "en": "Ice buy orders",
+          "pl": "Zlecenia kupna lodu"
+        },
+        "type": "number",
+        "default": 90,
+        "minimum": 0,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceBuyPriceLiquidOzone"
+        ]
+      },
+      {
+        "id": "iceBuyPriceHeliumIsotopes",
+        "label": {
+          "en": "Helium Isotopes price",
+          "pl": "Cena Helium Isotopes"
+        },
+        "description": {
+          "en": "Buy order price in ISK. 0 = no orders for this product, earlier ones are cancelled. Env: EVEJS_OUTLANDS_ICE_BUY_PRICE_HELIUM_ISOTOPES. Default: 715.",
+          "pl": "Cena zlecenia kupna w ISK. 0 = brak zleceń na ten produkt, wcześniejsze zostają anulowane. Env: EVEJS_OUTLANDS_ICE_BUY_PRICE_HELIUM_ISOTOPES. Domyślnie: 715."
+        },
+        "group": {
+          "en": "Ice buy orders",
+          "pl": "Zlecenia kupna lodu"
+        },
+        "type": "number",
+        "default": 715,
+        "minimum": 0,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceBuyPriceHeliumIsotopes"
+        ]
+      },
+      {
+        "id": "iceBuyPriceStrontiumClathrates",
+        "label": {
+          "en": "Strontium Clathrates price",
+          "pl": "Cena Strontium Clathrates"
+        },
+        "description": {
+          "en": "Buy order price in ISK. 0 = no orders for this product, earlier ones are cancelled. Env: EVEJS_OUTLANDS_ICE_BUY_PRICE_STRONTIUM_CLATHRATES. Default: 4235.",
+          "pl": "Cena zlecenia kupna w ISK. 0 = brak zleceń na ten produkt, wcześniejsze zostają anulowane. Env: EVEJS_OUTLANDS_ICE_BUY_PRICE_STRONTIUM_CLATHRATES. Domyślnie: 4235."
+        },
+        "group": {
+          "en": "Ice buy orders",
+          "pl": "Zlecenia kupna lodu"
+        },
+        "type": "number",
+        "default": 4235,
+        "minimum": 0,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceBuyPriceStrontiumClathrates"
+        ]
+      },
+      {
+        "id": "iceBuyPriceOxygenIsotopes",
+        "label": {
+          "en": "Oxygen Isotopes price",
+          "pl": "Cena Oxygen Isotopes"
+        },
+        "description": {
+          "en": "Buy order price in ISK. 0 = no orders for this product, earlier ones are cancelled. Env: EVEJS_OUTLANDS_ICE_BUY_PRICE_OXYGEN_ISOTOPES. Default: 590.",
+          "pl": "Cena zlecenia kupna w ISK. 0 = brak zleceń na ten produkt, wcześniejsze zostają anulowane. Env: EVEJS_OUTLANDS_ICE_BUY_PRICE_OXYGEN_ISOTOPES. Domyślnie: 590."
+        },
+        "group": {
+          "en": "Ice buy orders",
+          "pl": "Zlecenia kupna lodu"
+        },
+        "type": "number",
+        "default": 590,
+        "minimum": 0,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceBuyPriceOxygenIsotopes"
+        ]
+      },
+      {
+        "id": "iceBuyPriceNitrogenIsotopes",
+        "label": {
+          "en": "Nitrogen Isotopes price",
+          "pl": "Cena Nitrogen Isotopes"
+        },
+        "description": {
+          "en": "Buy order price in ISK. 0 = no orders for this product, earlier ones are cancelled. Env: EVEJS_OUTLANDS_ICE_BUY_PRICE_NITROGEN_ISOTOPES. Default: 575.",
+          "pl": "Cena zlecenia kupna w ISK. 0 = brak zleceń na ten produkt, wcześniejsze zostają anulowane. Env: EVEJS_OUTLANDS_ICE_BUY_PRICE_NITROGEN_ISOTOPES. Domyślnie: 575."
+        },
+        "group": {
+          "en": "Ice buy orders",
+          "pl": "Zlecenia kupna lodu"
+        },
+        "type": "number",
+        "default": 575,
+        "minimum": 0,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceBuyPriceNitrogenIsotopes"
+        ]
+      },
+      {
+        "id": "iceBuyPriceHydrogenIsotopes",
+        "label": {
+          "en": "Hydrogen Isotopes price",
+          "pl": "Cena Hydrogen Isotopes"
+        },
+        "description": {
+          "en": "Buy order price in ISK. 0 = no orders for this product, earlier ones are cancelled. Env: EVEJS_OUTLANDS_ICE_BUY_PRICE_HYDROGEN_ISOTOPES. Default: 545.",
+          "pl": "Cena zlecenia kupna w ISK. 0 = brak zleceń na ten produkt, wcześniejsze zostają anulowane. Env: EVEJS_OUTLANDS_ICE_BUY_PRICE_HYDROGEN_ISOTOPES. Domyślnie: 545."
+        },
+        "group": {
+          "en": "Ice buy orders",
+          "pl": "Zlecenia kupna lodu"
+        },
+        "type": "number",
+        "default": 545,
+        "minimum": 0,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceBuyPriceHydrogenIsotopes"
+        ]
+      },
+      {
+        "id": "iceBuyOrderQuantity",
+        "label": {
+          "en": "Units per order",
+          "pl": "Jednostki na zlecenie"
+        },
+        "description": {
+          "en": "How many units each new buy order asks for. Env: EVEJS_OUTLANDS_ICE_BUY_ORDER_QUANTITY. Default: 1000000.",
+          "pl": "Ile jednostek obejmuje każde nowe zlecenie kupna. Env: EVEJS_OUTLANDS_ICE_BUY_ORDER_QUANTITY. Domyślnie: 1000000."
+        },
+        "group": {
+          "en": "Ice buy orders",
+          "pl": "Zlecenia kupna lodu"
+        },
+        "type": "integer",
+        "default": 1000000,
+        "minimum": 1,
+        "maximum": 100000000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceBuyOrderQuantity"
+        ]
+      },
+      {
+        "id": "iceBuyOrderRefillBelow",
+        "label": {
+          "en": "Refill below",
+          "pl": "Dolanie poniżej"
+        },
+        "description": {
+          "en": "A station gets a new order when fewer units than this are wanted there at the buy price. At most the units per order. Env: EVEJS_OUTLANDS_ICE_BUY_ORDER_REFILL_BELOW. Default: 100000.",
+          "pl": "Stacja dostaje nowe zlecenie, gdy po cenie kupna chce się tam kupić mniej jednostek. Najwyżej tyle, ile jednostek na zlecenie. Env: EVEJS_OUTLANDS_ICE_BUY_ORDER_REFILL_BELOW. Domyślnie: 100000."
+        },
+        "group": {
+          "en": "Ice buy orders",
+          "pl": "Zlecenia kupna lodu"
+        },
+        "type": "integer",
+        "default": 100000,
+        "minimum": 0,
+        "maximum": 100000000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceBuyOrderRefillBelow"
+        ]
+      },
+      {
+        "id": "iceBuyOrdersMaxPlacePerPass",
+        "label": {
+          "en": "New orders per pass",
+          "pl": "Nowe zlecenia na przebieg"
+        },
+        "description": {
+          "en": "Most new buy orders placed in one pass. Lower it if the market slows down after a start. Env: EVEJS_OUTLANDS_ICE_BUY_ORDERS_MAX_PLACE_PER_PASS. Default: 200.",
+          "pl": "Najwięcej nowych zleceń kupna w jednym przebiegu. Zmniejsz, jeśli rynek zwalnia po starcie. Env: EVEJS_OUTLANDS_ICE_BUY_ORDERS_MAX_PLACE_PER_PASS. Domyślnie: 200."
+        },
+        "group": {
+          "en": "Ice buy orders",
+          "pl": "Zlecenia kupna lodu"
+        },
+        "type": "integer",
+        "default": 200,
+        "minimum": 1,
+        "maximum": 5000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceBuyOrdersMaxPlacePerPass"
+        ]
+      },
+      {
+        "id": "iceBuyOrdersPassSeconds",
+        "label": {
+          "en": "Seconds between passes",
+          "pl": "Sekundy między przebiegami"
+        },
+        "description": {
+          "en": "Time between passes while orders are missing. Env: EVEJS_OUTLANDS_ICE_BUY_ORDERS_PASS_SECONDS. Default: 30.",
+          "pl": "Czas między przebiegami, gdy brakuje zleceń. Env: EVEJS_OUTLANDS_ICE_BUY_ORDERS_PASS_SECONDS. Domyślnie: 30."
+        },
+        "group": {
+          "en": "Ice buy orders",
+          "pl": "Zlecenia kupna lodu"
+        },
+        "type": "integer",
+        "default": 30,
+        "minimum": 5,
+        "maximum": 3600,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceBuyOrdersPassSeconds"
+        ]
+      },
+      {
+        "id": "iceBuyOrdersRefreshMinutes",
+        "label": {
+          "en": "Minutes between full checks",
+          "pl": "Minuty między pełnymi sprawdzeniami"
+        },
+        "description": {
+          "en": "Time between full checks of all stations once every order is in place. Env: EVEJS_OUTLANDS_ICE_BUY_ORDERS_REFRESH_MINUTES. Default: 60.",
+          "pl": "Czas między pełnymi sprawdzeniami wszystkich stacji, gdy wszystkie zlecenia już stoją. Env: EVEJS_OUTLANDS_ICE_BUY_ORDERS_REFRESH_MINUTES. Domyślnie: 60."
+        },
+        "group": {
+          "en": "Ice buy orders",
+          "pl": "Zlecenia kupna lodu"
+        },
+        "type": "integer",
+        "default": 60,
+        "minimum": 5,
+        "maximum": 1440,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "iceBuyOrdersRefreshMinutes"
+        ]
+      },
+      {
+        "id": "gateFuelEnabled",
+        "label": {
+          "en": "Stargate fuel",
+          "pl": "Paliwo za bramę"
+        },
+        "description": {
+          "en": "Every stargate jump burns isotopes (Helium, Oxygen, Nitrogen or Hydrogen) from the fuel bay or cargo hold by the mass of the hull. Without enough isotopes of one type the jump is refused and nothing changes; a jump that does not happen gives the fuel back. Capsules, shuttles and corvettes jump for free. Env: EVEJS_OUTLANDS_GATE_FUEL_ENABLED. Default: on.",
+          "pl": "Każdy skok przez bramę gwiezdną spala izotopy (Helium, Oxygen, Nitrogen albo Hydrogen) z fuel bay albo ładowni zależnie od masy kadłuba. Bez dość izotopów jednego typu skok jest odrzucany i nic się nie zmienia; skok, który się nie odbył, oddaje paliwo. Kapsuły, shuttle i corvette skaczą za darmo. Env: EVEJS_OUTLANDS_GATE_FUEL_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Stargate fuel",
+          "pl": "Paliwo za bramę"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "gateFuelEnabled"
+        ]
+      },
+      {
+        "id": "gateFuelTypeIds",
+        "label": {
+          "en": "Fuel types",
+          "pl": "Typy paliwa"
+        },
+        "description": {
+          "en": "Type IDs burned as jump fuel, separated by commas, in the order they are tried. A whole jump is paid with one type. Env: EVEJS_OUTLANDS_GATE_FUEL_TYPE_IDS. Default: 16274, 17887, 17888, 17889.",
+          "pl": "ID typów spalanych jako paliwo skoku, rozdzielone przecinkami, w kolejności sprawdzania. Cały skok jest opłacany jednym typem. Env: EVEJS_OUTLANDS_GATE_FUEL_TYPE_IDS. Domyślnie: 16274, 17887, 17888, 17889."
+        },
+        "group": {
+          "en": "Stargate fuel",
+          "pl": "Paliwo za bramę"
+        },
+        "type": "string",
+        "default": "16274, 17887, 17888, 17889",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "gateFuelTypeIds"
+        ]
+      },
+      {
+        "id": "gateFuelTonnesPerUnit",
+        "label": {
+          "en": "Tonnes per isotope",
+          "pl": "Ton na izotop"
+        },
+        "description": {
+          "en": "Hull mass paid with one isotope, rounded up. A Venture (1,200 t) burns 3 at 500. Env: EVEJS_OUTLANDS_GATE_FUEL_TONNES_PER_UNIT. Default: 500.",
+          "pl": "Masa kadłuba opłacana jednym izotopem, zaokrąglenie w górę. Venture (1200 t) spala 3 przy 500. Env: EVEJS_OUTLANDS_GATE_FUEL_TONNES_PER_UNIT. Domyślnie: 500."
+        },
+        "group": {
+          "en": "Stargate fuel",
+          "pl": "Paliwo za bramę"
+        },
+        "type": "number",
+        "default": 500,
+        "minimum": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "gateFuelTonnesPerUnit"
+        ]
+      },
+      {
+        "id": "gateFuelMinUnits",
+        "label": {
+          "en": "Minimum fuel",
+          "pl": "Minimalne paliwo"
+        },
+        "description": {
+          "en": "Smallest number of isotopes for one jump of a paying hull. Must not exceed the maximum. Env: EVEJS_OUTLANDS_GATE_FUEL_MIN_UNITS. Default: 1.",
+          "pl": "Najmniejsza liczba izotopów za jeden skok płacącego kadłuba. Nie może przekraczać maksimum. Env: EVEJS_OUTLANDS_GATE_FUEL_MIN_UNITS. Domyślnie: 1."
+        },
+        "group": {
+          "en": "Stargate fuel",
+          "pl": "Paliwo za bramę"
+        },
+        "type": "integer",
+        "default": 1,
+        "minimum": 0,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "gateFuelMinUnits"
+        ]
+      },
+      {
+        "id": "gateFuelMaxUnits",
+        "label": {
+          "en": "Maximum fuel",
+          "pl": "Maksymalne paliwo"
+        },
+        "description": {
+          "en": "Largest number of isotopes for one jump. Env: EVEJS_OUTLANDS_GATE_FUEL_MAX_UNITS. Default: 10000.",
+          "pl": "Największa liczba izotopów za jeden skok. Env: EVEJS_OUTLANDS_GATE_FUEL_MAX_UNITS. Domyślnie: 10000."
+        },
+        "group": {
+          "en": "Stargate fuel",
+          "pl": "Paliwo za bramę"
+        },
+        "type": "integer",
+        "default": 10000,
+        "minimum": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "gateFuelMaxUnits"
+        ]
+      },
+      {
+        "id": "gateFuelFreeGroupIds",
+        "label": {
+          "en": "Free ship groups",
+          "pl": "Darmowe grupy statków"
+        },
+        "description": {
+          "en": "Ship group IDs that jump without fuel, separated by commas. 29 = capsule, 31 = shuttle, 237 = corvette. Env: EVEJS_OUTLANDS_GATE_FUEL_FREE_GROUP_IDS. Default: 29, 31, 237.",
+          "pl": "ID grup statków skaczących bez paliwa, rozdzielone przecinkami. 29 = kapsuła, 31 = shuttle, 237 = corvette. Env: EVEJS_OUTLANDS_GATE_FUEL_FREE_GROUP_IDS. Domyślnie: 29, 31, 237."
+        },
+        "group": {
+          "en": "Stargate fuel",
+          "pl": "Paliwo za bramę"
+        },
+        "type": "string",
+        "default": "29, 31, 237",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "gateFuelFreeGroupIds"
+        ]
+      },
+      {
+        "id": "gateFuelBayEnabled",
+        "label": {
+          "en": "Fuel bay for every ship",
+          "pl": "Fuel bay dla każdego statku"
+        },
+        "description": {
+          "en": "Every ship without a big enough fuel bay gets one on the server, sized for the isotopes of a number of stargate jumps. Only ice products fit in it. Ships with a larger own fuel bay and capsules do not change. Needs the stargate fuel. Env: EVEJS_OUTLANDS_GATE_FUEL_BAY_ENABLED. Default: on.",
+          "pl": "Każdy statek bez dość dużego fuel bay dostaje go po stronie serwera, na izotopy na określoną liczbę skoków. Mieszczą się w nim tylko produkty lodu. Statki z większym własnym fuel bay i kapsuły się nie zmieniają. Wymaga paliwa za bramę. Env: EVEJS_OUTLANDS_GATE_FUEL_BAY_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Stargate fuel",
+          "pl": "Paliwo za bramę"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "gateFuelBayEnabled"
+        ]
+      },
+      {
+        "id": "gateFuelBayJumps",
+        "label": {
+          "en": "Fuel bay jumps",
+          "pl": "Skoki w fuel bay"
+        },
+        "description": {
+          "en": "Number of stargate jumps the fuel bay holds isotopes for. A Venture gets 0.36 m3 at 4 (but at least the minimum size). Env: EVEJS_OUTLANDS_GATE_FUEL_BAY_JUMPS. Default: 4.",
+          "pl": "Liczba skoków przez bramę, na którą fuel bay mieści izotopy. Venture dostaje 0,36 m3 przy 4 (ale co najmniej rozmiar minimalny). Env: EVEJS_OUTLANDS_GATE_FUEL_BAY_JUMPS. Domyślnie: 4."
+        },
+        "group": {
+          "en": "Stargate fuel",
+          "pl": "Paliwo za bramę"
+        },
+        "type": "integer",
+        "default": 4,
+        "minimum": 1,
+        "maximum": 1000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "gateFuelBayJumps"
+        ]
+      },
+      {
+        "id": "gateFuelBayMinM3",
+        "label": {
+          "en": "Fuel bay minimum (m3)",
+          "pl": "Minimalny fuel bay (m3)"
+        },
+        "description": {
+          "en": "Smallest fuel bay a ship gets, in m3. Env: EVEJS_OUTLANDS_GATE_FUEL_BAY_MIN_M3. Default: 1.",
+          "pl": "Najmniejszy fuel bay, jaki dostaje statek, w m3. Env: EVEJS_OUTLANDS_GATE_FUEL_BAY_MIN_M3. Domyślnie: 1."
+        },
+        "group": {
+          "en": "Stargate fuel",
+          "pl": "Paliwo za bramę"
+        },
+        "type": "number",
+        "default": 1,
+        "minimum": 0,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "gateFuelBayMinM3"
+        ]
+      },
+      {
+        "id": "starterKitEnabled",
+        "label": {
+          "en": "Starter blueprints",
+          "pl": "Blueprinty startowe"
+        },
+        "description": {
+          "en": "Every character can claim the blueprints from the list any time through Blueprint Research (!bpr claim). Off also removes the blueprints of both parts below (survival and mining); the starter skills have their own switch. Needs the blueprintResearch mod. Default: on.",
+          "pl": "Każda postać może w każdej chwili odebrać blueprinty z listy przez Blueprint Research (!bpr claim). Wyłączenie usuwa też blueprinty obu części poniżej (przetrwanie i kopanie); skille startowe mają własny przełącznik. Wymaga moda blueprintResearch. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Starter blueprints",
+          "pl": "Blueprinty startowe"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "starterKitEnabled"
+        ]
+      },
+      {
+        "id": "starterKitTypeIds",
+        "label": {
+          "en": "Starter blueprint types",
+          "pl": "Typy blueprintów startowych"
+        },
+        "description": {
+          "en": "Product or blueprint type IDs offered as starter blueprints, separated by commas. Default: 37450 (Ice Mining Laser I), 341700 (Outlands Shelter).",
+          "pl": "ID typów produktów albo blueprintów oferowanych jako blueprinty startowe, rozdzielone przecinkami. Domyślnie: 37450 (Ice Mining Laser I), 341700 (Outlands Shelter)."
+        },
+        "group": {
+          "en": "Starter blueprints",
+          "pl": "Blueprinty startowe"
+        },
+        "type": "string",
+        "default": "37450, 341700",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "starterKitTypeIds"
+        ]
+      },
+      {
+        "id": "starterKitSurvivalEnabled",
+        "label": {
+          "en": "Starter blueprints: survival",
+          "pl": "Blueprinty startowe: przetrwanie"
+        },
+        "description": {
+          "en": "Adds Damage Control I, Small Armor Repairer I, Small Shield Extender I, Small Shield Booster I, Hobgoblin I and Warrior I to the starter blueprints. With the starter skills on, it also grants Repair Systems II, Shield Operation II, Light Drone Operation II and Drones II. Env: EVEJS_OUTLANDS_STARTER_KIT_SURVIVAL_ENABLED. Default: on.",
+          "pl": "Dodaje do blueprintów startowych Damage Control I, Small Armor Repairer I, Small Shield Extender I, Small Shield Booster I, Hobgoblin I i Warrior I. Przy włączonych skillach startowych daje też Repair Systems II, Shield Operation II, Light Drone Operation II i Drones II. Env: EVEJS_OUTLANDS_STARTER_KIT_SURVIVAL_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Starter blueprints",
+          "pl": "Blueprinty startowe"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "starterKitSurvivalEnabled"
+        ]
+      },
+      {
+        "id": "starterKitMiningEnabled",
+        "label": {
+          "en": "Starter blueprints: mining",
+          "pl": "Blueprinty startowe: kopanie"
+        },
+        "description": {
+          "en": "Adds Venture, Miner I and Mining Drone I to the starter blueprints. With the starter skills on, it also grants Mining III, Mining Frigate III, Mining Drone Operation II and Drones II. Env: EVEJS_OUTLANDS_STARTER_KIT_MINING_ENABLED. Default: on.",
+          "pl": "Dodaje do blueprintów startowych Venture, Miner I i Mining Drone I. Przy włączonych skillach startowych daje też Mining III, Mining Frigate III, Mining Drone Operation II i Drones II. Env: EVEJS_OUTLANDS_STARTER_KIT_MINING_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Starter blueprints",
+          "pl": "Blueprinty startowe"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "starterKitMiningEnabled"
+        ]
+      },
+      {
+        "id": "starterSkillsEnabled",
+        "label": {
+          "en": "Starter skills",
+          "pl": "Skille startowe"
+        },
+        "description": {
+          "en": "When a character is selected, it gets the starter skills of the parts that are on (survival, mining); a new character gets them at the first login. Skills are only raised, never lowered, and do not need Outlands stations. Off grants nothing new and removes nothing. Env: EVEJS_OUTLANDS_STARTER_SKILLS_ENABLED. Default: on.",
+          "pl": "Przy wyborze postaci postać dostaje skille startowe włączonych części (przetrwanie, kopanie); nowa postać dostaje je przy pierwszym logowaniu. Skille są tylko podnoszone, nigdy obniżane, i nie wymagają stacji Outlands. Wyłączenie nie nadaje nic nowego i niczego nie zabiera. Env: EVEJS_OUTLANDS_STARTER_SKILLS_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Starter blueprints",
+          "pl": "Blueprinty startowe"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "starterSkillsEnabled"
+        ]
+      },
+      {
+        "id": "gateTollEnabled",
+        "label": {
+          "en": "Stargate toll",
+          "pl": "Opłata za bramę"
+        },
+        "description": {
+          "en": "Every stargate jump also costs ISK by the mass of the hull; the toll leaves the game. Without enough ISK the jump is refused and the ship stays at the gate. Capsules jump for free. Works alone or together with the stargate fuel. Env: EVEJS_OUTLANDS_GATE_TOLL_ENABLED. Default: off.",
+          "pl": "Każdy skok przez bramę gwiezdną kosztuje też ISK zależnie od masy kadłuba; opłata znika z gry. Bez wystarczającej ilości ISK skok jest odrzucany, a statek zostaje przy bramie. Kapsuły skaczą za darmo. Działa samodzielnie albo razem z paliwem za bramę. Env: EVEJS_OUTLANDS_GATE_TOLL_ENABLED. Domyślnie: wyłączone."
+        },
+        "group": {
+          "en": "Stargate toll",
+          "pl": "Opłata za bramę"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "gateTollEnabled"
+        ]
+      },
+      {
+        "id": "gateTollIskPerTonne",
+        "label": {
+          "en": "ISK per tonne",
+          "pl": "ISK za tonę"
+        },
+        "description": {
+          "en": "Toll per tonne of hull mass, rounded up to whole ISK. A Venture (1,200 t) pays 1,200 ISK at 1. Env: EVEJS_OUTLANDS_GATE_TOLL_ISK_PER_TONNE. Default: 1.",
+          "pl": "Opłata za tonę masy kadłuba, zaokrąglona w górę do pełnych ISK. Venture (1200 t) płaci 1200 ISK przy 1. Env: EVEJS_OUTLANDS_GATE_TOLL_ISK_PER_TONNE. Domyślnie: 1."
+        },
+        "group": {
+          "en": "Stargate toll",
+          "pl": "Opłata za bramę"
+        },
+        "type": "number",
+        "default": 1,
+        "minimum": 0,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "gateTollIskPerTonne"
+        ]
+      },
+      {
+        "id": "gateTollMinIsk",
+        "label": {
+          "en": "Minimum toll",
+          "pl": "Minimalna opłata"
+        },
+        "description": {
+          "en": "Smallest toll for a ship other than a capsule, in ISK. Must not exceed the maximum. Env: EVEJS_OUTLANDS_GATE_TOLL_MIN_ISK. Default: 100.",
+          "pl": "Najmniejsza opłata za statek inny niż kapsuła, w ISK. Nie może przekraczać maksimum. Env: EVEJS_OUTLANDS_GATE_TOLL_MIN_ISK. Domyślnie: 100."
+        },
+        "group": {
+          "en": "Stargate toll",
+          "pl": "Opłata za bramę"
+        },
+        "type": "integer",
+        "default": 100,
+        "minimum": 0,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "gateTollMinIsk"
+        ]
+      },
+      {
+        "id": "gateTollMaxIsk",
+        "label": {
+          "en": "Maximum toll",
+          "pl": "Maksymalna opłata"
+        },
+        "description": {
+          "en": "Largest toll for one jump, in ISK. Env: EVEJS_OUTLANDS_GATE_TOLL_MAX_ISK. Default: 10000000.",
+          "pl": "Największa opłata za jeden skok, w ISK. Env: EVEJS_OUTLANDS_GATE_TOLL_MAX_ISK. Domyślnie: 10000000."
+        },
+        "group": {
+          "en": "Stargate toll",
+          "pl": "Opłata za bramę"
+        },
+        "type": "integer",
+        "default": 10000000,
+        "minimum": 0,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "gateTollMaxIsk"
+        ]
+      },
+      {
+        "id": "repairCostEnabled",
+        "label": {
+          "en": "Expensive NPC station repair",
+          "pl": "Droga naprawa na stacji NPC"
+        },
+        "description": {
+          "en": "Repair at NPC stations costs more: the repair quote and the charged ISK both grow by the multiplier. Repair in Upwell structures, Outlands stations included, stays free; Nanite Repair Paste is not changed. Env: EVEJS_OUTLANDS_REPAIR_COST_ENABLED. Default: on.",
+          "pl": "Naprawa na stacjach NPC kosztuje więcej: wycena naprawy i pobrane ISK rosną o mnożnik. Naprawa w strukturach Upwell, także w stacjach Outlands, zostaje darmowa; Nanite Repair Paste bez zmian. Env: EVEJS_OUTLANDS_REPAIR_COST_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Repair",
+          "pl": "Naprawa"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "repairCostEnabled"
+        ]
+      },
+      {
+        "id": "repairCostMultiplier",
+        "label": {
+          "en": "NPC station repair cost multiplier",
+          "pl": "Mnożnik kosztu naprawy na stacji NPC"
+        },
+        "description": {
+          "en": "Multiplier of the EveJS repair price at NPC stations. 10 = ten times the EveJS price, 1 = unchanged. Greater than 0, at most 1000. Env: EVEJS_OUTLANDS_REPAIR_COST_MULTIPLIER. Default: 10.",
+          "pl": "Mnożnik ceny naprawy EveJS na stacjach NPC. 10 = dziesięć razy cena EveJS, 1 = bez zmian. Większy od 0, najwyżej 1000. Env: EVEJS_OUTLANDS_REPAIR_COST_MULTIPLIER. Domyślnie: 10."
+        },
+        "group": {
+          "en": "Repair",
+          "pl": "Naprawa"
+        },
+        "type": "number",
+        "default": 10,
+        "minimum": 0.01,
+        "maximum": 1000,
+        "step": 0.01,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "repairCostMultiplier"
+        ]
+      },
+      {
+        "id": "empireMarketEnabled",
+        "label": {
+          "en": "Empire market",
+          "pl": "Rynek imperiów"
+        },
+        "description": {
+          "en": "At NPC stations of non-pirate factions the market window shows only orders for allowed items (ore, ice, gas, planetary raw materials, ice products, skillbooks and blueprints by default). Pirate stations and player structures show everything. Env: EVEJS_OUTLANDS_EMPIRE_MARKET_ENABLED. Default: on.",
+          "pl": "Na stacjach NPC frakcji innych niż pirackie okno rynku pokazuje tylko zlecenia dozwolonych przedmiotów (domyślnie ruda, lód, gaz, surowce planetarne, produkty lodu, skillbooki i blueprinty). Stacje pirackie i struktury graczy pokazują wszystko. Env: EVEJS_OUTLANDS_EMPIRE_MARKET_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Empire market",
+          "pl": "Rynek imperiów"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "empireMarketEnabled"
+        ]
+      },
+      {
+        "id": "empireMarketFreeFactionIds",
+        "label": {
+          "en": "Factions with a free market",
+          "pl": "Frakcje z wolnym rynkiem"
+        },
+        "description": {
+          "en": "Faction IDs whose NPC stations show every order, separated by commas. Default: the six pirate factions. Env: EVEJS_OUTLANDS_EMPIRE_MARKET_FREE_FACTION_IDS. Default: 500010, 500011, 500012, 500019, 500020, 500029.",
+          "pl": "ID frakcji, których stacje NPC pokazują wszystkie zlecenia, rozdzielone przecinkami. Domyślnie: sześć frakcji pirackich. Env: EVEJS_OUTLANDS_EMPIRE_MARKET_FREE_FACTION_IDS. Domyślnie: 500010, 500011, 500012, 500019, 500020, 500029."
+        },
+        "group": {
+          "en": "Empire market",
+          "pl": "Rynek imperiów"
+        },
+        "type": "string",
+        "default": "500010, 500011, 500012, 500019, 500020, 500029",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "empireMarketFreeFactionIds"
+        ]
+      },
+      {
+        "id": "empireMarketAllowedCategoryIds",
+        "label": {
+          "en": "Allowed item categories",
+          "pl": "Dozwolone kategorie przedmiotów"
+        },
+        "description": {
+          "en": "Item category IDs traded at every NPC station, separated by commas. 9 = blueprints, 16 = skills, 25 = asteroids (ore, moon ore, ice), 42 = planetary resources. Env: EVEJS_OUTLANDS_EMPIRE_MARKET_ALLOWED_CATEGORY_IDS. Default: 9, 16, 25, 42.",
+          "pl": "ID kategorii przedmiotów handlowanych na każdej stacji NPC, rozdzielone przecinkami. 9 = blueprinty, 16 = skille, 25 = asteroidy (ruda, ruda księżycowa, lód), 42 = surowce planetarne. Env: EVEJS_OUTLANDS_EMPIRE_MARKET_ALLOWED_CATEGORY_IDS. Domyślnie: 9, 16, 25, 42."
+        },
+        "group": {
+          "en": "Empire market",
+          "pl": "Rynek imperiów"
+        },
+        "type": "string",
+        "default": "9, 16, 25, 42",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "empireMarketAllowedCategoryIds"
+        ]
+      },
+      {
+        "id": "empireMarketAllowedGroupIds",
+        "label": {
+          "en": "Allowed item groups",
+          "pl": "Dozwolone grupy przedmiotów"
+        },
+        "description": {
+          "en": "Item group IDs traded at every NPC station, separated by commas. 423 = ice products, 711 = harvestable gas, 4168 = compressed gas. Env: EVEJS_OUTLANDS_EMPIRE_MARKET_ALLOWED_GROUP_IDS. Default: 423, 711, 4168.",
+          "pl": "ID grup przedmiotów handlowanych na każdej stacji NPC, rozdzielone przecinkami. 423 = produkty lodu, 711 = gaz, 4168 = gaz skompresowany. Env: EVEJS_OUTLANDS_EMPIRE_MARKET_ALLOWED_GROUP_IDS. Domyślnie: 423, 711, 4168."
+        },
+        "group": {
+          "en": "Empire market",
+          "pl": "Rynek imperiów"
+        },
+        "type": "string",
+        "default": "423, 711, 4168",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "empireMarketAllowedGroupIds"
+        ]
+      },
+      {
+        "id": "empireMarketExemptTypeIds",
+        "label": {
+          "en": "Allowed item types",
+          "pl": "Dozwolone typy przedmiotów"
+        },
+        "description": {
+          "en": "Extra item type IDs traded at every NPC station, separated by commas. Empty = none. Env: EVEJS_OUTLANDS_EMPIRE_MARKET_EXEMPT_TYPE_IDS. Default: empty.",
+          "pl": "Dodatkowe ID typów przedmiotów handlowanych na każdej stacji NPC, rozdzielone przecinkami. Puste = brak. Env: EVEJS_OUTLANDS_EMPIRE_MARKET_EXEMPT_TYPE_IDS. Domyślnie: puste."
+        },
+        "group": {
+          "en": "Empire market",
+          "pl": "Rynek imperiów"
+        },
+        "type": "string",
+        "default": "",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "empireMarketExemptTypeIds"
+        ]
+      },
+      {
+        "id": "empireMarketRestrictStructures",
+        "label": {
+          "en": "Restrict player structures",
+          "pl": "Ograniczenie w strukturach graczy"
+        },
+        "description": {
+          "en": "On = market orders in player structures follow the same allowed list as empire NPC stations. Off = player structures show everything. Env: EVEJS_OUTLANDS_EMPIRE_MARKET_RESTRICT_STRUCTURES. Default: off.",
+          "pl": "Włączone = zlecenia w strukturach graczy podlegają tej samej liście co stacje NPC imperiów. Wyłączone = struktury graczy pokazują wszystko. Env: EVEJS_OUTLANDS_EMPIRE_MARKET_RESTRICT_STRUCTURES. Domyślnie: wyłączone."
+        },
+        "group": {
+          "en": "Empire market",
+          "pl": "Rynek imperiów"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "empireMarketRestrictStructures"
+        ]
+      },
+      {
+        "id": "empireMarketRefuseListings",
+        "label": {
+          "en": "Refuse forbidden listings",
+          "pl": "Odmowa wystawienia zakazanych przedmiotów"
+        },
+        "description": {
+          "en": "On = selling a forbidden item and a standing buy order for it are refused at empire stations; the item stays in the hangar. Off = forbidden items are only hidden from the market window and from immediate trades. Env: EVEJS_OUTLANDS_EMPIRE_MARKET_REFUSE_LISTINGS. Default: on.",
+          "pl": "Włączone = sprzedaż zakazanego przedmiotu i stałe zlecenie kupna na stacjach imperiów są odrzucane; przedmiot zostaje w hangarze. Wyłączone = zakazane przedmioty są tylko ukryte w oknie rynku i w handlu natychmiastowym. Env: EVEJS_OUTLANDS_EMPIRE_MARKET_REFUSE_LISTINGS. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Empire market",
+          "pl": "Rynek imperiów"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "empireMarketRefuseListings"
+        ]
+      },
+      {
+        "id": "sellTypeGuardEnabled",
+        "label": {
+          "en": "Check the type of sold items",
+          "pl": "Sprawdzanie typu sprzedawanych przedmiotów"
+        },
+        "description": {
+          "en": "On = a sale is refused when the sold item is of a different type than the one named in the sell order, at every station and structure. Works also with the empire market off. Env: EVEJS_OUTLANDS_SELL_TYPE_GUARD_ENABLED. Default: on.",
+          "pl": "Włączone = sprzedaż jest odrzucana, gdy sprzedawany przedmiot ma inny typ niż podany w zleceniu sprzedaży, na każdej stacji i strukturze. Działa także przy wyłączonym rynku imperiów. Env: EVEJS_OUTLANDS_SELL_TYPE_GUARD_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Market",
+          "pl": "Rynek"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "sellTypeGuardEnabled"
+        ]
+      },
+      {
+        "id": "fogOfWarEnabled",
+        "label": {
+          "en": "Fog of war on the map",
+          "pl": "Mgła wojny na mapie"
+        },
+        "description": {
+          "en": "On = the star map shows jumps, kills, industry jobs, fleet beacons, system objects, sovereignty and incursions only for systems your character has visited and for the current system. Unvisited systems keep only the sun and the stargates; stations, agents and the system info window stay visible. Visits are the ones EveJS records when you arrive in a system. Restart needed. Env: EVEJS_OUTLANDS_FOG_OF_WAR_ENABLED. Default: on.",
+          "pl": "Włączone = mapa gwiezdna pokazuje skoki, zabicia, joby przemysłowe, beacony flot, obiekty systemu, suwerenność i incursje tylko dla systemów odwiedzonych przez postać i dla bieżącego systemu. W nieodwiedzonych systemach zostaje tylko słońce i bramy; stacje, agenci i okno informacji o systemie zostają widoczne. Wizyty to te, które EveJS zapisuje po przylocie do systemu. Wymaga restartu. Env: EVEJS_OUTLANDS_FOG_OF_WAR_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Map",
+          "pl": "Mapa"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fogOfWarEnabled"
+        ]
+      },
+      {
+        "id": "fogOfWarSystemItemsKeepGroupIds",
+        "label": {
+          "en": "System objects shown in unvisited systems",
+          "pl": "Obiekty widoczne w nieodwiedzonych systemach"
+        },
+        "description": {
+          "en": "Item group IDs of system objects shown for systems your character has not visited, separated by commas. 6 = sun, 10 = stargate. Env: EVEJS_OUTLANDS_FOG_OF_WAR_SYSTEM_ITEMS_KEEP_GROUP_IDS. Default: 6, 10.",
+          "pl": "ID grup obiektów systemu widocznych w systemach, których postać nie odwiedziła, rozdzielone przecinkami. 6 = słońce, 10 = brama. Env: EVEJS_OUTLANDS_FOG_OF_WAR_SYSTEM_ITEMS_KEEP_GROUP_IDS. Domyślnie: 6, 10."
+        },
+        "group": {
+          "en": "Map",
+          "pl": "Mapa"
+        },
+        "type": "string",
+        "default": "6, 10",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fogOfWarSystemItemsKeepGroupIds"
+        ]
+      },
+      {
+        "id": "insuranceBlockEnabled",
+        "label": {
+          "en": "No ship insurance",
+          "pl": "Brak ubezpieczenia statków"
+        },
+        "description": {
+          "en": "On = a lost player ship pays nothing: no insurance payout and no basic EveJS payout for an uninsured ship, and the active insurance of the lost ship is cancelled. Buying insurance is refused with a message. The Insurance window still shows prices and contracts bought earlier. Restart needed. Env: EVEJS_OUTLANDS_INSURANCE_BLOCK_ENABLED. Default: on.",
+          "pl": "Włączone = utrata statku gracza nie daje żadnej wypłaty: ani z ubezpieczenia, ani podstawowej wypłaty EveJS dla statku bez polisy, a aktywna polisa utraconego statku jest anulowana. Zakup ubezpieczenia jest odrzucany z komunikatem. Okno Insurance nadal pokazuje ceny i wcześniej kupione polisy. Wymaga restartu. Env: EVEJS_OUTLANDS_INSURANCE_BLOCK_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Ship loss",
+          "pl": "Utrata statku"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "insuranceBlockEnabled"
+        ]
+      },
+      {
+        "id": "fullLootEnabled",
+        "label": {
+          "en": "Full loot of ship wrecks",
+          "pl": "Pełny loot wraków statków"
+        },
+        "description": {
+          "en": "On = the wreck of a lost player ship keeps all fitted modules, drones, cargo and containers with their contents, nothing is destroyed at random. Rigs and subsystems are destroyed as in EVE. Capsules, Abyssal deaths and deaths without a wreck do not change. NPC wrecks do not change. Restart needed. Env: EVEJS_OUTLANDS_FULL_LOOT_ENABLED. Default: on.",
+          "pl": "Włączone = wrak utraconego statku gracza zachowuje wszystkie zamontowane moduły, drony, ładunek i kontenery z zawartością, nic nie jest losowo niszczone. Rigi i podsystemy są niszczone jak w EVE. Kapsuły, śmierci w Abyss i śmierci bez wraku bez zmian. Wraki NPC bez zmian. Wymaga restartu. Env: EVEJS_OUTLANDS_FULL_LOOT_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Ship loss",
+          "pl": "Utrata statku"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fullLootEnabled"
+        ]
+      },
+      {
+        "id": "medicalCloneRuleEnabled",
+        "label": {
+          "en": "Medical clone only in structures and pirate stations",
+          "pl": "Klon medyczny tylko w strukturach i u piratów"
+        },
+        "description": {
+          "en": "On = the home station (medical clone) can be set only in a player structure or at an NPC station of a faction from the empire market free factions list (pirate factions by default). Empire stations are refused with a message and shown as unavailable in the Home Station window. A home set earlier stays until the pilot changes it. Implants are lost on capsule death as in EveJS; skill points are never lost. Restart needed. Env: EVEJS_OUTLANDS_MEDICAL_CLONE_RULE_ENABLED. Default: on.",
+          "pl": "Włączone = stację domową (klon medyczny) można ustawić tylko w strukturze gracza albo na stacji NPC frakcji z listy wolnych frakcji rynku imperiów (domyślnie frakcje pirackie). Stacje imperiów są odrzucane z komunikatem i oznaczone w oknie Home Station jako niedostępne. Dom ustawiony wcześniej zostaje, dopóki pilot go nie zmieni. Implanty giną przy śmierci kapsuły jak w EveJS; punkty umiejętności nigdy nie przepadają. Wymaga restartu. Env: EVEJS_OUTLANDS_MEDICAL_CLONE_RULE_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Ship loss",
+          "pl": "Utrata statku"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "medicalCloneRuleEnabled"
+        ]
+      },
+      {
+        "id": "medicalCloneNeedsCloneBay",
+        "label": {
+          "en": "Medical clone in a structure needs a clone bay",
+          "pl": "Klon medyczny w strukturze wymaga clone bay"
+        },
+        "description": {
+          "en": "On = the home station (medical clone) can be set in a player structure only while its clone bay (medical service) is online; Outlands stations have it built in. A structure without it is refused with a message and shown as unavailable in the Home Station window. A home set earlier stays when the clone bay goes offline. Works only with the medical clone rule on. Restart needed. Env: EVEJS_OUTLANDS_MEDICAL_CLONE_NEEDS_CLONE_BAY. Default: on.",
+          "pl": "Włączone = stację domową (klon medyczny) można ustawić w strukturze gracza tylko wtedy, gdy jej clone bay (usługa medyczna) jest online; stacje Outlands mają go wbudowanego. Struktura bez niego jest odrzucana z komunikatem i oznaczona w oknie Home Station jako niedostępna. Dom ustawiony wcześniej zostaje, gdy clone bay przejdzie w offline. Działa tylko przy włączonej regule klonu medycznego. Wymaga restartu. Env: EVEJS_OUTLANDS_MEDICAL_CLONE_NEEDS_CLONE_BAY. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Ship loss",
+          "pl": "Utrata statku"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "medicalCloneNeedsCloneBay"
+        ]
+      },
+      {
+        "id": "mapVisitedOnlyEnabled",
+        "label": {
+          "en": "Star map shows only visited systems",
+          "pl": "Mapa gwiezdna tylko z odwiedzonymi systemami"
+        },
+        "description": {
+          "en": "On = the client map marks the systems your character has not visited (the current system always counts as visited). Needs the Outlands client code, which is sent only when the stations window is on. Off = the map is as in EveJS. Restart needed. Env: EVEJS_OUTLANDS_MAP_VISITED_ONLY_ENABLED. Default: on.",
+          "pl": "Włączone = mapa klienta oznacza systemy, których postać nie odwiedziła (bieżący system zawsze liczy się jako odwiedzony). Wymaga kodu klienta Outlands, wysyłanego tylko przy włączonym oknie stacji. Wyłączone = mapa jak w EveJS. Wymaga restartu. Env: EVEJS_OUTLANDS_MAP_VISITED_ONLY_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Map",
+          "pl": "Mapa"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "mapVisitedOnlyEnabled"
+        ]
+      },
+      {
+        "id": "mapVisitedOnlyStyle",
+        "label": {
+          "en": "Unvisited systems on the star map",
+          "pl": "Nieodwiedzone systemy na mapie gwiezdnej"
+        },
+        "description": {
+          "en": "Neighbors = an unvisited system one stargate jump from a visited or the current system is a dark dot without a name, every other unvisited system is invisible. Dim = every unvisited system is a dark dot without a name. Hide = every unvisited system is invisible. Routes through hidden systems still work. Env: EVEJS_OUTLANDS_MAP_VISITED_ONLY_STYLE. Default: neighbors.",
+          "pl": "Sąsiedzi = nieodwiedzony system o jeden skok bramą od odwiedzonego albo bieżącego to ciemna kropka bez nazwy, pozostałe nieodwiedzone są niewidoczne. Przyciemnione = każdy nieodwiedzony system to ciemna kropka bez nazwy. Ukryte = każdy nieodwiedzony system jest niewidoczny. Trasy przez ukryte systemy dalej działają. Env: EVEJS_OUTLANDS_MAP_VISITED_ONLY_STYLE. Domyślnie: sąsiedzi."
+        },
+        "group": {
+          "en": "Map",
+          "pl": "Mapa"
+        },
+        "type": "choice",
+        "default": "neighbors",
+        "choices": [
+          {
+            "value": "neighbors",
+            "label": {
+              "en": "Neighbors",
+              "pl": "Sąsiedzi"
+            }
+          },
+          {
+            "value": "dim",
+            "label": {
+              "en": "Dim",
+              "pl": "Przyciemnione"
+            }
+          },
+          {
+            "value": "hide",
+            "label": {
+              "en": "Hide",
+              "pl": "Ukryte"
+            }
+          }
+        ],
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "mapVisitedOnlyStyle"
+        ]
+      },
+      {
+        "id": "mapVisitedOnlyFetchMinIntervalMs",
+        "label": {
+          "en": "Shortest time between visited system reads (ms)",
+          "pl": "Minimalny odstęp odczytu odwiedzonych systemów (ms)"
+        },
+        "description": {
+          "en": "Shortest time between two reads of the visited systems list for one character. Env: EVEJS_OUTLANDS_MAP_VISITED_ONLY_FETCH_MIN_INTERVAL_MS. Default: 5000.",
+          "pl": "Najkrótszy odstęp między dwoma odczytami listy odwiedzonych systemów jednej postaci. Env: EVEJS_OUTLANDS_MAP_VISITED_ONLY_FETCH_MIN_INTERVAL_MS. Domyślnie: 5000."
+        },
+        "group": {
+          "en": "Map",
+          "pl": "Mapa"
+        },
+        "type": "integer",
+        "default": 5000,
+        "minimum": 1000,
+        "maximum": 60000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "mapVisitedOnlyFetchMinIntervalMs"
+        ]
+      },
+      {
+        "id": "fittedNpcsEnabled",
+        "label": {
+          "en": "NPCs with real fits everywhere",
+          "pl": "NPC z prawdziwymi fitami wszędzie"
+        },
+        "description": {
+          "en": "On = Outlands asks Living New Eden to give NPCs in belts and combat sites real player ships and fits with named pilots (bounty and loot stay as in EveJS). Needs Living New Eden; without it NPC spawns stay as in EveJS. Off = NPC spawns follow the Living New Eden settings. Restart needed. Env: EVEJS_OUTLANDS_FITTED_NPCS_ENABLED. Default: on.",
+          "pl": "Włączone = Outlands prosi Living New Eden, by NPC na pasach i w lokacjach bojowych latali prawdziwymi statkami graczy z fitami i nazwanymi pilotami (bounty i łup jak w EveJS). Wymaga Living New Eden; bez niego spawny NPC zostają jak w EveJS. Wyłączone = spawny NPC według ustawień Living New Eden. Wymaga restartu. Env: EVEJS_OUTLANDS_FITTED_NPCS_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Fitted NPCs",
+          "pl": "NPC z fitami"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fittedNpcsEnabled"
+        ]
+      },
+      {
+        "id": "fittedNpcsDifficulty",
+        "label": {
+          "en": "Fitted NPC difficulty",
+          "pl": "Trudność NPC z fitami"
+        },
+        "description": {
+          "en": "Light = half of highsec NPCs and all other NPCs get fits, up to 6 per group, fits of their own security band. Hard = all NPCs, up to 12 per group, highsec NPCs fly lowsec fits. Brutal = all NPCs, up to 24 per group, highsec and lowsec NPCs fly nullsec fits. The number of NPCs does not change. Restart needed. Env: EVEJS_OUTLANDS_FITTED_NPCS_DIFFICULTY. Default: hard.",
+          "pl": "Lekka = połowa NPC w highsecu i wszystkie pozostałe dostają fity, do 6 na grupę, fity własnego pasma bezpieczeństwa. Ciężka = wszyscy NPC, do 12 na grupę, NPC w highsecu latają fitami z lowsecu. Brutalna = wszyscy NPC, do 24 na grupę, NPC w highsecu i lowsecu latają fitami z nullsecu. Liczba NPC się nie zmienia. Wymaga restartu. Env: EVEJS_OUTLANDS_FITTED_NPCS_DIFFICULTY. Domyślnie: ciężka."
+        },
+        "group": {
+          "en": "Fitted NPCs",
+          "pl": "NPC z fitami"
+        },
+        "type": "choice",
+        "default": "hard",
+        "choices": [
+          {
+            "value": "light",
+            "label": {
+              "en": "Light",
+              "pl": "Lekka"
+            }
+          },
+          {
+            "value": "hard",
+            "label": {
+              "en": "Hard",
+              "pl": "Ciężka"
+            }
+          },
+          {
+            "value": "brutal",
+            "label": {
+              "en": "Brutal",
+              "pl": "Brutalna"
+            }
+          }
+        ],
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fittedNpcsDifficulty"
+        ]
+      },
+      {
+        "id": "fittedNpcsSiteKinds",
+        "label": {
+          "en": "Sites with fitted NPCs",
+          "pl": "Lokacje z NPC z fitami"
+        },
+        "description": {
+          "en": "Kinds of combat sites whose NPCs get fits, separated by commas: anomaly, signature, escalation, mission. none = belts only, empty = default. Mission objectives and story NPCs stay as in EveJS. Restart needed. Env: EVEJS_OUTLANDS_FITTED_NPCS_SITE_KINDS. Default: anomaly, signature, escalation, mission.",
+          "pl": "Rodzaje lokacji bojowych, których NPC dostają fity, rozdzielone przecinkami: anomaly, signature, escalation, mission. none = tylko pasy, puste = domyślnie. Cele misji i NPC fabularni zostają jak w EveJS. Wymaga restartu. Env: EVEJS_OUTLANDS_FITTED_NPCS_SITE_KINDS. Domyślnie: anomaly, signature, escalation, mission."
+        },
+        "group": {
+          "en": "Fitted NPCs",
+          "pl": "NPC z fitami"
+        },
+        "type": "string",
+        "default": "anomaly, signature, escalation, mission",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fittedNpcsSiteKinds"
+        ]
+      },
+      {
+        "id": "fittedNpcsIncursions",
+        "label": {
+          "en": "Fitted NPCs in incursions",
+          "pl": "NPC z fitami w incursjach"
+        },
+        "description": {
+          "en": "On = Sansha incursion sites also get NPCs with fits. Off = incursion NPCs stay as in EveJS. Restart needed. Env: EVEJS_OUTLANDS_FITTED_NPCS_INCURSIONS. Default: off.",
+          "pl": "Włączone = lokacje incursji Sanshy też dostają NPC z fitami. Wyłączone = NPC incursji jak w EveJS. Wymaga restartu. Env: EVEJS_OUTLANDS_FITTED_NPCS_INCURSIONS. Domyślnie: wyłączone."
+        },
+        "group": {
+          "en": "Fitted NPCs",
+          "pl": "NPC z fitami"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fittedNpcsIncursions"
+        ]
+      },
+      {
+        "id": "fittedNpcsStandInFactions",
+        "label": {
+          "en": "Stand-in factions",
+          "pl": "Frakcje zastępcze"
+        },
+        "description": {
+          "en": "Factions without player fits that borrow the fits and pilots of another faction, as from:to faction ID pairs separated by commas, for example 500025:500010. Bounty, loot and faction stay as in EveJS. Empty = such NPCs stay as in EveJS. Restart needed. Env: EVEJS_OUTLANDS_FITTED_NPCS_STAND_IN_FACTIONS. Default: empty.",
+          "pl": "Frakcje bez fitów graczy, które pożyczają fity i pilotów innej frakcji, jako pary ID frakcji z:na rozdzielone przecinkami, na przykład 500025:500010. Bounty, łup i frakcja jak w EveJS. Puste = tacy NPC zostają jak w EveJS. Wymaga restartu. Env: EVEJS_OUTLANDS_FITTED_NPCS_STAND_IN_FACTIONS. Domyślnie: puste."
+        },
+        "group": {
+          "en": "Fitted NPCs",
+          "pl": "NPC z fitami"
+        },
+        "type": "string",
+        "default": "",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "fittedNpcsStandInFactions"
+        ]
+      },
+      {
+        "id": "ringGalaxyEnabled",
+        "label": {
+          "en": "Ring galaxy (preview)",
+          "pl": "Galaktyka w pierścieniach (podgląd)"
+        },
+        "description": {
+          "en": "No effect yet: turning it on changes nothing in the game and creates no file. Meant for a small galaxy of rings (null core, low, high, low, null rim) built from existing systems; for now its layout can only be seen with the preview tool tools/galaxyPreview.js. Restart needed. Env: EVEJS_OUTLANDS_RING_GALAXY_ENABLED. Default: off.",
+          "pl": "Jeszcze nie działa: włączenie niczego nie zmienia w grze i nie tworzy żadnego pliku. Docelowo mała galaktyka z pierścieni (rdzeń null, low, high, low, obrzeża null) z istniejących systemów; na razie jej układ pokazuje tylko narzędzie podglądu tools/galaxyPreview.js. Wymaga restartu. Env: EVEJS_OUTLANDS_RING_GALAXY_ENABLED. Domyślnie: wyłączone."
+        },
+        "group": {
+          "en": "Ring galaxy",
+          "pl": "Galaktyka w pierścieniach"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "ringGalaxyEnabled"
+        ]
+      },
+      {
+        "id": "ringGalaxySeed",
+        "label": {
+          "en": "Galaxy seed",
+          "pl": "Ziarno galaktyki"
+        },
+        "description": {
+          "en": "Text that decides the layout. The same seed gives the same galaxy. No effect yet; the preview tool takes its seeds from the command line. Env: EVEJS_OUTLANDS_RING_GALAXY_SEED. Default: outlands.",
+          "pl": "Tekst, który wyznacza układ. To samo ziarno daje tę samą galaktykę. Jeszcze nie działa; narzędzie podglądu bierze ziarna z wiersza poleceń. Env: EVEJS_OUTLANDS_RING_GALAXY_SEED. Domyślnie: outlands."
+        },
+        "group": {
+          "en": "Ring galaxy",
+          "pl": "Galaktyka w pierścieniach"
+        },
+        "type": "string",
+        "default": "outlands",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "ringGalaxySeed"
+        ]
+      },
+      {
+        "id": "ringGalaxySystemsPerFaction",
+        "label": {
+          "en": "Systems per faction",
+          "pl": "Systemów na frakcję"
+        },
+        "description": {
+          "en": "Known-space systems in the galaxy for each faction; ten factions at 80 give about 800 systems. Env: EVEJS_OUTLANDS_RING_GALAXY_SYSTEMS_PER_FACTION. Default: 80.",
+          "pl": "Systemy znanej przestrzeni w galaktyce na każdą frakcję; dziesięć frakcji po 80 daje około 800 systemów. Env: EVEJS_OUTLANDS_RING_GALAXY_SYSTEMS_PER_FACTION. Domyślnie: 80."
+        },
+        "group": {
+          "en": "Ring galaxy",
+          "pl": "Galaktyka w pierścieniach"
+        },
+        "type": "integer",
+        "default": 80,
+        "minimum": 20,
+        "maximum": 160,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "ringGalaxySystemsPerFaction"
+        ]
+      },
+      {
+        "id": "ringGalaxyZoneMinJumps",
+        "label": {
+          "en": "Ring width (jumps)",
+          "pl": "Szerokość pierścienia (skoki)"
+        },
+        "description": {
+          "en": "Smallest number of jumps across each ring, so the way from the core to the rim is long. Env: EVEJS_OUTLANDS_RING_GALAXY_ZONE_MIN_JUMPS. Default: 3.",
+          "pl": "Najmniejsza liczba skoków przez każdy pierścień, żeby droga z rdzenia na obrzeża była długa. Env: EVEJS_OUTLANDS_RING_GALAXY_ZONE_MIN_JUMPS. Domyślnie: 3."
+        },
+        "group": {
+          "en": "Ring galaxy",
+          "pl": "Galaktyka w pierścieniach"
+        },
+        "type": "integer",
+        "default": 3,
+        "minimum": 1,
+        "maximum": 8,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "ringGalaxyZoneMinJumps"
+        ]
+      },
+      {
+        "id": "ringGalaxyAllowEnclaves",
+        "label": {
+          "en": "Faction enclaves",
+          "pl": "Enklawy frakcji"
+        },
+        "description": {
+          "en": "On = a faction may hold detached pockets of its own ring nearby, which keeps faction sizes closer to the target. Off = every territory is one piece and small pockets go to a neighbour, faction sizes differ more. Env: EVEJS_OUTLANDS_RING_GALAXY_ALLOW_ENCLAVES. Default: on.",
+          "pl": "Włączone = frakcja może mieć pobliskie odcięte kawałki swojego pierścienia, dzięki czemu wielkości frakcji są bliżej celu. Wyłączone = każde terytorium jest w jednym kawałku, a małe kawałki dostaje sąsiad, wielkości frakcji różnią się bardziej. Env: EVEJS_OUTLANDS_RING_GALAXY_ALLOW_ENCLAVES. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Ring galaxy",
+          "pl": "Galaktyka w pierścieniach"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "ringGalaxyAllowEnclaves"
+        ]
+      },
+      {
+        "id": "ringGalaxyCoreFactionIds",
+        "label": {
+          "en": "Core factions",
+          "pl": "Frakcje rdzenia"
+        },
+        "description": {
+          "en": "Faction IDs holding the null core, separated by commas. Env: EVEJS_OUTLANDS_RING_GALAXY_CORE_FACTION_IDS. Default: 500019.",
+          "pl": "ID frakcji trzymających rdzeń null, rozdzielone przecinkami. Env: EVEJS_OUTLANDS_RING_GALAXY_CORE_FACTION_IDS. Domyślnie: 500019."
+        },
+        "group": {
+          "en": "Ring galaxy",
+          "pl": "Galaktyka w pierścieniach"
+        },
+        "type": "string",
+        "default": "500019",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "ringGalaxyCoreFactionIds"
+        ]
+      },
+      {
+        "id": "ringGalaxyEmpireFactionIds",
+        "label": {
+          "en": "Empire factions",
+          "pl": "Frakcje imperiów"
+        },
+        "description": {
+          "en": "Faction IDs holding the high ring and the inner low ring, separated by commas. Env: EVEJS_OUTLANDS_RING_GALAXY_EMPIRE_FACTION_IDS. Default: 500001, 500002, 500003, 500004.",
+          "pl": "ID frakcji trzymających pierścień high i wewnętrzny low, rozdzielone przecinkami. Env: EVEJS_OUTLANDS_RING_GALAXY_EMPIRE_FACTION_IDS. Domyślnie: 500001, 500002, 500003, 500004."
+        },
+        "group": {
+          "en": "Ring galaxy",
+          "pl": "Galaktyka w pierścieniach"
+        },
+        "type": "string",
+        "default": "500001, 500002, 500003, 500004",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "ringGalaxyEmpireFactionIds"
+        ]
+      },
+      {
+        "id": "ringGalaxyPirateFactionIds",
+        "label": {
+          "en": "Rim pirate factions",
+          "pl": "Frakcje pirackie obrzeży"
+        },
+        "description": {
+          "en": "Faction IDs holding the outer low ring and the null rim, separated by commas. Env: EVEJS_OUTLANDS_RING_GALAXY_PIRATE_FACTION_IDS. Default: 500010, 500011, 500012, 500020, 500025.",
+          "pl": "ID frakcji trzymających zewnętrzny low i obrzeża null, rozdzielone przecinkami. Env: EVEJS_OUTLANDS_RING_GALAXY_PIRATE_FACTION_IDS. Domyślnie: 500010, 500011, 500012, 500020, 500025."
+        },
+        "group": {
+          "en": "Ring galaxy",
+          "pl": "Galaktyka w pierścieniach"
+        },
+        "type": "string",
+        "default": "500010, 500011, 500012, 500020, 500025",
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "ringGalaxyPirateFactionIds"
+        ]
+      },
+      {
+        "id": "ringGalaxyIncludePochven",
+        "label": {
+          "en": "Include Pochven",
+          "pl": "Z Pochven"
+        },
+        "description": {
+          "en": "No effect yet. On = the 27 Pochven systems stay reachable next to the core. Env: EVEJS_OUTLANDS_RING_GALAXY_INCLUDE_POCHVEN. Default: on.",
+          "pl": "Jeszcze nie działa. Włączone = 27 systemów Pochven zostaje osiągalnych obok rdzenia. Env: EVEJS_OUTLANDS_RING_GALAXY_INCLUDE_POCHVEN. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Ring galaxy",
+          "pl": "Galaktyka w pierścieniach"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "ringGalaxyIncludePochven"
+        ]
+      },
+      {
+        "id": "ringGalaxyWormholeSkipCapitals",
+        "label": {
+          "en": "No wormholes at capitals",
+          "pl": "Bez wormholi w stolicach"
+        },
+        "description": {
+          "en": "No effect yet. On = wormholes from J-space never end in a faction capital. Env: EVEJS_OUTLANDS_RING_GALAXY_WORMHOLE_SKIP_CAPITALS. Default: on.",
+          "pl": "Jeszcze nie działa. Włączone = wormhole z J-space nigdy nie kończą się w stolicy frakcji. Env: EVEJS_OUTLANDS_RING_GALAXY_WORMHOLE_SKIP_CAPITALS. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Ring galaxy",
+          "pl": "Galaktyka w pierścieniach"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "ringGalaxyWormholeSkipCapitals"
+        ]
+      },
+      {
+        "id": "ringGalaxyWormholeKspaceStaticShare",
+        "label": {
+          "en": "Share of J-space statics to known space",
+          "pl": "Udział statyków J-space do znanej przestrzeni"
+        },
+        "description": {
+          "en": "No effect yet. Part of the J-space static wormholes that lead into the galaxy; 1 = as in EveJS. Env: EVEJS_OUTLANDS_RING_GALAXY_WORMHOLE_KSPACE_STATIC_SHARE. Default: 1.",
+          "pl": "Jeszcze nie działa. Część statycznych wormholi J-space prowadzących do galaktyki; 1 = jak w EveJS. Env: EVEJS_OUTLANDS_RING_GALAXY_WORMHOLE_KSPACE_STATIC_SHARE. Domyślnie: 1."
+        },
+        "group": {
+          "en": "Ring galaxy",
+          "pl": "Galaktyka w pierścieniach"
+        },
+        "type": "number",
+        "default": 1,
+        "minimum": 0,
+        "maximum": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "ringGalaxyWormholeKspaceStaticShare"
+        ]
+      },
+      {
+        "id": "ringGalaxyClientProbe",
+        "label": {
+          "en": "Ring galaxy client test",
+          "pl": "Test klienta galaktyki w pierścieniach"
+        },
+        "description": {
+          "en": "Test only: the client draws about 80 systems as a piece of a spiral galaxy with new security, links and map positions, and reports every step to the server log. The server world does not change; turn it off, restart the server and log in again to get the original map back. Env: EVEJS_OUTLANDS_RING_GALAXY_CLIENT_PROBE. Default: off.",
+          "pl": "Tylko test: klient rysuje około 80 systemów jako fragment galaktyki spiralnej z nowym security, połączeniami i pozycjami na mapie i zgłasza wynik każdego kroku do logu serwera. Świat na serwerze się nie zmienia; wyłączenie i ponowne zalogowanie przywraca oryginalną mapę. Env: EVEJS_OUTLANDS_RING_GALAXY_CLIENT_PROBE. Domyślnie: wyłączone."
+        },
+        "group": {
+          "en": "Ring galaxy",
+          "pl": "Galaktyka w pierścieniach"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "ringGalaxyClientProbe"
+        ]
+      }
+    ]
+  },
+  "updates": {
+    "provider": "github",
+    "repository": "SarJin91/EVEjsMods",
+    "asset": "outlands-{version}.zip",
+    "channel": "stable",
+    "tagPrefix": "outlands-v",
+    "preserveFiles": [
+      ".env"
+    ]
+  }
+}

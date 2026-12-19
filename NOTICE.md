@@ -102,6 +102,28 @@ Own code. Seams read from EveJS sources (AGPL-3.0-only); no third-party code.
 | EveJS | AGPL-3.0-only | Wraps the NPC loot roll and the salvage container transfer. |
 | EVE SDE build 3396210 | CCP | `data/factionLoot.json`, `data/pirateNpcGroups.json`. |
 
+## blueprintResearch
+
+| Source | Licence | Used for |
+|---|---|---|
+| EveJS | AGPL-3.0-only | Wraps the scan, kill, market and industry calls; EveJS modules are only read, never copied. |
+| shipWing, livingNewEden, blueprintDrops (this repository) | MIT / own code | Loader, adapter, client window delivery and Neocom button patterns (see `mods/blueprintResearch/CREDITS.md`). |
+| EVE SDE | CCP | Type and graphic IDs in `data/`. |
+
+## outlands
+
+| Source | Licence | Used for |
+|---|---|---|
+| EveJS | AGPL-3.0-only | Wraps service handlers and changes one value of the live config; adds rows to the `structureTypes` table. EveJS modules are only read, never copied. |
+| blueprintResearch, shipWing, livingNewEden, blueprintDrops, marketAllRegions (this repository) | MIT / own code | Loader, adapter, client delivery, market filter and settings patterns (see `mods/outlands/CREDITS.md`). |
+
+## modItemsBrowser
+
+| Source | Licence | Used for |
+|---|---|---|
+| customTypes (this repository) | own code | Read-only catalog API of the accepted packs. |
+| modItemsBrowser client window | own code | Neocom button and window patterns of shipWing and outlands. |
+
 ## X-Eve Living Universe MIT notice
 
 The following notice covers the code in `mods/livingNewEden` that is ported or

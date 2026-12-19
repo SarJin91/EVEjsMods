@@ -35,7 +35,8 @@ function specOf(spec) {
   if (!spec || typeof spec !== "object" || !isPositiveInt(spec.typeId)) return null;
   if (!(Number.isFinite(spec.maxM3) && spec.maxM3 > 0)) return null;
   if (spec.maxIsk !== undefined && !(Number.isFinite(spec.maxIsk) && spec.maxIsk > 0)) return null;
-  return { typeId: spec.typeId, maxM3: spec.maxM3, maxIsk: spec.maxIsk };
+  if (spec.maxUnits !== undefined && !isPositiveInt(spec.maxUnits)) return null;
+  return { typeId: spec.typeId, maxM3: spec.maxM3, maxIsk: spec.maxIsk, maxUnits: spec.maxUnits };
 }
 
 function writeFailed(result, fallback) {
@@ -76,6 +77,7 @@ function fillCargoFrom(seams, entityId, spec) {
     if (s.maxIsk !== undefined && price === null) return { ok: false, reason: "NO_PRICE", detail: String(s.typeId) };
     let units = Math.floor(s.maxM3 / volume);
     if (s.maxIsk !== undefined) units = Math.min(units, Math.floor(s.maxIsk / price));
+    if (s.maxUnits !== undefined) units = Math.min(units, s.maxUnits);
     units = Math.max(0, units);
     const listed = store.listNativeCargoForEntity(entityId);
     const rows = (Array.isArray(listed) ? listed : []).filter((r) => r && typeof r === "object"

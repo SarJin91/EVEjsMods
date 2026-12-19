@@ -19,8 +19,9 @@ const { createWorldStateRepository } = require("../../lib/world/worldStateReposi
 const { planTerritoryTrim } = require("../../lib/strategy/ai/territoryTrim");
 const { TRIM_EVENT } = require("../../lib/strategy/territoryTrimService");
 const { REGISTRY_DATA_V1 } = require("../../lib/strategy/registry");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { harness: H } = require("../battle/settlement.test");
+const { seedDbFile } = require("../_support/dbTemplate");
 const { k3StaticMap } = require("./fixtures/k3Cluster.fixture");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
@@ -341,6 +342,7 @@ module.exports = ({ test, skip, bench }) => {
 
     const seedTmp = fs.mkdtempSync(path.join(os.tmpdir(), "lne-trim-seed-"));
     const seedFile = path.join(seedTmp, "world.sqlite");
+    seedDbFile(sqliteDriver, seedFile, { seed: 1 });
     const seedOpened = openStore({ filePath: seedFile, openDatabase: (f) => new sqliteDriver.Database(f), exclusiveLock: true,
       busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5, randomSeed: () => 1 });
     assert.ok(seedOpened.ok, JSON.stringify(seedOpened));
@@ -420,6 +422,7 @@ module.exports = ({ test, skip, bench }) => {
       const sqliteDriver = resolveSqliteDriver(found.srcDir);
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lne-tt5-bound-"));
       const file = path.join(tmp, "world.sqlite");
+      seedDbFile(sqliteDriver, file, { seed: 1 });
       const opened2 = openStore({ filePath: file, openDatabase: (f) => new sqliteDriver.Database(f), exclusiveLock: true,
         busyTimeoutMs: 0, maxRowsPerTransaction: bound, maxWriteMsPerPass: 5, randomSeed: () => 1 });
       assert.ok(opened2.ok, JSON.stringify(opened2));
@@ -470,6 +473,7 @@ module.exports = ({ test, skip, bench }) => {
 
       const seedTmp = fs.mkdtempSync(path.join(os.tmpdir(), "lne-tt5b-seed-"));
       const seedFile = path.join(seedTmp, "world.sqlite");
+      seedDbFile(sqliteDriver, seedFile, { seed: 1 });
       const seedOpened = openStore({ filePath: seedFile, openDatabase: (f) => new sqliteDriver.Database(f), exclusiveLock: true,
         busyTimeoutMs: 0, maxRowsPerTransaction: 500, maxWriteMsPerPass: 5, randomSeed: () => 1 });
       assert.ok(seedOpened.ok, JSON.stringify(seedOpened));

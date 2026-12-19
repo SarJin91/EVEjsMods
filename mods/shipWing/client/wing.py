@@ -22,6 +22,9 @@ try:
     CAPTION = 'Ship Wing'
     CARGO_WINDOW_ID = 'shipWingCargoWindow1'
     CARGO_CAPTION = 'Ship Wing Cargo'
+    DPS_WINDOW_ID = 'shipWingDpsWindow1'
+    DPS_CAPTION = 'Ship Wing DPS'
+    _SW_DPS_RETRIES = 5
     _SW_CARGO_REFETCH_MS = 1000
     _SW_CARGO_STALE_MS = 30000
     _SW_CARGO_SECTION_ROWS = 30
@@ -90,8 +93,10 @@ try:
         'cargo.move': 'Move to the target ship',
         'cargo.collect': 'Collect the cargo of all bay ships into your ship',
         'cargo.open': 'Open the cargo hold of this ship',
+        'dps': 'DPS window',
     }
     _SW_CARGO_BAR_LABELS = {'closed': 'Crg', 'open': 'Crg-'}
+    _SW_DPS_BAR_LABELS = {'closed': 'Dps', 'open': 'Dps-'}
     _SW_CARGO_MOVE_LABEL = 'Mv'
     _SW_OPEN_CARGO = (
         ('openShipBay', 'eve.client.script.ui.services.menuSvcExtras.openFunctions', 'OpenShipBay'),
@@ -173,6 +178,9 @@ try:
         'setRenamed': 'renamed to {name}', 'setDeleted': 'wing {name} deleted', 'setAdded': '{count} added',
         'setRemoved': '{count} removed', 'setNotSaved': 'not saved',
         'notLaunchedLimit': '{count} not launched, limit {limit}',
+        'dpsHead': 'DPS of the wing ships', 'dpsWeapons': 'Wpn {v}', 'dpsDrones': 'Dr {n}/{max} {v}',
+        'dpsTotal': 'DPS {v}', 'dpsSpace': 'In space {v}', 'dpsAll': 'All {v}', 'dpsOff': 'off',
+        'dpsNoAmmo': 'no ammo', 'dpsTypes': 'EM {em} Th {th} Kin {ki} Exp {ex}',
     }
     _SW_SET_REASON_TEXT = {
         'WING_SETS_OFF': 'wings off', 'NO_HOST': 'no ship with a bay', 'SET_NOT_FOUND': 'no such wing',
@@ -313,6 +321,7 @@ try:
     _SW_PATCH_RETRY_MS = 2000
     _SW_PATCH_TRIES = 90
     _SW_PATCH_WAIT_TRIES = 300
+    _SW_NEO_WATCH_MS = 5000
     _SW_HUD_TRIES = 15
     _SW_MENU_NAMES = 10
     _SW_PLACE_KEYS = ('shipid', 'solarsystemid', 'stationid', 'structureid')
@@ -424,6 +433,17 @@ try:
         if len(text) > chars:
             return text[:max(1, chars - 2)] + '..'
         return text
+
+    def _sw_dps_list(value):
+        value = list(value) if isinstance(value, (list, tuple)) else []
+        return [_sw_int(v) for v in (value + [0, 0, 0, 0])[:4]]
+
+    def _sw_dps(values):
+        return '%.1f' % (sum(values) / 10.0)
+
+    def _sw_dps_types(values):
+        em, th, ki, ex = [_sw_dps([v]) for v in values]
+        return _sw_f('dpsTypes', em=em, th=th, ki=ki, ex=ex)
 
     def _sw_bar_lines(main, toggles, cap):
         cap = max(1, int(cap))
@@ -1112,6 +1132,7 @@ try:
                 self.formation_ok = True
                 self.combo_ok = True
                 self.owner.cargo.cargo_ok = True
+                self.owner.dps.dps_ok = True
                 self.sets_ok = True
                 self.btn_color = True
                 self.hp_color = True
@@ -1175,7 +1196,8 @@ try:
             lines = _sw_bar_lines(main, toggles, _SW_BAR_MAX_BUTTONS)
             formation = self.formation_of(snapshot) if self.formation_ok else None
             cargo_on = self.owner.cargo.cargo_on(snapshot)
-            lines = _sw_tools_line(lines, toggles, formation is not None or cargo_on)
+            dps_on = self.owner.dps.enabled(snapshot)
+            lines = _sw_tools_line(lines, toggles, formation is not None or cargo_on or dps_on)
             for index, specs in enumerate(lines):
                 extra = {'padTop': _SW_BUTTON_GAP, 'clipChildren': True}
                 last = index == len(lines) - 1
@@ -1188,6 +1210,8 @@ try:
                     group += self.add_formation(bar, formation, bool(specs))
                 if last and cargo_on:
                     group += self.add_cargo_bar(bar, bool(specs) or formation is not None)
+                if last and dps_on:
+                    group += self.add_dps_bar(bar, bool(specs) or formation is not None or cargo_on)
                 self.fit(bar, group, _SW_BUTTON_HEIGHT)
             sets = _sw_wing_sets(snapshot) if self.sets_ok else None
             if sets is not None:
@@ -1467,6 +1491,19 @@ try:
             except Exception as error:
                 self.owner.cargo.cargo_ok = False
                 self.emit([_sw_item('ui.cargo', 'button.' + _sw_error_name(error))])
+                return []
+
+        def add_dps_bar(self, row, after):
+            try:
+                dps = self.owner.dps
+                spot = {'padRight': _SW_BUTTON_GAP, 'padLeft': _SW_GAP if after else 0}
+                made = self.place(self.make('button', _SW_BUTTON_CLASSES), spot, parent=row,
+                                  label=_SW_DPS_BAR_LABELS['open' if dps.is_open() else 'closed'],
+                                  func=lambda *a, **k: dps.toggle(), align=self.const.TOLEFT)
+                return [self.with_hint(made, _SW_BUTTON_HINTS['dps'])]
+            except Exception as error:
+                self.owner.dps.dps_ok = False
+                self.emit([_sw_item('ui.dps', 'button.' + _sw_error_name(error))])
                 return []
 
         def add_sets(self, cont, sets, snapshot):
@@ -1761,7 +1798,8 @@ try:
             sets = _sw_wing_sets(s)
             return ([_sw_row_id(ship) for ship in ships], any([self.drones_of(ship) for ship in ships]),
                     any([self.engage_of(ship) for ship in ships]), list(s.get('verbs') or ()), self.formation_of(s),
-                    self.button_colors_on(s), s.get('cargo') is True, sets, sets and sets[0] and s.get('limit'),
+                    self.button_colors_on(s), s.get('cargo') is True, s.get('dps') is True, sets,
+                    sets and sets[0] and s.get('limit'),
                     self.hp_live or [(ship.get('targetName'), ship.get('refusal')) for ship in ships])
 
         def active_key(self, ship, snapshot):
@@ -1954,6 +1992,7 @@ try:
     class _ShipWingCargoWindow(_ShipWingWindow):
         window_id = CARGO_WINDOW_ID
         caption = CARGO_CAPTION
+        tag = 'ui.cargo'
 
         def __init__(self, owner):
             _ShipWingWindow.__init__(self, owner)
@@ -2059,6 +2098,8 @@ try:
         def cargo_on(self, snapshot):
             return isinstance(snapshot, dict) and snapshot.get('cargo') is True and self.cargo_ok
 
+        enabled = cargo_on
+
         def header_text(self, snapshot):
             return self.note or _sw_f('cargoHead')
 
@@ -2080,7 +2121,7 @@ try:
                 try:
                     if not self.owner.current() or owner_generation != self.owner.generation:
                         return
-                    if not self.cargo_on(self.owner.state):
+                    if not self.enabled(self.owner.state):
                         return
                     self.close('reopen')
                     self.note = ''
@@ -2101,10 +2142,10 @@ try:
                     self.const = _sw_uiconst()
                     self.body = self.make('cont', _SW_CONT_CLASSES)(parent=parent, align=self.const.TOALL)
                     self.build(self.owner.state)
-                    items.append(_sw_item('ui.cargo.win', None))
+                    items.append(_sw_item(self.tag + '.win', None))
                     self.cargo_refresh()
                 except Exception as error:
-                    items.append(_sw_item('ui.cargo.win', '%s.%s' % (self.step, _sw_error_name(error))))
+                    items.append(_sw_item(self.tag + '.win', '%s.%s' % (self.step, _sw_error_name(error))))
                     self.close('build')
             finally:
                 self.collect = None
@@ -2138,13 +2179,16 @@ try:
             self.fit(line, made, _SW_BUTTON_HEIGHT)
             self.step = 'rows'
             holder = self.add_holder()
-            if isinstance(self.cargo_data, dict):
-                self.add_cargo_rows(holder)
-            else:
-                label(parent=holder, text=_sw_f('loading'), align=const.TOTOP)
+            self.rows_of(holder, label)
             self.holder = holder
             self.scroll_restore(holder, position)
             self.drawn = self.signature()
+
+        def rows_of(self, holder, label):
+            if isinstance(self.cargo_data, dict):
+                self.add_cargo_rows(holder)
+            else:
+                label(parent=holder, text=_sw_f('loading'), align=self.const.TOTOP)
 
         def render(self, generation):
             self.render_pending = False
@@ -2163,7 +2207,7 @@ try:
                     self.close('rows')
                     self.owner.window.request_render()
             except Exception as error:
-                self.emit([_sw_item('ui.cargo.render', '%s.%s' % (self.step, _sw_error_name(error)))])
+                self.emit([_sw_item(self.tag + '.render', '%s.%s' % (self.step, _sw_error_name(error)))])
                 self.close('render')
                 self.owner.window.request_render()
 
@@ -2183,7 +2227,7 @@ try:
         def state_changed(self, before, pushed=True):
             if not self.is_open():
                 return
-            if not self.cargo_on(self.owner.state):
+            if not self.enabled(self.owner.state):
                 self.close('off')
                 self.owner.window.request_render()
                 return
@@ -2371,7 +2415,7 @@ try:
             self.fetched_at = _sw_now()
             self.waited = 0
             self.fetch_generation = self.generation
-            _sw_uthread.new(self.fetch_cargo, self.generation)
+            _sw_uthread.new(self.fetch, self.generation)
 
         def cargo_cycle(self):
             try:
@@ -2404,9 +2448,14 @@ try:
                 if generation == self.generation:
                     self.cargo_ok = False
                 self.emit([_sw_item('ui.cargo', _sw_error_name(error))])
+            self.fetched(generation, self.cargo_ok)
+
+        fetch = fetch_cargo
+
+        def fetched(self, generation, ok):
             if generation == self.generation:
                 self.fetching = False
-                if self.cargo_ok:
+                if ok:
                     self.request_render()
                     if self.again:
                         self.again = False
@@ -2533,6 +2582,103 @@ try:
                 self.emit([_sw_item('ui.cargo', 'collect.' + _sw_error_name(error))])
             self.after_rpc(generation)
 
+    class _ShipWingDpsWindow(_ShipWingCargoWindow):
+        window_id = DPS_WINDOW_ID
+        caption = DPS_CAPTION
+        tag = 'ui.dps'
+
+        def __init__(self, owner):
+            _ShipWingCargoWindow.__init__(self, owner)
+            self.dps_ok = True
+            self.forget()
+
+        def forget(self):
+            _ShipWingCargoWindow.forget(self)
+            self.dps_data = None
+            self.retries = 0
+            self.seen = None
+
+        def close(self, where):
+            _ShipWingCargoWindow.close(self, where)
+            self.retries = 0
+
+        def enabled(self, snapshot):
+            return isinstance(snapshot, dict) and snapshot.get('dps') is True and self.dps_ok
+
+        def signature(self):
+            return _sw_frozen(self.dps_data)
+
+        def header_text(self, snapshot):
+            return self.note or _sw_f('dpsHead')
+
+        def rows_key(self):
+            return [(_sw_int(ship.get('shipItemID')), ship.get('state')) for ship in self.ships(self.owner.state)]
+
+        def state_changed(self, before, pushed=True):
+            if self.rows_key() != self.seen or not self.enabled(self.owner.state):
+                self.retries = 0
+                _ShipWingCargoWindow.state_changed(self, before)
+
+        def rows_of(self, holder, label):
+            data = self.dps_data
+            if not isinstance(data, dict):
+                label(parent=holder, text=_sw_f('loading'), align=self.const.TOTOP)
+                return
+            lines = []
+            for ship in [ship for ship in (data.get('ships') or ()) if isinstance(ship, dict)]:
+                w = _sw_dps_list(ship.get('w'))
+                d = _sw_dps_list(ship.get('d'))
+                off = ship.get('doff') is True
+                kept = w if off else [a + b for a, b in zip(w, d)]
+                drones = _sw_f('dpsDrones', n=_sw_int(ship.get('dn')), max=_sw_int(ship.get('dmax')), v=_sw_dps(d))
+                if off:
+                    drones += ' ' + _sw_f('dpsOff')
+                text = '%s (%s): %s, %s, %s' % (_sw_short(ship.get('name') or '?', _SW_TARGET_CHARS),
+                                                _sw_short(ship.get('typeName') or '?', _SW_TARGET_CHARS),
+                                                _sw_f('dpsWeapons', v=_sw_dps(w)), drones,
+                                                _sw_f('dpsTotal', v=_sw_dps(kept)))
+                if _sw_int(ship.get('noAmmo')) > 0:
+                    text += ', ' + _sw_f('dpsNoAmmo')
+                lines += [text, '   ' + _sw_dps_types(kept)]
+            total = data.get('total') if isinstance(data.get('total'), dict) else {}
+            for key, name in (('space', 'dpsSpace'), ('all', 'dpsAll')):
+                values = _sw_dps_list(total.get(key))
+                lines.append('%s  %s' % (_sw_f(name, v=_sw_dps(values)), _sw_dps_types(values)))
+            for text in lines:
+                label(parent=holder, text=text, align=self.const.TOTOP)
+
+        def fetch(self, generation):
+            self.seen = self.rows_key()
+            try:
+                result = self.owner.sm.RemoteSvc(SVC).GetDps()
+                if generation == self.generation:
+                    if not isinstance(result, dict):
+                        self.dps_ok = False
+                        self.emit([_sw_item('ui.dps', 'Absent')])
+                    elif result.get('v') != WIRE:
+                        self.emit([_sw_item('ui.wire', 'Mismatch')])
+                    elif result.get('ok'):
+                        self.dps_data = result
+                        self.note = ''
+                        self.retry(result)
+                    else:
+                        self.dps_data = None
+                        self.note = _sw_words(result.get('reason') or 'REFUSED', _SW_REASON_TEXT)
+            except Exception as error:
+                if generation == self.generation:
+                    self.dps_ok = False
+                self.emit([_sw_item('ui.dps', _sw_error_name(error))])
+            self.fetched(generation, self.dps_ok)
+
+        def retry(self, result):
+            if _sw_int(result.get('pending')) <= 0:
+                self.retries = 0
+            elif self.retries < _SW_DPS_RETRIES and not self.trailing:
+                self.retries += 1
+                self.trailing = True
+                wait = max(_sw_int(result.get('retryMs')), _SW_CARGO_REFETCH_MS)
+                _sw_uthread.new(self.trail, self.generation, wait)
+
     class _ShipWingClient(object):
         __notifyevents__ = [NOTIFY_STATE, NOTIFY_OPEN, 'OnSessionChanged', 'OnDisconnect']
 
@@ -2550,6 +2696,7 @@ try:
             self.reported_generation = 0
             self.window = _ShipWingWindow(self)
             self.cargo = _ShipWingCargoWindow(self)
+            self.dps = _ShipWingDpsWindow(self)
             self.cards = _ShipWingCards(self)
             self.intro_sent = False
             self.place = None
@@ -2593,9 +2740,14 @@ try:
                 self.cargo.close(where)
             except Exception:
                 pass
+            try:
+                self.dps.close(where)
+            except Exception:
+                pass
             if where in ('session', 'dispose'):
                 try:
                     self.cargo.forget()
+                    self.dps.forget()
                 except Exception:
                     pass
 
@@ -2604,12 +2756,20 @@ try:
                 self.cargo.watch()
             except Exception as error:
                 self.report([_sw_item('ui.cargo.state', _sw_error_name(error))])
+            try:
+                self.dps.watch()
+            except Exception as error:
+                self.report([_sw_item('ui.dps.state', _sw_error_name(error))])
 
         def cargo_state(self, previous, pushed=True):
             try:
                 self.cargo.state_changed(previous, pushed)
             except Exception as error:
                 self.report([_sw_item('ui.cargo.state', _sw_error_name(error))])
+            try:
+                self.dps.state_changed(previous, pushed)
+            except Exception as error:
+                self.report([_sw_item('ui.dps.state', _sw_error_name(error))])
 
         def cargo_tick(self, step):
             try:
@@ -2779,6 +2939,9 @@ try:
             if not done.get('running'):
                 done['running'] = True
                 _sw_uthread.new(self.patch_loop, state['generation'], done)
+            if not done.get('watch'):
+                done['watch'] = True
+                _sw_uthread.new(self.neocom_watch, state['generation'])
 
         def patch_loop(self, gen, done):
             failed = {}
@@ -2937,7 +3100,9 @@ try:
             if self.cards.ui().get('neocom') is not True:
                 if old is not None:
                     state['neocom'] = None
-                    self.sm.GetService('neocom').UnregisterFixedButtonExtension(old)
+                    neo = self.sm.GetService('neocom')
+                    if old in getattr(neo, '_fixedButtonExtensions', (old,)):
+                        neo.UnregisterFixedButtonExtension(old)
                 return True
             if not self.sm.IsServiceRunning('neocom'):
                 return False
@@ -2956,6 +3121,28 @@ try:
                 except Exception as error:
                     self.report([_sw_item('ui.neocom.rebuild', _sw_error_name(error))])
             return True
+
+        def neocom_lost(self):
+            try:
+                made = _sw_state().get('neocom')
+                if made is None or not self.sm.IsServiceRunning('neocom'):
+                    return False
+                exts = getattr(self.sm.GetService('neocom'), '_fixedButtonExtensions', None)
+                return exts is not None and made not in exts
+            except Exception:
+                return False
+
+        def neocom_reinstall(self):
+            try:
+                self.patch_neocom()
+            except Exception as error:
+                self.report([_sw_item('ui.neocom.reinstall', _sw_error_name(error))])
+
+        def neocom_watch(self, gen):
+            while _sw_state()['generation'] == gen and self.current():
+                _sw_blue.pyos.synchro.SleepWallclock(_SW_NEO_WATCH_MS)
+                if _sw_state()['generation'] == gen and self.current() and self.neocom_lost():
+                    self.neocom_reinstall()
 
         def neocom_extension(self):
             ext, node, button, kind, table = [_sw_neo(key) for key in ('ext', 'btn', 'cls', 'const', 'map')]

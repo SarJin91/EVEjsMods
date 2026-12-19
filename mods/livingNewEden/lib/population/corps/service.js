@@ -1302,8 +1302,8 @@ function createCorpsService(deps) {
       const factionId = homeFactionOf(row);
       if (!(factionId > 0)) continue;
       const F = regionPrices === null ? SF : regionPrices.factionOf(row.regionId);
-      out.push({ corpId: row.corpId, regionId: row.regionId, factionId, minerals: row.minerals,
-        unitIsk: F.mineralSellIsk, iskRoom: Math.max(0, MAX_ISK - row.isk) });
+      out.push({ corpId: row.corpId, regionId: row.regionId, homeSystemId: row.homeId, factionId,
+        minerals: row.minerals, unitIsk: F.mineralSellIsk, iskRoom: Math.max(0, MAX_ISK - row.isk) });
     }
     return out;
   }

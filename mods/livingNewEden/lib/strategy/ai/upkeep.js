@@ -235,7 +235,8 @@ function planUpkeep(snapshot, supply, params) {
   }
   if (shortfall > 0) notes.push(`UPKEEP_SHORTFALL:${shortfall}`);
   const intent = { ...base, periods, charged, paidUntilFrom: u.paidUntil, paidUntilTo: u.paidUntil + periods * period,
-    delta, reserveDelta, shortfall, unpaidPeriodsTo: unpaid, abandon };
+    delta, reserveDelta, shortfall, unpaidPeriodsTo: unpaid, abandon,
+    ...(params.upkeepDraw ? { ships: Math.max(0, u.liveShips || 0) } : {}) };
   const projected = { resourceUnits: res + delta, reserveUnits: reserve + reserveDelta };
   const relief = reliefFor(unpaid, abandon, notes);
   return { intents: [intent], notes, projected, offensiveAllowed: allowed(unpaid, projected.resourceUnits),

@@ -3,7 +3,7 @@
 const assert = require("node:assert");
 const path = require("node:path");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { trafficSettingsOf, TRAFFIC_METRICS } = require("../../lib/highsecLife/schema");
 const { trafficCapOf, planSpawns, pickRoute, stepShip } = require("../../lib/highsecLife/traffic/plan");
 const { createTraffic } = require("../../lib/highsecLife/traffic/service");

@@ -14,7 +14,7 @@ const { capitalAttachParamsOf, escalationParamsOf, capitalLevelParamsOf, capital
   require("../../lib/strategy/reviewService");
 const { capitalClassesOf } = require("../../lib/strategy/data/factionHullClasses");
 const { rowBoundsOfConfig } = require("../../lib/strategy/reviewBound");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { createManualClock } = require("../../lib/util/clock");
 const { createRng } = require("../../lib/util/rng");
 const { createIdGenerator } = require("../../lib/util/ids");

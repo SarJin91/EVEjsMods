@@ -33,6 +33,31 @@ function ready() {
 }
 
 module.exports = ({ test }) => {
+  test("delivery-warns-once-when-too-large", () => {
+    const lines = { warn: [], debug: [] };
+    const delivery = createClientDelivery({ encoded: "AAAA",
+      log: { warn: (line) => lines.warn.push(line), debug: (line) => lines.debug.push(line) } });
+    delivery.setReady(true);
+    const big = marshaled(`(${"1".repeat(MAX_SIGNED_FUNC_BYTES)})`);
+    assert.strictEqual(delivery.compose(big), big);
+    assert.strictEqual(lines.warn.length, 1);
+    assert.ok(lines.warn[0].includes("signedFunc would be")
+      && lines.warn[0].includes("further skips are logged at debug level"), lines.warn[0]);
+    assert.strictEqual(delivery.compose(big), big);
+    assert.strictEqual(lines.warn.length, 1);
+    assert.strictEqual(lines.debug.length, 1);
+    assert.strictEqual(delivery.stats().counters["skipped.tooLarge"], 2);
+    const debugOnly = [];
+    const plain = createClientDelivery({ encoded: "AAAA", log: { debug: (line) => debugOnly.push(line) } });
+    plain.setReady(true);
+    assert.strictEqual(plain.compose(big), big);
+    assert.ok(debugOnly.length === 1 && debugOnly[0].includes("signedFunc would be"));
+    const throwing = createClientDelivery({ encoded: "AAAA", log: { warn: () => { throw new Error("x"); } } });
+    throwing.setReady(true);
+    assert.strictEqual(throwing.compose(big), big);
+    assert.strictEqual(throwing.stats().counters["skipped.tooLarge"], 1);
+  });
+
   test("CD1 compose: 0x74 header, length, ASCII, original expression unchanged, base64 -> inflate = wing.py; "
     + "the SAME object back when not ready, bad header, bad length, > 256 KB", () => {
     const { delivery } = ready();
@@ -263,7 +288,7 @@ module.exports = ({ test }) => {
     assert.ok(rpc.length >= 4, rpc.join());
     for (const name of rpc) {
       assert.ok(["GetState", "Command", "SetDrones", "SetEngage", "SetFormation", "Report", "GetCargo", "MoveCargo",
-        "CollectCargo", "GetTexts", "EditWingSets"].includes(name), name);
+        "CollectCargo", "GetTexts", "EditWingSets", "GetDps"].includes(name), name);
     }
     assert.ok(text.includes("RemoteSvc(SVC).GetCargo()") && text.includes("RemoteSvc(SVC).MoveCargo([item_id], target, "
       + "None, None)"), "the window sends GetCargo and MoveCargo");
@@ -697,10 +722,11 @@ module.exports = ({ test }) => {
       }
     };
     order(["lines = _sw_bar_lines(main, toggles, _SW_BAR_MAX_BUTTONS)",
-      "lines = _sw_tools_line(lines, toggles, formation is not None or cargo_on)",
+      "lines = _sw_tools_line(lines, toggles, formation is not None or cargo_on or dps_on)",
       "for index, specs in enumerate(lines):", "last = index == len(lines) - 1",
       "if last and formation is not None:", "group += self.add_formation(bar, formation, bool(specs))",
       "if last and cargo_on:", "group += self.add_cargo_bar(bar, bool(specs) or formation is not None)",
+      "if last and dps_on:", "group += self.add_dps_bar(bar, bool(specs) or formation is not None or cargo_on)",
       "self.fit(bar, group, _SW_BUTTON_HEIGHT)", "self.step = 'rows'"], build);
     const formation = method("add_formation");
     assert.ok(!formation.includes("parent=self.body") && formation.includes("parent=row, text=_sw_f('formation')"));
@@ -795,7 +821,7 @@ module.exports = ({ test }) => {
       "def drain():",
       "    while Q:",
       "        f, a = Q.pop(0)",
-      "        if getattr(f, '__name__', '') != 'loop':",
+      "        if getattr(f, '__name__', '') not in ('loop', 'neocom_watch'):",
       "            f(*a)",
       "m = types.ModuleType('swfake')",
       "class Ctl(object):",
@@ -1047,6 +1073,202 @@ module.exports = ({ test }) => {
       "another character: no data, target, folds or show-all of the old one, the window closed");
   });
 
+  test("CD-DPS1 wing.py DPS window: own class on the Cargo window, own id and caption, GetDps in RemoteSvc, no copy "
+    + "of the Cargo close and scroll handling", () => {
+    const text = wingText();
+    const constant = (name) => new RegExp(`^ {4}${name} = (.+)$`, "m").exec(text)[1];
+    assert.strictEqual(constant("DPS_WINDOW_ID"), "'shipWingDpsWindow1'");
+    assert.strictEqual(constant("DPS_CAPTION"), "'Ship Wing DPS'");
+    const dps = classBlock(text, "_ShipWingDpsWindow");
+    assert.ok(dps.startsWith("    class _ShipWingDpsWindow(_ShipWingCargoWindow):"));
+    assert.ok(dps.includes("window_id = DPS_WINDOW_ID") && dps.includes("caption = DPS_CAPTION"));
+    assert.ok(dps.includes("RemoteSvc(SVC).GetDps()") && !classBlock(text, "_ShipWingCargoWindow").includes("GetDps"));
+    for (const copied of ["hook_close", "close_wrapper", "closed_by_player", "watch", "scroll_position",
+      "scroll_restore", "show", "toggle"]) {
+      assert.ok(!dps.includes(`def ${copied}(`), copied);
+    }
+  });
+
+  let dpsRun = null;
+  const runDps = () => {
+    if (dpsRun) return dpsRun;
+    const text = wingText();
+    const cmd = python();
+    if (!cmd) return (dpsRun = { skip: true });
+    const dedent = (lines, n) => lines.split("\n").map((l) => l.slice(Math.min(n, l.length - l.trimStart().length)))
+      .join("\n");
+    const start = text.indexOf("\n    PROTO = 1\n");
+    const end = text.indexOf("\n    _sw_previous = getattr(");
+    const source = [
+      "import sys, types, json, re",
+      "_sw_builtins = types.ModuleType('b')",
+      "Q = []",
+      "class U(object):",
+      "    def new(self, f, *a):",
+      "        Q.append((f, a))",
+      "_sw_uthread = U()",
+      "def drain():",
+      "    while Q:",
+      "        f, a = Q.pop(0)",
+      "        if getattr(f, '__name__', '') not in ('loop', 'neocom_watch'):",
+      "            f(*a)",
+      "m = types.ModuleType('swfake')",
+      "class Ctl(object):",
+      "    def __init__(self, **kw):",
+      "        self.kw = kw; self.children = []; self.closed = False; self.height = kw.get('height', 0)",
+      "        if kw.get('parent') is not None:",
+      "            kw['parent'].children.append(self)",
+      "    def Close(self):",
+      "        self.closed = True",
+      "    def Flush(self):",
+      "        self.children = []",
+      "class Window(Ctl):",
+      "    opened = {}",
+      "    @classmethod",
+      "    def Open(cls, **kw):",
+      "        w = cls(**kw); w.content = Ctl(); cls.opened[kw['windowID']] = w",
+      "        return w",
+      "    @classmethod",
+      "    def GetIfOpen(cls, windowID=None):",
+      "        w = cls.opened.get(windowID)",
+      "        return w if w is not None and not w.closed else None",
+      "for name in ('Window', 'Container', 'Button', 'Label', 'Combo', 'Checkbox', 'ScrollContainer'):",
+      "    setattr(m, name, Window if name == 'Window' else Ctl)",
+      "m.TOTOP, m.TOLEFT, m.TORIGHT, m.TOALL = 'top', 'left', 'right', 'all'",
+      "sys.modules['swfake'] = m",
+      "_sw_context = {}",
+      dedent(text.slice(start + 1, end), 4),
+      "for table in ('_SW_WINDOW_CLASSES', '_SW_BUTTON_CLASSES', '_SW_SCROLL_CLASSES', '_SW_CONT_CLASSES',",
+      "              '_SW_LABEL_CLASSES', '_SW_CHECKBOX_CLASSES', '_SW_COMBO_CLASSES'):",
+      "    globals()[table] = tuple(('fake', 'swfake', row[2]) for row in globals()[table])",
+      "_SW_LABEL_CLASSES = (('fake', 'swfake', 'Label'),)",
+      "_SW_CONST_MODULES = ('swfake',)",
+      "class Clock(object):",
+      "    t = 1000.0",
+      "    def time(self):",
+      "        return Clock.t",
+      "sleeps = []",
+      "class Sync(object):",
+      "    def SleepWallclock(self, ms):",
+      "        sleeps.append(ms)",
+      "        Clock.t += ms / 1000.0",
+      "class Pyos(object):",
+      "    synchro = Sync()",
+      "class Blue(object):",
+      "    pyos = Pyos()",
+      "_sw_time = Clock()",
+      "_sw_blue = Blue()",
+      "calls = []",
+      "class Svc(object):",
+      "    pending = True",
+      "    def GetDps(self):",
+      "        calls.append('GetDps')",
+      "        p = 1 if Svc.pending else 0",
+      "        return {'v': WIRE, 'ok': True, 'pending': p, 'retryMs': 500 if p else 0, 'ships': [",
+      "            {'shipItemID': 2, 'name': 'Alpha', 'typeName': 'Vexor', 'state': 'ACTIVE', 'w': [100, 0, 50, 0],",
+      "             'd': [0, 0, 80, 0], 'dn': 2, 'dmax': 4, 'doff': False, 'noAmmo': 1, 'skipped': 0, 'pending': False},",
+      "            {'shipItemID': 3, 'name': 'Beta', 'typeName': 'Rifter', 'state': 'IN_BAY', 'w': [0, 30, 0, 0],",
+      "             'd': [40, 0, 0, 0], 'dn': 0, 'dmax': 2, 'doff': True, 'noAmmo': 0, 'skipped': 0, 'pending': False}],",
+      "            'total': {'space': [100, 0, 130, 0], 'all': [100, 30, 130, 0]}}",
+      "    def Report(self, proto, build, items):",
+      "        calls.extend(items)",
+      "class SM(object):",
+      "    def RemoteSvc(self, name):",
+      "        return Svc()",
+      "    def GetService(self, name):",
+      "        raise RuntimeError()",
+      "def state(dps, second='IN_BAY'):",
+      "    ships = [{'shipItemID': 2, 'name': 'Alpha', 'state': 'ACTIVE', 'verbs': ['return'], 'hp': [1000, 1000, 1000]},",
+      "             {'shipItemID': 3, 'name': 'Beta', 'state': second, 'verbs': ['launch'], 'hp': [1000, 1000, 1000]}]",
+      "    s = {'v': WIRE, 'deployed': 1, 'limit': 4, 'verbs': ['launch', 'return'], 'ships': ships,",
+      "         'formation': {'current': 'none', 'options': ['none', 'sphere']}, 'cargo': True, 'ui': {}}",
+      "    if dps:",
+      "        s['dps'] = True",
+      "    return s",
+      "def find(cont, label):",
+      "    for c in cont.children:",
+      "        if c.kw.get('label') == label:",
+      "            return c",
+      "        found = find(c, label)",
+      "        if found is not None:",
+      "            return found",
+      "    return None",
+      "def gets():",
+      "    return len([c for c in calls if c == 'GetDps'])",
+      "owner = _ShipWingClient({})",
+      "owner.sm = SM()",
+      "setattr(_sw_builtins, _SW_KEY, owner)",
+      "owner.state = state(False)",
+      "owner.window.open(owner.state, [])",
+      "drain()",
+      "owner.OnShipWingState(state(False, 'ACTIVE'))",
+      "drain()",
+      "out = {'off': [find(owner.window.body, 'Dps') is not None, find(owner.window.body, 'Crg') is not None, gets()]}",
+      "owner.OnShipWingState(state(True))",
+      "drain()",
+      "button = find(owner.window.body, 'Dps')",
+      "out['button'] = [button is not None, getattr(button, 'hint', None)]",
+      "button.kw['func']()",
+      "drain()",
+      "win = Window.opened.get(DPS_WINDOW_ID)",
+      "out['pending'] = [gets(), sleeps[:], win.kw.get('caption'), find(owner.window.body, 'Dps-') is not None]",
+      "find(owner.window.body, 'Dps-').kw['func']()",
+      "drain()",
+      "find(owner.window.body, 'Dps').kw['func']()",
+      "drain()",
+      "out['reopen'] = gets()",
+      "Svc.pending = False",
+      "find(owner.dps.body, 'Refresh').kw['func']()",
+      "drain()",
+      "out['head'] = owner.dps.body.children[0].children[0].kw.get('text')",
+      "out['rows'] = [c.kw.get('text') for c in owner.dps.body.children[-1].children]",
+      "out['calls'] = gets()",
+      "Clock.t += 5",
+      "owner.OnShipWingState(state(True))",
+      "drain()",
+      "out['same'] = gets()",
+      "owner.OnShipWingState(state(True, 'ACTIVE'))",
+      "drain()",
+      "out['changed'] = gets()",
+      "out['errors'] = [c for c in calls if c.startswith('ui.dps') and not c.endswith('=1')]",
+      "sys.stdout.write(json.dumps(out))",
+    ].join("\n");
+    const r = spawnSync(cmd, ["-I", "-"], { input: source, encoding: "utf8", timeout: 10000, windowsHide: true });
+    assert.strictEqual(r.status, 0, r.stderr);
+    return (dpsRun = JSON.parse(r.stdout));
+  };
+
+  test("CD-DPS2 wing.py DPS window run: a state with dps shows the Dps button; a pending result asks GetDps again "
+    + "after at least the refetch gap, the fifth retry is the last, a reopen counts again; ship rows, damage types "
+    + "and the server totals (drones off shown, not summed); the same rows ask nothing, a new ship state asks "
+    + "once", () => {
+    const out = runDps();
+    if (out.skip) return;
+    assert.deepStrictEqual(out.button, [true, "DPS window"]);
+    assert.deepStrictEqual(out.pending, [6, [1000, 1000, 1000, 1000, 1000], "Ship Wing DPS", true],
+      "one GetDps on open + 5 retries 1000 ms apart");
+    assert.strictEqual(out.reopen, 12, "a reopened panel retries a pending result 5 times again");
+    assert.strictEqual(out.head, "DPS of the wing ships");
+    assert.deepStrictEqual(out.rows, [
+      "Alpha (Vexor): Wpn 15.0, Dr 2/4 8.0, DPS 23.0, no ammo",
+      "   EM 10.0 Th 0.0 Kin 13.0 Exp 0.0",
+      "Beta (Rifter): Wpn 3.0, Dr 0/2 4.0 off, DPS 3.0",
+      "   EM 0.0 Th 3.0 Kin 0.0 Exp 0.0",
+      "In space 23.0  EM 10.0 Th 0.0 Kin 13.0 Exp 0.0",
+      "All 26.0  EM 10.0 Th 3.0 Kin 13.0 Exp 0.0",
+    ]);
+    assert.strictEqual(out.calls, 13, "Refresh = one GetDps");
+    assert.strictEqual(out.same, 13, "the same (shipItemID, state) rows = no GetDps");
+    assert.strictEqual(out.changed, 14, "a new ship state = one GetDps");
+    assert.deepStrictEqual(out.errors, []);
+  });
+
+  test("CD-DPS3 wing.py DPS window run: a state without dps has no Dps button and sends no GetDps", () => {
+    const out = runDps();
+    if (out.skip) return;
+    assert.deepStrictEqual(out.off, [false, true, 0]);
+  });
+
   test("CD-WS1 wing.py wing bar: only with wingSets; label, combo, count, name field, New Rename Delete Add "
     + "Remove; members of the active wing marked; Add sends the selected ids, New the field text, the combo `use`; "
     + "notes from the result; without a field class New sends '' and there is no Rename", () => {
@@ -1069,7 +1291,7 @@ module.exports = ({ test }) => {
       "def drain():",
       "    while Q:",
       "        f, a = Q.pop(0)",
-      "        if getattr(f, '__name__', '') != 'loop':",
+      "        if getattr(f, '__name__', '') not in ('loop', 'neocom_watch'):",
       "            f(*a)",
       "m = types.ModuleType('swfake')",
       "class Ctl(object):",
@@ -1231,7 +1453,7 @@ module.exports = ({ test }) => {
       "def drain():",
       "    while Q:",
       "        f, a = Q.pop(0)",
-      "        if getattr(f, '__name__', '') != 'loop':",
+      "        if getattr(f, '__name__', '') not in ('loop', 'neocom_watch'):",
       "            f(*a)",
       "m = types.ModuleType('swfake')",
       "class Ctl(object):",
@@ -1394,7 +1616,7 @@ module.exports = ({ test }) => {
       "def drain():",
       "    while Q:",
       "        f, a = Q.pop(0)",
-      "        if getattr(f, '__name__', '') != 'loop':",
+      "        if getattr(f, '__name__', '') not in ('loop', 'neocom_watch'):",
       "            f(*a)",
       "m = types.ModuleType('swfake')",
       "class Ctl(object):",
@@ -1569,7 +1791,7 @@ module.exports = ({ test }) => {
       "def drain():",
       "    while Q:",
       "        f, a = Q.pop(0)",
-      "        if getattr(f, '__name__', '') != 'loop':",
+      "        if getattr(f, '__name__', '') not in ('loop', 'neocom_watch'):",
       "            f(*a)",
       "m = types.ModuleType('swfake')",
       "class Ctl(object):",
@@ -1791,6 +2013,7 @@ module.exports = ({ test }) => {
       "_sw_builtins = types.ModuleType('b')",
       "Q = []",
       "LOOPS = []",
+      "WATCHES = []",
       "class U(object):",
       "    def new(self, f, *a):",
       "        Q.append((f, a))",
@@ -1809,6 +2032,8 @@ module.exports = ({ test }) => {
       "        f, a = Q.pop(0)",
       "        if getattr(f, '__name__', '') == 'loop':",
       "            LOOPS.append((f, a))",
+      "        elif getattr(f, '__name__', '') == 'neocom_watch':",
+      "            WATCHES.append((f, a))",
       "        else:",
       "            f(*a)",
       "made = [0]",
@@ -2699,6 +2924,51 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(out.close, [true, true, 0, true], "closing the window keeps the fixed node");
     assert.deepStrictEqual(out.reset, [["reg"], 1, true, true, []], "a lost extension is not unregistered");
     assert.deepStrictEqual(out.bare, [["unreg", "reg"], 1, true, true, []], "no extension list: old unregistered");
+  });
+
+  test("CD35b Neocom watch: one watcher per generation; it polls without a try limit, re-registers the button once "
+    + "after the extension list is cleared, never unregisters the lost one, and ends on a generation change", () => {
+    const out = cardsRun([
+      ...spaceFakes,
+      "class Stop(BaseException):",
+      "    pass",
+      "budget = [0]",
+      "class Budget(object):",
+      "    def SleepWallclock(self, ms):",
+      "        sleeps.append(ms)",
+      "        budget[0] -= 1",
+      "        if budget[0] < 0:",
+      "            raise Stop()",
+      "def spin(n):",
+      "    budget[0] = n",
+      "    f, a = WATCHES[-1]",
+      "    try:",
+      "        f(*a)",
+      "    except Stop:",
+      "        return 'running'",
+      "    return 'ended'",
+      "rows = [ship(1, ['return'])]",
+      "NEOSVC._fixedButtonExtensions = NEOSVC.ext",
+      "o = deliver(rows, neocom=True)",
+      "o.connected(o.generation)",
+      "drain()",
+      "out['watchers'] = len(WATCHES)",
+      "Pyos.synchro = Budget()",
+      "del sleeps[:]",
+      "del NEOSVC.log[:]",
+      "out['idle'] = [spin(_SW_PATCH_WAIT_TRIES + 10), list(NEOSVC.log), set(sleeps) == set([_SW_NEO_WATCH_MS])]",
+      "old = NEOSVC.ext[0]",
+      "del NEOSVC.ext[:]",
+      "out['lost'] = [spin(3), list(NEOSVC.log), len(NEOSVC.ext), NEOSVC.ext[0] is _sw_state()['neocom'],",
+      "               NEOSVC.ext[0] is not old, [i for i in reported() if i.startswith('ui.neocom')]]",
+      "_sw_state()['generation'] += 1",
+      "out['gen'] = [spin(5), budget[0]]",
+    ]);
+    if (!out) return;
+    assert.strictEqual(out.watchers, 1, "a second connect in the same generation starts no second watcher");
+    assert.deepStrictEqual(out.idle, ["running", [], true], "button present: no calls, no try limit");
+    assert.deepStrictEqual(out.lost, ["running", ["reg"], 1, true, true, []], "cleared list: one fresh button");
+    assert.deepStrictEqual(out.gen, ["ended", 5], "generation change ends the watcher before it sleeps");
   });
 
   test("CD29 card poll and session: a ship/system/dock change = one GetState, no change = none; the card loop "

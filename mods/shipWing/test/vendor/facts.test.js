@@ -46,6 +46,13 @@ function block(text, header, label) {
   return header + (end ? rest.slice(0, end.index) : rest);
 }
 
+function wholeFunction(text, header, label) {
+  const at = text.indexOf(header);
+  assert.ok(at >= 0, `${label}: missing ${JSON.stringify(header)}`);
+  const end = text.indexOf("\n}\n", at);
+  return text.slice(at, end < 0 ? text.length : end + 2);
+}
+
 function dirTexts(rel) {
   const dir = path.join(SRC, rel);
   return fs.readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => src(path.join(rel, f)));
@@ -2254,5 +2261,91 @@ module.exports = ({ test, skip }) => {
       ["services/inventory/itemStore", "listContainerItems", "export", false, null],
       ["space/runtime/moduleAttributes", "resolveEffectiveModuleReloadTimeMs", "export", true, null],
     ]);
+  });
+
+  test("DF1 weaponDogma: a turret's rawShotDamage is the charge damage times damageMultiplier over the speed "
+    + "attribute; a missile's is the charge damage times the pilot's missileDamageMultiplier over the duration "
+    + "attribute of its activation effect", () => {
+    const label = "DF1";
+    const text = src("space/combat/weaponDogma.js");
+    has(text, "\nconst ATTRIBUTE_SPEED = getAttributeIDByNames(\"speed\") || 51;", label);
+    const turret = wholeFunction(text, "\nfunction buildWeaponModuleSnapshot({", label);
+    has(turret, "toFiniteNumber(moduleAttributes[ATTRIBUTE_DAMAGE_MULTIPLIER], 1),", label);
+    has(turret, "durationMs: Math.max(1, round6(toFiniteNumber(moduleAttributes[ATTRIBUTE_SPEED], 1000))),", label);
+    const missile = wholeFunction(text, "\nfunction buildMissileModuleSnapshot({", label);
+    has(missile, "toFiniteNumber(characterAttributes[ATTRIBUTE_MISSILE_DAMAGE_MULTIPLIER], 1)", label);
+    has(missile, "toInt(activationEffect && activationEffect.durationAttributeID, ATTRIBUTE_SPEED)", label);
+    for (const field of ["em", "thermal", "kinetic", "explosive"]) {
+      has(turret, `${field}: round6(chargeDamage.${field} * damageMultiplier),`, label);
+      has(missile, `${field}: round6(baseDamage.${field} * missileDamageMultiplier),`, label);
+    }
+  });
+
+  test("DF2 droneDogma: resolveDroneCombatSnapshot gives rawShotDamage as damage times damageMultiplier and "
+    + "durationMs from the speed attribute", () => {
+    const label = "DF2";
+    const body = block(src("services/drone/droneDogma.js"),
+      "\nfunction resolveDroneCombatSnapshot(droneEntity, controllerEntity) {", label);
+    has(body, "round6(toFiniteNumber(attributes[ATTRIBUTE_DAMAGE_MULTIPLIER], 1)),", label);
+    for (const field of ["em", "thermal", "kinetic", "explosive"]) {
+      has(body, `${field}: round6(baseDamage.${field} * damageMultiplier),`, label);
+    }
+    has(body, "  const durationMs = Math.max(\n    1,\n    round6(\n      toFiniteNumber(\n"
+      + "        attributes[ATTRIBUTE_SPEED],", label);
+    has(body, "    durationMs,\n", label);
+    has(body, "    rawShotDamage,\n", label);
+  });
+
+  test("DF3 buildWeaponSnapshotForEntity takes shipItem, fittedItems, skillMap, activeModuleContexts and "
+    + "additionalLocationModifierSources from the options and skips collectWeaponModifierEntriesForTarget when "
+    + "direct entries are given; the dps rows of GAME_MODULES cover every module the DPS access loads", () => {
+    const label = "DF3";
+    const body = block(src("space/runtime/weaponSnapshot.js"),
+      "\nfunction buildWeaponSnapshotForEntity(entity, moduleItem, chargeItem = null, options = {}) {", label);
+    for (const needle of [
+      "const shipItem = options.shipItem || getEntityRuntimeShipItem(entity);",
+      "options.directModuleModifierEntries || options.directChargeModifierEntries\n      ? {",
+      ": hostileModuleRuntime.collectWeaponModifierEntriesForTarget(entity, moduleItem);",
+      ": assistanceModuleRuntime.collectWeaponModifierEntriesForTarget(entity, moduleItem);",
+      "characterID: getShipEntityInventoryCharacterID(entity, 0),",
+      "fittedItems: options.fittedItems || getEntityRuntimeFittedItems(entity),",
+      "skillMap: options.skillMap || getEntityRuntimeSkillMap(entity),",
+      "      options.activeModuleContexts ||\n",
+      "            options.additionalLocationModifierSources ||\n",
+    ]) has(body, needle, label);
+    const rows = new Set(GAME_MODULES.flatMap((m) => m.symbols.filter((s) => s.consumer === "dps")
+      .map(() => m.path)));
+    const { DPS_MODULES } = require("../../lib/adapter/dpsAccess");
+    assert.deepStrictEqual(Object.values(DPS_MODULES).filter((rel) => !rows.has(rel)), []);
+    assert.ok(GAME_MODULES.every((m) => m.symbols.every((s) => s.consumer !== "dps" || s.optional !== true)));
+  });
+
+  test("DF4 hidden modifier items: without options.hiddenModifierItems the fit context lists them by "
+    + "shipItem.itemID - stored items in that location, else the hull's default stance; a twin's runtime id holds "
+    + "no stored item, so a stance hull gets the default stance only", () => {
+    const label = "DF4";
+    const lfs = src("services/fitting/liveFittingState.js");
+    const context = block(lfs, "\nfunction resolveFitEvaluationContext(charID, shipItem, options = {}) {", label);
+    has(context, "const numericShipID = toInt(shipItem && shipItem.itemID, 0);", label);
+    has(context, "const hiddenModifierItems = Array.isArray(options.hiddenModifierItems)\n"
+      + "    ? options.hiddenModifierItems\n    : listHiddenModifierItems(\n"
+      + "      toInt(shipItem && shipItem.ownerID, 0),\n      numericShipID,\n      shipItem,\n    );", label);
+    const hidden = block(lfs, "\nfunction listHiddenModifierItems(ownerID, shipID, shipItem = null) {", label);
+    has(hidden, "  const hiddenItems = listContainerItems(", label);
+    has(hidden, "    numericShipID,\n    HIDDEN_MODIFIERS_FLAG,\n  )", label);
+    has(hidden, "shipStanceRuntime.resolveCurrentShipStance(", label);
+    has(hidden, "`shipStance:${stanceState.stanceID}:default`", label);
+    const stance = block(src("services/ship/shipStanceRuntime.js"), "\nfunction resolveCurrentShipStance(shipOrID) {",
+      label);
+    has(stance, "const modifierItems = listShipStanceModifierItems(shipItem.ownerID, shipItem.itemID);", label);
+    has(stance, "stanceID: DEFAULT_STANCE_ID,", label);
+    const dogma = wholeFunction(src("space/combat/weaponDogma.js"), "\nfunction buildGraphWeaponAttributeMaps({",
+      label);
+    has(dogma, "fitting.resolveFitEvaluationContext(0, shipItem, {", label);
+    has(dogma, "...(Array.isArray(hiddenModifierItems) ? { hiddenModifierItems } : {}),", label);
+    const entity = src("space/runtime/entityDogmaView.js");
+    has(block(entity, "\nfunction buildRuntimeShipItemFromEntity(entity) {", label),
+      "itemID: toInt(entity.itemID, 0),", label);
+    has(src("space/runtime/weaponSnapshot.js"), "...(Array.isArray(options.hiddenModifierItems)", label);
   });
 };

@@ -4,7 +4,8 @@ const assert = require("node:assert");
 const path = require("node:path");
 
 const GATE_DIR = path.join(__dirname, "..", "..", "..", "..", "tools", "gate");
-const { runQuick, runFull, runLneWorkers, splitFiles, judgeLne, judgeModSuite } = require(path.join(GATE_DIR, "layers.js"));
+const { emptyLedger } = require(path.join(GATE_DIR, "deferred.js"));
+const { runQuick, runFull, runDeferred, runLneWorkers, splitFiles, judgeLne, judgeModSuite, parseLneCheck } = require(path.join(GATE_DIR, "layers.js"));
 const { parseArgs, gateMode } = require(path.join(GATE_DIR, "gate.js"));
 const { scanRequires } = require(path.join(GATE_DIR, "requireScan.js"));
 
@@ -96,7 +97,7 @@ function fakeDeps({ manifests, read, lne, lneStatus = 0, mods = {}, ratchetChang
     },
     runLneCheck: async () => {
       calls.lneCheck += 1;
-      return { status: 0, timedOut: false, out: "", ms: 3, problems: [], verdictLine: "LNE-CHECK OK", summaryLine: "lne-check: 0" };
+      return { status: 0, timedOut: false, out: "", ms: 3, problems: [], verdictLine: "LNE-CHECK OK", summaryLine: "lne-check: 0", seamsLine: "lne-check seams: high=0 blocking=0" };
     },
     writeSnapshot: (data, depmap) => {
       calls.written.push({ data, depmap });
@@ -218,6 +219,11 @@ module.exports = ({ test }) => {
     assert.deepStrictEqual(shipWing.calls.mods, ["shipWing"]);
     assert.strictEqual(shipWing.calls.lneCheck, 1);
     assert.ok(shipWing.calls.log.some((l) => l.startsWith("gate plan: delta 1 paths, lne 2/3 files, mods [shipWing], lne-check run")));
+    assert.ok(shipWing.calls.log.includes("lne-check seams: high=0 blocking=0"));
+    assert.deepStrictEqual(
+      parseLneCheck(0, "lne-check seams: high=0 blocking=0 (5 ms)\nlne-check: 0\nLNE-CHECK OK").seamsLine,
+      "lne-check seams: high=0 blocking=0 (5 ms)",
+    );
 
     const unread = fakeDeps({ manifests: [manifestFiles({ "mods/shipWing/lib/v.js": "v" })], read: snapshotRead(), lne: lneReport() });
     await runQuick(unread.deps, { base: baseConfig(), mods: ["shipWing", "otherMod"] });
@@ -235,6 +241,137 @@ module.exports = ({ test }) => {
     await runQuick(none.deps, { base: baseConfig(), mods: ["shipWing"] });
     assert.deepStrictEqual(none.calls.lne, []);
     assert.deepStrictEqual(none.calls.mods, []);
+  });
+
+  test("quick layer runs only tests before a hub and reports the deferred ones", async () => {
+    const read = snapshotRead();
+    read.depmap.edges = {
+      [`${L}test/a.test.js`]: [`${L}lib/hub.js`],
+      [`${L}lib/hub.js`]: [`${L}lib/a.js`],
+      [`${L}test/b.test.js`]: [`${L}lib/a.js`],
+    };
+    const base = baseConfig();
+    base.layers = { ...base.layers, hubs: [{ path: `${L}lib/hub.js`, contracts: [] }], lneBudgetSec: 180, lneWallFactor: 1.15 };
+    const cut = fakeDeps({ manifests: [manifestFiles({ [`${L}lib/a.js`]: "a2" })], read, lne: lneReport() });
+    const r = await runQuick(cut.deps, { base, mods: [] });
+    assert.deepStrictEqual(cut.calls.lne[0].files, ["./loader/loader.test.js", "./b.test.js"]);
+    assert.deepStrictEqual(r.plan.lneFiles, ["./loader/loader.test.js", "./b.test.js"]);
+    assert.ok(cut.calls.log.some((l) => l.startsWith("gate plan: delta 1 paths, lne 2/3 files")));
+    assert.ok(cut.calls.log.some((l) => l.startsWith("gate tiers: T0 0, T1 1, T2 1, T3 0 (est ") && l.endsWith("of 180 s budget); candidates 3")));
+    assert.ok(cut.calls.log.includes("gate deferred: 1 LNE files to check --full (beyond-hub 1, hub-additive 0, budget 0); first: ./a.test.js"));
+
+    const plain = fakeDeps({ manifests: [manifestFiles({ [`${L}lib/a.js`]: "a2" })], read: snapshotRead(), lne: lneReport() });
+    await runQuick(plain.deps, { base: baseConfig(), mods: [] });
+    assert.ok(plain.calls.log.includes("gate deferred: none"));
+  });
+
+  test("a changed hub runs importers that hold a changed key and defers the others", async () => {
+    const HUB = `${L}lib/hub.js`;
+    const read = snapshotRead({ manifest: manifestFiles({ [HUB]: "h1" }) });
+    read.depmap.edges = { [`${L}test/a.test.js`]: [HUB], [`${L}test/b.test.js`]: [HUB] };
+    const base = baseConfig();
+    base.layers = { ...base.layers, hubs: [{ path: HUB, contracts: [] }], hubKeys: { maxFiles: 100, maxDiffLines: 1000, maxDiffEdits: 100 } };
+    const texts = {
+      [HUB]: "const LOOK = {\n  graphicId: 2008,\n};\n",
+      [`${L}test/a.test.js`]: "assert.strictEqual(LOOK.graphicId, 2008);",
+      [`${L}test/b.test.js`]: "assert.ok(LOOK);",
+    };
+    const run = async (before) => {
+      const f = fakeDeps({ manifests: [manifestFiles({ [HUB]: "h2" })], read, lne: lneReport() });
+      f.deps.beforeText = ({ path: p, hash }) => (p === HUB && hash === "h1" ? before : null);
+      f.deps.readText = (p) => (p in texts ? texts[p] : null);
+      await runQuick(f.deps, { base, mods: [] });
+      return f.calls;
+    };
+    const keyed = await run("const LOOK = {\n  graphicId: 2007,\n};\n");
+    assert.deepStrictEqual(keyed.lne[0].files, ["./loader/loader.test.js", "./a.test.js"]);
+    assert.ok(keyed.log.includes("gate hubs: lib/hub.js changed (0 contracts, keys 1, importers 1/2)"));
+    assert.ok(keyed.log.some((l) => l.startsWith("gate deferred: 1 LNE files") && l.includes("hub-key 1") && l.endsWith("first: ./b.test.js")));
+
+    const additive = await run("const LOOK = {\n};\n");
+    assert.deepStrictEqual(additive.lne[0].files, ["./loader/loader.test.js"]);
+    assert.ok(additive.log.some((l) => l.startsWith("gate deferred: 2 LNE files") && l.includes("hub-additive 2")));
+
+    const lost = await run(null);
+    assert.deepStrictEqual(lost.lne[0].files, ["./loader/loader.test.js", "./a.test.js", "./b.test.js"]);
+    assert.ok(lost.log.includes("gate hubs: lib/hub.js changed (0 contracts, before unavailable)"));
+  });
+
+  test("a changed config row default runs importers that read the setting by its short name", async () => {
+    const CFG = `${L}config.js`;
+    const read = snapshotRead({ manifest: manifestFiles({ [CFG]: "c1" }) });
+    read.depmap.edges = { [`${L}test/a.test.js`]: [CFG], [`${L}test/b.test.js`]: [CFG] };
+    const base = baseConfig();
+    base.layers = { ...base.layers, hubs: [{ path: CFG, contracts: [] }], hubKeys: { maxFiles: 100, maxDiffLines: 1000, maxDiffEdits: 100 } };
+    const row = (def) => `const SCHEMA = [\n  {\n    key: "strategy.someSetting", type: "integer", default: ${def},\n  },\n];\n`;
+    const texts = {
+      [CFG]: row(40),
+      [`${L}test/a.test.js`]: "const S = cfg.strategy;\nassert.strictEqual(S.someSetting, 40);",
+      [`${L}test/b.test.js`]: "assert.ok(cfg);",
+    };
+    const f = fakeDeps({ manifests: [manifestFiles({ [CFG]: "c2" })], read, lne: lneReport() });
+    f.deps.beforeText = ({ hash }) => (hash === "c1" ? row(30) : null);
+    f.deps.readText = (p) => (p in texts ? texts[p] : null);
+    await runQuick(f.deps, { base, mods: [] });
+    assert.deepStrictEqual(f.calls.lne[0].files, ["./loader/loader.test.js", "./a.test.js"]);
+
+    const MID = `${L}lib/mid.js`;
+    read.depmap.edges = { [`${L}test/a.test.js`]: [CFG], [MID]: [CFG], [`${L}test/b.test.js`]: [MID] };
+    texts[MID] = "module.exports = (cfg) => cfg.ai;";
+    texts[`${L}test/b.test.js`] = "assert.strictEqual(mid(cfg).someSetting, 40);";
+    const g = fakeDeps({ manifests: [manifestFiles({ [CFG]: "c2" })], read, lne: lneReport() });
+    g.deps.beforeText = f.deps.beforeText;
+    g.deps.readText = f.deps.readText;
+    await runQuick(g.deps, { base, mods: [] });
+    assert.deepStrictEqual(g.calls.lne[0].files, ["./loader/loader.test.js", "./a.test.js", "./b.test.js"]);
+  });
+
+  test("a changed row helper that no importer names reaches every importer", async () => {
+    const CFG = `${L}config.js`;
+    const read = snapshotRead({ manifest: manifestFiles({ [CFG]: "c1" }) });
+    read.depmap.edges = { [`${L}test/a.test.js`]: [CFG], [`${L}test/b.test.js`]: [CFG] };
+    const base = baseConfig();
+    base.layers = { ...base.layers, hubs: [{ path: CFG, contracts: [] }], hubKeys: { maxFiles: 100, maxDiffLines: 1000, maxDiffEdits: 100 } };
+    const helper = (params) => `function depotRow(${params}) {\n  const row = { key: \`depot.\${name}\`, type, default: def, env: envSuffix };\n  return row;\n}\n`;
+    const texts = {
+      [CFG]: helper("name, scope, envSuffix, type, def"),
+      [`${L}test/a.test.js`]: "assert.strictEqual(cfg.depot.limit, 3);",
+      [`${L}test/b.test.js`]: "assert.ok(cfg.depot);",
+    };
+    const f = fakeDeps({ manifests: [manifestFiles({ [CFG]: "c2" })], read, lne: lneReport() });
+    f.deps.beforeText = ({ hash }) => (hash === "c1" ? helper("name, envSuffix, type, def") : null);
+    f.deps.readText = (p) => (p in texts ? texts[p] : null);
+    await runQuick(f.deps, { base, mods: [] });
+    assert.deepStrictEqual(f.calls.lne[0].files, ["./loader/loader.test.js", "./a.test.js", "./b.test.js"]);
+    assert.ok(f.calls.log.includes("gate hubs: config.js changed (0 contracts)"));
+  });
+
+  test("fallback marks a file missing from the snapshot as added and reaches its directory readers", async () => {
+    const read = snapshotRead({ createdAt: "2026-11-01T00:00:00.000Z" });
+    read.depmap.edges = { [`${L}test/b.test.js`]: [`dir:${L}lib`] };
+    const f = fakeDeps({ manifests: [manifestFiles({ [`${L}lib/new.js`]: "n" })], read, lne: lneReport(), changed: [`${L}lib/new.js`] });
+    const r = await runQuick(f.deps, { base: baseConfig(), mods: [] });
+    assert.strictEqual(r.plan.mode, "fallback");
+    assert.deepStrictEqual(f.calls.lne[0].files, ["./loader/loader.test.js", "./b.test.js"]);
+  });
+
+  test("a green full run keeps blobs of hub files only", async () => {
+    const base = baseConfig();
+    base.layers = { ...base.layers, hubs: [{ path: `${L}lib/a.js`, contracts: [] }] };
+    const green = fakeDeps({ manifests: [manifestFiles()], read: { ok: false, reason: "MISSING" }, lne: lneReport() });
+    const synced = [];
+    green.deps.syncBlobs = (entries) => {
+      synced.push(entries);
+      return { ok: true };
+    };
+    await runFull(green.deps, { base, mods: [] });
+    assert.deepStrictEqual(synced, [[{ path: `${L}lib/a.js`, hash: "a" }]]);
+
+    const red = fakeDeps({ manifests: [manifestFiles()], read: { ok: false, reason: "MISSING" }, lne: lneReport({ fails: ["X1 broke"] }) });
+    red.deps.syncBlobs = () => {
+      throw new Error("must not sync after a red run");
+    };
+    await runFull(red.deps, { base, mods: [] });
   });
 
   test("red or moved full runs never write a snapshot and ratchet rehashes the baseline", async () => {
@@ -328,9 +465,200 @@ module.exports = ({ test }) => {
     assert.strictEqual(gateMode({ minTotal: 1 }, parseArgs(["check"])), "legacy");
     assert.strictEqual(gateMode({ layers: {} }, parseArgs(["check", "--full"])), "full");
     assert.strictEqual(gateMode({ layers: {} }, parseArgs(["review", "T-1"])), "quick");
-    assert.deepStrictEqual(parseArgs(["review", "T-1", "--mutations"]), { cmd: "review", ids: ["T-1"], full: false, mutations: true });
+    assert.deepStrictEqual(parseArgs(["review", "T-1", "--mutations"]), { cmd: "review", ids: ["T-1"], full: false, deferred: false, mutations: true });
     assert.deepStrictEqual(parseArgs(["done", "T-1", "T-2"]).ids, ["T-1", "T-2"]);
     assert.deepStrictEqual(parseArgs(["done"]).ids, []);
     assert.throws(() => parseArgs(["done", "T-1", "--full"]), /unknown flag --full/);
+    assert.strictEqual(parseArgs(["check", "--deferred"]).deferred, true);
+    assert.strictEqual(gateMode({ layers: {} }, parseArgs(["check", "--deferred"])), "deferred");
+    assert.throws(() => parseArgs(["review", "T-1", "--deferred"]), /unknown flag --deferred/);
+    assert.throws(() => parseArgs(["check", "--full", "--deferred"]), /cannot be combined/);
+  });
+
+  const SINCE = "2026-12-01T08:30:00.000Z";
+  const hubRead = () => {
+    const read = snapshotRead();
+    read.depmap.edges = {
+      [`${L}test/a.test.js`]: [`${L}lib/hub.js`],
+      [`${L}lib/hub.js`]: [`${L}lib/a.js`],
+      [`${L}test/b.test.js`]: [`${L}lib/a.js`],
+    };
+    return read;
+  };
+  const hubBase = () => {
+    const base = baseConfig();
+    base.layers = { ...base.layers, hubs: [{ path: `${L}lib/hub.js`, contracts: [] }], lneBudgetSec: 180, lneWallFactor: 1.15, deferredSliceSec: 30 };
+    return base;
+  };
+  const withLedger = (f, ledger) => {
+    const store = { ledger, writes: [] };
+    f.deps.readDeferred = () => (store.ledger
+      ? { ok: true, ledger: JSON.parse(JSON.stringify(store.ledger)) }
+      : { ok: false, reason: "MISSING", ledger: emptyLedger() });
+    f.deps.writeDeferred = (next) => {
+      store.writes.push(next);
+      store.ledger = next;
+      return { ok: true };
+    };
+    return store;
+  };
+  const scriptedLne = (f, reportFor) => {
+    f.deps.runLne = async (opts) => {
+      f.calls.lne.push(opts);
+      const report = reportFor(opts.files);
+      const failing = report && report.fails.length > 0;
+      return { status: report ? (failing ? 1 : 0) : null, timedOut: false, out: "tail of run", ms: 5, report, depmap: null };
+    };
+  };
+
+  test("quick layer rotates the oldest deferred file, clears it on a pass and keeps it with a late fail on a FAIL", async () => {
+    const ledgerOf = () => ({ ...emptyLedger(), files: { "./a.test.js": { since: SINCE, reason: "beyond-hub", cause: `${L}lib/a.js` } } });
+
+    const green = fakeDeps({ manifests: [manifestFiles({ [`${L}lib/a.js`]: "a2" })], read: hubRead(), lne: lneReport() });
+    const greenStore = withLedger(green, ledgerOf());
+    const g = await runQuick(green.deps, { base: hubBase(), mods: [] });
+    assert.deepStrictEqual(g.problems, []);
+    assert.deepStrictEqual(green.calls.lne.map((c) => c.files), [["./loader/loader.test.js", "./b.test.js"], ["./a.test.js"]]);
+    assert.ok(green.calls.log.some((l) => l.startsWith("gate deferred: 1 LNE files to check --full") && l.endsWith("; list .git/lne-gate/deferred.json")));
+    assert.ok(green.calls.log.includes("gate deferred: rotation ran 1 of 1 pending (oldest since 2026-12-01T08:30Z)"));
+    assert.deepStrictEqual(g.plan.lneFiles, ["./loader/loader.test.js", "./b.test.js"]);
+    assert.deepStrictEqual(greenStore.ledger.files, {});
+
+    const red = fakeDeps({ manifests: [manifestFiles({ [`${L}lib/a.js`]: "a2" })], read: hubRead(), lne: lneReport() });
+    const redStore = withLedger(red, ledgerOf());
+    scriptedLne(red, (files) => lneReport(files.includes("./a.test.js") ? { fails: ["X9 late break"] } : {}));
+    const r = await runQuick(red.deps, { base: hubBase(), mods: [] });
+    assert.deepStrictEqual(r.problems, [`FAIL X9 late break (deferred since ${SINCE})`]);
+    assert.deepStrictEqual(red.calls.lne.map((c) => c.files), [["./loader/loader.test.js", "./b.test.js"], ["./a.test.js"], ["./a.test.js"]]);
+    assert.deepStrictEqual(redStore.ledger.files["./a.test.js"].since, SINCE);
+    assert.deepStrictEqual(redStore.ledger.lateFails, [{ key: "./a.test.js", since: SINCE, at: new Date(NOW).toISOString() }]);
+    assert.ok(red.calls.log.includes("gate deferred: late fails ./a.test.js"));
+
+    const off = fakeDeps({ manifests: [manifestFiles({ [`${L}lib/a.js`]: "a2" })], read: hubRead(), lne: lneReport() });
+    const offStore = withLedger(off, null);
+    const base = hubBase();
+    base.layers.deferredSliceSec = 0;
+    await runQuick(off.deps, { base, mods: [] });
+    assert.ok(off.calls.log.includes("gate: deferred ledger unreadable (MISSING), starting empty"));
+    assert.ok(off.calls.log.includes("gate deferred: rotation off, 1 pending"));
+    assert.strictEqual(off.calls.lne.length, 1);
+    assert.deepStrictEqual(Object.keys(offStore.ledger.files), ["./a.test.js"]);
+    assert.strictEqual(offStore.ledger.files["./a.test.js"].since, new Date(NOW).toISOString());
+  });
+
+  test("a rotated file with a stray exit, removed tests or a new skip stays in the deferred ledger", async () => {
+    const ledgerOf = () => ({ ...emptyLedger(), files: { "./a.test.js": { since: SINCE, reason: "beyond-hub", cause: `${L}lib/a.js` } } });
+    const runWith = async (rotationRun) => {
+      const f = fakeDeps({ manifests: [manifestFiles({ [`${L}lib/a.js`]: "a2" })], read: hubRead(), lne: lneReport() });
+      const store = withLedger(f, ledgerOf());
+      f.deps.runLne = async (opts) => {
+        f.calls.lne.push(opts);
+        if (!opts.files.includes("./a.test.js")) return { status: 0, timedOut: false, out: "", ms: 5, report: lneReport(), depmap: null };
+        return { timedOut: false, out: "tail of run", ms: 5, depmap: null, ...rotationRun };
+      };
+      const r = await runQuick(f.deps, { base: hubBase(), mods: [] });
+      return { r, store };
+    };
+    const stray = await runWith({ status: 1, report: lneReport() });
+    assert.ok(stray.r.problems.some((p) => p.startsWith("deferred rotation: LNE exit 1")));
+    assert.deepStrictEqual(Object.keys(stray.store.ledger.files), ["./a.test.js"]);
+    assert.strictEqual(stray.store.ledger.files["./a.test.js"].since, SINCE);
+
+    const removed = await runWith({ status: 0, report: lneReport({ files: { "./a.test.js": { total: 4, skip: 1 } } }) });
+    assert.ok(removed.r.problems.some((p) => p.startsWith("deferred rotation: tests removed from ./a.test.js")));
+    assert.deepStrictEqual(Object.keys(removed.store.ledger.files), ["./a.test.js"]);
+
+    const skipped = await runWith({ status: 0, report: lneReport({ skips: ["S1 old skip", "S7 new skip"] }) });
+    assert.ok(skipped.r.problems.some((p) => p.startsWith("deferred rotation: new SKIP S7 new skip")));
+    assert.deepStrictEqual(Object.keys(skipped.store.ledger.files), ["./a.test.js"]);
+  });
+
+  test("an unreadable ledger skips rotation and writes nothing, and the write merges a concurrent update", async () => {
+    const f = fakeDeps({ manifests: [manifestFiles({ [`${L}lib/a.js`]: "a2" })], read: hubRead(), lne: lneReport() });
+    let writes = 0;
+    f.deps.readDeferred = () => ({ ok: false, reason: "IO_FAILED", detail: "EBUSY", ledger: emptyLedger() });
+    f.deps.writeDeferred = () => {
+      writes += 1;
+      return { ok: true };
+    };
+    await runQuick(f.deps, { base: hubBase(), mods: [] });
+    assert.strictEqual(writes, 0);
+    assert.strictEqual(f.calls.lne.length, 1);
+    assert.ok(f.calls.log.includes("gate: deferred ledger unreadable (IO_FAILED EBUSY); rotation and ledger update skipped"));
+
+    const full = fakeDeps({ manifests: [manifestFiles()], read: { ok: false, reason: "MISSING" }, lne: lneReport() });
+    full.deps.readDeferred = f.deps.readDeferred;
+    full.deps.writeDeferred = f.deps.writeDeferred;
+    await runFull(full.deps, { base: baseConfig(), mods: [] });
+    assert.strictEqual(writes, 0);
+
+    const later = fakeDeps({ manifests: [manifestFiles()], read: snapshotRead(), lne: lneReport() });
+    later.deps.readDeferred = f.deps.readDeferred;
+    const d = await runDeferred(later.deps, { base: baseConfig(), mods: [] });
+    assert.deepStrictEqual(d.problems, ["deferred ledger unreadable (IO_FAILED EBUSY)"]);
+    assert.strictEqual(later.calls.lne.length, 0);
+
+    const merged = fakeDeps({ manifests: [manifestFiles({ [`${L}lib/a.js`]: "a2" })], read: hubRead(), lne: lneReport() });
+    const store = withLedger(merged, emptyLedger());
+    const readStart = merged.deps.readDeferred;
+    let reads = 0;
+    merged.deps.readDeferred = () => {
+      reads += 1;
+      if (reads === 2) store.ledger = { ...emptyLedger(), files: { "./other.test.js": { since: SINCE, reason: "budget", cause: "lneBudgetSec" } } };
+      return readStart();
+    };
+    await runQuick(merged.deps, { base: hubBase(), mods: [] });
+    assert.deepStrictEqual(Object.keys(store.ledger.files).sort(), ["./a.test.js", "./other.test.js"]);
+  });
+
+  test("an interrupted quick run leaves the deferred ledger untouched", async () => {
+    const ledger = { ...emptyLedger(), files: { "./a.test.js": { since: SINCE, reason: "beyond-hub", cause: `${L}lib/a.js` } } };
+    const crashed = fakeDeps({ manifests: [manifestFiles({ [`${L}lib/a.js`]: "a2" })], read: hubRead(), lne: null });
+    const crashedStore = withLedger(crashed, ledger);
+    const c = await runQuick(crashed.deps, { base: hubBase(), mods: [] });
+    assert.match(c.problems[0], /produced no report/);
+    assert.strictEqual(crashed.calls.lne.length, 1);
+    assert.deepStrictEqual(crashedStore.writes, []);
+
+    const rotationCrash = fakeDeps({ manifests: [manifestFiles({ [`${L}lib/a.js`]: "a2" })], read: hubRead(), lne: lneReport() });
+    const rotationStore = withLedger(rotationCrash, ledger);
+    scriptedLne(rotationCrash, (files) => (files.includes("./a.test.js") ? null : lneReport()));
+    const rc = await runQuick(rotationCrash.deps, { base: hubBase(), mods: [] });
+    assert.match(rc.problems[0], /^deferred rotation: LNE tests produced no report/);
+    assert.deepStrictEqual(rotationStore.writes, []);
+  });
+
+  test("a clean full run clears deferred files but keeps late fails, a red one leaves the ledger", async () => {
+    const late = [{ key: "./b.test.js", since: SINCE, at: SINCE }];
+    const ledger = { ...emptyLedger(), files: { "./a.test.js": { since: SINCE, reason: "budget", cause: "lneBudgetSec" } }, lateFails: late };
+    const clean = fakeDeps({ manifests: [manifestFiles()], read: { ok: false, reason: "MISSING" }, lne: lneReport() });
+    const cleanStore = withLedger(clean, ledger);
+    await runFull(clean.deps, { base: baseConfig(), mods: [] });
+    assert.deepStrictEqual(cleanStore.ledger, { ...emptyLedger(), lateFails: late });
+    assert.ok(clean.calls.log.includes("gate deferred: ledger cleared (1 files, late fails kept 1)"));
+
+    const red = fakeDeps({ manifests: [manifestFiles()], read: { ok: false, reason: "MISSING" }, lne: lneReport({ fails: ["X1 broke"] }) });
+    const redStore = withLedger(red, ledger);
+    const r = await runFull(red.deps, { base: baseConfig(), mods: [] });
+    assert.ok(r.problems.includes("FAIL X1 broke"));
+    assert.deepStrictEqual(redStore.writes, []);
+  });
+
+  test("check --deferred runs every registered ledger file without a budget and updates the ledger", async () => {
+    const ledger = { ...emptyLedger(), files: {
+      "./a.test.js": { since: SINCE, reason: "beyond-hub", cause: "x" },
+      "./b.test.js": { since: SINCE, reason: "budget", cause: "lneBudgetSec" },
+      "./gone.test.js": { since: SINCE, reason: "budget", cause: "lneBudgetSec" },
+    } };
+    const f = fakeDeps({ manifests: [manifestFiles()], read: snapshotRead(), lne: lneReport() });
+    const store = withLedger(f, ledger);
+    scriptedLne(f, (files) => lneReport(files.includes("./b.test.js") ? { fails: ["X2 late"] } : {}));
+    const r = await runDeferred(f.deps, { base: baseConfig(), mods: [] });
+    assert.ok(f.calls.log.includes("gate plan: deferred, lne 2/3 files from .git/lne-gate/deferred.json, 1 not in TEST_FILES"));
+    assert.deepStrictEqual(f.calls.lne[0].files, ["./a.test.js", "./b.test.js"]);
+    assert.deepStrictEqual(r.problems, [`FAIL X2 late (deferred since ${SINCE})`]);
+    assert.deepStrictEqual(Object.keys(store.ledger.files).sort(), ["./b.test.js", "./gone.test.js"]);
+    assert.deepStrictEqual(store.ledger.lateFails.map((e) => e.key), ["./b.test.js"]);
+    assert.ok(f.calls.log.includes("gate deferred: 1 cleared, 1 late fails, 2 pending"));
   });
 };

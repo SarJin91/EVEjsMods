@@ -4,6 +4,7 @@ const { performance } = require("node:perf_hooks");
 const { OPEN_BATTLE_STATES } = require("../../battle/schema");
 const { OPEN_OPERATION_STATES } = require("../../fleets/schema");
 const { positionAt } = require("../../fleets/travel");
+const { anchorChainOf, presenceSpot } = require("../../fleetExposure/presenceRules");
 const S = require("../../world/occupation/schema");
 const { progressToJson, thresholdMarks } = require("../../world/occupation/progress");
 const invasionRepository = require("../../world/invasions/invasionRepository");
@@ -11,6 +12,7 @@ const { STATE_ACTIVE, STATE_WITHDRAWING } = require("../../world/invasions/schem
 
 const VIEW_ID = "system-card";
 const WORK_CLASS = "MAINTENANCE";
+const MATERIALIZE_CLASS = "OPERATIONAL";
 const METRIC_BUILD_MS = "observer.systemCardMs";
 const METRIC_DEFERRALS = "observer.systemCard.deferrals";
 const MS_DECIMALS = 10;
@@ -38,7 +40,19 @@ function section(fn) {
   }
 }
 
-function readFleets(repo, db, id, maxFleets, maxRows) {
+function placementOf(list, now) {
+  const out = { station: 0, gate: 0, other: 0 };
+  for (const f of list) {
+    const spot = presenceSpot(f, now);
+    const first = spot ? anchorChainOf(f.state, null, spot).kinds[0] : null;
+    if (first === "station") out.station += 1;
+    else if (first === "stargate") out.gate += 1;
+    else out.other += 1;
+  }
+  return out;
+}
+
+function readFleets(repo, db, id, maxFleets, maxRows, now) {
   const r = repo.listFleetsInSystem(db, id, { limit: maxFleets + 1, states: [...PRESENT_STATES] });
   if (!r.ok) return null;
   const list = r.fleets.slice(0, maxFleets);
@@ -55,7 +69,8 @@ function readFleets(repo, db, id, maxFleets, maxRows) {
   const sorted = [...groups.values()].sort((a, b) => b.ships - a.ships || a.factionId - b.factionId
     || (a.role < b.role ? -1 : (a.role > b.role ? 1 : 0)) || (a.state < b.state ? -1 : (a.state > b.state ? 1 : 0)));
   return { list, view: { groups: sorted.slice(0, maxRows), fleetsTotal: list.length, shipsTotal,
-    truncated: r.fleets.length > maxFleets || sorted.length > maxRows } };
+    truncated: r.fleets.length > maxFleets || sorted.length > maxRows, ...placementOf(list, now),
+    heldByGovernor: false } };
 }
 
 function hasMethods(obj, names) {
@@ -235,6 +250,15 @@ function buildSystemCardView(deps) {
     }
   }
 
+  function operationalHeld() {
+    try {
+      const governor = getGovernor();
+      return Boolean(governor) && typeof governor.admits === "function" && governor.admits(MATERIALIZE_CLASS) === false;
+    } catch (_err) {
+      return false;
+    }
+  }
+
   const keyAt = (now) => `k${Math.floor(now / refreshMs)}`;
 
   function readWorld(db, id, now) {
@@ -265,7 +289,7 @@ function buildSystemCardView(deps) {
       const r = invasionRepository.listOpen(db, {});
       return r.ok ? r.invasions : null;
     });
-    const fleetRead = section(() => (fleetsRepo ? readFleets(fleetsRepo, db, id, maxFleets, maxRows) : null));
+    const fleetRead = section(() => (fleetsRepo ? readFleets(fleetsRepo, db, id, maxFleets, maxRows, now) : null));
     const crews = ctx.crews;
     return {
       inWorld: true,
@@ -323,7 +347,8 @@ function buildSystemCardView(deps) {
     metric("observe", METRIC_BUILD_MS, Math.round((nowMs() - t0) * MS_DECIMALS) / MS_DECIMALS);
     const body = { available: true, key: keyAt(now), systemId: id, inWorld: card.inWorld, system: card.system,
       progress: card.progress, sinceMs: card.sinceMs, scoreMax: S.SCORE_MAX, influence: card.influence,
-      fleets: card.fleets, operations: card.operations, stations: card.stations, sieges: card.sieges,
+      fleets: card.fleets ? { ...card.fleets, heldByGovernor: operationalHeld() } : card.fleets,
+      operations: card.operations, stations: card.stations, sieges: card.sieges,
       invasions: card.invasions, attackerInvasion: card.attackerInvasion, battles: card.battles, crews: card.crews };
     body.names = factionIdsOf(body).map((f) => [f, factionNames.get(f) ?? null]);
     return body;

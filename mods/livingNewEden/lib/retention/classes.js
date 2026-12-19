@@ -7,6 +7,7 @@ const { GANK_RETENTION_CLASSES } = require("../highsecLife/gank/schema");
 const { KEY_PREFIX: OFFICER_KEY_PREFIX, DAY_MS: OFFICER_DAY_MS } = require("../officers/schema");
 
 const OFFICER_DAY_KEY_MIN_AGE_DAYS = 2;
+const BASTION_BUCKETS_KEPT = 2;
 
 const TABLES = Object.freeze(["events", "journal"]);
 
@@ -45,6 +46,17 @@ const CLASSES = Object.freeze([
     pattern: /^season:score:\d+$/, family: "T" }),
   Object.freeze({ id: "extraction-pulse", table: "events", eventType: "EXTRACTION_PULSE", prefix: "extraction:pulse:",
     pattern: /^extraction:pulse:\d+:\d+$/, family: "T" }),
+  Object.freeze({ id: "fuel-purchase", table: "events", eventType: "FUEL_PURCHASE", prefix: "fuel:purchase:",
+    pattern: /^fuel:purchase:\d+:\d+$/, family: "T" }),
+  Object.freeze({ id: "bastion-reconcile", table: "events", eventType: "WORLD_BASTION_RECONCILE",
+    prefix: "world:bastion:reconcile:", pattern: /^world:bastion:reconcile:\d+:\d{1,16}$/, family: "T",
+    minAgeOf: (config) => {
+      const keep = config && config.retention ? config.retention.minAgeMs : 0;
+      const w = config && config.world;
+      return Math.max(keep, w ? BASTION_BUCKETS_KEPT * w.npcSovBastionReconcileIntervalMs : 0);
+    } }),
+  Object.freeze({ id: "fuel-depot-sweep", table: "events", eventType: "FUEL_DEPOT_SWEEP", prefix: "fdep:sweep:",
+    pattern: /^fdep:sweep:\d+$/, family: "T" }),
   Object.freeze({ id: "sentry-reconcile", table: "events", eventType: "SENTRY_RECONCILE", prefix: "sentry:reconcile:",
     pattern: /^sentry:reconcile:\d+$/, family: "T" }),
   Object.freeze({ id: "sentry-attrition", table: "events", eventType: "SENTRY_ATTRITION", prefix: "sattr:",

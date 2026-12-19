@@ -433,7 +433,7 @@ module.exports = ({ test, skip, bench }) => {
     for (const dead of ["getLastRuntimeTickSummary", "_lastTickSummary", "_recentTickSummaries"]) {
       assert.ok(!all.includes(dead), `${dead} is dead on the export`);
     }
-    assert.strictEqual(new Set(GAME_MODULES.map((e) => e.path)).size, 177, "177 paths");
+    assert.strictEqual(new Set(GAME_MODULES.map((e) => e.path)).size, 181, "181 paths");
   });
 
   const P2_FAST_SCAN_DIRS = ["space", path.join("services", "character"), path.join("services", "contracts"),
@@ -500,6 +500,7 @@ module.exports = ({ test, skip, bench }) => {
         "services/dynamic/dynamicBountyRuntime.maintain",
         "services/dynamic/dynamicBountyRuntime.recoverLosses",
         "services/contracts/contractNotifications.notifyContractAccepted",
+        "services/inventory/mobileItemCustody.deployFromShip",
         "services/market/marketRules.getMarketContext",
         "services/starbase/starbaseModuleRuntime.startAnchorTransition",
         "services/starbase/starbaseModuleRuntime.reconcileStarbaseModule",
@@ -507,6 +508,8 @@ module.exports = ({ test, skip, bench }) => {
         "services/starbase/starbaseDefenseRuntime.validateBatteryOperation",
         "services/starbase/starbaseDefenseRuntime.hydrateBatteryActor",
         "services/starbase/starbaseInventoryRuntime.validateBatteryAmmoInventoryAccess",
+        "services/ship/mobileDepotRuntime.hydrateMobileDepotEntityFromInventoryItem",
+        "services/ship/mobileDepotRuntime.launchMobileDepotFromShip",
         "space/transitions.boardSpaceShip",
         "space/destiny/stream/statePayloads.buildAddBalls2Payload",
         "space/destiny/stream/statePayloads.buildSetStatePayload",

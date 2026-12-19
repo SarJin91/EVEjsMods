@@ -12,6 +12,7 @@ const { startTelemetry } = require("../../lib/telemetry");
 const { findServerSrcOnDisk, GAMESTORE_SEARCH_MAX_DEPTH } = require("../../lib/adapter/locator");
 const { resolveSqliteDriver } = require("../../lib/adapter/sqliteDriver");
 const { resolveConfig, SCHEMA } = require("../../config");
+const { seedDbFile } = require("../_support/dbTemplate");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const FD = 42;
@@ -144,6 +145,9 @@ module.exports = ({ test, skip }) => {
       const gauges = {};
       const whys = [];
       const config = resolveConfig({ env: { EVEJS_DATA_ROOT: tmp }, modDir: MOD_DIR }).config;
+      const dbFile = path.join(config.dataDir, config.persistence.dbFile);
+      fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+      seedDbFile(driver, dbFile, { seed: 1 });
       const on = startPersistence({ config, adapter: fakeAdapter(spied), modDir: MOD_DIR, processApi: fakeProcess(),
         logger: { log: (m) => lines.push(m) }, randomSeed: () => 1, warmupFs: spyFs(order),
         onTiming: (name, ms, outcome, rows, why) => { if (name === "wal.checkpoint") whys.push(why); },
@@ -227,6 +231,7 @@ module.exports = ({ test, skip }) => {
     try {
       const run = (name, breakClose) => {
         const calls = [];
+        seedDbFile(driver, path.join(tmp, name), { seed: 1 });
         const opened = openStore({ filePath: path.join(tmp, name), exclusiveLock: true, busyTimeoutMs: 0,
           maxRowsPerTransaction: 500, maxWriteMsPerPass: 5, randomSeed: () => 1,
           openDatabase: (f) => {

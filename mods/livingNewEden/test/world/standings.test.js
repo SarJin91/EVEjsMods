@@ -12,7 +12,7 @@ const { STANDINGS_DATA_V1 } = require("../../lib/world/standings/data/standingsD
 const { applyStandingGrantFrom } = require("../../lib/adapter/standingWrite");
 const killObservation = require("../../lib/adapter/killObservation");
 const { createWorldStateRepository } = require("../../lib/world/worldStateRepository");
-const { resolveConfig, isStandingsEnabled } = require("../../config");
+const { resolveConfig, isStandingsEnabled } = require("../_support/configCache");
 const { harness: H } = require("../battle/settlement.test");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");

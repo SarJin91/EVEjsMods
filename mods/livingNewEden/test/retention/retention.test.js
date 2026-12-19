@@ -15,7 +15,7 @@ const { createRng } = require("../../lib/util/rng");
 const { createIdGenerator } = require("../../lib/util/ids");
 const { startScheduler } = require("../../lib/scheduler");
 const { createEventStore } = require("../../lib/scheduler/eventStore");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { startRetention } = require("../../lib/retention");
 const R = require("../../lib/retention/schema");
 const { CLASSES, validateClasses } = require("../../lib/retention/classes");
@@ -39,6 +39,10 @@ const siegeSchema = require("../../lib/stations/siege/schema");
 const buildSchema = require("../../lib/stations/construction/schema");
 const bannSchema = require("../../lib/battleAnnounce/schema");
 const extractionSchema = require("../../lib/economy/extraction/schema");
+const fuelSchema = require("../../lib/economy/fuel/schema");
+const fuelDepotSchema = require("../../lib/economy/fuelDepots/schema");
+const bastionSchema = require("../../lib/world/bastions/schema");
+const { EVENT_TYPES } = require("../../lib/scheduler/eventTypes");
 const { intelKey: reviewIntelKey } = require("../../lib/strategy/reviewService");
 const { v2Key: gankV2Key } = require("../../lib/highsecLife/gank/service");
 const { liveSettleKey: gankLiveKey } = require("../../lib/highsecLife/gank/live");
@@ -335,6 +339,12 @@ module.exports = ({ test, skip }) => {
       [lpostSchema.sightingKey(30000142, "fleet_1_a", 7), "lpost-sighting"],
       [`${lpostSchema.sightingKey(30000142, "fleet_1_a", 7)}:x`, null],
       [extractionSchema.pulseKey(300000, 5866667), "extraction-pulse"],
+      [fuelSchema.purchaseEventKey(500001, 1760000400000), "fuel-purchase"],
+      [fuelDepotSchema.sweepKey(1760000400000), "fuel-depot-sweep"],
+      [fuelDepotSchema.saleEventKey("p:90000002:ABCD", "CHARGED", 3), null],
+      [bastionSchema.reconcileKey(81234, bastionSchema.START_AFTER), "bastion-reconcile"],
+      [bastionSchema.reconcileKey(81234, "30002000"), "bastion-reconcile"],
+      [`${bastionSchema.RESTORE_KEY_PREFIX}30002000`, null],
       [sentrySchema.stateKey("sp-7001", 12, 1), null],
       [lowsecSchema.campKey(12, 500010), null],
       [expSchema.expKey(12, 500010), null],
@@ -349,12 +359,43 @@ module.exports = ({ test, skip }) => {
       return [key, hits.length === 0 ? null : hits.map((c) => c.id).join("+")];
     });
     assert.deepStrictEqual(got, expected);
-    assert.strictEqual(CLASSES.length, 57);
+    assert.strictEqual(CLASSES.length, 60);
     const base = CLASSES.find((c) => c.id === "lowsec-plan");
     assert.throws(() => validateClasses([{ ...base, id: "std", prefix: "lne:std:" }]), TypeError);
     const two = (p1, p2) => () => validateClasses([{ ...base, id: "a", prefix: p1 }, { ...base, id: "b", prefix: p2 }]);
     assert.throws(two("foo:", "foo:bar:"), TypeError);
     assert.doesNotThrow(two("foo:", "fop:"));
+  });
+
+  test("R5b retention: every periodic event type has an events class or an explicit exception", () => {
+    const reasons = {
+      SUPPLY_RECHECK: "no producer and no handler in lib, nothing to retain",
+      FACTION_REACTIVE_REVIEW: "legacy rows are purged by the reactive sweep itself (purgeDone)",
+      FACTION_REACTIVE_SWEEP: "the reactive sweep purges its own DONE rows (purgeDone, reactiveDoneRetentionMs)",
+      BENCH_FLEET_ROAM: "bench seeds round 0 on every start, deleting a DONE round 0 would start a second chain",
+      STANDINGS_PRUNE: "keys under the deny prefix lne:, the prune purges its own chain (PRUNE_CHAIN_PURGE)",
+      INVASION_ROLL: "keys under the deny prefix invasion; each roll purges its own old DONE rows and roll "
+        + "journal entries (ROLL_CHAIN_PURGE)",
+      INVASION_CONDUIT_ROLL: "keys under the deny prefix invasion; each conduit roll purges its own old DONE rows "
+        + "and roll journal entries (ROLL_CHAIN_PURGE)",
+    };
+    const exceptions = Object.keys(reasons);
+    assert.ok(Object.values(reasons).every((r) => typeof r === "string" && r.length > 0));
+    const covered = new Set(CLASSES.filter((c) => c.table === "events").map((c) => c.eventType));
+    const periodic = Object.values(EVENT_TYPES).filter((t) => t.periodic).map((t) => t.eventType);
+    assert.deepStrictEqual(periodic.filter((t) => !covered.has(t) && !exceptions.includes(t)), []);
+    assert.deepStrictEqual(exceptions.filter((t) => !periodic.includes(t) || covered.has(t)), []);
+    const sweep = CLASSES.find((c) => c.id === "fuel-depot-sweep");
+    const row = (dueAt, state, finishedAt) => ({ key: fuelDepotSchema.sweepKey(dueAt), eventType: "FUEL_DEPOT_SWEEP",
+      state, finishedAt });
+    const plan = planClassBatch({ cls: sweep, cutoff: 5000, room: 10,
+      rows: [row(1000, "DONE", 1000), row(2000, "DONE", 9000), row(3000, "QUEUED", null)] });
+    assert.deepStrictEqual([plan.doomed, plan.skipped], [[fuelDepotSchema.sweepKey(1000)],
+      { young: 1, pattern: 0, state: 1 }]);
+    const bastion = CLASSES.find((c) => c.id === "bastion-reconcile");
+    const age = (minAgeMs, intervalMs) => bastion.minAgeOf({ retention: { minAgeMs },
+      world: { npcSovBastionReconcileIntervalMs: intervalMs } });
+    assert.deepStrictEqual([age(86400000, 604800000), age(604800000, 21600000)], [1209600000, 604800000]);
   });
 
   const journalKeys = (env) => env.tx((db) => db.prepare("SELECT idempotency_key AS k FROM world_event_journal "

@@ -380,7 +380,7 @@ function register(ctx) {
     assert.deepStrictEqual(others, []);
   });
 
-  test("G6 loader: flag on wraps the write, dispose and the class static field; off unchanged; probe drift/waiting; coexistence with career", () => {
+  test("G6 loader: flag on wraps the write, dispose and the class static field; off unchanged; probe drift/waiting", () => {
     const vendor = () => {
       const dr = fakeDungeon([inst(100, { 1: 500 })]);
       dr.listInstancesByLifecycle = function listInstancesByLifecycle() { return []; };
@@ -457,14 +457,6 @@ function register(ctx) {
     patchTarget("dungeonRuntime", vx.dr, ord);
     assert.strictEqual(ord.rock.status().state, "disabled:order");
     assert.strictEqual(vx.dr.mergeSpawnState.name, "otherModWrapper");
-
-    const vc = vendor();
-    const both = mk({ ...rockConfig, careerAbyssalRead: true, careerCombatItemsRead: true });
-    patchTarget("gameStore", vc.store, both);
-    assert.strictEqual(vc.store.readPersisted.name, "hotPathPerfCareerGate");
-    assert.strictEqual(vc.store.readPersisted.__hotPathPerfCareer.name, "readPersisted");
-    assert.strictEqual(vc.store.registerShutdownHook, vc.registerOrig);
-    assert.ok(both.patched.has("gameStore#rockDeps") && both.patched.has("gameStore.readPersisted#gate") && both.patched.has("gameStore.readPersisted#combatGate"));
   });
 }
 

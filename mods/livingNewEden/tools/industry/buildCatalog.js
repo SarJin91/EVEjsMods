@@ -307,4 +307,84 @@ function buildIndustryCatalog(inputs, method = INDUSTRY_METHOD) {
   return { ok: true, header, hulls, structures, oreBands, source: serialize(header, hulls, structures, oreBands) };
 }
 
-module.exports = { buildIndustryCatalog, INDUSTRY_METHOD };
+function serializeOreYield(header, oreYield) {
+  const out = [];
+  out.push("\"use strict\";");
+  out.push("");
+  out.push("function deepFreeze(value) {");
+  out.push("  if (value && typeof value === \"object\" && !Object.isFrozen(value)) {");
+  out.push("    for (const key of Object.keys(value)) deepFreeze(value[key]);");
+  out.push("    Object.freeze(value);");
+  out.push("  }");
+  out.push("  return value;");
+  out.push("}");
+  out.push("");
+  out.push(`const HEADER = ${JSON.stringify(header, null, 2)};`);
+  out.push("");
+  out.push("const ORE_YIELD = {");
+  for (const [id, row] of Object.entries(oreYield)) out.push(`  ${JSON.stringify(id)}: ${JSON.stringify(row)},`);
+  out.push("};");
+  out.push("");
+  out.push("module.exports = deepFreeze({ HEADER, ORE_YIELD });");
+  out.push("");
+  return out.join("\n");
+}
+
+function buildOreYield(inputs, ores, method = INDUSTRY_METHOD) {
+  if (!inputs || !inputs.sde || !(inputs.types instanceof Map) || !(inputs.typeMaterials instanceof Map)) {
+    return fail("INPUT_INVALID", "inputs need sde, types, typeMaterials (Maps)");
+  }
+  if (!ores || !Array.isArray(ores.baseTypeIds) || !ores.familyByBase || typeof ores.familyByBase !== "object") {
+    return fail("INPUT_INVALID", "ores need baseTypeIds and familyByBase");
+  }
+  if (!method || !Array.isArray(method.minerals)) return fail("INPUT_INVALID", "method");
+  const ids = [...new Set(ores.baseTypeIds)].sort((a, b) => a - b);
+  const oreYield = {};
+  const typeRows = [];
+  const tmRows = [];
+  for (const id of ids) {
+    if (!Number.isSafeInteger(id) || id <= 0) return fail("INPUT_INVALID", `base ${id}`);
+    const ore = inputs.types.get(id);
+    const materials = inputs.typeMaterials.get(id);
+    if (!ore || !(ore.portionSize > 0) || !(ore.volume > 0) || !Array.isArray(materials)) {
+      return fail("ORE_UNRESOLVED", `${id}`);
+    }
+    const scaled = Math.round(ore.volume * VOLUME_SCALE);
+    if (!(scaled > 0) || Math.abs(ore.volume * VOLUME_SCALE - scaled) > 1e-6) {
+      return fail("ORE_VOLUME_PRECISION", `${id} ${ore.volume}`);
+    }
+    const den = BigInt(ore.portionSize) * BigInt(scaled);
+    const qty = new Map();
+    for (const m of materials) {
+      if (method.minerals.includes(m.typeId)) qty.set(m.typeId, (qty.get(m.typeId) || 0) + m.quantity);
+    }
+    const mineralsPerMillionM3 = {};
+    for (const mineral of method.minerals) {
+      const q = BigInt(qty.get(mineral) || 0);
+      mineralsPerMillionM3[`type:${mineral}`] = Number((q * MILLION * BigInt(VOLUME_SCALE)) / den);
+    }
+    const family = typeof ores.familyByBase[String(id)] === "string" ? ores.familyByBase[String(id)] : null;
+    oreYield[String(id)] = { family, mineralsPerMillionM3 };
+    typeRows.push([id, ore.volume, ore.portionSize]);
+    tmRows.push([id, materials.map((m) => [m.typeId, m.quantity])]);
+  }
+  const sourceHash = fingerprint({
+    sde: { buildNumber: inputs.sde.buildNumber, releaseDate: inputs.sde.releaseDate },
+    minerals: method.minerals,
+    volumeScale: VOLUME_SCALE,
+    families: ids.map((id) => [id, oreYield[String(id)].family]),
+    types: typeRows,
+    typeMaterials: tmRows,
+  });
+  const header = {
+    yieldVersion: 1,
+    sdeBuild: inputs.sde.buildNumber,
+    sdeReleaseDate: inputs.sde.releaseDate,
+    sourceHash,
+    minerals: method.minerals,
+    baseCount: ids.length,
+  };
+  return { ok: true, header, oreYield, source: serializeOreYield(header, oreYield) };
+}
+
+module.exports = { buildIndustryCatalog, buildOreYield, INDUSTRY_METHOD };

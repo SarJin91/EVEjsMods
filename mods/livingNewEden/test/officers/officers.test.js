@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const os = require("node:os");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { createJournal } = require("../../lib/persistence/journal");
 const { JOURNAL_TABLE } = require("../../lib/persistence/migrations");
 const policy = require("../../lib/officers/policy");

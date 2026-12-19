@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { gankSettingsOf, GANK_METRICS } = require("../../lib/highsecLife/schema");
 const { ROLL, bucketOf, planGank, hullsOf } = require("../../lib/highsecLife/gank/plan");
 const { GANK_HULLS } = require("../../lib/highsecLife/gank/data");

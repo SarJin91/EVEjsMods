@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { resolveConfig, SCHEMA } = require("../../config");
+const { resolveConfig, SCHEMA } = require("../_support/configCache");
 const { TIER } = require("../../lib/economy/hubs/schema");
 const { buildRoutes } = require("../../lib/economy/hubs/routes");
 const { riskOf } = require("../../lib/economy/hubs/risk");

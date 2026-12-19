@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const clientHook = require("../../clientHook");
 const D = require("../../lib/adapter/clientDelivery");
 const H = require("../../lib/adapter/clientHandshakeHook");
@@ -77,6 +77,29 @@ function fakeAdapter(over = {}) {
 }
 
 module.exports = ({ test }) => {
+  test("composite-warns-once-per-part", () => {
+    const lines = { warn: [], debug: [] };
+    const c = D.createCompositeDelivery({
+      log: { warn: (line) => lines.warn.push(line), debug: (line) => lines.debug.push(line) } });
+    const board = part("x = 1\n");
+    const probe = part("y = 2\n", D.PART_NAMES.mapProbe);
+    c.setPart("board", board, D.PART_PRIORITY.board);
+    c.setPart("mapProbe", probe, D.PART_PRIORITY.mapProbe);
+    board.setReady(true);
+    probe.setReady(true);
+    const big = marshaled(`(${"1".repeat(D.MAX_SIGNED_FUNC_BYTES)})`);
+    assert.strictEqual(c.compose(big), big);
+    assert.strictEqual(lines.warn.length, 2);
+    assert.ok(lines.warn[0].startsWith("client delivery: part board skipped - signedFunc would be"), lines.warn[0]);
+    assert.ok(lines.warn[1].startsWith("client delivery: part mapProbe skipped"), lines.warn[1]);
+    assert.ok(lines.warn.every((l) => l.includes("further skips are logged at debug level")));
+    assert.strictEqual(c.compose(big), big);
+    assert.strictEqual(lines.warn.length, 2);
+    assert.strictEqual(lines.debug.length, 2);
+    assert.strictEqual(board.stats().skipped, 2);
+    assert.strictEqual(probe.stats().skipped, 2);
+  });
+
   test("IGW1 composite: priority order, probe not ready = board bit for bit, budget drops the probe, same object", () => {
     const board = part("x = 1\n");
     const probe = part("y = 2\n", D.PART_NAMES.mapProbe);

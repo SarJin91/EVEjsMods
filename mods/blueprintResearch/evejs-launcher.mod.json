@@ -1,0 +1,1035 @@
+{
+  "schemaVersion": 3,
+  "id": "blueprintResearch",
+  "displayName": "Blueprint Research",
+  "version": "0.6.9",
+  "description": "Blueprint discovery: research progress per character and product type from scanning and destroying NPCs. At 100% the blueprint original is claimed with !bpr claim <typeID> or the Codex window and waits in Redeem Items (station inventory), from where the player redeems it to the hangar. !bpr status shows the progress.",
+  "kind": "loader",
+  "supportedBackends": [
+    "native",
+    "docker"
+  ],
+  "activation": {
+    "strategy": "loader_rename"
+  },
+  "restart": "game_server",
+  "loadAfter": [
+    "shipWing"
+  ],
+  "compatibility": {
+    "evejsVersions": [
+      "261130.2"
+    ]
+  },
+  "settings": {
+    "schemaVersion": 1,
+    "files": [
+      {
+        "id": "settings",
+        "base": "mod",
+        "path": "settings.json",
+        "format": "json"
+      }
+    ],
+    "fields": [
+      {
+        "id": "enabled",
+        "label": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "description": {
+          "en": "Turns the whole mod on. Off = the mod installs nothing in the game and creates no data file. Env: EVEJS_BPR_ENABLED. Default: on.",
+          "pl": "Włącza cały mod. Wyłączone = mod niczego nie instaluje w grze i nie tworzy pliku danych. Env: EVEJS_BPR_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "enabled"
+        ]
+      },
+      {
+        "id": "discoveryEnabled",
+        "label": {
+          "en": "Research from scans and kills",
+          "pl": "Badania ze skanów i zabić"
+        },
+        "description": {
+          "en": "Scanning and destroying NPCs gives research points and can drop blueprint copies. Off = no new points and no drops; the progress already earned stays. Env: EVEJS_BPR_DISCOVERY_ENABLED. Default: on.",
+          "pl": "Skanowanie i niszczenie NPC daje punkty badań i może upuścić kopie blueprintów. Wyłączone = brak nowych punktów i dropów; zdobyty postęp zostaje. Env: EVEJS_BPR_DISCOVERY_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "discoveryEnabled"
+        ]
+      },
+      {
+        "id": "discoveryVanillaShips",
+        "label": {
+          "en": "Ordinary NPCs give ship research",
+          "pl": "Zwykłe NPC dają badania statków"
+        },
+        "description": {
+          "en": "Scanning an ordinary NPC (one without a real fit) with a Ship Scanner reveals the player ship with the same model or hull, and destroying it gives points and a chance at that ship's blueprint. Its modules give nothing. Off = only NPCs with a real fit count. Env: EVEJS_BPR_DISCOVERY_VANILLA_SHIPS. Default: on.",
+          "pl": "Skan zwykłego NPC (bez prawdziwego fitu) Ship Scannerem ujawnia statek gracza o tym samym modelu lub kadłubie, a zniszczenie go daje punkty i szansę na blueprint tego statku. Jego moduły nic nie dają. Wyłączone = liczą się tylko NPC z prawdziwym fitem. Env: EVEJS_BPR_DISCOVERY_VANILLA_SHIPS. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "discoveryVanillaShips"
+        ]
+      },
+      {
+        "id": "claimEnabled",
+        "label": {
+          "en": "Claim blueprint originals",
+          "pl": "Odbiór oryginałów blueprintów"
+        },
+        "description": {
+          "en": "At 100% research, !bpr claim <typeID> puts the blueprint original in Redeem Items (station inventory). Off = the command answers that claiming is off. Env: EVEJS_BPR_CLAIM_ENABLED. Default: on.",
+          "pl": "Przy 100% badań !bpr claim <typeID> wkłada oryginał blueprintu do okna Redeem Items (inwentarz stacji), skąd gracz odbiera go do hangaru. Wyłączone = komenda odpowiada, że odbiór jest wyłączony. Env: EVEJS_BPR_CLAIM_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "claimEnabled"
+        ]
+      },
+      {
+        "id": "starterEnabled",
+        "label": {
+          "en": "Starter blueprints",
+          "pl": "Blueprinty startowe"
+        },
+        "description": {
+          "en": "Types from the starter list (settings.json starterTypeIds, default Ship Scanner I, the frigates Punisher, Merlin, Incursus and Rifter, one small T1 weapon of each kind and its basic ammunition) are at 100% for every character and their blueprint original can be claimed any number of times. Other mods can add types to the list. Off = no starter types. Env: EVEJS_BPR_STARTER_ENABLED. Default: on.",
+          "pl": "Typy z listy startowej (settings.json starterTypeIds, domyślnie Ship Scanner I, fregaty Punisher, Merlin, Incursus i Rifter, po jednej małej broni T1 każdego typu i jej podstawowa amunicja) są na 100% u każdej postaci, a ich oryginał blueprintu można odebrać dowolnie wiele razy. Inne mody mogą dopisać typy do listy. Wyłączone = brak typów startowych. Env: EVEJS_BPR_STARTER_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "starterEnabled"
+        ]
+      },
+      {
+        "id": "starterExternalEnabled",
+        "label": {
+          "en": "Starter types from other mods",
+          "pl": "Typy startowe z innych modów"
+        },
+        "description": {
+          "en": "Other mods can add starter types (for example Outlands). Off = only the list in settings.json counts. Env: EVEJS_BPR_STARTER_EXTERNAL_ENABLED. Default: on.",
+          "pl": "Inne mody mogą dopisać typy startowe (na przykład Outlands). Wyłączone = liczy się tylko lista w settings.json. Env: EVEJS_BPR_STARTER_EXTERNAL_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "starterExternalEnabled"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "starterClaimCooldownMs",
+        "label": {
+          "en": "Starter claim wait (ms)",
+          "pl": "Odstęp odbioru startowego (ms)"
+        },
+        "description": {
+          "en": "Minimum time between two claims of the same starter blueprint by one character. 0 = no limit. Counted in memory, a server restart starts from zero. Env: EVEJS_BPR_STARTER_CLAIM_COOLDOWN_MS. Default: 0.",
+          "pl": "Minimalny odstęp między dwoma odbiorami tego samego blueprintu startowego przez jedną postać. 0 = bez limitu. Liczony w pamięci, restart serwera liczy od zera. Env: EVEJS_BPR_STARTER_CLAIM_COOLDOWN_MS. Domyślnie: 0."
+        },
+        "group": {
+          "en": "Balance",
+          "pl": "Balans"
+        },
+        "type": "integer",
+        "default": 0,
+        "minimum": 0,
+        "step": 1000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "starterClaimCooldownMs"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "marketFilterEnabled",
+        "label": {
+          "en": "No blueprints on the NPC market",
+          "pl": "Brak blueprintów na rynku NPC"
+        },
+        "description": {
+          "en": "Blueprint originals and reaction formulas (category 9) of the NPC market seed disappear from the market: no sell or buy orders and no summary rows. Player orders stay. With this mod, turn off the Custom Types market mode. Off = the NPC market is unchanged. Env: EVEJS_BPR_MARKET_FILTER_ENABLED. Default: on.",
+          "pl": "Oryginały blueprintów i formuły reakcji (kategoria 9) z seeda rynku NPC znikają z rynku: brak zleceń sprzedaży i kupna oraz wierszy podsumowań. Zlecenia graczy zostają. Przy tym modzie wyłącz tryb rynku Custom Types. Wyłączone = rynek NPC bez zmian. Env: EVEJS_BPR_MARKET_FILTER_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "marketFilterEnabled"
+        ]
+      },
+      {
+        "id": "noPointsEnabled",
+        "label": {
+          "en": "Bought and built items give no analysis points",
+          "pl": "Kupione i wyprodukowane przedmioty bez punktów analizy"
+        },
+        "description": {
+          "en": "Items a character buys from the NPC market or manufactures are counted per type; destructive analysis uses up this count first and gives no points for those items. Items from other players are not counted. Off = nothing is counted. Env: EVEJS_BPR_NO_POINTS_ENABLED. Default: on.",
+          "pl": "Przedmioty, które postać kupuje na rynku NPC albo produkuje, są liczone per typ; destrukcyjna analiza najpierw zużywa ten licznik i za te sztuki nie daje punktów. Przedmioty od innych graczy nie są liczone. Wyłączone = nic nie jest liczone. Env: EVEJS_BPR_NO_POINTS_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "noPointsEnabled"
+        ]
+      },
+      {
+        "id": "clientWindowEnabled",
+        "label": {
+          "en": "Client code",
+          "pl": "Kod klienta"
+        },
+        "description": {
+          "en": "At login the server sends the Blueprint Research client code to the game client and registers the blueprintResearchSvc service; `!bpr probe` needs it. Off = nothing is sent to the client. Env: EVEJS_BPR_CLIENT_WINDOW_ENABLED. Default: on.",
+          "pl": "Przy logowaniu serwer wysyła kod klienta Blueprint Research do klienta gry i rejestruje usługę blueprintResearchSvc; potrzebuje go `!bpr probe`. Wyłączone = nic nie jest wysyłane do klienta. Env: EVEJS_BPR_CLIENT_WINDOW_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "clientWindowEnabled"
+        ]
+      },
+      {
+        "id": "clientNeocomEnabled",
+        "label": {
+          "en": "Neocom button",
+          "pl": "Przycisk w Neocomie"
+        },
+        "description": {
+          "en": "A Blueprint Research button in the Neocom (the bar on the left of the screen); a click opens or closes the Codex. Needs the client code. Off = no button, `!bpr codex` still opens the Codex. Env: EVEJS_BPR_CLIENT_NEOCOM_ENABLED. Default: on.",
+          "pl": "Przycisk Blueprint Research w Neocomie (pasek po lewej stronie ekranu); kliknięcie otwiera albo zamyka Codex. Wymaga kodu klienta. Wyłączone = brak przycisku, `!bpr codex` dalej otwiera Codex. Env: EVEJS_BPR_CLIENT_NEOCOM_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "clientNeocomEnabled"
+        ]
+      },
+      {
+        "id": "analysisEnabled",
+        "label": {
+          "en": "Destructive analysis",
+          "pl": "Destrukcyjna analiza"
+        },
+        "description": {
+          "en": "Docked characters destroy items from their station hangar for research points: analysis window, `!bpr analyze` and the item menu entry. Needs the client code. Off = no window, no menu entry, nothing is destroyed. Env: EVEJS_BPR_ANALYSIS_ENABLED. Default: on.",
+          "pl": "Zadokowane postacie niszczą przedmioty z hangaru stacji za punkty badań: okno analizy, `!bpr analyze` i pozycja w menu przedmiotu. Wymaga kodu klienta. Wyłączone = bez okna, bez pozycji w menu, nic nie jest niszczone. Env: EVEJS_BPR_ANALYSIS_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "analysisEnabled"
+        ]
+      },
+      {
+        "id": "labEnabled",
+        "label": {
+          "en": "Research lab",
+          "pl": "Laboratorium badań"
+        },
+        "description": {
+          "en": "Docked characters pick a blueprint target and hand in accepted items from their station hangar for its points: recipe materials, datacores and items of the same group. Only the units needed are used, with daily limits. Lab window, `!bpr lab [typeID]` and the Open lab button in the Codex. Needs the client code. Off = no window, nothing is used. Env: EVEJS_BPR_LAB_ENABLED. Default: on.",
+          "pl": "Zadokowane postacie wybierają cel i oddają przyjmowane przedmioty z hangaru stacji za jego punkty: materiały receptury, datacore'y i przedmioty tej samej grupy. Zużywane są tylko potrzebne sztuki, z limitami dziennymi. Okno laboratorium, `!bpr lab [typeID]` i przycisk Open lab w Codexie. Wymaga kodu klienta. Wyłączone = bez okna, nic nie jest zużywane. Env: EVEJS_BPR_LAB_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "labEnabled"
+        ]
+      },
+      {
+        "id": "codexTreeEnabled",
+        "label": {
+          "en": "Codex tree tab",
+          "pl": "Zakładka drzewa w Codexie"
+        },
+        "description": {
+          "en": "Tree tab in the Codex: pick a product and see what it is made of from manufacturing and reaction recipes, down to raw materials, with the research progress and the ways to get points for each part. A view only, it changes no rules. Off = no tab. Env: EVEJS_BPR_CODEX_TREE_ENABLED. Default: on.",
+          "pl": "Zakładka Tree w Codexie: wybierz produkt i zobacz, z czego się składa według receptur produkcji i reakcji, aż do surowców, z postępem badań i drogami zdobycia punktów dla każdej części. Tylko widok, nie zmienia zasad. Wyłączone = bez zakładki. Env: EVEJS_BPR_CODEX_TREE_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "codexTreeEnabled"
+        ]
+      },
+      {
+        "id": "gatingEnabled",
+        "label": {
+          "en": "Tech tree gating",
+          "pl": "Blokada drzewka technologii"
+        },
+        "description": {
+          "en": "A blueprint original can be claimed only when its direct parts are researched to gatingRequirePercent (50%), and a Tech II blueprint also needs the Tech I item it is invented from. Points still come in as usual; a type at 100% with missing parts shows Locked and lists them, and loot gives no original of it (copies still drop). Starter types are never locked. Off = no gating. Env: EVEJS_BPR_GATING_ENABLED. Default: off.",
+          "pl": "Oryginał blueprintu można odebrać dopiero, gdy jego bezpośrednie części mają gatingRequirePercent (50%) badań, a blueprint Tech II wymaga też przedmiotu Tech I, z którego się go wynajduje. Punkty wpadają jak zwykle; typ na 100% z brakującymi częściami ma stan Locked z ich listą, a łup nie daje jego oryginału (kopie nadal wypadają). Typy startowe nigdy nie są blokowane. Wyłączone = bez blokady. Env: EVEJS_BPR_GATING_ENABLED. Domyślnie: wyłączone."
+        },
+        "group": {
+          "en": "Blueprint Research",
+          "pl": "Blueprint Research"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "gatingEnabled"
+        ]
+      },
+      {
+        "id": "analysisPointsPerRun",
+        "label": {
+          "en": "Analysis points per production run",
+          "pl": "Punkty analizy za serię produkcji"
+        },
+        "description": {
+          "en": "Analysis gives its points for the units one production run of the blueprint makes, not for each unit: 100 rounds of ammo made 100 per run give the points of one module. A stack smaller than one run that would give 0 points is not destroyed. Off = points for each unit. Env: EVEJS_BPR_ANALYSIS_POINTS_PER_RUN. Default: on.",
+          "pl": "Analiza daje punkty za tyle sztuk, ile robi jedna seria produkcji blueprintu, a nie za każdą sztukę: 100 sztuk amunicji robionej po 100 na serię daje punkty jednego modułu. Stack mniejszy niż seria, który dałby 0 punktów, nie jest niszczony. Wyłączone = punkty za każdą sztukę. Env: EVEJS_BPR_ANALYSIS_POINTS_PER_RUN. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Balance",
+          "pl": "Balans"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "analysisPointsPerRun"
+        ]
+      },
+      {
+        "id": "analysisPoints",
+        "label": {
+          "en": "Analysis points",
+          "pl": "Punkty analizy"
+        },
+        "description": {
+          "en": "Research points one analysed production run gives (one unit when points per production run is off). 0 = analysis gives no points. Env: EVEJS_BPR_ANALYSIS_POINTS. Default: 10.",
+          "pl": "Punkty badań za jedną analizowaną serię produkcji (za jedną sztukę, gdy punkty za serię są wyłączone). 0 = analiza nie daje punktów. Env: EVEJS_BPR_ANALYSIS_POINTS. Domyślnie: 10."
+        },
+        "group": {
+          "en": "Balance",
+          "pl": "Balans"
+        },
+        "type": "integer",
+        "default": 10,
+        "minimum": 0,
+        "maximum": 1000000,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "analysisPoints"
+        ]
+      },
+      {
+        "id": "pointsToBpo",
+        "label": {
+          "en": "Points for 100%",
+          "pl": "Punkty do 100%"
+        },
+        "description": {
+          "en": "Research points to 100% for an item whose materials are worth the reference value; cheaper items need fewer, dearer ones more. Without the value scale, and for types without a value, every item needs this and ships this times 5. Env: EVEJS_BPR_POINTS_TO_BPO. Default: 1000.",
+          "pl": "Punkty badań do 100% dla przedmiotu, którego materiały są warte tyle co wartość odniesienia; tańsze potrzebują mniej, droższe więcej. Bez skali wartości i dla typów bez wartości każdy przedmiot potrzebuje tej liczby, a statki jej pięciokrotności. Env: EVEJS_BPR_POINTS_TO_BPO. Domyślnie: 1000."
+        },
+        "group": {
+          "en": "Balance",
+          "pl": "Balans"
+        },
+        "type": "integer",
+        "default": 1000,
+        "minimum": 1,
+        "maximum": 1000000,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "pointsToBpo"
+        ]
+      },
+      {
+        "id": "pointsScaleEnabled",
+        "label": {
+          "en": "Points scale with item value",
+          "pl": "Punkty zależne od wartości"
+        },
+        "description": {
+          "en": "The points to 100% follow the value of the materials of one production run: ammunition needs fewer points, battleships and faction modules more. Off = every item needs Points for 100% and ships 5 times that. Env: EVEJS_BPR_POINTS_SCALE_ENABLED. Default: on.",
+          "pl": "Punkty do 100% zależą od wartości materiałów jednego przebiegu produkcji: amunicja potrzebuje mniej punktów, pancerniki i moduły frakcyjne więcej. Wyłączone = każdy przedmiot potrzebuje Punktów do 100%, a statki pięć razy tyle. Env: EVEJS_BPR_POINTS_SCALE_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Balance",
+          "pl": "Balans"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "pointsScaleEnabled"
+        ]
+      },
+      {
+        "id": "pointsScaleReferenceValue",
+        "label": {
+          "en": "Reference value (ISK)",
+          "pl": "Wartość odniesienia (ISK)"
+        },
+        "description": {
+          "en": "Material value of one run that needs exactly Points for 100%. Env: EVEJS_BPR_POINTS_SCALE_REFERENCE_VALUE. Default: 40000.",
+          "pl": "Wartość materiałów jednego przebiegu, która potrzebuje dokładnie Punktów do 100%. Env: EVEJS_BPR_POINTS_SCALE_REFERENCE_VALUE. Domyślnie: 40000."
+        },
+        "group": {
+          "en": "Balance",
+          "pl": "Balans"
+        },
+        "type": "number",
+        "default": 40000,
+        "minimum": 1,
+        "maximum": 1000000000000,
+        "step": 1000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "pointsScaleReferenceValue"
+        ]
+      },
+      {
+        "id": "pointsScaleExponent",
+        "label": {
+          "en": "Value scale strength",
+          "pl": "Siła skali wartości"
+        },
+        "description": {
+          "en": "How strongly the points follow the value (0 to 1): points = Points for 100% x (value / reference) ^ this. 0 = the same points for every item with a value; 0.25 = flatter, 0.5 = steeper. Env: EVEJS_BPR_POINTS_SCALE_EXPONENT. Default: 0.3.",
+          "pl": "Jak mocno punkty zależą od wartości (od 0 do 1): punkty = Punkty do 100% x (wartość / odniesienie) ^ ta liczba. 0 = te same punkty dla każdego przedmiotu z wartością; 0.25 = płasko, 0.5 = stromo. Env: EVEJS_BPR_POINTS_SCALE_EXPONENT. Domyślnie: 0.3."
+        },
+        "group": {
+          "en": "Balance",
+          "pl": "Balans"
+        },
+        "type": "number",
+        "default": 0.3,
+        "minimum": 0,
+        "maximum": 1,
+        "step": 0.05,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "pointsScaleExponent"
+        ]
+      },
+      {
+        "id": "pointsScaleMin",
+        "label": {
+          "en": "Fewest points for 100%",
+          "pl": "Najmniej punktów do 100%"
+        },
+        "description": {
+          "en": "Lower limit of the value-scaled points. Must not be above Most points for 100%. Env: EVEJS_BPR_POINTS_SCALE_MIN. Default: 100.",
+          "pl": "Dolna granica punktów liczonych z wartości. Nie może być większa niż Najwięcej punktów do 100%. Env: EVEJS_BPR_POINTS_SCALE_MIN. Domyślnie: 100."
+        },
+        "group": {
+          "en": "Balance",
+          "pl": "Balans"
+        },
+        "type": "integer",
+        "default": 100,
+        "minimum": 1,
+        "maximum": 1000000,
+        "step": 50,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "pointsScaleMin"
+        ]
+      },
+      {
+        "id": "pointsScaleMax",
+        "label": {
+          "en": "Most points for 100%",
+          "pl": "Najwięcej punktów do 100%"
+        },
+        "description": {
+          "en": "Upper limit of the value-scaled points. Env: EVEJS_BPR_POINTS_SCALE_MAX. Default: 50000.",
+          "pl": "Górna granica punktów liczonych z wartości. Env: EVEJS_BPR_POINTS_SCALE_MAX. Domyślnie: 50000."
+        },
+        "group": {
+          "en": "Balance",
+          "pl": "Balans"
+        },
+        "type": "integer",
+        "default": 50000,
+        "minimum": 1,
+        "maximum": 1000000,
+        "step": 50,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "pointsScaleMax"
+        ]
+      },
+      {
+        "id": "dropChance",
+        "label": {
+          "en": "Blueprint drop chance",
+          "pl": "Szansa na drop blueprintu"
+        },
+        "description": {
+          "en": "Chance (0 to 1) that a destroyed NPC drops a blueprint of one of its researched items. Env: EVEJS_BPR_DROP_CHANCE. Default: 0.02.",
+          "pl": "Szansa (od 0 do 1), że zniszczony NPC upuści blueprint jednego z badanych przedmiotów. Env: EVEJS_BPR_DROP_CHANCE. Domyślnie: 0.02."
+        },
+        "group": {
+          "en": "Balance",
+          "pl": "Balans"
+        },
+        "type": "number",
+        "default": 0.02,
+        "minimum": 0,
+        "maximum": 1,
+        "step": 0.01,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "dropChance"
+        ]
+      },
+      {
+        "id": "bpoShare",
+        "label": {
+          "en": "Original share of drops",
+          "pl": "Udział oryginałów w dropach"
+        },
+        "description": {
+          "en": "Share (0 to 1) of blueprint drops that are originals instead of copies. Env: EVEJS_BPR_BPO_SHARE. Default: 0.10.",
+          "pl": "Udział (od 0 do 1) dropów blueprintów, które są oryginałami zamiast kopii. Env: EVEJS_BPR_BPO_SHARE. Domyślnie: 0.10."
+        },
+        "group": {
+          "en": "Balance",
+          "pl": "Balans"
+        },
+        "type": "number",
+        "default": 0.1,
+        "minimum": 0,
+        "maximum": 1,
+        "step": 0.01,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "bpoShare"
+        ]
+      },
+      {
+        "id": "generatedBlueprintsEnabled",
+        "label": {
+          "en": "Generated blueprints in research",
+          "pl": "Wygenerowane blueprinty w badaniach"
+        },
+        "description": {
+          "en": "Blueprints from the Custom Types research blueprint packs (for items that have no blueprint in the game) can be researched like any other. They need those packs in mods/customTypes. Off = they are left out, like every other Custom Types type. Env: EVEJS_BPR_GENERATED_BLUEPRINTS_ENABLED. Default: on.",
+          "pl": "Blueprinty z paczek badawczych Custom Types (dla przedmiotów bez blueprintu w grze) można badać jak każde inne. Wymagają tych paczek w mods/customTypes. Wyłączone = są pomijane, jak każdy inny typ Custom Types. Env: EVEJS_BPR_GENERATED_BLUEPRINTS_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Catalog",
+          "pl": "Katalog"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "generatedBlueprintsEnabled"
+        ]
+      },
+      {
+        "id": "generatedBlueprintTypeIdMin",
+        "label": {
+          "en": "Generated blueprints: first typeID",
+          "pl": "Wygenerowane blueprinty: pierwszy typeID"
+        },
+        "description": {
+          "en": "First blueprint typeID of the generated blueprint range. A value above the last typeID is ignored with a warning. Env: EVEJS_BPR_GENERATED_BLUEPRINT_TYPE_ID_MIN. Default: 342000.",
+          "pl": "Pierwszy typeID blueprintu w zakresie wygenerowanych blueprintów. Wartość większa niż ostatni typeID jest pomijana z ostrzeżeniem. Env: EVEJS_BPR_GENERATED_BLUEPRINT_TYPE_ID_MIN. Domyślnie: 342000."
+        },
+        "group": {
+          "en": "Catalog",
+          "pl": "Katalog"
+        },
+        "type": "integer",
+        "default": 342000,
+        "minimum": 1,
+        "maximum": 2147483647,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "generatedBlueprintTypeIdMin"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "generatedBlueprintTypeIdMax",
+        "label": {
+          "en": "Generated blueprints: last typeID",
+          "pl": "Wygenerowane blueprinty: ostatni typeID"
+        },
+        "description": {
+          "en": "Last blueprint typeID of the generated blueprint range. Env: EVEJS_BPR_GENERATED_BLUEPRINT_TYPE_ID_MAX. Default: 346999.",
+          "pl": "Ostatni typeID blueprintu w zakresie wygenerowanych blueprintów. Env: EVEJS_BPR_GENERATED_BLUEPRINT_TYPE_ID_MAX. Domyślnie: 346999."
+        },
+        "group": {
+          "en": "Catalog",
+          "pl": "Katalog"
+        },
+        "type": "integer",
+        "default": 346999,
+        "minimum": 1,
+        "maximum": 2147483647,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "generatedBlueprintTypeIdMax"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "usageEnabled",
+        "label": {
+          "en": "Research by use",
+          "pl": "Badania przez używanie"
+        },
+        "description": {
+          "en": "Modules a pilot cycles in space, the charges they fire and the hull flown in combat against NPCs give research points for those items. Shooting other players gives nothing. Off = no points from use and nothing runs in space. Env: EVEJS_BPR_USAGE_ENABLED. Default: on.",
+          "pl": "Moduły, które pilot cyklicznie używa w kosmosie, wystrzeliwane ładunki i kadłub latający w walce z NPC dają punkty badań tych przedmiotów. Strzelanie do innych graczy nic nie daje. Wyłączone = brak punktów za używanie i nic nie działa w kosmosie. Env: EVEJS_BPR_USAGE_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Research by use",
+          "pl": "Badania przez używanie"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "usageEnabled"
+        ]
+      },
+      {
+        "id": "usageModulesEnabled",
+        "label": {
+          "en": "Use: modules",
+          "pl": "Używanie: moduły"
+        },
+        "description": {
+          "en": "Module cycles give points for the module. Off = modules give nothing. Env: EVEJS_BPR_USAGE_MODULES_ENABLED. Default: on.",
+          "pl": "Cykle modułu dają punkty temu modułowi. Wyłączone = moduły nic nie dają. Env: EVEJS_BPR_USAGE_MODULES_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Research by use",
+          "pl": "Badania przez używanie"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "usageModulesEnabled"
+        ]
+      },
+      {
+        "id": "usageChargesEnabled",
+        "label": {
+          "en": "Use: charges",
+          "pl": "Używanie: ładunki"
+        },
+        "description": {
+          "en": "Cycles with a loaded charge (ammo, crystals, scripts) give points for the charge. Off = charges give nothing. Env: EVEJS_BPR_USAGE_CHARGES_ENABLED. Default: on.",
+          "pl": "Cykle z załadowanym ładunkiem (amunicja, kryształy, skrypty) dają punkty temu ładunkowi. Wyłączone = ładunki nic nie dają. Env: EVEJS_BPR_USAGE_CHARGES_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Research by use",
+          "pl": "Badania przez używanie"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "usageChargesEnabled"
+        ]
+      },
+      {
+        "id": "usageHullsEnabled",
+        "label": {
+          "en": "Use: ship hulls",
+          "pl": "Używanie: kadłuby"
+        },
+        "description": {
+          "en": "Time in combat against NPCs gives points for the ship flown. Off = hulls give nothing. Env: EVEJS_BPR_USAGE_HULLS_ENABLED. Default: on.",
+          "pl": "Czas walki z NPC daje punkty statkowi, którym pilot leci. Wyłączone = kadłuby nic nie dają. Env: EVEJS_BPR_USAGE_HULLS_ENABLED. Domyślnie: włączone."
+        },
+        "group": {
+          "en": "Research by use",
+          "pl": "Badania przez używanie"
+        },
+        "type": "boolean",
+        "default": true,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "usageHullsEnabled"
+        ]
+      },
+      {
+        "id": "usageCountPlayerTargets",
+        "label": {
+          "en": "Use: count player targets",
+          "pl": "Używanie: licz cele graczy"
+        },
+        "description": {
+          "en": "Modules used on other players' ships count like modules used on NPCs. Two players could farm points on each other. Env: EVEJS_BPR_USAGE_COUNT_PLAYER_TARGETS. Default: off.",
+          "pl": "Moduły użyte na statkach innych graczy liczą się jak użyte na NPC. Dwóch graczy mogłoby nabijać punkty na sobie. Env: EVEJS_BPR_USAGE_COUNT_PLAYER_TARGETS. Domyślnie: wyłączone."
+        },
+        "group": {
+          "en": "Research by use",
+          "pl": "Badania przez używanie"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "usageCountPlayerTargets"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "usageCyclesPerPoint",
+        "label": {
+          "en": "Use: module cycles per point",
+          "pl": "Używanie: cykle modułu na punkt"
+        },
+        "description": {
+          "en": "Module cycles for one research point. A grouped weapon bank counts each of its modules. Env: EVEJS_BPR_USAGE_CYCLES_PER_POINT. Default: 20.",
+          "pl": "Cykle modułu na jeden punkt badań. Zgrupowany bank broni liczy każdy swój moduł. Env: EVEJS_BPR_USAGE_CYCLES_PER_POINT. Domyślnie: 20."
+        },
+        "group": {
+          "en": "Research by use",
+          "pl": "Badania przez używanie"
+        },
+        "type": "integer",
+        "default": 20,
+        "minimum": 1,
+        "maximum": 1000000,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "usageCyclesPerPoint"
+        ]
+      },
+      {
+        "id": "usageChargeCyclesPerPoint",
+        "label": {
+          "en": "Use: charge cycles per point",
+          "pl": "Używanie: cykle ładunku na punkt"
+        },
+        "description": {
+          "en": "Cycles with a loaded charge for one research point of the charge. Env: EVEJS_BPR_USAGE_CHARGE_CYCLES_PER_POINT. Default: 50.",
+          "pl": "Cykle z załadowanym ładunkiem na jeden punkt badań ładunku. Env: EVEJS_BPR_USAGE_CHARGE_CYCLES_PER_POINT. Domyślnie: 50."
+        },
+        "group": {
+          "en": "Research by use",
+          "pl": "Badania przez używanie"
+        },
+        "type": "integer",
+        "default": 50,
+        "minimum": 1,
+        "maximum": 1000000,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "usageChargeCyclesPerPoint"
+        ]
+      },
+      {
+        "id": "usageHullMsPerPoint",
+        "label": {
+          "en": "Use: combat ms per hull point",
+          "pl": "Używanie: ms walki na punkt kadłuba"
+        },
+        "description": {
+          "en": "Milliseconds in combat against NPCs for one research point of the ship. Env: EVEJS_BPR_USAGE_HULL_MS_PER_POINT. Default: 60000 (one minute).",
+          "pl": "Milisekundy walki z NPC na jeden punkt badań statku. Env: EVEJS_BPR_USAGE_HULL_MS_PER_POINT. Domyślnie: 60000 (minuta)."
+        },
+        "group": {
+          "en": "Research by use",
+          "pl": "Badania przez używanie"
+        },
+        "type": "integer",
+        "default": 60000,
+        "minimum": 1000,
+        "maximum": 86400000,
+        "step": 1000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "usageHullMsPerPoint"
+        ]
+      },
+      {
+        "id": "usageDailyPointsPerType",
+        "label": {
+          "en": "Use: daily points per item",
+          "pl": "Używanie: dzienne punkty na przedmiot"
+        },
+        "description": {
+          "en": "Most points from use one character gets for one item per day (UTC). Env: EVEJS_BPR_USAGE_DAILY_POINTS_PER_TYPE. Default: 50.",
+          "pl": "Najwięcej punktów za używanie, które postać dostaje dla jednego przedmiotu dziennie (UTC). Env: EVEJS_BPR_USAGE_DAILY_POINTS_PER_TYPE. Domyślnie: 50."
+        },
+        "group": {
+          "en": "Research by use",
+          "pl": "Badania przez używanie"
+        },
+        "type": "integer",
+        "default": 50,
+        "minimum": 0,
+        "maximum": 1000000,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "usageDailyPointsPerType"
+        ]
+      },
+      {
+        "id": "usageDailyPointsPerCharacter",
+        "label": {
+          "en": "Use: daily points per character",
+          "pl": "Używanie: dzienne punkty na postać"
+        },
+        "description": {
+          "en": "Most points from use one character gets per day (UTC) for all items together. Env: EVEJS_BPR_USAGE_DAILY_POINTS_PER_CHARACTER. Default: 300.",
+          "pl": "Najwięcej punktów za używanie, które postać dostaje dziennie (UTC) dla wszystkich przedmiotów razem. Env: EVEJS_BPR_USAGE_DAILY_POINTS_PER_CHARACTER. Domyślnie: 300."
+        },
+        "group": {
+          "en": "Research by use",
+          "pl": "Badania przez używanie"
+        },
+        "type": "integer",
+        "default": 300,
+        "minimum": 0,
+        "maximum": 1000000,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "usageDailyPointsPerCharacter"
+        ]
+      },
+      {
+        "id": "usageMaxPercent",
+        "label": {
+          "en": "Use: research limit (%)",
+          "pl": "Używanie: limit badań (%)"
+        },
+        "description": {
+          "en": "Use alone takes research of an item at most to this percent; the rest comes from scans, kills or analysis. 100 = no limit. Env: EVEJS_BPR_USAGE_MAX_PERCENT. Default: 50.",
+          "pl": "Samo używanie doprowadza badania przedmiotu najwyżej do tego procentu; resztę dają skany, zabicia albo analiza. 100 = bez limitu. Env: EVEJS_BPR_USAGE_MAX_PERCENT. Domyślnie: 50."
+        },
+        "group": {
+          "en": "Research by use",
+          "pl": "Badania przez używanie"
+        },
+        "type": "integer",
+        "default": 50,
+        "minimum": 0,
+        "maximum": 100,
+        "step": 1,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "usageMaxPercent"
+        ]
+      },
+      {
+        "id": "usagePendingIdleMs",
+        "label": {
+          "en": "Use: keep unfinished points (ms)",
+          "pl": "Używanie: trzymaj niepełne punkty (ms)"
+        },
+        "description": {
+          "en": "Use that has not yet made a whole point is forgotten after this many milliseconds without new use of the item. Env: EVEJS_BPR_USAGE_PENDING_IDLE_MS. Default: 3600000 (one hour).",
+          "pl": "Używanie, które nie dało jeszcze pełnego punktu, przepada po tylu milisekundach bez nowego użycia przedmiotu. Env: EVEJS_BPR_USAGE_PENDING_IDLE_MS. Domyślnie: 3600000 (godzina)."
+        },
+        "group": {
+          "en": "Research by use",
+          "pl": "Badania przez używanie"
+        },
+        "type": "integer",
+        "default": 3600000,
+        "minimum": 60000,
+        "maximum": 604800000,
+        "step": 60000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "usagePendingIdleMs"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "catalogRetryMs",
+        "label": {
+          "en": "Catalog retry (ms)",
+          "pl": "Ponowienie katalogu (ms)"
+        },
+        "description": {
+          "en": "When the blueprint catalog cannot be read from the game data, the mod tries again after this many milliseconds. Env: EVEJS_BPR_CATALOG_RETRY_MS. Default: 60000 (one minute).",
+          "pl": "Gdy katalogu blueprintów nie da się odczytać z danych gry, mod próbuje ponownie po tylu milisekundach. Env: EVEJS_BPR_CATALOG_RETRY_MS. Domyślnie: 60000 (minuta)."
+        },
+        "group": {
+          "en": "Catalog",
+          "pl": "Katalog"
+        },
+        "type": "integer",
+        "default": 60000,
+        "minimum": 1000,
+        "maximum": 3600000,
+        "step": 1000,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "catalogRetryMs"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "debugCommands",
+        "label": {
+          "en": "Debug command !bpr points",
+          "pl": "Komenda testowa !bpr points"
+        },
+        "description": {
+          "en": "Allows !bpr points <typeID> <n>, which adds research points without scanning or killing. For testing only: it changes saved progress. Env: EVEJS_BPR_DEBUG_COMMANDS. Default: off.",
+          "pl": "Pozwala na !bpr points <typeID> <n>, które dodaje punkty badań bez skanowania i zabijania. Tylko do testów: zmienia zapisany postęp. Env: EVEJS_BPR_DEBUG_COMMANDS. Domyślnie: wyłączone."
+        },
+        "group": {
+          "en": "Danger",
+          "pl": "Niebezpieczne"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "debugCommands"
+        ],
+        "advanced": true
+      }
+    ]
+  },
+  "updates": {
+    "provider": "github",
+    "repository": "SarJin91/EVEjsMods",
+    "asset": "blueprintResearch-{version}.zip",
+    "channel": "stable",
+    "tagPrefix": "blueprintResearch-v",
+    "preserveFiles": [
+      ".env"
+    ]
+  }
+}

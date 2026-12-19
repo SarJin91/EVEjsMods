@@ -11,6 +11,7 @@ const { resolveConfig } = require("../../config");
 const { MIGRATIONS, LATEST_SCHEMA_VERSION } = require("../../lib/persistence/migrations");
 const { openStore } = require("../../lib/persistence/store");
 const { startPersistence, PERSISTENCE_DEPENDENTS } = require("../../lib/persistence");
+const { seedDbFile } = require("../_support/dbTemplate");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");
 const MAX_SEED = 0xFFFFFFFF;
@@ -85,6 +86,14 @@ const TEST_VERSION = LATEST_SCHEMA_VERSION + 1;
 const TEST_TABLE_V2 = tableMigration(TEST_VERSION,
   "CREATE TABLE lne_test (id INTEGER PRIMARY KEY, uid INTEGER NOT NULL UNIQUE) STRICT");
 
+function seeded(driver, file) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  seedDbFile(driver, file, { seed: 1 });
+  return file;
+}
+
+const worldFileOf = (config) => path.join(config.dataDir, config.persistence.dbFile);
+
 function storeOpts(file, driver, extra = {}) {
   return {
     filePath: file, openDatabase: (f) => new driver.Database(f), exclusiveLock: true, busyTimeoutMs: 0,
@@ -139,7 +148,7 @@ module.exports = ({ test, skip }) => {
     withTmp((tmp, keep) => {
       const config = configFor(tmp);
       const file = path.join(tmp, "mods", "livingNewEden", "world.sqlite");
-      fs.mkdirSync(path.dirname(file), { recursive: true });
+      seeded(driver, file);
       const v2 = openStore(storeOpts(file, driver, { migrations: [...MIGRATIONS, TEST_TABLE_V2] }));
       assert.ok(v2.ok, JSON.stringify(v2));
       v2.store.close("setup");
@@ -186,7 +195,7 @@ module.exports = ({ test, skip }) => {
   needsDriver("P3 persistence: transaction rollback, TX_CONSTRAINT, TX_ROW_LIMIT, TX_NESTED, onTiming", () => {
     withTmp((tmp, keep) => {
       const timings = [];
-      const opened = openStore(storeOpts(path.join(tmp, "tx.sqlite"), driver, {
+      const opened = openStore(storeOpts(seeded(driver, path.join(tmp, "tx.sqlite")), driver, {
         migrations: [...MIGRATIONS, TEST_TABLE_V2], maxRowsPerTransaction: 2,
         onTiming: (name, ms, outcome, rows, why, failure) => timings.push([name, ms, outcome, failure]),
       }));
@@ -236,6 +245,7 @@ module.exports = ({ test, skip }) => {
   needsDriver("P4 persistence: second writer DB_LOCKED, shutdown hook closes, owner lost suspends, rejected hook", () => {
     withTmp((tmp, keep) => {
       const config = configFor(tmp, { EVEJS_LNE_PERSISTENCE_BUSY_TIMEOUT_MS: "300" });
+      seeded(driver, worldFileOf(config));
       const start = (adapter, processApi = fakeProcess()) => {
         const result = startPersistence({ config, adapter, modDir: MOD_DIR, logger: silentLogger(), processApi });
         if (result.ok) keep(result.store);
@@ -310,6 +320,7 @@ module.exports = ({ test, skip }) => {
         return t;
       };
       const config = configFor(tmp);
+      seeded(driver, worldFileOf(config));
       const started = startPersistence({ config, adapter: fakeAdapter(driver), modDir: MOD_DIR, logger: silentLogger(),
         processApi: fakeProcess(), setTimer });
       assert.ok(started.ok, JSON.stringify(started));
@@ -353,7 +364,7 @@ module.exports = ({ test, skip }) => {
   needsDriver("P6 store.getTxSeq: +1 per started top-level transaction (also a thrown one), not on "
     + "TX_NESTED / STORE_SUSPENDED / STORE_CLOSED", () => {
     withTmp((tmp, keep) => {
-      const opened = openStore(storeOpts(path.join(tmp, "seq.sqlite"), driver));
+      const opened = openStore(storeOpts(seeded(driver, path.join(tmp, "seq.sqlite")), driver));
       assert.ok(opened.ok, JSON.stringify(opened));
       const store = keep(opened.store);
       const s0 = store.getTxSeq();

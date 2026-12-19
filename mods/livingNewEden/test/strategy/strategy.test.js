@@ -20,7 +20,7 @@ const { validateCampaign } = require("../../lib/strategy/campaignCheck");
 const { createFactionRepository } = require("../../lib/strategy/factionRepository");
 const { startStrategy } = require("../../lib/strategy");
 const { createViewRegistry } = require("../../lib/observer/views");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const { k3StaticMap, system } = require("./fixtures/k3Cluster.fixture");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");

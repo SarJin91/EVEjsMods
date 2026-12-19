@@ -10,7 +10,7 @@ const REPOSITORY_METHODS = Object.freeze({
       "countOpenInHomeInTx", "nameOrTickerTakenInTx", "mergePartnersInTx", "listCeoReleaseInTx", "listForViewInTx",
       "countsForViewInTx"]),
     neutral: Object.freeze(["creditIskInTx", "debitIskInTx", "refundIskInTx", "adjustRecruitedInTx",
-      "markCeoReleasedInTx"]),
+      "markCeoReleasedInTx", "settleTradeRunInTx"]),
   }),
   members: Object.freeze({
     decorated: Object.freeze(["insertInTx", "moveInTx", "settleInTx", "deleteInTx"]),

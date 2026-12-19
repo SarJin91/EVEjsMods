@@ -12,6 +12,8 @@ const { quoteAt, marketFeeOf } = require("../data/tradePricing");
 const { hullCandidates, planHullOffers } = require("./tradeHulls");
 const { sellCandidates, planSellOffers, factionCapOf } = require("./tradeSell");
 const { planCommodityBuys, planCommoditySells } = require("./tradeCommodities");
+const { statusesOf, shortageRankOf, shortKeysOf, surplusKeysOf, shortagePremiumOf, premiumPriceOf } =
+  require("../data/shortageProfile");
 
 const ACTIVE = "ACTIVE";
 const PERMILLE = 1000;
@@ -353,6 +355,8 @@ function planTrade(snapshot, params, production, logistics) {
   const P = params.production;
   const at = snapshot.at;
   const now = at;
+  const MP = params.materials || null;
+  const statuses = MP ? statusesOf(snapshot.materials) : null;
 
   const cancellations = [];
   for (const offer of trade.open) {
@@ -585,6 +589,7 @@ function planTrade(snapshot, params, production, logistics) {
   }
 
   candidates.sort((a, b) =>
+    shortageRankOf(statuses, a.itemKey) - shortageRankOf(statuses, b.itemKey) ||
     b.deficitPct - a.deficitPct ||
     a.rank - b.rank ||
     a.typeId - b.typeId
@@ -657,7 +662,8 @@ function planTrade(snapshot, params, production, logistics) {
       continue;
     }
 
-    const unitMilli = q.unitMilli;
+    const premium = shortagePremiumOf(statuses, itemKey, MP ? MP.premiumMaxPermille : 0);
+    const unitMilli = premiumPriceOf(q.unitMilli, premium, q.capMilli);
     const iskLimit = TC
       ? Math.min(T.maxIskPerOffer, budgetLeft, tiers.gateIsk, tiers.austerity ? TC.tier2Isk : Infinity)
       : Math.min(T.maxIskPerOffer, budgetLeft);
@@ -722,6 +728,10 @@ function planTrade(snapshot, params, production, logistics) {
       offer.stationCapped = true;
       notes.push(`TRADE_WAR_STATION_CAPPED:${itemKey}@${stationId}`);
     }
+    if (unitMilli > q.unitMilli) {
+      offer.shortagePermille = premium;
+      notes.push(`TRADE_SHORTAGE_PRICE:${itemKey}`);
+    }
     intents.push(offer);
     newOffers.push(offer);
   }
@@ -731,7 +741,8 @@ function planTrade(snapshot, params, production, logistics) {
 
   if (T.stockpileEnabled === true && T.stockpileRuns > 0) {
     planStockpile({ trade, T, at, desired, recipes, stationsData: snapshot.production?.stations || [],
-      incomingMinerals, intents, notes, newOffers, tiers, chosenStationIds, state });
+      incomingMinerals, intents, notes, newOffers, tiers, chosenStationIds, state,
+      shortOnly: statuses === null ? null : shortKeysOf(statuses) });
   }
 
   const commodityOn = T.commodityOffersEnabled === true && Boolean(trade.commodity) && trade.commodity.ok === true;
@@ -745,7 +756,8 @@ function planTrade(snapshot, params, production, logistics) {
   if (T.wtsEnabled === true && trade.sellQuotes && trade.mode === "ready") {
     const sc = sellCandidates({ trade, T, desired, recipes, stationsData: snapshot.production?.stations || [],
       production, logistics, validChosen, warMinerals: new Set(candidates.map((c) => c.itemKey)),
-      warHullGroups: new Set(hulls.candidates.map((c) => c.group)) });
+      warHullGroups: new Set(hulls.candidates.map((c) => c.group)),
+      surplusOnly: statuses === null || snapshot.materials.historyPending === true ? null : surplusKeysOf(statuses) });
     notes.push(...sc.notes);
     planSellOffers({ trade, T, at, candidates: sc.candidates, newOffers, state, intents, notes, volCap });
   }
@@ -904,6 +916,7 @@ function planStockpile(args) {
   const TC = tiers ? tiers.cfg : null;
   const volCap = tiers ? tiers.volCap : volCapOf(trade, T);
   const chosenStationIds = args.chosenStationIds instanceof Set ? args.chosenStationIds : new Set();
+  const shortOnly = args.shortOnly instanceof Set ? args.shortOnly : null;
   const groups = Object.keys(desired).filter((g) => recipes[g] && recipes[g].minerals);
   if (groups.length === 0) {
     notes.push("TRADE_STOCKPILE_NO_RECIPE");
@@ -937,6 +950,7 @@ function planStockpile(args) {
     const inc = incomingMinerals.get(stationId) || new Map();
     let own = [];
     for (const t of TRADE_STATES.MINERAL_TYPE_IDS) {
+      if (shortOnly !== null && !shortOnly.has(`type:${t}`)) continue;
       const target = perRun.get(t) * T.stockpileRuns;
       if (!(target > 0)) continue;
       const have = Math.max(0, (minerals[`type:${t}`] || 0) + (inc.get(t) || 0));

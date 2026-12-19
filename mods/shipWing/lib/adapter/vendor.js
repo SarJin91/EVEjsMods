@@ -259,6 +259,8 @@ function createWingAdapterCore(game, hooks = {}) {
       const structureId = toPosInt(session.structureid ?? session.structureID ?? session.structureId);
       return structureId || toPosInt(session.stationid ?? session.stationID ?? session.stationId);
     },
+    dockedSystemId: (session) => (isObj(session)
+      ? toPosInt(session.solarsystemid2 ?? session.solarsystemid) : 0),
     sceneOf: (session) => runtime.getSceneForSession(session) || null,
     isSceneLoaded: (sceneKey, scene) => loadedScene(sceneKey, scene),
     hostEntity: (scene, id) => scene.getEntityByID(id) || null,

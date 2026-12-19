@@ -23,7 +23,7 @@ const MAX_PACKAGE_FLEETS = S.MAX_PACKAGE_FLEETS;
 
 const COUNTER_NAMES = Object.freeze(["rolls", "noRoll", "noRoom", "noFaction", "noTarget", "sovUnavailable",
   "stationsNotReady", "spawnDecision", "spawned", "spawnRefused", "contactRefused", "steps", "stale", "collapsed",
-  "pruned",
+  "pruned", "rollChainPurged", "rollJournalPurged", "rollChainPurgeRefused",
   "withdrawStarted", "withdrawRounds", "withdrawn", "withdrawTimeout", "withdrawLeftover",
   "withdrawDisbandRefused", "withdrawAbandoned", "withdrawAbandonSkipped",
   "withdrawReleased", "withdrawEndDeferred",
@@ -437,6 +437,9 @@ function createInvasionService(deps) {
             if (pr.ok) bump(counts, "pruned", pr.deleted);
           }
 
+          purgeRollChainInTx(tx, counts, { eventType: S.EVENT_TYPE_ROLL, fromKey: S.ROLL_KEY_PREFIX,
+            toKey: S.ROLL_KEY_RANGE_END }, hctx.now);
+
           const nextRound = round + 1;
           const I = invasionsConfig.rollIntervalMs;
           const phi = deriveSeed(worldSeed || 0, "invasions", "phase") % I;
@@ -452,6 +455,25 @@ function createInvasionService(deps) {
     } catch (err) {
       return { ok: false, reason: `INVASION_ROLL_HANDLER_FAILED: ${String(err)}` };
     }
+  }
+
+  function purgeRollChainInTx(tx, counts, range, now) {
+    const keepMs = Math.max(params.retentionMs, S.ROLL_CHAIN_KEPT_INTERVALS * invasionsConfig.rollIntervalMs);
+    const before = now - keepMs;
+    if (!(before > 0)) return;
+    const ev = scheduler.purgeDone({ ...range, finishedBefore: before, limit: S.ROLL_CHAIN_PURGE }, { tx });
+    if (ev && ev.ok) bump(counts, "rollChainPurged", ev.deleted);
+    else bump(counts, "rollChainPurgeRefused");
+    const scan = journal.scanKeyRange(tx, range.fromKey, range.toKey, S.ROLL_CHAIN_SCAN);
+    if (!scan || !scan.ok) {
+      bump(counts, "rollChainPurgeRefused");
+      return;
+    }
+    const ids = scan.rows.filter((r) => Number(r.createdAt) < before).slice(0, S.ROLL_CHAIN_PURGE)
+      .map((r) => r.journalId);
+    const j = journal.purgeTerminal(tx, { fromKey: range.fromKey, toKey: range.toKey, journalIds: ids });
+    if (j && j.ok) bump(counts, "rollJournalPurged", j.deleted);
+    else bump(counts, "rollChainPurgeRefused");
   }
 
   function spawnInTx(tx, decision, round, at, counts, conduit = null) {
@@ -722,6 +744,8 @@ function createInvasionService(deps) {
               }
             }
           }
+          purgeRollChainInTx(tx, counts, { eventType: S.EVENT_TYPE_CONDUIT_ROLL,
+            fromKey: S.CONDUIT_ROLL_KEY_PREFIX, toKey: S.CONDUIT_ROLL_KEY_RANGE_END }, at);
           const nextRound = round + 1;
           const r2 = scheduler.enqueue(S.EVENT_TYPE_CONDUIT_ROLL, "conduit", conduitDueAt(nextRound),
             { round: nextRound }, S.conduitRollKey(nextRound), { tx, chained: true });

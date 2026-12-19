@@ -6,7 +6,7 @@ const { harness: H } = require("../battle/settlement.test");
 const { rig } = require("./exposureStep.test");
 const A = require("../../lib/fleetExposure/ambushRules");
 const live = require("../../lib/adapter/data/liveProfiles");
-const { resolveConfig } = require("../../config");
+const { resolveConfig } = require("../_support/configCache");
 const path = require("node:path");
 
 const { S, FACTION_A } = H;

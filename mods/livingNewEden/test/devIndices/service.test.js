@@ -13,7 +13,7 @@ const CMD = require("../../lib/world/devIndices/command");
 const { createViewRegistry } = require("../../lib/observer/views");
 const { loadDriver, withStore } = require("../notices/storeHelper");
 const F = require("./fixture");
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { findCompose, readCompose } = require("../config/composeKeys.test");
 
 function fakeTimers() {

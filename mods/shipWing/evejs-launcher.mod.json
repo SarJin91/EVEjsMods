@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "shipWing",
   "displayName": "Ship Wing",
-  "version": "0.8.8",
+  "version": "0.9.0",
   "description": "Launch copies of the fitted ships in your current ship's Ship Maintenance Bay (any hull) as a wing that follows you. Most hulls need SMB Rigs (Ship Maintenance Bay) with an SMB rig fitted and 'Custom Types client data' enabled in the launcher (it applies the client data and keeps it in sync). Type !wing launch, !wing return or !wing status in Local. The real ship stays locked in the bay while its copy is out. Copies mine, salvage and fight NPCs, and the wing window has cards, wing sets, boarding and a cargo panel by default (Recommended preset); features on trial are off. A destroyed copy is settled: the real ship is removed and leaves a wreck and a killmail. TEST BUILD: read the README before you offer it to players. On as soon as the mod is turned on in the launcher.",
   "kind": "loader",
   "supportedBackends": [
@@ -1132,6 +1132,50 @@
         "file": "settings",
         "key": [
           "activePassiveReuse"
+        ],
+        "advanced": true
+      },
+      {
+        "id": "dpsPanelEnabled",
+        "label": {
+          "en": "DPS panel",
+          "pl": "Panel DPS",
+          "de": "DPS-Panel",
+          "fr": "Panneau DPS",
+          "ru": "Панель DPS",
+          "zh_CN": "DPS 面板",
+          "ja": "DPS パネル",
+          "ko": "DPS 패널",
+          "nl": "DPS-paneel"
+        },
+        "description": {
+          "en": "The DPS panel of the wing window: weapon and drone DPS of each copy, computed on the server from its fit, the pilot's skills and implants and the system effects, plus the wing sums. Needs combat and drones on. EVEJS_SHIPWING_DPS_PANEL_ENABLED in the mod's .env file or in the environment overrides this setting. Default: off.",
+          "pl": "Panel DPS w oknie skrzydła: DPS broni i dronów każdej kopii, liczony na serwerze z wyposażenia, umiejętności i implantów pilota oraz efektów systemu, plus sumy skrzydła. Wymaga włączonej walki i dronów. EVEJS_SHIPWING_DPS_PANEL_ENABLED w pliku .env moda lub w środowisku zastępuje to ustawienie. Domyślnie: wyłączone.",
+          "de": "Das DPS-Panel des Wing-Fensters: Waffen- und Drohnen-DPS jeder Kopie, auf dem Server aus ihrer Ausrüstung, den Fertigkeiten und Implantaten des Piloten und den Systemeffekten berechnet, dazu die Summen des Wings. Benötigt eingeschalteten Kampf und Drohnen. EVEJS_SHIPWING_DPS_PANEL_ENABLED in der .env-Datei des Mods oder in der Umgebung überschreibt diese Einstellung. Standard: aus.",
+          "fr": "Le panneau DPS de la fenêtre d'escadre : DPS des armes et des drones de chaque copie, calculé sur le serveur à partir de son équipement, des compétences et implants du pilote et des effets du système, avec les totaux de l'escadre. Nécessite le combat et les drones activés. EVEJS_SHIPWING_DPS_PANEL_ENABLED dans le fichier .env du mod ou dans l'environnement remplace ce réglage. Par défaut : désactivé.",
+          "ru": "Панель DPS в окне звена: DPS оружия и дронов каждой копии, рассчитанный на сервере по её оснастке, навыкам и имплантам пилота и эффектам системы, плюс суммы звена. Нужны включённые бой и дроны. EVEJS_SHIPWING_DPS_PANEL_ENABLED в файле .env мода или в окружении переопределяет эту настройку. По умолчанию: выкл.",
+          "zh_CN": "僚机窗口的 DPS 面板：每个副本的武器和无人机 DPS，由服务器根据其装配、飞行员的技能和植入体以及星系效果计算，并显示僚机合计。需要开启战斗和无人机。模组 .env 文件或环境中的 EVEJS_SHIPWING_DPS_PANEL_ENABLED 会覆盖此设置。默认：关闭。",
+          "ja": "ウィングウィンドウの DPS パネル：各コピーの武器とドローンの DPS を、その装備、パイロットのスキルとインプラント、星系効果からサーバーで計算し、ウィングの合計も表示します。戦闘とドローンをオンにする必要があります。MOD の .env ファイルまたは環境変数の EVEJS_SHIPWING_DPS_PANEL_ENABLED がこの設定を上書きします。既定値：オフ。",
+          "ko": "윙 창의 DPS 패널: 각 복제의 무기 및 드론 DPS를 피팅, 파일럿의 스킬과 임플란트, 성계 효과로 서버에서 계산하고 윙 합계도 보여 줍니다. 전투와 드론이 켜져 있어야 합니다. 모드의 .env 파일 또는 환경의 EVEJS_SHIPWING_DPS_PANEL_ENABLED가 이 설정을 덮어씁니다. 기본값: 꺼짐.",
+          "nl": "Het DPS-paneel van het wingvenster: wapen- en drone-DPS van elke kopie, op de server berekend uit de fit, de skills en implantaten van de piloot en de systeemeffecten, plus de totalen van de wing. Vereist dat gevecht en drones aan staan. EVEJS_SHIPWING_DPS_PANEL_ENABLED in het .env-bestand van de mod of in de omgeving overschrijft deze instelling. Standaard: uit."
+        },
+        "group": {
+          "en": "On trial (off by default)",
+          "pl": "Na próbę (domyślnie wyłączone)",
+          "de": "In Erprobung (standardmäßig aus)",
+          "fr": "À l'essai (désactivé par défaut)",
+          "ru": "На испытании (по умолчанию выкл.)",
+          "zh_CN": "试用中（默认关闭）",
+          "ja": "試験中（既定でオフ）",
+          "ko": "시험 중 (기본값 꺼짐)",
+          "nl": "Op proef (standaard uit)"
+        },
+        "type": "boolean",
+        "default": false,
+        "restart": "game_server",
+        "file": "settings",
+        "key": [
+          "dpsPanelEnabled"
         ],
         "advanced": true
       }

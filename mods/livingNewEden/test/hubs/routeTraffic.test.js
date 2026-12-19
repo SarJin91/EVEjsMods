@@ -28,8 +28,11 @@ const TABLE = Object.freeze({ stages: HAULER_CARGO_STAGES, rows: HAULER_CARGO })
 const ORE_PROFILE = "ore_mining_badger_hauler";
 const TRADE_PROFILE = "lne_civ_bustard";
 
+let defaultConfig = null;
+
 function defaults() {
-  return resolveConfig({ modDir: MOD_DIR, env: ENV0 }).config;
+  if (defaultConfig === null) defaultConfig = resolveConfig({ modDir: MOD_DIR, env: ENV0 }).config;
+  return defaultConfig;
 }
 
 function traffic(over, life) {

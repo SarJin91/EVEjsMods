@@ -3,7 +3,7 @@
 const assert = require("node:assert");
 const os = require("node:os");
 const path = require("node:path");
-const { resolveConfig } = require("../../../config");
+const { resolveConfig } = require("../../_support/configCache");
 const { logisticsParamsOf, hullRebalanceParamsOf } = require("../../../lib/strategy/reviewService");
 const { planLogistics } = require("../../../lib/strategy/ai/logistics");
 const { createHullLedger } = require("../../../lib/strategy/ai/hulls");

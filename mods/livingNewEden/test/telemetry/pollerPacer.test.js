@@ -11,7 +11,7 @@ const { createPollerPacer } = require("../../lib/telemetry/pollerPacer");
 const { createCostLedger } = require("../../lib/telemetry/costLedger");
 const { startTelemetry } = require("../../lib/telemetry");
 const { buildDefaultServiceDefs } = require("../../lib/runtime/services");
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { findCompose, readCompose } = require("../config/composeKeys.test");
 
 const MOD_DIR = path.resolve(__dirname, "..", "..");

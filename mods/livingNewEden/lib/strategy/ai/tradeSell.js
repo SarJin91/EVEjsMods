@@ -64,6 +64,7 @@ function sellCandidates(args) {
   const chosen = new Set((Array.isArray(args.validChosen) ? args.validChosen : []).map((s) => s.stationId));
   const warMinerals = args.warMinerals instanceof Set ? args.warMinerals : new Set();
   const warHullGroups = args.warHullGroups instanceof Set ? args.warHullGroups : new Set();
+  const surplusOnly = args.surplusOnly instanceof Set ? args.surplusOnly : null;
   const npc = trade.stations.filter((s) => s.kind === "npc" && !chosen.has(s.stationId))
     .sort((a, b) => byId(a.stationId, b.stationId));
   if (npc.length === 0) return { candidates, notes };
@@ -116,7 +117,7 @@ function sellCandidates(args) {
       const out = outMinerals.get(stationInfo.stationId) || new Map();
       for (const t of TRADE_STATES.MINERAL_TYPE_IDS) {
         const itemKey = `${TYPE_PREFIX}${t}`;
-        if (warMinerals.has(itemKey)) continue;
+        if (warMinerals.has(itemKey) || (surplusOnly !== null && !surplusOnly.has(itemKey))) continue;
         let perRun = 0;
         for (const g of groups) {
           const v = recipes[g].minerals[itemKey];

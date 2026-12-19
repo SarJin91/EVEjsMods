@@ -65,6 +65,11 @@ function survivalConfig(overrides = {}) {
   return out.survival;
 }
 
+const SEEDED_TREASURY = Object.freeze({
+  readMarketAccountInDb: () => ({ ok: true, mode: "ready", seeded: true, balanceIsk: 0, boughtTodayIsk: 0 }),
+  settleMarketInTx: () => ({ ok: false, reason: "TREASURY_INSUFFICIENT" }),
+});
+
 const ROUTE_MAX_JUMPS = 40;
 const fuelConfig = (overrides) => ({ survival: survivalConfig(overrides), fleets: CONFIG.fleets,
   graph: { routeMaxJumps: ROUTE_MAX_JUMPS } });
@@ -126,7 +131,7 @@ function boot(opened, extra = {}) {
   const env = { store: opened.store, scheduler: sr.scheduler, fleets: fr.fleets, journal, clock, fuel: null };
   env.attachFuel = (survival, overrides, more = {}) => {
     const r = createFuel({ fleets: env.fleets, survival, scheduler: env.scheduler, store: env.store, journal,
-      config: fuelConfig(overrides), clock, telemetry: null, ...more });
+      config: fuelConfig(overrides), clock, telemetry: null, getTreasury: () => SEEDED_TREASURY, ...more });
     assert.ok(r.ok, JSON.stringify(r));
     env.fuel = r.fuel;
     return r.fuel;
@@ -271,6 +276,124 @@ module.exports = ({ test, skip }) => {
       const view = tx(env, (db) => env.fuel.readFactionFuelInTx(db, FACTION));
       assert.deepStrictEqual({ ...view.fuel }, { units: 5, jumpsLeft: 0, spentTotal: 0, boughtTotal: 0,
         shortfallTotal: 0, refused: 1 });
+    });
+  });
+
+  needsDriver("FU3b a faction of an exempt kind jumps on a short reserve without paying", async () => {
+    await withStores(driver, async (openNew) => {
+      const kinds = new Map([[FACTION, "hive"]]);
+      const registry = { getFaction: (id) => (kinds.has(id) ? { factionId: id, kind: kinds.get(id) } : null) };
+      const env = boot(openNew());
+      env.attachFuel(fakeSurvival(), {}, { getRegistry: () => registry });
+      seedReserve(env, 5);
+      const hive = orderedFleet(env, "fu3b");
+      planOk(env, { fleetId: hive, targetSystemId: S.N5, constraints: AVOID }, "fu3b:plan");
+      assert.strictEqual(fleetOf(env, hive).state, "TRAVELLING");
+      const row = reserveOf(env);
+      assert.deepStrictEqual([row.units, row.version, row.spent_total], [5, 1, 0]);
+      assert.strictEqual(env.fuel.getStatus().exempt, 1);
+
+      kinds.set(FACTION, "pirate");
+      const pirate = orderedFleet(env, "fu3b-pirate");
+      const refused = env.fleets.planTravel({ fleetId: pirate, targetSystemId: S.N5, constraints: AVOID },
+        "fu3b-pirate:plan");
+      assert.deepStrictEqual([refused.ok, refused.reason], [false, "GATE_FUEL_SHORT"]);
+    });
+  });
+
+  needsDriver("FU3c a faction with no ready treasury and no offer station jumps free, any fuel source refuses", async () => {
+    await withStores(driver, async (openNew) => {
+      const registry = { getFaction: (id) => ({ factionId: id, kind: "neutral" }) };
+      const holder = { treasury: null, stations: [] };
+      const trade = { getMode: () => "run", planOfferInTx: () => ({ ok: false }),
+        offers: { listOpenBuysOfTypes: () => ({ ok: true, offers: [] }) } };
+      const stations = { getMode: () => "ready",
+        repository: { listStationsOfFaction: () => ({ ok: true, records: holder.stations }) } };
+      const env = boot(openNew());
+      env.attachFuel({ ...fakeSurvival(), fuelTypeIds: () => [16274] }, {}, { getRegistry: () => registry,
+        getTreasury: () => holder.treasury, getTrade: () => trade, getStations: () => stations });
+      seedReserve(env, 5);
+      const free = orderedFleet(env, "fu3c");
+      planOk(env, { fleetId: free, targetSystemId: S.N5, constraints: AVOID }, "fu3c:plan");
+      assert.strictEqual(fleetOf(env, free).state, "TRAVELLING");
+      assert.deepStrictEqual([reserveOf(env).units, reserveOf(env).spent_total], [5, 0]);
+      assert.strictEqual(env.fuel.getStatus().exempt, 1);
+
+      holder.stations = [{ stationId: 60000001, kind: "npc", systemId: S.N0, ownerCorporationId: 1000001 }];
+      const viaStation = orderedFleet(env, "fu3c-station");
+      const r1 = env.fleets.planTravel({ fleetId: viaStation, targetSystemId: S.N5, constraints: AVOID },
+        "fu3c-station:plan");
+      assert.deepStrictEqual([r1.ok, r1.reason], [false, "GATE_FUEL_SHORT"]);
+
+      holder.stations = [];
+      holder.treasury = fundedTreasury(env, 1);
+      const viaTreasury = orderedFleet(env, "fu3c-treasury");
+      const r2 = env.fleets.planTravel({ fleetId: viaTreasury, targetSystemId: S.N5, constraints: AVOID },
+        "fu3c-treasury:plan");
+      assert.deepStrictEqual([r2.ok, r2.reason], [false, "GATE_FUEL_SHORT"]);
+      assert.strictEqual(env.fuel.getStatus().exempt, 1);
+    });
+  });
+
+  const strandedSources = (treasury) => {
+    const calls = { stations: 0 };
+    const trade = { getMode: () => "run", planOfferInTx: () => ({ ok: false }),
+      offers: { listOpenBuysOfTypes: () => ({ ok: true, offers: [] }) } };
+    const stations = { getMode: () => "ready", repository: { listStationsOfFaction: () => {
+      calls.stations += 1;
+      return { ok: true, records: [] };
+    } } };
+    const deps = { getRegistry: () => ({ getFaction: (id) => ({ factionId: id, kind: "neutral" }) }),
+      getTreasury: () => treasury, getTrade: () => trade, getStations: () => stations };
+    return { calls, deps, survival: { ...fakeSurvival(), fuelTypeIds: () => [16274] } };
+  };
+
+  needsDriver("FU3d a stranded faction pays from its reserve first and jumps free only when it runs short", async () => {
+    await withStores(driver, async (openNew) => {
+      const src = strandedSources(null);
+      const env = boot(openNew());
+      env.attachFuel(src.survival, {}, src.deps);
+      seedReserve(env, 1000);
+      const paying = orderedFleet(env, "fu3d");
+      const leg = planOk(env, { fleetId: paying, targetSystemId: S.N5, constraints: AVOID }, "fu3d:plan");
+      assert.deepStrictEqual([reserveOf(env).spent_total, env.fuel.getStatus().exempt], [PER_JUMP * leg.jumps, 0]);
+
+      drainReserve(env, START_MS);
+      const free = orderedFleet(env, "fu3d-free");
+      planOk(env, { fleetId: free, targetSystemId: S.N5, constraints: AVOID }, "fu3d-free:plan");
+      assert.strictEqual(fleetOf(env, free).state, "TRAVELLING");
+      assert.strictEqual(env.fuel.getStatus().exempt, 1);
+    });
+  });
+
+  needsDriver("FU3e a failed treasury read gives no exemption and sets lastError", async () => {
+    await withStores(driver, async (openNew) => {
+      const broken = { readMarketAccountInDb: () => ({ ok: false, reason: "TREASURY_READ_BROKEN" }),
+        settleMarketInTx: () => ({ ok: false, reason: "TREASURY_READ_BROKEN" }) };
+      const src = strandedSources(broken);
+      const env = boot(openNew());
+      env.attachFuel(src.survival, {}, src.deps);
+      seedReserve(env, 5);
+      const fleetId = orderedFleet(env, "fu3e");
+      const r = env.fleets.planTravel({ fleetId, targetSystemId: S.N5, constraints: AVOID }, "fu3e:plan");
+      assert.deepStrictEqual([r.ok, r.reason], [false, "GATE_FUEL_SHORT"]);
+      const status = env.fuel.getStatus();
+      assert.strictEqual(status.exempt, 0);
+      assert.match(String(status.lastError), /TREASURY_READ_BROKEN/);
+    });
+  });
+
+  needsDriver("FU3f with the treasury off in config the stranded result is cached between legs", async () => {
+    await withStores(driver, async (openNew) => {
+      const src = strandedSources(null);
+      const env = boot(openNew());
+      env.attachFuel(src.survival, {}, { ...src.deps, config: { ...fuelConfig({}), treasury: { enabled: false } } });
+      seedReserve(env, 5);
+      for (const tag of ["fu3f-a", "fu3f-b"]) {
+        const fleetId = orderedFleet(env, tag);
+        planOk(env, { fleetId, targetSystemId: S.N5, constraints: AVOID }, `${tag}:plan`);
+      }
+      assert.deepStrictEqual([env.fuel.getStatus().exempt, src.calls.stations], [2, 1]);
     });
   });
 

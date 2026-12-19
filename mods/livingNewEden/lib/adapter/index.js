@@ -134,6 +134,7 @@ const { createStructureSeam } = require("./structures");
 const { createPlayerStructureSeam } = require("./playerStructures");
 const { createPlayerSkyhookSeam } = require("./playerSkyhooks");
 const { createHarvestBaySeam } = require("./harvestBays");
+const { createFuelDepotSpaceSeam } = require("./fuelDepotSpace");
 const { createPlayerOrgNames, readCharacterNamesFrom } = require("./playerOrgNames");
 const { readVendorKillsFrom } = require("./vendorKills");
 const sentrySeamsModule = require("./sentrySeams");
@@ -156,6 +157,7 @@ const vendorPauses = require("./vendorPauses");
 const capitalProfiles = require("./capitalProfiles");
 const factionProfiles = require("./factionProfiles");
 const { createLocalPilotsSeam, setOccupantLineObserver, clearOccupantLineObserver } = require("./localPilots");
+const stationGuests = require("./stationGuests");
 const { createLocalTalkTap } = require("./localTalkTap");
 const abyssalRuns = require("./abyssalRuns");
 const trigDrifterLists = require("./trigDrifterLists");
@@ -1901,6 +1903,17 @@ function createAdapter(deps = {}) {
     return { ok: true, seam: localPilotsSeam };
   }
 
+  function installStationGuests(spec) {
+    const disabled = state.report ? state.report.disabledModules : null;
+    if (disabled && hasOwn(disabled, stationGuests.CONSUMER)) {
+      return { ok: false, reason: "SEAM_UNAVAILABLE", detail: String(disabled[stationGuests.CONSUMER]) };
+    }
+    const lp = localPilotsSeams();
+    if (!lp.ok) return lp;
+    return stationGuests.installStationGuests({ requireGame, guestsFor: spec && spec.guestsFor,
+      describeCharacter: (id) => lp.seam.describeCharacter(id), telemetry: (spec && spec.telemetry) || null });
+  }
+
   function shipAiSeams() {
     const disabled = state.report ? state.report.disabledModules : null;
     if (disabled && hasOwn(disabled, "shipAi")) {
@@ -2258,6 +2271,17 @@ function createAdapter(deps = {}) {
       } });
     }
     return harvestBaySeam;
+  };
+
+  let fuelDepotSpaceSeam = null;
+  const getFuelDepotSpaceSeam = () => {
+    if (fuelDepotSpaceSeam === null) {
+      fuelDepotSpaceSeam = createFuelDepotSpaceSeam({ requireGame, disabledReason: (consumer) => {
+        const disabled = state.report ? state.report.disabledModules : null;
+        return disabled && hasOwn(disabled, consumer) ? String(disabled[consumer]) : null;
+      } });
+    }
+    return fuelDepotSpaceSeam;
   };
 
   let sentrySeam = null;
@@ -3753,6 +3777,9 @@ function createAdapter(deps = {}) {
   const registerMapClientService = (world, spec) => registerServiceAs("inGameMap.window", world, spec);
   const sendMapNotification = (characterId, type, payload) => sendNotificationAs("inGameMap.window", characterId,
     type, payload);
+  const registerFuelClientService = (world, spec) => registerServiceAs("fuelDepots.window", world, spec);
+  const sendFuelNotification = (characterId, type, payload) => sendNotificationAs("fuelDepots.window", characterId,
+    type, payload);
   const publishClientPart = (name, spec) => {
     try {
       if (typeof name !== "string" || !hasOwn(CLIENT_PART_PRIORITY, name)) {
@@ -4238,6 +4265,9 @@ function createAdapter(deps = {}) {
     get harvestBays() {
       return getHarvestBaySeam();
     },
+    get fuelDepotSpace() {
+      return getFuelDepotSpaceSeam();
+    },
     sentrySeams,
     factionPosSeams,
     bindSentryPolicy: (policy, opts) => sentrySeamsModule.bindPolicy(policy, opts),
@@ -4319,6 +4349,8 @@ function createAdapter(deps = {}) {
     withdrawClientPart,
     registerMapClientService,
     sendMapNotification,
+    registerFuelClientService,
+    sendFuelNotification,
     installDockGate,
     uninstallDockGate,
     dockGateSeams,
@@ -4348,6 +4380,9 @@ function createAdapter(deps = {}) {
     rewardSeams,
     rollFactionOfficerLoot,
     localPilotsSeams,
+    installStationGuests,
+    clearStationGuests: () => stationGuests.clearStationGuests(),
+    stationGuestsState: () => stationGuests.getState(),
     localTalkSeams,
     abyssalSeams,
     readTrigDrifterSystemList,

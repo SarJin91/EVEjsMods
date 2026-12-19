@@ -186,6 +186,15 @@ function createTradeExecutor(deps) {
       return null;
     }
   };
+  const stockRepositoryOf = () => {
+    try {
+      const st = typeof getStations === "function" ? getStations() : null;
+      const ready = st && typeof st.getMode === "function" && st.getMode() === "ready";
+      return ready && st.repository && typeof st.repository.applyStockChange === "function" ? st.repository : null;
+    } catch (_err) {
+      return null;
+    }
+  };
   const isFuelOffer = (offer) => {
     if (!offer || offer.itemKind !== S.ITEM_KIND_PI || isSell(offer)) return false;
     const fuel = fuelSinkOf();
@@ -928,7 +937,7 @@ function createTradeExecutor(deps) {
               else if (r.action === "ERROR") { failed = true; errors += 1; }
             } else {
               const r = await stepIntake({ store, journal, offers, adapter, config, clock, telemetry, logger, catalog,
-                fuelSink: fuelSinkOf() }, offer);
+                fuelSink: fuelSinkOf(), stockRepository: stockRepositoryOf() }, offer);
               if (r.action === "DELIVERED") {
                 intakesThisPass += 1;
               } else if (r.action === "RETRY") {

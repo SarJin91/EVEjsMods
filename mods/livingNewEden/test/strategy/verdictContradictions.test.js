@@ -75,4 +75,25 @@ module.exports = ({ test }) => {
     const idle = verdictOf(["TRADE_COMMODITY_UPWELL:3"], 0);
     assert.strictEqual(idle.code, VERDICT.BLOCKED, idle.sentence);
   });
+
+  test("VC5 full offer book and hulls waiting on minerals with activity -> WORKING; "
+    + "hulls of a group without a production note -> BLOCKED", () => {
+      const empire = ["PRODUCTION_NO_MINERALS:battlecruiser", "PRODUCTION_NO_MINERALS:battleship",
+        "INDUSTRY_NO_MINERALS:freighter", "MINERAL_SWAP_NO_SOURCE:battlecruiser", "TRADE_FACTION_LIMIT",
+        "TRADE_TARGET_REACHED", "NO_HULLS:battlecruiser"];
+      const pirate = ["PRODUCTION_PARTIAL:cruiser", "PRODUCTION_NO_MINERALS:battleship",
+        "TRADE_STATION_LIMIT:npc-1", "TRADE_STATION_LIMIT:npc-2", "NO_HULLS:cruiser"];
+      for (const notes of [empire, pirate]) {
+        const v = verdictOf(notes, 15);
+        assert.strictEqual(v.code, VERDICT.WORKING, v.sentence);
+        assert.ok(v.sentence.includes("local shortages"), v.sentence);
+        assert.strictEqual(verdictOf(notes, 0).code, VERDICT.BLOCKED);
+      }
+      assert.strictEqual(NOTE_DICTIONARY.TRADE_FACTION_LIMIT.category, "oczekiwane");
+      assert.strictEqual(NOTE_DICTIONARY.TRADE_STATION_LIMIT.category, "oczekiwane");
+      const unsupplied = verdictOf(["PRODUCTION_NO_MINERALS:battleship", "NO_HULLS:battlecruiser"], 15);
+      assert.strictEqual(unsupplied.code, VERDICT.BLOCKED, unsupplied.sentence);
+      assert.ok(unsupplied.sentence.startsWith(`Blocked: ${NOTE_DICTIONARY.NO_HULLS.text} (battlecruiser)`),
+        unsupplied.sentence);
+    });
 };

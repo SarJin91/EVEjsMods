@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const config = require("../../config");
+const config = require("../_support/configCache");
 const { planUpkeep, upkeepRates } = require("../../lib/strategy/ai/upkeep");
 const { planTreasury, perPeriod } = require("../../lib/strategy/ai/treasury");
 const { homeYieldOf } = require("../../lib/strategy/ai/invaderEconomy");

@@ -233,7 +233,7 @@ function createFleetRepository(deps) {
     return result;
   };
 
-  const slots = { loss: null, replenish: null };
+  const slots = { loss: null, replenish: null, destroyed: null };
   const listenerTxs = new WeakMap();
 
   function setListener(slot, fn) {
@@ -369,6 +369,15 @@ function createFleetRepository(deps) {
   }
 
   function writeFleet(db, draft, expectedVersion, now) {
+    const written = updateFleetRow(db, draft, expectedVersion, now);
+    if (written.ok && draft.state === DESTROYED_STATE && slots.destroyed !== null) {
+      notify("destroyed", db, Object.freeze({ fleetId: draft.fleetId, factionId: draft.factionId, at: now }),
+        "fleets.destroyedListenerFailed");
+    }
+    return written;
+  }
+
+  function updateFleetRow(db, draft, expectedVersion, now) {
     return updateWithVersion(db, FLEET_TABLE, draft.fleetId, expectedVersion, {
       current_system_id: draft.currentSystemId,
       target_system_id: draft.targetSystemId,
@@ -1257,6 +1266,7 @@ function createFleetRepository(deps) {
     isApplied,
     setLossListener: (fn) => setListener("loss", fn),
     setReplenishListener: (fn) => setListener("replenish", fn),
+    setDestroyedListener: (fn) => setListener("destroyed", fn),
     limits: L,
   });
 }
